@@ -1159,6 +1159,10 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# ui_cancel is sometimes an action, not a key (Play: Esc did nothing).
+	if _is_live_escape_event(event) and not (event is InputEventKey):
+		_route_unhandled_escape()
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	if _gui_text_field_has_focus():
@@ -1239,26 +1243,29 @@ func _unhandled_input(event: InputEvent) -> void:
 			print("Ctrl+L QuickLoad triggered")
 		get_viewport().set_input_as_handled()
 		return
-	if _is_live_escape_event(event) or event.keycode == KEY_ESCAPE:
-		# Backup: MapRenderer `_input` owns the Esc stack (dismiss then idle CC).
-		# Do not queue_free MainMenu here — `_on_menu_pressed` toggles Command Center.
-		# Live DisplayServer may deliver physical_keycode / ui_cancel instead of keycode.
-		print(
-			"EOA_LIVE_ESC who=TopInfoBar._unhandled_input title_up=%s process_mode=%s"
-			% [str(_living_title_boot_is_up()), str(process_mode)]
-		)
-		var mr := get_tree().get_first_node_in_group("map_renderer") if get_tree() else null
-		if mr == null and get_tree() and get_tree().current_scene:
-			mr = get_tree().current_scene.find_child("MapRenderer", true, false)
-		if mr != null and mr.has_method("_handle_escape_key"):
-			mr.call("_handle_escape_key")
-			get_viewport().set_input_as_handled()
-			return
-		if mr != null and mr.has_method("_dismiss_map_overlays_esc") and bool(mr.call("_dismiss_map_overlays_esc")):
-			get_viewport().set_input_as_handled()
-			return
-		_on_menu_pressed()
+	if _is_live_escape_event(event):
+		_route_unhandled_escape()
+
+
+func _route_unhandled_escape() -> void:
+	# Backup: MapRenderer `_input` owns the Esc stack (dismiss then idle CC).
+	# Do not queue_free MainMenu here — `_on_menu_pressed` toggles Command Center.
+	print(
+		"EOA_LIVE_ESC who=TopInfoBar._unhandled_input title_up=%s process_mode=%s"
+		% [str(_living_title_boot_is_up()), str(process_mode)]
+	)
+	var mr := get_tree().get_first_node_in_group("map_renderer") if get_tree() else null
+	if mr == null and get_tree() and get_tree().current_scene:
+		mr = get_tree().current_scene.find_child("MapRenderer", true, false)
+	if mr != null and mr.has_method("_handle_escape_key"):
+		mr.call("_handle_escape_key")
 		get_viewport().set_input_as_handled()
+		return
+	if mr != null and mr.has_method("_dismiss_map_overlays_esc") and bool(mr.call("_dismiss_map_overlays_esc")):
+		get_viewport().set_input_as_handled()
+		return
+	_on_menu_pressed()
+	get_viewport().set_input_as_handled()
 
 
 func _overlay_holds_clock() -> bool:
@@ -2601,6 +2608,17 @@ func _on_load_pressed() -> void:
 	_open_command_center(true)
 
 
+func _retire_dying_command_center() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var existing := tree.root.get_node_or_null("MainMenu")
+	if existing == null or not is_instance_valid(existing):
+		return
+	if existing.is_queued_for_deletion() or bool(existing.get("_closing")):
+		existing.name = "MainMenuLeftover"
+
+
 func _living_title_boot_is_up() -> bool:
 	# Walk the tree (queued leftovers must not lie title_up=false).
 	# Do not reference LivingTitleBoot class_name (-s harness parse).
@@ -2672,8 +2690,10 @@ func _instance_command_center_now(refresh_list: bool = true) -> void:
 func _open_command_center(refresh_list: bool = true) -> void:
 	# Instance the Command Center overlay (CanvasLayer). Toggle closed if already open
 	# — except while the living title is up (Play Esc ×2 must not toggle-close).
-	var existing := get_tree().root.get_node_or_null("MainMenu")
-	if existing != null:
+	# A closing or queued MainMenu must not swallow the next Load (Play: 6–8 retries).
+	_retire_dying_command_center()
+	var existing := get_tree().root.get_node_or_null("MainMenu") if get_tree() != null else null
+	if existing != null and is_instance_valid(existing):
 		if _living_title_boot_is_up():
 			print("EOA_LIVE_ESC who=TopInfoBar.open_only title_up=1 (do not toggle-close)")
 			if refresh_list and existing.has_method("_refresh_save_list"):
