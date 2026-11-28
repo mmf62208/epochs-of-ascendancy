@@ -75,8 +75,10 @@ var _overlay_saved_valid: bool = false
 var total_days_elapsed: int = 0
 ## 0 keeps the global RNG alone (seed-md5 harness). A non-zero value reseeds
 ## each sim day from (run_seed, day) so a short day cannot shift the next day's draws.
-## Land-battle start does draw this RNG: BattleManager.can_assault_province
-## (air-preview copy :346–352) calls ProvinceInsight.get_battle_preview (global randf). Empty-hex siege and light capture still do not. See docs/SEED_INVAR_1.md.
+## Battle preview flavour rolls live on a local RandomNumberGenerator seeded from
+## attacker/defender ids, day, and run_seed (ProvinceInsight.get_battle_preview).
+## They do not consume this global stream. Empty-hex siege and light capture still
+## do not draw it. See docs/SEED_INVAR_1.md and docs/RNG_DRIFT_C1.md.
 var run_seed: int = 0
 var _reseed_usec_total: int = 0
 var _reseed_calls: int = 0

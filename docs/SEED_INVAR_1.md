@@ -215,3 +215,7 @@ The test wipe now also calls `FormationMovement.apply_save_data({})` (loaded by 
 | 2 | `2d960fd86cbfef86c84b015077af627d` | 6 | 6 | 549.079975 | 554.630000 | `cbac3af9e53766e51e08ed66aba01914` | 7 | 120→240 |
 
 Pass 2 matches pass 1 and the #220 seed-1 row on `ctrl_md5` and battle count. `str_md5` also matches pass 1 (`cbac3af9…`), which is tighter than the #220 in-process seed-1-repeat row (`b13c60e0…`, same ctrl, different str). Do not assert `str_md5`. `_reseed_calls` still differs at `ALLOC_START` (0 vs 120). `_reseed_sim_day` does not read it. No product wipe.
+
+## RNG-DRIFT-C1 (option C, slice 1)
+
+The preview `randf` sites in section 1 are now a local `RandomNumberGenerator` in `ProvinceInsight.get_battle_preview`, seeded from attacker/defender ids, sim day, and `run_seed`. The `TimeManager.run_seed` comment matches that. Twin-run daily section hashes: `tools/eoa_rng_drift_twin1.sh` (`HeadlessRngDriftTwin1Test`). Details: `docs/RNG_DRIFT_C1.md`.

@@ -9425,9 +9425,26 @@ static func _agent_network_line(province_id: int, country_tag: String) -> String
 
 # --- Battle preview (unchanged logic, bbcode headers) ---
 
+## Local stream for preview flavour rolls. Seeded from attacker/defender ids,
+## the current sim day, and TimeManager.run_seed so a hover or assault-gate
+## preview cannot consume the global randf the rest of the day uses.
+static func _battle_preview_rng(attacker_id: int, defender_id: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	var day := 0
+	var run_seed_v := 0
+	if typeof(TimeManager) != TYPE_NIL:
+		if TimeManager.has_method("get_total_days_elapsed"):
+			day = int(TimeManager.get_total_days_elapsed())
+		if "run_seed" in TimeManager:
+			run_seed_v = int(TimeManager.run_seed)
+	rng.seed = hash([attacker_id, defender_id, day, run_seed_v])
+	return rng
+
+
 static func get_battle_preview(attacker: Province, defender: Province) -> Dictionary:
 	if attacker == null or defender == null:
 		return {}
+	var rng := _battle_preview_rng(int(attacker.id), int(defender.id))
 	var terrain := defender.terrain if not defender.terrain.is_empty() else attacker.terrain
 	var resolver := CombatResolver.new()
 	var rules_width := resolver.get_combat_width_for_battle(attacker.id, defender.id, terrain)
@@ -9478,7 +9495,7 @@ static func get_battle_preview(attacker: Province, defender: Province) -> Dictio
 	var enemy_air := air_dom < 0.8  # even at 0.7, enemy can still operate with costs
 
 	# Encircled approx (low supply or isolated)
-	var encircled := supply_mod < 0.7 or randf() < 0.1
+	var encircled := supply_mod < 0.7 or rng.randf() < 0.1
 
 	# Fort from settlement
 	var fort_mod := 1.0 + (defender.settlement_level * 0.25)
@@ -9492,7 +9509,7 @@ static func get_battle_preview(attacker: Province, defender: Province) -> Dictio
 			sabo_level = clampf(float(ds.sabotage_level), 0.0, 0.6)
 	elif typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("get_active_missions"):
 		# Fallback: light presence if network active (real impl tracks pre-battle missions)
-		sabo_level = 0.15 if randf() < 0.25 else 0.0
+		sabo_level = 0.15 if rng.randf() < 0.25 else 0.0
 	if sabo_level > 0.08:
 		fort_mod *= (1.0 - sabo_level * 0.4)
 		# Also bias power slightly for preview
@@ -9505,7 +9522,7 @@ static func get_battle_preview(attacker: Province, defender: Province) -> Dictio
 		is_night = (TimeManager.game_hour if TimeManager.has_method("game_hour") else 12) > 20 or (TimeManager.game_hour if TimeManager.has_method("game_hour") else 12) < 6
 
 	# Leader (placeholder)
-	var leader_imp := 0.12 if randf() > 0.6 else 0.0
+	var leader_imp := 0.12 if rng.randf() > 0.6 else 0.0
 
 	# Special (amphib, mountain from terrain/special units)
 	var special := ""
@@ -9513,7 +9530,7 @@ static func get_battle_preview(attacker: Province, defender: Province) -> Dictio
 		special = "amphib"
 	elif "mountain" in terrain:
 		special = "mountain_specialist"
-	var counter := randf() < 0.18
+	var counter := rng.randf() < 0.18
 
 	var preview := {
 		"terrain": terrain,
@@ -9575,7 +9592,7 @@ static func get_battle_preview(attacker: Province, defender: Province) -> Dictio
 	preview["engaged_units_def"] = ["Infantry x3", "Fort x1"]
 	preview["leaders_att"] = ["Rommel (+15% attack, +org)"]
 	preview["leaders_def"] = ["Manstein (+12% def)"]
-	preview["air_factors"] = "+10% attacker CAS support" if randf() > 0.5 else ""
+	preview["air_factors"] = "+10% attacker CAS support" if rng.randf() > 0.5 else ""
 	# Air recon from sorties (RECON missions) for intel bonus in preview
 	var air_recon_b := 0.0
 	var sm_pi := _supply_manager()
@@ -9589,7 +9606,7 @@ static func get_battle_preview(attacker: Province, defender: Province) -> Dictio
 		preview["air_recon_bonus"] = air_recon_b
 		preview["air_factors"] += " +recon intel"
 	preview["modifiers"] = ["-8% night attack (weather)", "+22% defending bonus", "+5% terrain advantage"]
-	if "marine" in str(preview.get("terrain", "")) or randf() > 0.7:
+	if "marine" in str(preview.get("terrain", "")) or rng.randf() > 0.7:
 		preview["modifiers"].append("+12% amphibious (Marines)")
 	if "mountain" in str(preview.get("terrain", "")):
 		preview["modifiers"].append("+15% mountain specialists")
