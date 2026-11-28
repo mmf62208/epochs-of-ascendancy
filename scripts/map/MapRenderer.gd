@@ -3233,6 +3233,20 @@ func _handle_escape_key() -> void:
 		_dismiss_inspector_and_restore_input()
 		# Esc is not a held Close button — next empty-area left-drag may unlock.
 		_close_release_seen = true
+		MapRenderer._mark_input_handled(get_viewport())
+		return
+	# DR-1: a selected unit used to return here, so the first Esc cleared the
+	# selection (toast) and left Command Center / Agents / the province panel up.
+	# Close those panels first. Selection clear stays the idle step and still
+	# does not open Command Center on the same press.
+	if _dismiss_map_overlays_esc():
+		MapRenderer._mark_input_handled(get_viewport())
+		return
+	var cc_esc := _command_center_overlay()
+	if cc_esc != null and not bool(cc_esc.get("_closing")):
+		if cc_esc.has_method("_force_close"):
+			cc_esc.call("_force_close")
+		MapRenderer._mark_input_handled(get_viewport())
 		return
 	if not selected_formation_id.is_empty():
 		selected_formation_id = ""
@@ -3240,13 +3254,7 @@ func _handle_escape_key() -> void:
 		_clear_march_preview()
 		_refresh_selected_unit_chip()
 		_show_inspector_toast("Unit selection cleared", 2.0)
-		return
-	if _dismiss_map_overlays_esc():
-		return
-	var cc_esc := _command_center_overlay()
-	if cc_esc != null and not bool(cc_esc.get("_closing")):
-		if cc_esc.has_method("_force_close"):
-			cc_esc.call("_force_close")
+		MapRenderer._mark_input_handled(get_viewport())
 		return
 	_esc_open_command_center()
 
@@ -3521,6 +3529,16 @@ static func _mark_input_handled(vp: Viewport) -> void:
 
 func _input(event: InputEvent) -> void:
 	var vp := get_viewport() if is_inside_tree() else null
+	# ui_cancel can arrive as InputEventAction (not a key). The key block below
+	# never saw it, so one Esc left the open panel up.
+	if _is_live_escape_event(event) and not (event is InputEventKey):
+		print(
+			"EOA_LIVE_ESC who=MapRenderer._input title_up=%s process_mode=%s shape=action"
+			% [str(_living_title_boot_is_up()), str(process_mode)]
+		)
+		_handle_escape_key()
+		MapRenderer._mark_input_handled(vp)
+		return
 	# Esc / I / Home must beat GUI focus (search LineEdit) so a stuck inspector cannot eat keys.
 	if event is InputEventKey and event.pressed and not event.echo:
 		# Search / any LineEdit: do not steal letters (Play: typing "i" fired I-glyphs).
@@ -3985,6 +4003,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			# Pan only. Never fall through to spatial chip/hex pick.
 			_handle_middle_or_right_pointer(mb_nav)
 			return
+	if _is_live_escape_event(event) and not (event is InputEventKey):
+		_handle_escape_key()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if _gui_text_field_has_focus() and not _is_live_escape_event(event) and event.keycode != KEY_ESCAPE:
 			return

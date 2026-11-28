@@ -8,6 +8,37 @@ extends Node
 var player_tag: String = "GER"
 var _loading_screen: CanvasLayer = null
 
+## OS title players see. Godot appends " (DEBUG)" when it creates the window
+## on a debug/editor binary. Editor runs keep that suffix. A non-editor launch
+## (debug export, LAUNCH_PLAY) replaces it. Headless does not touch the window.
+## Do not rename application/config/name ("Epochs-of-Ascendancy").
+const PLAYER_WINDOW_TITLE := "Epochs of Ascendancy"
+
+
+## Empty when `editor_feature` is true so the caller leaves Godot's title alone.
+static func player_window_title(editor_feature: bool) -> String:
+	if editor_feature:
+		return ""
+	return PLAYER_WINDOW_TITLE
+
+
+## Returns the title that should be showing. Sets it only for a non-editor,
+## non-headless launch. Editor and headless return without DisplayServer writes.
+static func apply_player_window_title() -> String:
+	var editor := OS.has_feature("editor")
+	var headless := DisplayServer.get_name() == "headless"
+	var title := player_window_title(editor)
+	var did_set := false
+	if not title.is_empty() and not headless:
+		DisplayServer.window_set_title(title)
+		did_set = true
+	var shown := title if not title.is_empty() else "(editor-unchanged)"
+	print(
+		"EOA_WINDOW_TITLE set=%s title=%s editor=%s headless=%s"
+		% [str(did_set), shown, str(editor), str(headless)]
+	)
+	return title
+
 
 ## True for headless/CI/evidence runs only. Normal editor F5 play must stay false so startup
 ## does not block the main thread on 460-prov re-tints, quicksave loops, and harness actions.
@@ -2028,6 +2059,7 @@ func _apply_deferred_phase1_background(bg_path: String, map_variant: String) -> 
 
 
 func _ready() -> void:
+	apply_player_window_title()
 	print("=== Epochs of Ascendancy Test Starting ===")
 	add_to_group("test_runner")  # for DebugOverlay / harness buttons to call long sims directly
 	# Diagnostic for "hang" / evidence misfires: always log exactly what the process received so we can see why graphical vs evidence path was chosen.
