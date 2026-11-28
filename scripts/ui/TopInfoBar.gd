@@ -2603,44 +2603,9 @@ func _on_save_pressed() -> void:
 
 
 func _on_load_pressed() -> void:
-	# Same loader as the Command Center row Load button. Opening the list
-	# alone never called `_on_load_slot`, so Menu > Load looked like a no-op.
-	var slot := _newest_occupied_save_slot()
-	print("TopInfoBar: Menu Load slot=%s" % (slot if not slot.is_empty() else "(none)"))
-	_retire_dying_command_center()
+	# Open Command Center focused on the save list (Load buttons on each slot).
+	print("TopInfoBar: Menu Load → open Command Center")
 	_open_command_center(true)
-	if slot.is_empty():
-		_notice_no_saved_game()
-		return
-	var menu := _live_command_center()
-	if menu != null and menu.has_method("_on_load_slot"):
-		menu.call("_on_load_slot", slot)
-		return
-	push_error("TopInfoBar: Menu Load could not reach Command Center row load")
-
-
-func _newest_occupied_save_slot() -> String:
-	if typeof(SaveLoadManager) == TYPE_NIL or not SaveLoadManager.has_method("list_saves"):
-		return ""
-	var rows: Array = SaveLoadManager.list_saves()
-	for entry in rows:
-		if typeof(entry) != TYPE_DICTIONARY:
-			continue
-		if bool(entry.get("unreadable", false)):
-			continue
-		var slot := str(entry.get("slot", "")).strip_edges()
-		if not slot.is_empty():
-			return slot
-	return ""
-
-
-func _notice_no_saved_game() -> void:
-	print("TopInfoBar: Menu Load notice: No saved game yet")
-	var menu := _live_command_center()
-	if menu != null and menu.has_method("_set_status"):
-		menu.call("_set_status", "No saved game yet")
-	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
-		LeaderEventUI.show_toast("No saved game yet", 3.0, true)
 
 
 func _retire_dying_command_center() -> void:
@@ -2652,20 +2617,6 @@ func _retire_dying_command_center() -> void:
 		return
 	if existing.is_queued_for_deletion() or bool(existing.get("_closing")):
 		existing.name = "MainMenuLeftover"
-
-
-func _live_command_center() -> Node:
-	var tree := get_tree()
-	if tree == null or tree.root == null:
-		return null
-	var existing := tree.root.get_node_or_null("MainMenu")
-	if existing == null or not is_instance_valid(existing):
-		return null
-	if existing.is_queued_for_deletion() or bool(existing.get("_closing")):
-		return null
-	if str(existing.name) != "MainMenu":
-		return null
-	return existing
 
 
 func _living_title_boot_is_up() -> bool:
