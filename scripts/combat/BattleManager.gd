@@ -575,6 +575,15 @@ func start_land_battle(
 	if def_divs.is_empty():
 		if _interactive_light_sim():
 			# empty-hex capture still ends in _apply_attacker_win_capture_light
+			# Read the prior row only so the toast can tell day 1 from a same-day
+			# re-click. Do not store a new key on _empty_hex_siege.
+			var prior_v: Variant = _empty_hex_siege.get(tag, {})
+			var prior: Dictionary = prior_v if prior_v is Dictionary else {}
+			var already_today := (
+				int(prior.get("to_id", -1)) == to_id
+				and str(prior.get("fid", "")) == fid
+				and int(prior.get("last_day", -9999)) == _game_day_index()
+			)
 			var siege: Dictionary = _tick_empty_hex_capture(tag, to_id, from_pid, fid)
 			if bool(siege.get("captured", false)):
 				return {
@@ -585,12 +594,22 @@ func start_land_battle(
 					"siege": siege,
 				}
 			if bool(siege.get("ok", false)):
+				var siege_name := "this hex"
+				if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+					var siege_prov: Province = MapManager.get_province(to_id)
+					if siege_prov != null:
+						var named := str(siege_prov.name).strip_edges()
+						if not named.is_empty():
+							siege_name = named
+				var siege_msg := empty_hex_siege_open_message(siege, siege_name, already_today)
 				return {
 					"success": true,
 					"instant": false,
 					"opened": false,
 					"light_capture": false,
 					"siege": siege,
+					"reason": siege_msg,
+					"message": siege_msg,
 				}
 			return {
 				"success": false,
@@ -1945,6 +1964,20 @@ func empty_hex_capture_days_needed(province_id: int) -> int:
 	if is_capital_or_high_value(int(province_id)):
 		return LIGHT_CAPTURE_CAPITAL_DAYS
 	return LIGHT_CAPTURE_ORDINARY_DAYS
+
+
+## Toast text only. Does not change siege days or the stored row.
+func empty_hex_siege_open_message(siege: Dictionary, province_name: String, already_today: bool) -> String:
+	var day_n := maxi(1, int(siege.get("days", 1)))
+	var need := int(siege.get("need", LIGHT_CAPTURE_ORDINARY_DAYS))
+	if need <= 0:
+		need = LIGHT_CAPTURE_ORDINARY_DAYS
+	if already_today:
+		return "Siege day %d of %d (already counted today)" % [day_n, need]
+	var pname := province_name.strip_edges()
+	if pname.is_empty():
+		pname = "this hex"
+	return "Siege day %d of %d on %s. Keep the unit in place." % [day_n, need, pname]
 
 
 func is_capital_or_high_value(province_id: int) -> bool:

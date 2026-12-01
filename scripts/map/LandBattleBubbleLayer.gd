@@ -182,7 +182,7 @@ func _sync_day_labels() -> void:
 		var est := int(entry.get("est_days", 0))
 		var att_n := int(entry.get("att_n", 0))
 		var def_n := int(entry.get("def_n", 0))
-		var day_s := "Day %d/%d" % [day_n, est] if est > 0 else "Day %d" % day_n
+		var day_s := MapRenderer.battle_day_label(day_n, est)
 		if att_n > 0 and def_n > 0:
 			lb.text = "%s · %dv%d" % [day_s, att_n, def_n]
 		else:
