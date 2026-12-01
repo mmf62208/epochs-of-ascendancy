@@ -12,9 +12,12 @@ sys.path.insert(0, str(ROOT / "tools" / "map_generation" / "lib"))
 from unit_card_combat_strip_product import (  # noqa: E402
     bbcode_for,
     build_unit_card_combat_strip_product,
+    capture_min_supply,
     day_label_extras,
+    fill_reason_line,
     fill_toe_fold_line,
     lines_for,
+    supply_card_lines,
     tooltip_lines_for,
     unit_card_combat_strip_integrity,
     xp_band,
@@ -40,6 +43,9 @@ class TestUnitCardCombatStripProduct(unittest.TestCase):
             "gd_stockpile_toe",
             "gd_fold_fill_toe_tooltip_stats",
             "gd_bubble_cas_p",
+            "supply_readout_lines",
+            "fill_reason_line",
+            "gd_supply_face_allowlist",
         ):
             self.assertTrue(wiring.get(key), msg=(key, wiring, p.get("fail")))
 
@@ -130,6 +136,52 @@ class TestUnitCardCombatStripProduct(unittest.TestCase):
             next((ln for ln in fold if ln.startswith("Fill")), ""),
             next((ln for ln in fold if ln.startswith("Strength")), ""),
         )
+
+    def test_supply_and_fill_reason_follow_the_strip(self) -> None:
+        self.assertEqual(capture_min_supply(), 0.50)
+        self.assertEqual(
+            supply_card_lines({"kind": "pocket", "supply": 0.15, "friends": 0}),
+            [
+                "Supply 15% · POCKET: no friendly neighbouring hex",
+                "Below 50%: cannot capture empty hexes from here",
+            ],
+        )
+        self.assertEqual(
+            supply_card_lines({"kind": "thin", "supply": 0.75, "friends": 1}),
+            ["Supply 75% · thin corridor (1 friendly neighbour)"],
+        )
+        self.assertEqual(
+            supply_card_lines({"kind": "encircled", "supply": 0.40, "friends": 3}),
+            [
+                "Supply 40% · ENCIRCLED",
+                "Below 50%: cannot capture empty hexes from here",
+            ],
+        )
+        self.assertEqual(
+            supply_card_lines({"kind": "connected", "supply": 1.0, "friends": 4}),
+            ["Supply 100% · connected"],
+        )
+        land = lines_for({
+            "formation_type": "garrison",
+            "toe_fill": 0.0,
+            "stock_rifles": 0,
+            "stock_trucks": 0,
+            "supply_state": {"kind": "pocket", "supply": 0.15, "friends": 0},
+        })
+        text = "\n".join(land)
+        self.assertIn("Supply 15% · POCKET: no friendly neighbouring hex", text)
+        self.assertIn("Below 50%: cannot capture empty hexes from here", text)
+        self.assertIn("Fill 0%: no equipment issued yet.", text)
+        self.assertIn("National stockpile is empty.", text)
+        self.assertLess(text.find("Fill 0%"), text.find("Supply 15%"))
+        self.assertIn("it is not supply and not strength.", fill_reason_line({"toe_fill": 0.0}))
+        air = "\n".join(lines_for({
+            "formation_type": "air_wing",
+            "toe_fill": 0.0,
+            "supply_state": {"kind": "pocket", "supply": 0.15, "friends": 0},
+        }))
+        self.assertNotIn("Supply ", air)
+        self.assertIn("Fill 0%: no equipment issued yet.", air)
 
     def test_gd_greps(self) -> None:
         path = ROOT / "scripts" / "ui" / "UnitCardCombatStrip.gd"

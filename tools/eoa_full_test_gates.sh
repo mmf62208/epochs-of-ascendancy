@@ -747,6 +747,24 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_dr3_supply_readout bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessDr3SupplyReadoutTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr3_supply_readout SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessDr3SupplyReadoutTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr3_supply_readout missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
   fi
   if [[ "$FAILED" -eq 0 ]]; then
     log "ALL PASSED (quick)"

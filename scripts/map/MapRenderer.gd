@@ -23596,8 +23596,9 @@ func _show_unit_detail_popup(formation: Object) -> void:
 					continue
 				if rest_ln.is_empty():
 					continue
-				# Training/refit stay on-card; XP/plan/trench/Strength%/fuel chrome go to tooltip.
-				if rest_ln.begins_with("Training") or rest_ln.begins_with("Refit"):
+				# Training/refit, supply, and the low-Fill reason stay on-card.
+				# XP/plan/trench/Strength%/fuel chrome go to tooltip.
+				if rest_ln.begins_with("Training") or rest_ln.begins_with("Refit") or rest_ln.begins_with("Supply ") or rest_ln.begins_with("Below ") or rest_ln.begins_with("Fill "):
 					lines.append(rest_ln)
 				else:
 					chrome_tips.append(rest_ln)

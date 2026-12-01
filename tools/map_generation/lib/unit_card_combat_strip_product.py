@@ -5,12 +5,27 @@ Grep gate also checks LandBattleBubbleLayer CAS / planning chips.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 ROOT = Path(__file__).resolve().parents[3]
 STRIP_GD = ROOT / "scripts" / "ui" / "UnitCardCombatStrip.gd"
 BUBBLE_GD = ROOT / "scripts" / "map" / "LandBattleBubbleLayer.gd"
+RENDERER_GD = ROOT / "scripts" / "map" / "MapRenderer.gd"
+BATTLE_GD = ROOT / "scripts" / "combat" / "BattleManager.gd"
+
+# Air / fleet / space: no supply line. Mirrors UnitCardCombatStrip._is_land_supply_formation.
+_NON_LAND_SUPPLY = frozenset({
+    "air_wing",
+    "air_squadron",
+    "air_group",
+    "fleet",
+    "task_force",
+    "ship",
+    "space_wing",
+    "orbital_group",
+})
 
 # Formation.gd: Green 0–20 · trained 21–40 · regular 41–60 · seasoned 61–80 · veteran 81–100.
 _XP_BANDS = (
@@ -52,6 +67,97 @@ def xp_band(xp: Any) -> str:
     return "Veteran"
 
 
+def _is_land_supply(data: Mapping[str, Any]) -> bool:
+    ft = str(data.get("formation_type") or "").strip().lower()
+    if not ft:
+        return True
+    return ft not in _NON_LAND_SUPPLY
+
+
+def capture_min_supply() -> float:
+    """LIGHT_CAPTURE_MIN_SUPPLY from BattleManager.gd. Not a second threshold."""
+    if not BATTLE_GD.is_file():
+        return 0.50
+    m = re.search(
+        r"const LIGHT_CAPTURE_MIN_SUPPLY := ([0-9.]+)",
+        BATTLE_GD.read_text(encoding="utf-8"),
+    )
+    if not m:
+        return 0.50
+    return float(m.group(1))
+
+
+def supply_card_lines(state: Mapping[str, Any] | None, min_supply: float | None = None) -> List[str]:
+    """Face lines for one _land_side_supply_state row. Numbers come from the row."""
+    if not isinstance(state, Mapping) or not state:
+        return []
+    kind = str(state.get("kind") or "connected")
+    try:
+        supply = float(state.get("supply") if state.get("supply") is not None else 1.0)
+    except (TypeError, ValueError):
+        supply = 1.0
+    try:
+        friends = int(state.get("friends") or 0)
+    except (TypeError, ValueError):
+        friends = 0
+    pct = int(round(supply * 100.0))
+    if kind == "pocket":
+        line = "Supply %d%% · POCKET: no friendly neighbouring hex" % pct
+    elif kind == "encircled":
+        line = "Supply %d%% · ENCIRCLED" % pct
+    elif kind == "thin":
+        if friends == 1:
+            line = "Supply %d%% · thin corridor (1 friendly neighbour)" % pct
+        else:
+            line = "Supply %d%% · thin corridor (%d friendly neighbours)" % (pct, friends)
+    else:
+        line = "Supply %d%% · connected" % pct
+    out = [line]
+    floor = capture_min_supply() if min_supply is None else float(min_supply)
+    if supply + 0.0001 < floor:
+        out.append(
+            "Below %d%%: cannot capture empty hexes from here" % int(round(floor * 100.0))
+        )
+    return out
+
+
+def _stockpile_clause(data: Mapping[str, Any]) -> str:
+    """Offline stand-in for UnitCardCombatStrip._fill_stockpile_clause / _stockpile_stock_line."""
+    if "stock_rifles" not in data and "stock_trucks" not in data:
+        return ""
+    try:
+        rifles = int(data.get("stock_rifles") or 0)
+    except (TypeError, ValueError):
+        rifles = 0
+    try:
+        trucks = int(data.get("stock_trucks") or 0)
+    except (TypeError, ValueError):
+        trucks = 0
+    if rifles <= 0 and trucks <= 0:
+        return "National stockpile is empty."
+    return "National stockpile is not empty (stock rifles %d · trucks %d)." % (rifles, trucks)
+
+
+def fill_reason_line(formation: Any) -> str:
+    """Tracked Fill 0–49%. Fill is equipment on hand vs TOE, not supply and not strength."""
+    data = _as_map(formation)
+    if data is None or "toe_fill" not in data:
+        return ""
+    try:
+        raw = float(data.get("toe_fill"))
+    except (TypeError, ValueError):
+        return ""
+    pct = int(round(max(0.0, min(1.0, raw)) * 100.0))
+    if pct >= 50:
+        return ""
+    why = "no equipment issued yet" if pct <= 0 else "equipment on hand is below half the TOE"
+    clause = _stockpile_clause(data)
+    tail = "Fill refills daily from your national stockpile; it is not supply and not strength."
+    if clause:
+        return "Fill %d%%: %s. %s %s" % (pct, why, clause, tail)
+    return "Fill %d%%: %s. %s" % (pct, why, tail)
+
+
 def lines_for(formation: Any) -> List[str]:
     data = _as_map(formation)
     if data is None:
@@ -67,7 +173,15 @@ def lines_for(formation: Any) -> List[str]:
         fold_first = _fill_percent_line(data)
     if not fold_first:
         fold_first = "Fill 100% · TOE —"
-    out: List[str] = [fold_first, "XP %s" % xp_band(xp)]
+    out: List[str] = [fold_first]
+    if _is_land_supply(data):
+        state = data.get("supply_state")
+        if isinstance(state, Mapping):
+            out.extend(supply_card_lines(state))
+    reason = fill_reason_line(data)
+    if reason:
+        out.append(reason)
+    out.append("XP %s" % xp_band(xp))
     if "planning" in data:
         out.append("Planning %.0f%%" % _as_percent(data.get("planning")))
     if "entrenchment" in data:
@@ -372,6 +486,55 @@ def build_unit_card_combat_strip_product(*, check_wiring: bool = True) -> Dict[s
     )
     wiring["fold_fill_toe_before_stats"] = fold_ok
     (passes if fold_ok else fails).append("fold_fill_toe_before_stats")
+    pocket_lines = supply_card_lines({"kind": "pocket", "supply": 0.15, "friends": 0})
+    thin_lines = supply_card_lines({"kind": "thin", "supply": 0.75, "friends": 1})
+    enc_lines = supply_card_lines({"kind": "encircled", "supply": 0.40, "friends": 2})
+    conn_lines = supply_card_lines({"kind": "connected", "supply": 1.0, "friends": 3})
+    below = "Below %d%%: cannot capture empty hexes from here" % int(round(capture_min_supply() * 100.0))
+    pocket_ok = pocket_lines == [
+        "Supply 15% · POCKET: no friendly neighbouring hex",
+        below,
+    ]
+    thin_ok = thin_lines == ["Supply 75% · thin corridor (1 friendly neighbour)"] and below not in thin_lines
+    enc_ok = enc_lines[0] == "Supply 40% · ENCIRCLED" and below in enc_lines
+    conn_ok = conn_lines == ["Supply 100% · connected"]
+    air_skip = "Supply " not in "\n".join(
+        lines_for({
+            "formation_type": "air_wing",
+            "strength": 1.0,
+            "supply_state": {"kind": "pocket", "supply": 0.15, "friends": 0},
+        })
+    )
+    fleet_skip = "Supply " not in "\n".join(
+        lines_for({
+            "formation_type": "fleet",
+            "strength": 1.0,
+            "supply_state": {"kind": "connected", "supply": 1.0, "friends": 2},
+        })
+    )
+    supply_ok = pocket_ok and thin_ok and enc_ok and conn_ok and air_skip and fleet_skip
+    wiring["supply_readout_lines"] = supply_ok
+    (passes if supply_ok else fails).append("supply_readout_lines")
+
+    zero_reason = fill_reason_line({"toe_fill": 0.0})
+    low_reason = fill_reason_line({"toe_fill": 0.28, "stock_rifles": 12, "stock_trucks": 4})
+    empty_reason = fill_reason_line({"toe_fill": 0.0, "stock_rifles": 0, "stock_trucks": 0})
+    high_reason = fill_reason_line({"toe_fill": 0.80})
+    untracked_reason = fill_reason_line({"strength": 0.2})
+    reason_ok = (
+        zero_reason.startswith("Fill 0%: no equipment issued yet.")
+        and "it is not supply and not strength." in zero_reason
+        and "National stockpile" not in zero_reason
+        and "Fill 28%: equipment on hand is below half the TOE." in low_reason
+        and "National stockpile is not empty (stock rifles 12 · trucks 4)." in low_reason
+        and "National stockpile is empty." in empty_reason
+        and high_reason == ""
+        and untracked_reason == ""
+        and capture_min_supply() == 0.50
+    )
+    wiring["fill_reason_line"] = reason_ok
+    (passes if reason_ok else fails).append("fill_reason_line")
+
     tips = tooltip_lines_for(land_fold)
     tip_join = "\n".join(tips)
     tip_ok = (
@@ -422,6 +585,24 @@ def build_unit_card_combat_strip_product(*, check_wiring: bool = True) -> Dict[s
         bubble_ok = _gd_has_bubble_chips(bubble)
         wiring["gd_bubble_cas_p"] = bubble_ok
         (passes if bubble_ok else fails).append("gd_bubble_cas_p")
+        ren = RENDERER_GD.read_text(encoding="utf-8") if RENDERER_GD.is_file() else ""
+        face_ok = (
+            "_land_side_supply_state" in gd
+            and "LIGHT_CAPTURE_MIN_SUPPLY" in gd
+            and "POCKET: no friendly neighbouring hex" in gd
+            and "thin corridor (1 friendly neighbour)" in gd
+            and " · ENCIRCLED" in gd
+            and " · connected" in gd
+            and "no equipment issued yet" in gd
+            and "it is not supply and not strength." in gd
+            and "National stockpile is empty." in gd
+            and 'begins_with("Supply ")' in ren
+            and 'begins_with("Below ")' in ren
+            and 'begins_with("Fill ")' in ren
+            and 'begins_with("Training")' in ren
+        )
+        wiring["gd_supply_face_allowlist"] = face_ok
+        (passes if face_ok else fails).append("gd_supply_face_allowlist")
 
     ok = len(fails) == 0
     return {
