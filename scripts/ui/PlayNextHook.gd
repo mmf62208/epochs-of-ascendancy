@@ -544,6 +544,8 @@ static func apply(rec: Dictionary = {}) -> Dictionary:
 			var loop_declared: Dictionary = WarStateDomain.player_declare_from_province(dpid)
 			if typeof(CampaignWarChrome) != TYPE_NIL:
 				CampaignWarChrome.refresh_top_bar_war_readout()
+				CampaignWarChrome.refresh_open_buttons()
+			refresh_goal_chip()
 			var fresh := bool(loop_declared.get("ok", false)) and not bool(loop_declared.get("already", false))
 			var summary := str(loop_declared.get("reason", r.get("hint", "Declare war")))
 			if fresh and _stability_enabled() and typeof(StabilityJusticeDomain) != TYPE_NIL:
@@ -1084,6 +1086,7 @@ static func _diplomacy_row(tag: String) -> Dictionary:
 
 
 static var _chip_goal_lock: Dictionary = {}
+static var _chip_watch_on: bool = false
 
 
 ## Debug overlay only. Release builds and a hidden overlay keep the plain sentence.
@@ -1098,6 +1101,120 @@ static func player_may_show_war_goal_jargon() -> bool:
 
 static func reset_goal_lock_for_test() -> void:
 	_chip_goal_lock = {}
+
+
+## Subscribe the NEXT chip Why line to the same day signal the inspector
+## Justify/Declare button uses. Disconnect per chip on free.
+static func ensure_chip_watch() -> void:
+	if _chip_watch_on:
+		return
+	_chip_watch_on = true
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
+		if not TimeManager.game_day_advanced.is_connected(_on_chip_watch_day):
+			TimeManager.game_day_advanced.connect(_on_chip_watch_day)
+	refresh_goal_chip()
+
+
+static func reset_chip_watch_for_test() -> void:
+	_chip_watch_on = false
+
+
+static func _on_chip_watch_day(_year: int, _month: int, _day: int) -> void:
+	refresh_goal_chip()
+
+
+## Paint GoalWhy from live war/justify state. Prefer MapRenderer's own refresh
+## when the chip lives there; otherwise walk PlayNextHookChip nodes.
+static func refresh_goal_chip() -> void:
+	_request_map_chip_refresh()
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null:
+		return
+	_refresh_goal_chip_in(tree.root)
+
+
+static func _request_map_chip_refresh() -> bool:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return false
+	var mr := tree.get_first_node_in_group("map_renderer")
+	if mr == null or not is_instance_valid(mr):
+		return false
+	if not mr.has_method("_refresh_next_hook_chip"):
+		return false
+	mr.call("_refresh_next_hook_chip")
+	return true
+
+
+static func _refresh_goal_chip_in(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node is Button and str(node.name) == "PlayNextHookChip":
+		_apply_goal_why(node as Button)
+		_bind_chip_refresh(node as Control)
+	for child in node.get_children():
+		# Map trees are huge; the live chip is refreshed via MapRenderer above.
+		if child is Node2D or child is Node3D:
+			continue
+		if child is Node:
+			_refresh_goal_chip_in(child)
+
+
+static func _apply_goal_why(chip: Button) -> void:
+	if chip == null or not is_instance_valid(chip):
+		return
+	var rec: Dictionary = {}
+	var painted: Variant = chip.get_meta("play_next_rec", {})
+	if painted is Dictionary:
+		rec = painted
+	var tag := str(rec.get("target_tag", "")).strip_edges().to_upper()
+	var display := str(rec.get("goal_name", "")).strip_edges()
+	if tag.is_empty():
+		tag = chip_goal_target_tag()
+	if display.is_empty():
+		display = _chip_goal_display_name(tag)
+	var why := chip.get_node_or_null("GoalWhy") as Label
+	if why == null:
+		return
+	var line := goal_why_line(tag, display)
+	why.text = line
+	why.visible = not line.is_empty()
+	_bind_chip_refresh(chip)
+
+
+static func _bind_chip_refresh(chip: Control) -> void:
+	if chip == null or not is_instance_valid(chip):
+		return
+	if bool(chip.get_meta("pnh_day_bound", false)):
+		return
+	if typeof(TimeManager) == TYPE_NIL or not TimeManager.has_signal("game_day_advanced"):
+		return
+	var day_cb := _on_mounted_chip_day.bind(chip)
+	chip.set_meta("pnh_day_cb", day_cb)
+	chip.set_meta("pnh_day_bound", true)
+	if not TimeManager.game_day_advanced.is_connected(day_cb):
+		TimeManager.game_day_advanced.connect(day_cb)
+	var free_cb := _on_mounted_chip_free.bind(chip)
+	chip.set_meta("pnh_free_cb", free_cb)
+	if not chip.tree_exiting.is_connected(free_cb):
+		chip.tree_exiting.connect(free_cb)
+
+
+static func _on_mounted_chip_free(chip: Control) -> void:
+	if chip == null or typeof(TimeManager) == TYPE_NIL or not TimeManager.has_signal("game_day_advanced"):
+		return
+	var raw: Variant = chip.get_meta("pnh_day_cb", Callable())
+	if raw is Callable:
+		var day_cb: Callable = raw
+		if day_cb.is_valid() and TimeManager.game_day_advanced.is_connected(day_cb):
+			TimeManager.game_day_advanced.disconnect(day_cb)
+
+
+static func _on_mounted_chip_day(_year: int, _month: int, _day: int, chip: Control) -> void:
+	if chip == null or not is_instance_valid(chip):
+		return
+	if chip is Button:
+		_apply_goal_why(chip as Button)
 
 
 ## Autoloads survive Return to Title. Drop the last foreign hex, the NEXT
@@ -1173,7 +1290,8 @@ static func goal_why_line(defender: String, display_name: String) -> String:
 			because = "%s guarantees your frontier" % name
 		elif bool(RelationsManager.has_guarantee(player, defender)):
 			because = "you guarantee %s" % name
-	return "Why: %s · ~%d days · Diplomacy" % [because, days]
+	var days_txt := CampaignWarChrome.days_phrase(days)
+	return "Why: %s · ~%s · Diplomacy" % [because, days_txt]
 
 
 static func goal_tooltip_copy(display_name: String) -> Dictionary:

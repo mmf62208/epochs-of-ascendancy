@@ -36,6 +36,8 @@ var _toast_ptr_anchor: Vector2 = Vector2.ZERO
 ## Headless INPUT-1 / toast-click guards opt in. Product `post_news` / `show_toast`
 ## stay skipped in headless so Maginot / CompleteTest quit after RESULT=PASS.
 var force_toast_ui: bool = false
+## Headless DR-4: opt the coalesce path on without a windowed DisplayServer.
+var force_live_f5_toast_path: bool = false
 ## After campaign_end latches: no new event windows (retirement, replacement).
 var _campaign_end_hold: bool = false
 
@@ -361,7 +363,7 @@ func _dismiss_leader_popups() -> void:
 			n.queue_free()
 
 
-func post_news(title: String, body: String, category: String = "general") -> void:
+func post_news(title: String, body: String, category: String = "general", always_show: bool = false) -> void:
 	var year := 1936
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_current_year"):
 		year = LeaderManager.get_current_year()
@@ -371,6 +373,7 @@ func post_news(title: String, body: String, category: String = "general") -> voi
 		"category": category,
 		"year": year,
 		"time": Time.get_unix_time_from_system(),
+		"always_show": always_show,
 	}
 	news_history.append(entry)
 	if news_history.size() > MAX_NEWS_ITEMS:
@@ -378,18 +381,19 @@ func post_news(title: String, body: String, category: String = "general") -> voi
 	news_posted.emit(entry)
 	if str(title).strip_edges() == "Province captured" or "Province captured" in str(body):
 		print(
-			"MAIN_FIX1_CAPTURE_SRC who=LeaderEventUI.post_news title=%s body=%s cat=%s skip_ui=%s coalesce=%s"
+			"MAIN_FIX1_CAPTURE_SRC who=LeaderEventUI.post_news title=%s body=%s cat=%s skip_ui=%s coalesce=%s always_show=%s"
 			% [
 				title,
 				body,
 				category,
 				str(_should_skip_toast_ui()),
-				str(_should_coalesce_live_f5_combat_toast(category)),
+				str(_should_coalesce_live_f5_combat_toast(category, always_show)),
+				str(always_show),
 			]
 		)
 	if _should_skip_toast_ui():
 		return
-	if _should_coalesce_live_f5_combat_toast(category):
+	if _should_coalesce_live_f5_combat_toast(category, always_show):
 		return
 	_show_toast(entry)
 
@@ -411,14 +415,20 @@ func _should_skip_toast_ui() -> bool:
 
 
 func _live_f5_toast_path() -> bool:
+	if force_live_f5_toast_path:
+		return true
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("is_live_f5_play_path"):
 		return bool(TimeManager.is_live_f5_play_path())
 	return DisplayServer.get_name() != "headless" and not OS.has_feature("dedicated_server")
 
 
-func _should_coalesce_live_f5_combat_toast(category: String) -> bool:
+func _should_coalesce_live_f5_combat_toast(category: String, always_show: bool = false) -> bool:
 	# Stacked Province-captured cards on layer 90 stole 4x/pause after ~6 Jan.
 	# Keep one combat toast; news_history still records every capture.
+	# Justification-ready notices pass always_show so an existing combat toast
+	# cannot drop them. Combat/capture coalescing is unchanged.
+	if always_show:
+		return false
 	if not _live_f5_toast_path():
 		return false
 	var cat := category.strip_edges().to_lower()

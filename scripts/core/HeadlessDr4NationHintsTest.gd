@@ -48,11 +48,14 @@ func _script(path: String) -> GDScript:
 func _run() -> void:
 	await process_frame
 	_test_guide_copy()
+	_test_days_phrase()
+	await _test_ready_card_fits()
 	await _test_title()
 	if not _boot_world():
 		return
 	await _test_diplomacy_defaults()
 	await _test_justify_ready_declare()
+	await _test_ready_notice_toast_coalesce()
 
 
 func _test_guide_copy() -> void:
@@ -308,9 +311,20 @@ func _test_justify_ready_declare() -> void:
 	print("DR4_BTN start text=%s" % btn.text)
 	if btn.text.find("Justify") < 0 or btn.text.find("Declare war on") >= 0:
 		_fail("fresh justify button want Justify got %s" % btn.text)
+	elif btn.text != "Justify (14 days)":
+		_fail("fresh justify button want 'Justify (14 days)' got %s" % btn.text)
 	else:
 		_pass("inspector starts at %s" % btn.text)
 	var hook := _script("res://scripts/ui/PlayNextHook.gd")
+	if hook.has_method("ensure_chip_watch"):
+		hook.call("ensure_chip_watch")
+	var chip := _make_goal_chip("POL", "Poland", "Why: borders your frontier · ~14 days · Diplomacy")
+	var why_lbl := chip.get_node_or_null("GoalWhy") as Label
+	var attack := Button.new()
+	attack.name = "BtnAttackProvince"
+	attack.text = "Attack — justify first"
+	attack.visible = true
+	host.add_child(attack)
 	var why_pending := str(hook.call("goal_why_line", "POL", "Poland"))
 	print("DR4_WHY pending=%s" % why_pending)
 	if not why_pending.begins_with("Why:") or why_pending.find("Diplomacy") < 0:
@@ -332,6 +346,8 @@ func _test_justify_ready_declare() -> void:
 		_fail("ready notice fired before the claim was ready (count %d)" % _ready_news_count())
 	elif btn.text.find("Declare war on") >= 0:
 		_fail("button became Declare before day 14: %s" % btn.text)
+	elif btn.text != "Justify (1 day)":
+		_fail("day 13 inspector want 'Justify (1 day)' got %s" % btn.text)
 	else:
 		_pass("day 13 still justifying (%s)" % btn.text)
 	tm.call("set_paused", false)
@@ -343,11 +359,15 @@ func _test_justify_ready_declare() -> void:
 	else:
 		_pass("day advance relabeled inspector to %s" % btn.text)
 	var why_ready := str(hook.call("goal_why_line", "POL", "Poland"))
-	print("DR4_WHY ready=%s" % why_ready)
+	print("DR4_WHY ready=%s chip=%s" % [why_ready, why_lbl.text if why_lbl != null else ""])
 	if why_ready != "Ready: declare war on Poland":
 		_fail("ready chip want 'Ready: declare war on Poland' got %s" % why_ready)
 	else:
 		_pass("chip says the claim is ready")
+	if why_lbl == null or why_lbl.text != "Ready: declare war on Poland":
+		_fail("mounted GoalWhy at ready want 'Ready: declare war on Poland' got %s" % (why_lbl.text if why_lbl != null else "missing"))
+	else:
+		_pass("mounted GoalWhy refreshed at ready")
 	var ready_count := _ready_news_count()
 	var ready_line := READY_PREFIX + "Poland."
 	if ready_count != 1 or not _news_has_exact(ready_line):
@@ -375,11 +395,24 @@ func _test_justify_ready_declare() -> void:
 	else:
 		_pass("declare hides the inspector button")
 	var why_war := str(hook.call("goal_why_line", "POL", "Poland"))
-	print("DR4_WHY war=%s" % why_war)
+	print("DR4_WHY war=%s chip=%s attack vis=%s text=%s" % [
+		why_war,
+		why_lbl.text if why_lbl != null else "",
+		str(attack.visible),
+		attack.text,
+	])
 	if why_war != "At war with Poland":
 		_fail("at-war chip want 'At war with Poland' got %s" % why_war)
 	else:
 		_pass("chip says at war")
+	if why_lbl == null or why_lbl.text != "At war with Poland":
+		_fail("mounted GoalWhy after declare want 'At war with Poland' got %s" % (why_lbl.text if why_lbl != null else "missing"))
+	else:
+		_pass("mounted GoalWhy refreshed after declare")
+	if attack.visible and (attack.text.find("justify first") >= 0 or attack.text.strip_edges().is_empty()):
+		_fail("stale Attack row after declare visible=%s text=%s" % [str(attack.visible), attack.text])
+	else:
+		_pass("inspector Attack justify-first row cleared after declare")
 	if _ready_news_count() != 1:
 		_fail("declare changed the ready-notice count to %d" % _ready_news_count())
 	var granted: Dictionary = _war().call("grant_ready_player_justify", "FRA")
@@ -401,7 +434,202 @@ func _test_justify_ready_declare() -> void:
 		_fail("loaded ready justify toasted (count %d)" % after_load)
 	else:
 		_pass("already-ready justify does not toast on load")
+	chip.queue_free()
 	host.queue_free()
+
+
+func _test_days_phrase() -> void:
+	var chrome := _script("res://scripts/ui/CampaignWarChrome.gd")
+	if chrome == null or not chrome.has_method("days_phrase"):
+		_fail("days_phrase helper missing")
+		return
+	var one := str(chrome.call("days_phrase", 1))
+	var many := str(chrome.call("days_phrase", 14))
+	print("DR4_DAYS one=%s many=%s" % [one, many])
+	if one != "1 day":
+		_fail("days=1 want '1 day' got %s" % one)
+	else:
+		_pass("Justify path singular is 1 day")
+	if many != "14 days":
+		_fail("days=14 want '14 days' got %s" % many)
+	else:
+		_pass("Justify path plural is 14 days")
+
+
+func _test_ready_card_fits() -> void:
+	OS.set_environment("EOA_TUTORIAL", "1")
+	DisplayServer.window_set_size(PLAY_SIZE)
+	if root != null:
+		root.size = PLAY_SIZE
+	var guide := get_root().get_node_or_null("FirstSessionGuide")
+	if guide == null:
+		_fail("FirstSessionGuide autoload missing")
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	guide.set_process(false)
+	var domain := _script("res://scripts/core/TutorialGuideDomain.gd")
+	var prog: Dictionary = domain.call("empty_progress")
+	prog["enabled"] = true
+	prog["answered"] = true
+	prog["reshow_welcome"] = false
+	prog["done_steps"] = ["welcome", "time", "map_modes", "inspector", "units", "justify", "justify_wait"]
+	var row: Dictionary = domain.call("evaluate", _guide_snap({"player_justify_ready": true, "justify_tag": "POL"}), prog)
+	row["visible"] = true
+	if str(row.get("step_id", "")) != "declare":
+		_fail("ready card step=%s want declare" % str(row.get("step_id", "")))
+		guide.set_process(true)
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	if guide.has_method("_present_card"):
+		guide.call("_present_card", row)
+	var settle := 0
+	while settle < 12:
+		await process_frame
+		settle += 1
+	var card: Control = guide.get("_card") as Control
+	if card == null:
+		_fail("guide card missing")
+		guide.set_process(true)
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	var body := card.find_child("Body", true, false) as Label
+	if body == null:
+		_fail("guide card Body missing")
+		guide.set_process(true)
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	var copy := body.text
+	print("DR4_CARD body_lines=%s max_vis=%s size=%s min=%s copy=%s" % [
+		str(body.get_line_count()),
+		str(body.max_lines_visible),
+		str(card.size),
+		str(card.get_combined_minimum_size()),
+		copy,
+	])
+	if copy.find("Declare war on Poland") < 0:
+		_fail("ready card dropped the Poland sentence: %s" % copy)
+	elif copy.find("Declaring does not move troops.") < 0:
+		_fail("ready card dropped the no-troops sentence: %s" % copy)
+	var lines := body.get_line_count()
+	if body.max_lines_visible >= 0:
+		_fail("ready card still caps body max_lines_visible=%d line_count=%d" % [body.max_lines_visible, lines])
+	else:
+		_pass("ready card body is unclipped (%d lines)" % lines)
+	var min_s := card.get_combined_minimum_size()
+	if min_s.y > card.size.y + 1.0:
+		_fail("ready card min-size %.1f taller than rect %.1f" % [min_s.y, card.size.y])
+	elif card.size.y > 800.0:
+		_fail("ready card taller than 1280x800 viewport: %.1f" % card.size.y)
+	else:
+		_pass("ready card min-size fits its rect")
+	guide.set_process(true)
+	OS.set_environment("EOA_TUTORIAL", "")
+
+
+func _test_ready_notice_toast_coalesce() -> void:
+	var ui := get_root().get_node_or_null("LeaderEventUI")
+	if ui == null or not ui.has_method("post_news"):
+		_fail("LeaderEventUI post_news missing")
+		return
+	if "force_toast_ui" in ui:
+		ui.set("force_toast_ui", true)
+	if "force_live_f5_toast_path" in ui:
+		ui.set("force_live_f5_toast_path", true)
+	else:
+		var tm := get_root().get_node_or_null("TimeManager")
+		if tm != null and "_live_f5_equiv_clock" in tm:
+			tm.set("_live_f5_equiv_clock", true)
+	if ui.has_method("clear_session_notices"):
+		ui.call("clear_session_notices")
+	ui.call("post_news", "Province captured", "GER captured Poznan from Poland (undefended)", "combat")
+	await process_frame
+	var after_one := _toast_count(ui)
+	print("DR4_TOAST after_one=%d" % after_one)
+	if after_one < 1:
+		_fail("seed combat toast did not appear (count %d)" % after_one)
+		_restore_toast_hooks(ui)
+		return
+	ui.call("post_news", "Province captured", "GER captured Krakow from Poland (undefended)", "combat")
+	await process_frame
+	var after_two := _toast_count(ui)
+	print("DR4_TOAST after_two=%d" % after_two)
+	if after_two != after_one:
+		_fail("Province-captured coalescing did not collapse (one=%d two=%d)" % [after_one, after_two])
+	else:
+		_pass("Province-captured coalescing still collapses to one")
+	var chrome := _script("res://scripts/ui/CampaignWarChrome.gd")
+	chrome.call("_post_ready_notice", "CZE")
+	await process_frame
+	var after_ready := _toast_count(ui)
+	var ready_line := READY_PREFIX + "Czechoslovakia."
+	var alt_line := READY_PREFIX + "CZE."
+	var visible := _toast_has_text(ui, READY_PREFIX)
+	var hist := _news_has_exact(ready_line) or _news_has_exact(alt_line) or _news_mentions_defender("Czechoslovakia") or _news_mentions_defender("CZE")
+	print("DR4_TOAST after_ready=%d visible=%s hist=%s" % [after_ready, str(visible), str(hist)])
+	if not hist:
+		_fail("ready notice missing from news_history")
+	elif after_ready <= after_two or not visible:
+		_fail("ready notice dropped by war coalesce (toasts %d→%d visible=%s)" % [after_two, after_ready, str(visible)])
+	else:
+		_pass("ready notice still toasts when a combat card is already up")
+	_restore_toast_hooks(ui)
+
+
+func _make_goal_chip(tag: String, display: String, start_text: String) -> Button:
+	var chip := Button.new()
+	chip.name = "PlayNextHookChip"
+	chip.set_meta("play_next_rec", {
+		"source": "war_goal",
+		"target_tag": tag,
+		"goal_name": display,
+	})
+	var why := Label.new()
+	why.name = "GoalWhy"
+	why.text = start_text
+	why.visible = true
+	chip.add_child(why)
+	root.add_child(chip)
+	return chip
+
+
+func _toast_count(ui: Node) -> int:
+	if ui == null:
+		return 0
+	var box: Variant = ui.get("_toast_container")
+	if box == null or not (box is Node):
+		return 0
+	return (box as Node).get_child_count()
+
+
+func _toast_has_text(ui: Node, needle: String) -> bool:
+	if ui == null or needle.is_empty():
+		return false
+	var box: Variant = ui.get("_toast_container")
+	if box == null or not (box is Node):
+		return false
+	return _node_blob(box as Node).find(needle) >= 0
+
+
+func _node_blob(n: Node) -> String:
+	var bits := ""
+	if n is Label:
+		bits += (n as Label).text + "\n"
+	for c in n.get_children():
+		if c is Node:
+			bits += _node_blob(c)
+	return bits
+
+
+func _restore_toast_hooks(ui: Node) -> void:
+	if ui != null and "force_live_f5_toast_path" in ui:
+		ui.set("force_live_f5_toast_path", false)
+	var tm := get_root().get_node_or_null("TimeManager")
+	if tm != null and "_live_f5_equiv_clock" in tm:
+		tm.set("_live_f5_equiv_clock", false)
+	if ui != null and "force_toast_ui" in ui:
+		ui.set("force_toast_ui", false)
+	if ui != null and ui.has_method("clear_session_notices"):
+		ui.call("clear_session_notices")
 
 
 func _ready_news_count() -> int:

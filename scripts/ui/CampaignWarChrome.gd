@@ -24,6 +24,16 @@ extends RefCounted
 const BORDER_NOT_REQUIRED_HINT := "Border not required — claim is on the nation."
 const READY_NOTICE := "Justification ready: you can declare war on %s."
 
+
+## "1 day" / "14 days" for inspector Justify and the NEXT chip Why line.
+static func days_phrase(n: int) -> String:
+	var d := n
+	if d < 0:
+		d = 0
+	if d == 1:
+		return "1 day"
+	return "%d days" % d
+
 ## Tags already toasted (or already ready when the watch attached / a save loaded).
 static var _ready_watch_on: bool = false
 static var _ready_fired: Dictionary = {}
@@ -146,7 +156,7 @@ static func button_state_for_owner(player: String, owner: String) -> Dictionary:
 		return {
 			"visible": true,
 			"disabled": true,
-			"text": "Justify (%d days)" % left,
+			"text": "Justify (%s)" % days_phrase(left),
 			"tooltip": BORDER_NOT_REQUIRED_HINT,
 		}
 	return {
@@ -165,6 +175,8 @@ static func apply_button(btn: Button, state: Dictionary) -> void:
 	btn.text = str(state.get("text", ""))
 	btn.tooltip_text = str(state.get("tooltip", ""))
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	if btn.text.strip_edges().is_empty():
+		btn.visible = false
 
 
 static func mount(host: Node, province: Province) -> void:
@@ -202,10 +214,14 @@ static func mount(host: Node, province: Province) -> void:
 	if not inspector_offers_justify(player, owner):
 		btn.visible = false
 		_bind_button_refresh(btn)
+		_refresh_stale_attack_on_host(host, player, owner)
 		return
 	apply_button(btn, button_state_for_owner(player, owner))
+	_refresh_stale_attack_on_host(host, player, owner)
 	_bind_button_refresh(btn)
 	ensure_ready_watch()
+	if typeof(PlayNextHook) != TYPE_NIL:
+		PlayNextHook.ensure_chip_watch()
 
 
 static func _on_pressed(host: Node) -> void:
@@ -230,6 +246,8 @@ static func _on_pressed(host: Node) -> void:
 		_toast("Justification started")
 	mount(host, p)
 	refresh_open_buttons()
+	if typeof(PlayNextHook) != TYPE_NIL:
+		PlayNextHook.refresh_goal_chip()
 
 
 static func refresh_top_bar_war_readout() -> void:
@@ -259,6 +277,8 @@ static func _refresh_declare_buttons(node: Node) -> void:
 		return
 	if node is Button and str(node.name) == "BtnDeclareWar":
 		_reapply_mounted_button(node as Button)
+	if node is Button and str(node.name) == "BtnAttackProvince":
+		_refresh_stale_attack_button(node as Button)
 	for child in node.get_children():
 		if child is Node:
 			_refresh_declare_buttons(child)
@@ -315,8 +335,10 @@ static func _reapply_mounted_button(btn: Button) -> void:
 	var owner := str(province.owner_tag).strip_edges().to_upper()
 	if not inspector_offers_justify(player, owner):
 		btn.visible = false
+		_refresh_stale_attack_on_host(btn.get_parent(), player, owner)
 		return
 	apply_button(btn, button_state_for_owner(player, owner))
+	_refresh_stale_attack_on_host(btn.get_parent(), player, owner)
 
 
 ## One notice per target per game. Already-ready targets at attach time, and
@@ -350,6 +372,8 @@ static func _on_ready_day(_year: int, _month: int, _day: int) -> void:
 			continue
 		_ready_fired[tag] = true
 		_post_ready_notice(tag)
+	if typeof(PlayNextHook) != TYPE_NIL:
+		PlayNextHook.refresh_goal_chip()
 
 
 static func _suppress_currently_ready() -> void:
@@ -363,7 +387,7 @@ static func _post_ready_notice(tag: String) -> void:
 		name = tag
 	var line := READY_NOTICE % name
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("post_news"):
-		LeaderEventUI.post_news(line, line, "war")
+		LeaderEventUI.post_news(line, line, "war", true)
 	elif typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
 		LeaderEventUI.show_toast(line, 4.0)
 
@@ -408,6 +432,47 @@ static func _ready_defenders_readonly() -> Array:
 			continue
 		out.append(defender)
 	return out
+
+
+## After declare, drop the inspector's leftover "Attack — justify first" / blank.
+static func _refresh_stale_attack_on_host(host: Node, player: String, owner: String) -> void:
+	if host == null or not is_instance_valid(host):
+		return
+	var attack := host.get_node_or_null("BtnAttackProvince") as Button
+	if attack == null:
+		return
+	_refresh_stale_attack_button(attack, player, owner)
+
+
+static func _refresh_stale_attack_button(attack: Button, player: String = "", owner: String = "") -> void:
+	if attack == null or not is_instance_valid(attack):
+		return
+	var p := player.strip_edges().to_upper()
+	var o := owner.strip_edges().to_upper()
+	if p.is_empty() or o.is_empty():
+		var host := attack.get_parent()
+		var dw: Button = null
+		if host != null:
+			dw = host.get_node_or_null("BtnDeclareWar") as Button
+		if dw != null:
+			var pid := int(dw.get_meta("declare_pid", -1))
+			if pid > 0 and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+				var province: Province = MapManager.get_province(pid)
+				if province != null:
+					o = str(province.owner_tag).strip_edges().to_upper()
+		if p.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+			p = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	if p.is_empty() or o.is_empty() or typeof(WarStateDomain) == TYPE_NIL:
+		return
+	var text := attack.text.strip_edges()
+	if text.is_empty():
+		attack.visible = false
+		return
+	if not WarStateDomain.is_at_war(p, o):
+		return
+	if text.find("justify first") >= 0 or text.find("Justify") >= 0:
+		attack.visible = false
+		attack.text = ""
 
 
 static func _pair_at_war_readonly(st: Dictionary, a: String, b: String) -> bool:
