@@ -56,6 +56,7 @@ func _run() -> void:
 	await _test_diplomacy_defaults()
 	await _test_justify_ready_declare()
 	await _test_ready_notice_toast_coalesce()
+	await _test_fix2()
 
 
 func _test_guide_copy() -> void:
@@ -563,7 +564,7 @@ func _test_ready_notice_toast_coalesce() -> void:
 	var after_ready := _toast_count(ui)
 	var ready_line := READY_PREFIX + "Czechoslovakia."
 	var alt_line := READY_PREFIX + "CZE."
-	var visible := _toast_has_text(ui, READY_PREFIX)
+	var visible := _toast_has_text(ui, "Justification ready") and _toast_has_text(ui, "declare war on")
 	var hist := _news_has_exact(ready_line) or _news_has_exact(alt_line) or _news_mentions_defender("Czechoslovakia") or _news_mentions_defender("CZE")
 	print("DR4_TOAST after_ready=%d visible=%s hist=%s" % [after_ready, str(visible), str(hist)])
 	if not hist:
@@ -573,6 +574,243 @@ func _test_ready_notice_toast_coalesce() -> void:
 	else:
 		_pass("ready notice still toasts when a combat card is already up")
 	_restore_toast_hooks(ui)
+
+
+## FIX r2. Live chip target (not a pre-seeded POL meta), split ready notice
+## above the guide card, and the declare path relabeling Attack.
+func _test_fix2() -> void:
+	_set_player("GER")
+	_war().call("reset_for_test")
+	_war().call("clear_rule_overrides")
+	var hook := _script("res://scripts/ui/PlayNextHook.gd")
+	hook.call("reset_goal_lock_for_test")
+	var chrome := _script("res://scripts/ui/CampaignWarChrome.gd")
+	chrome.call("reset_ready_notices_for_test")
+	var ui := get_root().get_node_or_null("LeaderEventUI")
+	if ui != null and "news_history" in ui:
+		ui.news_history.clear()
+	if ui != null and ui.has_method("clear_session_notices"):
+		ui.call("clear_session_notices")
+	var mm := get_root().get_node_or_null("MapManager")
+	var suggested: Dictionary = _war().call("suggest_player_target")
+	var sug_tag := str(suggested.get("tag", "")).strip_edges().to_upper()
+	print("DR4_FIX2 suggest=%s" % sug_tag)
+	if sug_tag != "FRA":
+		_fail("GER preferred suggest want FRA got %s" % sug_tag)
+	else:
+		_pass("GER suggest stays France before a Poland claim")
+	var pol_pid := _border_to(mm, "GER", "POL")
+	if pol_pid <= 0:
+		_fail("no GER–POL border")
+		return
+	_war().call("set_rule_overrides", {"player_justify_days": 1})
+	var started: Dictionary = _war().call("begin_player_justify_from_province", pol_pid)
+	if not bool(started.get("ok", false)):
+		_fail("POL justify failed %s" % str(started))
+		_war().call("clear_rule_overrides")
+		return
+	var waiting: Dictionary = hook.call("recommend", "GER")
+	var wtag := str(waiting.get("target_tag", "")).strip_edges().to_upper()
+	var wwhy := str(hook.call("goal_why_line", wtag, str(waiting.get("goal_name", ""))))
+	var chip_tag := str(hook.call("chip_goal_target_tag", "GER"))
+	print("DR4_FIX2 waiting tag=%s chip=%s label=%s why=%s" % [wtag, chip_tag, str(waiting.get("label", "")), wwhy])
+	if wtag != "POL" or chip_tag != "POL":
+		_fail("waiting chip target want POL got recommend=%s chip=%s why=%s" % [wtag, chip_tag, wwhy])
+	elif wwhy.find("France") >= 0 or wwhy.find("~14") >= 0:
+		_fail("waiting Poland why fell back to the 14-day France line: %s" % wwhy)
+	elif not wwhy.begins_with("Why:") or wwhy.find("Diplomacy") < 0:
+		_fail("waiting why lost Diplomacy: %s" % wwhy)
+	else:
+		_pass("waiting chip follows Poland (%s)" % wwhy)
+	OS.set_environment("EOA_TUTORIAL", "1")
+	var guide := get_root().get_node_or_null("FirstSessionGuide")
+	if guide != null:
+		guide.set_process(false)
+		var domain := _script("res://scripts/core/TutorialGuideDomain.gd")
+		var prog: Dictionary = domain.call("empty_progress")
+		prog["enabled"] = true
+		prog["answered"] = true
+		prog["reshow_welcome"] = false
+		prog["done_steps"] = ["welcome", "time", "map_modes", "inspector", "units", "justify", "justify_wait"]
+		var row: Dictionary = domain.call("evaluate", _guide_snap({"player_justify_ready": true, "justify_tag": "POL"}), prog)
+		row["visible"] = true
+		if guide.has_method("_present_card"):
+			guide.call("_present_card", row)
+	if ui != null and "force_toast_ui" in ui:
+		ui.set("force_toast_ui", true)
+	var tm := get_root().get_node_or_null("TimeManager")
+	if tm == null or not tm.has_method("advance_days"):
+		_fail("TimeManager advance_days missing")
+		return
+	tm.call("set_paused", false)
+	tm.call("advance_days", 1)
+	await process_frame
+	var ready_rec: Dictionary = hook.call("recommend", "GER")
+	var rtag := str(ready_rec.get("target_tag", "")).strip_edges().to_upper()
+	var rwhy := str(hook.call("goal_why_line", rtag, str(ready_rec.get("goal_name", ""))))
+	print("DR4_FIX2 ready tag=%s label=%s why=%s" % [rtag, str(ready_rec.get("label", "")), rwhy])
+	if rtag != "POL" or rwhy != "Ready: declare war on Poland":
+		_fail("ready chip want 'Ready: declare war on Poland' got tag=%s why=%s" % [rtag, rwhy])
+	else:
+		_pass("ready chip names Poland")
+	var notice := _latest_ready_notice()
+	var ntitle := str(notice.get("title", ""))
+	var nbody := str(notice.get("body", ""))
+	print("DR4_FIX2 notice title=%s body=%s" % [ntitle, nbody])
+	if ntitle == nbody or ntitle.is_empty():
+		_fail("ready notice title and body are the same sentence: %s" % ntitle)
+	elif ntitle != "Justification ready" or nbody != "You can declare war on Poland.":
+		_fail("ready notice want split title/body got '%s' / '%s'" % [ntitle, nbody])
+	else:
+		_pass("ready notice title and body differ")
+	var layer_n := _toast_layer_number(ui)
+	print("DR4_FIX2 toast_layer=%d" % layer_n)
+	if layer_n < 118:
+		_fail("ready notice layer %d is under the guide card (118)" % layer_n)
+	else:
+		_pass("ready notice layer %d is above the guide card" % layer_n)
+	var prov: Object = mm.call("get_province", pol_pid)
+	var scr: Script = load("res://scripts/map/MapRenderer.gd") as Script
+	var mr: Node = scr.new() as Node
+	var panel := Panel.new()
+	panel.name = "Dr4AttackInspector"
+	panel.visible = true
+	panel.size = Vector2(480, 160)
+	mr.set("info_panel", panel)
+	root.add_child(mr)
+	root.add_child(panel)
+	await process_frame
+	mr.call("_update_attack_button", prov)
+	var attack := panel.get_node_or_null("BtnAttackProvince") as Button
+	if attack == null:
+		_fail("Attack button missing before declare")
+	else:
+		print("DR4_FIX2 attack before vis=%s text=%s" % [str(attack.visible), attack.text])
+		if attack.text.find("justify first") < 0:
+			_fail("pre-declare Attack want justify first got %s" % attack.text)
+		else:
+			_pass("pre-declare Attack says justify first")
+		chrome.call("mount", panel, prov)
+		var declare := panel.get_node_or_null("BtnDeclareWar") as Button
+		if declare == null:
+			_fail("declare button missing on the open inspector")
+		else:
+			declare.pressed.emit()
+			await process_frame
+			var atxt := attack.text.strip_edges()
+			print("DR4_FIX2 attack after vis=%s text=%s" % [str(attack.visible), attack.text])
+			if (not attack.visible) or atxt.is_empty() or (not atxt.begins_with("Attack")) or atxt.find("justify first") >= 0:
+				_fail("after declare Attack want a labelled Attack, got visible=%s text=%s" % [str(attack.visible), attack.text])
+			else:
+				_pass("after declare Attack is %s" % atxt)
+	var war_rec: Dictionary = hook.call("recommend", "GER")
+	var war_tag := str(war_rec.get("target_tag", "")).strip_edges().to_upper()
+	var war_why := str(hook.call("goal_why_line", war_tag, str(war_rec.get("goal_name", ""))))
+	print("DR4_FIX2 ger war tag=%s why=%s label=%s" % [war_tag, war_why, str(war_rec.get("label", ""))])
+	if war_tag != "POL" or war_why != "At war with Poland" or war_why.find("~") >= 0 or war_why.find("14") >= 0:
+		_fail("GER after declare want 'At war with Poland' got tag=%s why=%s" % [war_tag, war_why])
+	else:
+		_pass("GER chip says At war with Poland")
+	mr.queue_free()
+	_war().call("reset_for_test")
+	hook.call("reset_goal_lock_for_test")
+	chrome.call("reset_ready_notices_for_test")
+	if ui != null and "news_history" in ui:
+		ui.news_history.clear()
+	_set_player("JAP")
+	_war().call("set_rule_overrides", {"player_justify_days": 1})
+	var chi_pid := _border_to(mm, "JAP", "CHI")
+	if chi_pid <= 0:
+		_fail("no JAP–CHI border")
+	else:
+		var chi_started: Dictionary = _war().call("begin_player_justify_from_province", chi_pid)
+		if not bool(chi_started.get("ok", false)):
+			_fail("CHI justify failed %s" % str(chi_started))
+		else:
+			tm.call("set_paused", false)
+			tm.call("advance_days", 1)
+			await process_frame
+			var jready: Dictionary = hook.call("recommend", "JAP")
+			var jrtag := str(jready.get("target_tag", "")).strip_edges().to_upper()
+			var jrwhy := str(hook.call("goal_why_line", jrtag, str(jready.get("goal_name", ""))))
+			print("DR4_FIX2 jap ready tag=%s why=%s" % [jrtag, jrwhy])
+			var chi_prov: Object = mm.call("get_province", chi_pid)
+			var host := Panel.new()
+			host.name = "Dr4JapInspector"
+			root.add_child(host)
+			chrome.call("mount", host, chi_prov)
+			var jbtn := host.get_node_or_null("BtnDeclareWar") as Button
+			if jbtn == null:
+				_fail("JAP declare button missing")
+			else:
+				jbtn.pressed.emit()
+				await process_frame
+			host.queue_free()
+			var jrec: Dictionary = hook.call("recommend", "JAP")
+			var jtag := str(jrec.get("target_tag", "")).strip_edges().to_upper()
+			var jwhy := str(hook.call("goal_why_line", jtag, str(jrec.get("goal_name", ""))))
+			print("DR4_FIX2 jap tag=%s why=%s label=%s" % [jtag, jwhy, str(jrec.get("label", ""))])
+			if jtag != "CHI" or jwhy != "At war with China" or jwhy.find("~") >= 0 or jwhy.find("14") >= 0:
+				_fail("JAP after declare want 'At war with China' got tag=%s why=%s" % [jtag, jwhy])
+			else:
+				_pass("JAP chip says At war with China")
+	_war().call("clear_rule_overrides")
+	_war().call("reset_for_test")
+	hook.call("reset_goal_lock_for_test")
+	if guide != null:
+		guide.set_process(true)
+	OS.set_environment("EOA_TUTORIAL", "")
+	if ui != null and "force_toast_ui" in ui:
+		ui.set("force_toast_ui", false)
+	await _assert_sakju_supply(mm)
+
+
+func _assert_sakju_supply(mm: Node) -> void:
+	var sakju := 903951
+	var tokyo := 903995
+	_set_player("JAP")
+	var country: Variant = mm.call("get_country", "JAP")
+	if country is Dictionary:
+		(country as Dictionary)["capital_province_id"] = tokyo
+	var lm := get_root().get_node_or_null("LeaderManager")
+	var fscr: GDScript = load("res://scripts/formations/Formation.gd") as GDScript
+	if fscr == null or lm == null or not lm.has_method("register_formation"):
+		_fail("cannot spawn Sakju garrison")
+		return
+	var formation: Object = fscr.new() as Object
+	formation.set("formation_id", "dr4_sakju_g4")
+	formation.set("country_tag", "JAP")
+	formation.set("formation_type", "garrison")
+	formation.set("name", "Garrison 4")
+	formation.set("stationed_province_id", sakju)
+	formation.set("strength", 1.0)
+	formation.set("organization", 1.0)
+	formation.set("readiness", 1.0)
+	lm.call("register_formation", formation)
+	OS.set_environment("EOA_LIVE_F5_EQUIV", "1")
+	var scr: Script = load("res://scripts/map/MapRenderer.gd") as Script
+	var mr: Node = scr.new() as Node
+	var ui_layer := CanvasLayer.new()
+	ui_layer.name = "UI"
+	mr.add_child(ui_layer)
+	root.add_child(mr)
+	await process_frame
+	mr.call("_show_unit_detail_popup", formation)
+	var face := ""
+	var card: Node = ui_layer.get_node_or_null("UnitDetailPopup")
+	if card != null:
+		for ch in card.find_children("*", "Label", true, false):
+			var lab := ch as Label
+			if lab != null and str(lab.text).contains("Stationed:"):
+				face = lab.text
+				break
+	print("DR4_SAKJU_FACE %s" % face.replace("\n", " | "))
+	if face.find("Supply") < 0:
+		_fail("Sakju Garrison 4 card text missing Supply: %s" % face.replace("\n", " | "))
+	else:
+		_pass("Sakju Garrison 4 card contains Supply")
+	OS.set_environment("EOA_LIVE_F5_EQUIV", "")
+	mr.queue_free()
 
 
 func _make_goal_chip(tag: String, display: String, start_text: String) -> Button:
@@ -632,6 +870,24 @@ func _restore_toast_hooks(ui: Node) -> void:
 		ui.call("clear_session_notices")
 
 
+func _row_is_ready_notice(row: Dictionary) -> bool:
+	var title := str(row.get("title", "")).strip_edges()
+	var body := str(row.get("body", ""))
+	var blob := title + "\n" + body
+	if blob.find(READY_PREFIX) >= 0:
+		return true
+	return title == "Justification ready" and body.find("declare war on") >= 0
+
+
+func _split_ready_matches(row: Dictionary, line: String) -> bool:
+	if not line.begins_with(READY_PREFIX):
+		return false
+	if str(row.get("title", "")).strip_edges() != "Justification ready":
+		return false
+	var rest := line.substr(READY_PREFIX.length())
+	return str(row.get("body", "")) == "You can declare war on %s" % rest
+
+
 func _ready_news_count() -> int:
 	var n := 0
 	var ui := get_root().get_node_or_null("LeaderEventUI")
@@ -641,9 +897,7 @@ func _ready_news_count() -> int:
 	for row_v in hist:
 		if not (row_v is Dictionary):
 			continue
-		var row: Dictionary = row_v
-		var blob := str(row.get("title", "")) + "\n" + str(row.get("body", ""))
-		if blob.find(READY_PREFIX) >= 0:
+		if _row_is_ready_notice(row_v as Dictionary):
 			n += 1
 	return n
 
@@ -659,6 +913,8 @@ func _news_has_exact(line: String) -> bool:
 		var row: Dictionary = row_v
 		if str(row.get("title", "")) == line or str(row.get("body", "")) == line:
 			return true
+		if _split_ready_matches(row, line):
+			return true
 	return false
 
 
@@ -671,10 +927,35 @@ func _news_mentions_defender(name: String) -> bool:
 		if not (row_v is Dictionary):
 			continue
 		var row: Dictionary = row_v
+		if not _row_is_ready_notice(row):
+			continue
 		var blob := str(row.get("title", "")) + " " + str(row.get("body", ""))
-		if blob.find(READY_PREFIX) >= 0 and blob.find(name) >= 0:
+		if blob.find(name) >= 0:
 			return true
 	return false
+
+
+func _latest_ready_notice() -> Dictionary:
+	var ui := get_root().get_node_or_null("LeaderEventUI")
+	if ui == null or not ("news_history" in ui):
+		return {}
+	var hist: Array = ui.news_history
+	var i := hist.size() - 1
+	while i >= 0:
+		var row_v: Variant = hist[i]
+		if row_v is Dictionary and _row_is_ready_notice(row_v as Dictionary):
+			return row_v as Dictionary
+		i -= 1
+	return {}
+
+
+func _toast_layer_number(ui: Node) -> int:
+	if ui == null:
+		return -1
+	var layer_v: Variant = ui.get("_toast_layer")
+	if layer_v is CanvasLayer:
+		return (layer_v as CanvasLayer).layer
+	return -1
 
 
 func _border_to(mm: Node, att: String, defender: String) -> int:

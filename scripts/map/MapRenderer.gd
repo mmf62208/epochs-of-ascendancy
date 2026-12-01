@@ -26727,30 +26727,59 @@ func _update_attack_button(province: Province) -> void:
 	var can_attack := bool(preview.get("ok", false))
 	var panel_open := info_panel != null and info_panel is CanvasItem and info_panel.visible
 	var non_friendly := not _province_controlled_by(province, p_tag)
+	var foe := province.controller_tag.strip_edges().to_upper()
+	if foe.is_empty():
+		foe = province.owner_tag.strip_edges().to_upper()
+	var at_war_with_owner := (
+		typeof(WarStateDomain) != TYPE_NIL
+		and WarStateDomain.loop_enabled()
+		and not foe.is_empty()
+		and WarStateDomain.is_at_war(p_tag, foe)
+	)
 	# Inspector on enemy: keep Attack visible; disable with can_assault reason (strip Assault is OOB).
 	if panel_open and non_friendly:
-		_btn_attack.visible = true
-		_btn_attack.disabled = not can_attack
 		if can_attack:
+			_btn_attack.visible = true
+			_btn_attack.disabled = false
 			_btn_attack.text = "Attack from %s" % str(preview.get("from_province_name", "adjacent"))
 			_btn_attack.tooltip_text = (
 				"Launch assault on %s using %s.\nCtrl+click works from the map too."
 				% [province.name, str(preview.get("division_name", preview.get("formation_id", "division")))]
 			)
-		else:
-			var reason := str(preview.get("reason", "")).strip_edges()
-			if reason.is_empty():
-				reason = "no friendly divs staged here — move units first"
-			reason = _attack_not_at_war_hint(reason)
-			_btn_attack.mouse_filter = Control.MOUSE_FILTER_STOP
-			if reason.to_lower().contains("justify"):
-				_btn_attack.text = "Attack — justify first"
-			else:
-				_btn_attack.text = "Attack"
+			return
+		var reason := str(preview.get("reason", "")).strip_edges()
+		if at_war_with_owner:
+			# A war is open. Never repaint the pre-declare "justify first" label,
+			# and never leave the button visible with an empty caption.
+			if reason.is_empty() or reason.to_lower().contains("justify"):
+				_btn_attack.visible = false
+				_btn_attack.text = ""
+				_btn_attack.tooltip_text = ""
+				return
+			_btn_attack.visible = true
+			_btn_attack.disabled = true
+			_btn_attack.text = "Attack"
 			_btn_attack.tooltip_text = reason
+			_btn_attack.mouse_filter = Control.MOUSE_FILTER_STOP
+			return
+		_btn_attack.visible = true
+		_btn_attack.disabled = true
+		if reason.is_empty():
+			reason = "no friendly divs staged here — move units first"
+		reason = _attack_not_at_war_hint(reason)
+		_btn_attack.mouse_filter = Control.MOUSE_FILTER_STOP
+		if reason.to_lower().contains("justify"):
+			_btn_attack.text = "Attack — justify first"
+		else:
+			_btn_attack.text = "Attack"
+		_btn_attack.tooltip_text = reason
 		return
 	_btn_attack.visible = can_attack
 	_btn_attack.disabled = false
+	if not can_attack and at_war_with_owner:
+		var stale := _btn_attack.text.strip_edges()
+		if stale.is_empty() or stale.to_lower().contains("justify"):
+			_btn_attack.text = ""
 	if can_attack:
 		_btn_attack.text = "Attack from %s" % str(preview.get("from_province_name", "adjacent"))
 		_btn_attack.tooltip_text = (

@@ -1290,7 +1290,7 @@ func _avoid_rects_host(target_host: Rect2) -> Array:
 	var out: Array = []
 	if target_host.size.x > 1.0 and target_host.size.y > 1.0:
 		out.append(target_host.grow(AVOID_PAD))
-	for node_name in ["InfoPanel", "UnitDetailPopup", "OpenFightSheet"]:
+	for node_name in ["InfoPanel", "UnitDetailPopup", "OpenFightSheet", "PlayNextHookChip"]:
 		var node := _find_named(node_name)
 		if node is Control and _node_visible_in_tree(node):
 			out.append(_rect_to_host((node as Control).get_global_rect()))

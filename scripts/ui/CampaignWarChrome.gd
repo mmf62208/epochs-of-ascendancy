@@ -23,6 +23,8 @@ extends RefCounted
 
 const BORDER_NOT_REQUIRED_HINT := "Border not required — claim is on the nation."
 const READY_NOTICE := "Justification ready: you can declare war on %s."
+const READY_NOTICE_TITLE := "Justification ready"
+const READY_NOTICE_BODY := "You can declare war on %s."
 
 
 ## "1 day" / "14 days" for inspector Justify and the NEXT chip Why line.
@@ -236,6 +238,8 @@ static func _on_pressed(host: Node) -> void:
 	if p != null:
 		owner = str(p.owner_tag).strip_edges().to_upper()
 	if WarStateDomain.player_justify_is_ready_for(owner):
+		if typeof(PlayNextHook) != TYPE_NIL:
+			PlayNextHook.note_declare_target(owner, pid)
 		var declared: Dictionary = WarStateDomain.player_declare_from_province(pid)
 		_toast(str(declared.get("reason", "War declared")))
 		refresh_top_bar_war_readout()
@@ -385,11 +389,12 @@ static func _post_ready_notice(tag: String) -> void:
 	var name := display_name_for_tag(tag)
 	if name.strip_edges().is_empty():
 		name = tag
-	var line := READY_NOTICE % name
+	var title := READY_NOTICE_TITLE
+	var body := READY_NOTICE_BODY % name
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("post_news"):
-		LeaderEventUI.post_news(line, line, "war", true)
+		LeaderEventUI.post_news(title, body, "war", true)
 	elif typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
-		LeaderEventUI.show_toast(line, 4.0)
+		LeaderEventUI.show_toast("%s. %s" % [title, body], 4.0)
 
 
 static func _ready_defenders_readonly() -> Array:
@@ -444,24 +449,48 @@ static func _refresh_stale_attack_on_host(host: Node, player: String, owner: Str
 	_refresh_stale_attack_button(attack, player, owner)
 
 
+static func _province_for_attack_button(attack: Button) -> Province:
+	if attack == null or not is_instance_valid(attack):
+		return null
+	var host := attack.get_parent()
+	if host == null:
+		return null
+	var dw := host.get_node_or_null("BtnDeclareWar") as Button
+	if dw == null:
+		return null
+	var pid := int(dw.get_meta("declare_pid", -1))
+	if pid <= 0 or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return null
+	return MapManager.get_province(pid)
+
+
+## The renderer's own Attack button is relabeled from current war state.
+## A loose test button is not the renderer's button, so it stays on the hide path.
+static func _repaint_live_attack_button(attack: Button, province: Province) -> void:
+	if attack == null or not is_instance_valid(attack) or province == null:
+		return
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	var mr := tree.get_first_node_in_group("map_renderer")
+	if mr == null or not is_instance_valid(mr) or not mr.has_method("_update_attack_button"):
+		return
+	if mr.get("_btn_attack") != attack:
+		return
+	mr.call("_update_attack_button", province)
+
+
 static func _refresh_stale_attack_button(attack: Button, player: String = "", owner: String = "") -> void:
 	if attack == null or not is_instance_valid(attack):
 		return
 	var p := player.strip_edges().to_upper()
 	var o := owner.strip_edges().to_upper()
-	if p.is_empty() or o.is_empty():
-		var host := attack.get_parent()
-		var dw: Button = null
-		if host != null:
-			dw = host.get_node_or_null("BtnDeclareWar") as Button
-		if dw != null:
-			var pid := int(dw.get_meta("declare_pid", -1))
-			if pid > 0 and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
-				var province: Province = MapManager.get_province(pid)
-				if province != null:
-					o = str(province.owner_tag).strip_edges().to_upper()
-		if p.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
-			p = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	var province: Province = _province_for_attack_button(attack)
+	if province != null and o.is_empty():
+		o = str(province.owner_tag).strip_edges().to_upper()
+	if p.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		p = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	_repaint_live_attack_button(attack, province)
 	if p.is_empty() or o.is_empty() or typeof(WarStateDomain) == TYPE_NIL:
 		return
 	var text := attack.text.strip_edges()

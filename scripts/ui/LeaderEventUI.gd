@@ -7,6 +7,10 @@ signal news_posted(entry: Dictionary)
 
 const MAX_NEWS_ITEMS := 40
 const TOAST_DURATION_SEC := 6.0
+const TOAST_LAYER_DEFAULT := 90
+## Above FirstSessionGuide (118), below the campaign end screen (125).
+const READY_NOTICE_LAYER := 119
+const READY_NOTICE_TITLE := "Justification ready"
 const TOAST_DISMISSING_META := "eoa_toast_dismissing"
 const NOTICE_CLOSE_GROUP := "eoa_ui_close_x"
 const TOAST_PTR_MOVE_PX: float = 6.0
@@ -83,7 +87,7 @@ func _ensure_toast_layer() -> void:
 		return
 	_toast_layer = CanvasLayer.new()
 	_toast_layer.name = "LeaderNewsLayer"
-	_toast_layer.layer = 90
+	_toast_layer.layer = TOAST_LAYER_DEFAULT
 	add_child(_toast_layer)
 
 	_toast_container = VBoxContainer.new()
@@ -627,7 +631,10 @@ func _show_toast(entry: Dictionary) -> void:
 			"MAIN_FIX1_CAPTURE_SRC who=LeaderEventUI._show_toast title=%s body=%s"
 			% [str(entry.get("title", "")), str(entry.get("body", ""))]
 		)
+	if str(entry.get("title", "")).strip_edges() == READY_NOTICE_TITLE and bool(entry.get("always_show", false)):
+		panel.set_meta("eoa_justify_ready_toast", true)
 	_toast_container.add_child(panel)
+	_apply_ready_notice_layer(entry)
 	_trim_live_f5_toast_stack()
 	_trim_toast_stack_to(4)
 
@@ -672,6 +679,52 @@ func _dismiss_toast(panel: Variant = null) -> void:
 		# Deferred free so the same leftover release cannot pick while the
 		# Control is mid-pressed teardown (TipDismiss / BEGIN-1 leftover class).
 		call_deferred("_free_notice_toast_node", node)
+	_restore_toast_layer_after_ready_notice()
+
+
+func _guide_card_visible() -> bool:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var guide := tree.root.get_node_or_null("FirstSessionGuide")
+	if guide == null:
+		return false
+	var card: Variant = guide.get("_card")
+	if not (card is CanvasItem):
+		return false
+	var ci := card as CanvasItem
+	return ci.visible and ci.is_visible_in_tree()
+
+
+func _ready_notice_toast_open() -> bool:
+	if _toast_container == null:
+		return false
+	for c in _toast_container.get_children():
+		if c != null and c.has_meta("eoa_justify_ready_toast") and bool(c.get_meta("eoa_justify_ready_toast")):
+			return true
+	return false
+
+
+## Raise only the justification-ready toast while the guide card is up.
+## Other always_show toasts stay on the default layer.
+func _apply_ready_notice_layer(entry: Dictionary) -> void:
+	if _toast_layer == null:
+		return
+	var title := str(entry.get("title", "")).strip_edges()
+	var always := bool(entry.get("always_show", false))
+	if title == READY_NOTICE_TITLE and always and _guide_card_visible():
+		_toast_layer.layer = READY_NOTICE_LAYER
+		return
+	if not _ready_notice_toast_open():
+		_toast_layer.layer = TOAST_LAYER_DEFAULT
+
+
+func _restore_toast_layer_after_ready_notice() -> void:
+	if _toast_layer == null:
+		return
+	if _ready_notice_toast_open():
+		return
+	_toast_layer.layer = TOAST_LAYER_DEFAULT
 
 
 func _user_close_toast(panel_ref: Variant) -> void:

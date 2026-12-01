@@ -233,6 +233,21 @@ static func rank_from_snapshot(facts: Dictionary = {}) -> Dictionary:
 		var self_goal := typeof(CampaignWarChrome) != TYPE_NIL and CampaignWarChrome.is_self_nation(player_tag, wtag)
 		if self_goal:
 			pass
+		elif bool(f.get("war_focus_at_war", false)):
+			var alabel := "At war"
+			if not wname.is_empty():
+				alabel = "At war with %s" % wname
+			return {
+				"ok": true,
+				"action": "declare",
+				"label": alabel,
+				"hint": alabel,
+				"fid": "",
+				"to_id": wpid,
+				"source": "war_goal",
+				"target_tag": wtag,
+				"goal_name": wname,
+			}
 		elif not bool(f.get("war_justified", false)):
 			var jlabel := "Justify the war goal"
 			if not wname.is_empty():
@@ -541,6 +556,10 @@ static func apply(rec: Dictionary = {}) -> Dictionary:
 	if action == "declare":
 		var dpid := int(r.get("to_id", 1))
 		if typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.loop_enabled():
+			var declare_owner := _province_owner_tag(dpid)
+			if declare_owner.is_empty():
+				declare_owner = str(r.get("target_tag", "")).strip_edges().to_upper()
+			note_declare_target(declare_owner, dpid)
 			var loop_declared: Dictionary = WarStateDomain.player_declare_from_province(dpid)
 			if typeof(CampaignWarChrome) != TYPE_NIL:
 				CampaignWarChrome.refresh_top_bar_war_readout()
@@ -816,14 +835,32 @@ static func _gather_facts(player_tag: String) -> Dictionary:
 				if bool(pinned.get("warn", false)):
 					facts["stability_declare_warn"] = true
 			else:
-				facts["war_justified"] = WarStateDomain.player_justify_is_ready()
-				var suggested: Dictionary = WarStateDomain.suggest_player_target()
-				var spid := int(suggested.get("pid", -1))
-				if spid > 0:
-					facts["war_goal_pid"] = spid
-					facts["war_goal_tag"] = str(suggested.get("tag", ""))
-				if bool(facts.get("war_justified", false)) and _stability_declare_warn_needed():
-					facts["stability_declare_warn"] = true
+				# The claim the player started (guide or inspector) outranks
+				# LandBattleAi.PREFERRED_FOES. suggest_player_target stays the
+				# fallback when nothing is being justified and no claim just
+				# became a war. Read-only: WarStateDomain is not written here.
+				var focus: Dictionary = _sync_chip_war_focus(tag)
+				var ftag := str(focus.get("tag", "")).strip_edges().to_upper()
+				if not ftag.is_empty():
+					facts["war_goal_tag"] = ftag
+					var fpid := int(focus.get("pid", -1))
+					if fpid > 0:
+						facts["war_goal_pid"] = fpid
+					else:
+						facts["war_goal_pid"] = -1
+					facts["war_justified"] = bool(focus.get("ready", false))
+					facts["war_focus_at_war"] = bool(focus.get("at_war", false))
+					if bool(facts.get("war_justified", false)) and _stability_declare_warn_needed():
+						facts["stability_declare_warn"] = true
+				else:
+					facts["war_justified"] = WarStateDomain.player_justify_is_ready()
+					var suggested: Dictionary = WarStateDomain.suggest_player_target()
+					var spid := int(suggested.get("pid", -1))
+					if spid > 0:
+						facts["war_goal_pid"] = spid
+						facts["war_goal_tag"] = str(suggested.get("tag", ""))
+					if bool(facts.get("war_justified", false)) and _stability_declare_warn_needed():
+						facts["stability_declare_warn"] = true
 			if typeof(CampaignEndDomain) != TYPE_NIL and CampaignEndDomain.latched():
 				facts["campaign_over"] = true
 	facts["vacant_chief"] = _vacant_chief(tag)
@@ -1087,6 +1124,9 @@ static func _diplomacy_row(tag: String) -> Dictionary:
 
 static var _chip_goal_lock: Dictionary = {}
 static var _chip_watch_on: bool = false
+## Display memory of the nation the player is justifying, or just declared on.
+## Keyed by player tag. Not war state. Cleared with the chip lock.
+static var _chip_justify_focus: Dictionary = {}
 
 
 ## Debug overlay only. Release builds and a hidden overlay keep the plain sentence.
@@ -1101,6 +1141,7 @@ static func player_may_show_war_goal_jargon() -> bool:
 
 static func reset_goal_lock_for_test() -> void:
 	_chip_goal_lock = {}
+	_chip_justify_focus = {}
 
 
 ## Subscribe the NEXT chip Why line to the same day signal the inspector
@@ -1261,6 +1302,10 @@ static func chip_goal_target_tag(player_tag: String = "") -> String:
 			player = live
 		elif not live.is_empty() and live != player:
 			return ""
+	var focus: Dictionary = _sync_chip_war_focus(player)
+	var ftag := str(focus.get("tag", "")).strip_edges().to_upper()
+	if not ftag.is_empty() and ftag != player:
+		return ftag
 	var suggested: Dictionary = WarStateDomain.suggest_player_target()
 	var tag := str(suggested.get("tag", "")).strip_edges().to_upper()
 	if tag.is_empty() or tag == player:
@@ -1276,22 +1321,44 @@ static func goal_why_line(defender: String, display_name: String) -> String:
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
 		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
 	var foe := defender.strip_edges().to_upper()
-	if not player.is_empty() and typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.loop_enabled():
+	var because := _why_because(player, foe, name)
+	var loop_on := (
+		not player.is_empty()
+		and typeof(WarStateDomain) != TYPE_NIL
+		and WarStateDomain.loop_enabled()
+	)
+	if loop_on:
 		if WarStateDomain.is_at_war(player, foe):
 			return "At war with %s" % name
 		if WarStateDomain.player_justify_is_ready_for(foe):
 			return "Ready: declare war on %s" % name
+		# No row: player_justify_days_left would invent the 14-day default.
+		if not WarStateDomain.player_has_justify(foe):
+			var focus: Dictionary = _sync_chip_war_focus(player)
+			if bool(focus.get("at_war", false)):
+				var fname := str(focus.get("name", "")).strip_edges()
+				if fname.is_empty():
+					fname = _chip_goal_display_name(str(focus.get("tag", "")))
+				if not fname.is_empty():
+					return "At war with %s" % fname
+			return "Why: %s · Diplomacy" % because
 	var days := 0
 	if typeof(WarStateDomain) != TYPE_NIL:
 		days = maxi(0, int(WarStateDomain.player_justify_days_left(defender)))
-	var because := "borders your frontier"
-	if not player.is_empty() and typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("has_guarantee"):
-		if bool(RelationsManager.has_guarantee(defender, player)):
-			because = "%s guarantees your frontier" % name
-		elif bool(RelationsManager.has_guarantee(player, defender)):
-			because = "you guarantee %s" % name
 	var days_txt := CampaignWarChrome.days_phrase(days)
 	return "Why: %s · ~%s · Diplomacy" % [because, days_txt]
+
+
+static func _why_because(player: String, foe: String, name: String) -> String:
+	var because := "borders your frontier"
+	if player.is_empty() or foe.is_empty():
+		return because
+	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("has_guarantee"):
+		if bool(RelationsManager.has_guarantee(foe, player)):
+			return "%s guarantees your frontier" % name
+		if bool(RelationsManager.has_guarantee(player, foe)):
+			return "you guarantee %s" % name
+	return because
 
 
 static func goal_tooltip_copy(display_name: String) -> Dictionary:
@@ -1348,13 +1415,160 @@ static func stick_chip_goal(rec: Dictionary, day: int) -> Dictionary:
 static func _chip_goal_block_reason(tag: String, pid: int) -> String:
 	if tag.is_empty() or pid <= 0:
 		return "that target is no longer valid"
-	if typeof(WarStateDomain) != TYPE_NIL:
-		var player := ""
-		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
-			player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
-		if not player.is_empty() and bool(WarStateDomain.is_at_war(player, tag)):
-			return "that war has already started"
+	if typeof(WarStateDomain) == TYPE_NIL:
+		return ""
+	var player := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	if player.is_empty():
+		return ""
+	# Stay on the nation whose war just started. A higher preferred foe must
+	# not replace "At war with Poland" the moment the justify row is erased.
+	if bool(WarStateDomain.is_at_war(player, tag)):
+		return ""
+	var focus: Dictionary = _stored_focus(player)
+	var focus_tag := str(focus.get("tag", "")).strip_edges().to_upper()
+	if focus_tag.is_empty() or focus_tag == tag:
+		return ""
+	if WarStateDomain.player_has_justify(focus_tag) or WarStateDomain.is_at_war(player, focus_tag):
+		var fname := str(focus.get("name", "")).strip_edges()
+		if fname.is_empty():
+			fname = _chip_goal_display_name(focus_tag)
+		return "the claim is on %s" % fname
 	return ""
+
+
+## Remember the nation on the Declare click before the justify row is erased.
+## Display memory only. WarStateDomain is not written.
+static func note_declare_target(tag: String, pid: int) -> void:
+	if typeof(WarStateDomain) == TYPE_NIL or not WarStateDomain.loop_enabled():
+		return
+	var player := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	var foe := tag.strip_edges().to_upper()
+	if player.is_empty() or foe.is_empty() or foe == player:
+		return
+	var ready := WarStateDomain.player_justify_is_ready_for(foe)
+	var at_war := WarStateDomain.is_at_war(player, foe)
+	if not ready and not at_war and not WarStateDomain.player_has_justify(foe):
+		return
+	var prev: Dictionary = _stored_focus(player)
+	var use_pid := pid
+	if use_pid <= 0 and str(prev.get("tag", "")).strip_edges().to_upper() == foe:
+		use_pid = int(prev.get("pid", -1))
+	if use_pid <= 0:
+		use_pid = _focus_border_pid(player, foe)
+	_chip_justify_focus[player] = {
+		"tag": foe,
+		"pid": use_pid,
+		"name": _chip_goal_display_name(foe),
+		"ready": ready and not at_war,
+		"at_war": at_war,
+	}
+
+
+static func _stored_focus(player: String) -> Dictionary:
+	var raw: Variant = _chip_justify_focus.get(player.strip_edges().to_upper(), {})
+	if raw is Dictionary:
+		return raw as Dictionary
+	return {}
+
+
+## Active player justify, else the nation that justify just turned into a war.
+## Empty when the player is choosing a new target. Does not write war state.
+static func _sync_chip_war_focus(player: String) -> Dictionary:
+	var p := player.strip_edges().to_upper()
+	if p.is_empty() or typeof(WarStateDomain) == TYPE_NIL or not WarStateDomain.loop_enabled():
+		return {}
+	var active := _scan_justify_tag(p)
+	var stored: Dictionary = _stored_focus(p)
+	var stored_tag := str(stored.get("tag", "")).strip_edges().to_upper()
+	var tag := ""
+	if not active.is_empty():
+		tag = active
+	elif not stored_tag.is_empty() and WarStateDomain.is_at_war(p, stored_tag):
+		tag = stored_tag
+	else:
+		if not stored_tag.is_empty():
+			_chip_justify_focus.erase(p)
+		return {}
+	var pid := -1
+	if stored_tag == tag:
+		pid = int(stored.get("pid", -1))
+	if pid <= 0:
+		var suggested: Dictionary = WarStateDomain.suggest_player_target()
+		if str(suggested.get("tag", "")).strip_edges().to_upper() == tag:
+			pid = int(suggested.get("pid", -1))
+	if pid <= 0:
+		pid = _focus_border_pid(p, tag)
+	var ready := WarStateDomain.player_justify_is_ready_for(tag)
+	var at_war := WarStateDomain.is_at_war(p, tag)
+	var fname := _chip_goal_display_name(tag)
+	var rec := {
+		"tag": tag,
+		"pid": pid,
+		"name": fname,
+		"ready": ready,
+		"at_war": at_war,
+	}
+	_chip_justify_focus[p] = rec
+	return rec
+
+
+static func _scan_justify_tag(player: String) -> String:
+	if typeof(WarStateDomain) == TYPE_NIL or not WarStateDomain.loop_enabled():
+		return ""
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		var guide := tree.root.get_node_or_null("FirstSessionGuide")
+		if guide != null and guide.has_method("_find_justify_tag"):
+			return str(guide.call("_find_justify_tag", player)).strip_edges().to_upper()
+	var ordered: Array = [
+		"POL", "CZE", "FRA", "BEL", "NLD", "DEN", "AUT", "LIT", "ENG", "SOV", "ITA", "USA", "HUN", "CHI",
+	]
+	for raw in ordered:
+		var t := str(raw).strip_edges().to_upper()
+		if t == player:
+			continue
+		if WarStateDomain.player_has_justify(t):
+			return t
+	for raw_n in WarStateDomain.land_neighbours(player):
+		var nt := str(raw_n).strip_edges().to_upper()
+		if nt == player:
+			continue
+		if WarStateDomain.player_has_justify(nt):
+			return nt
+	return ""
+
+
+static func _focus_border_pid(player: String, foe: String) -> int:
+	if foe.is_empty() or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_provinces_by_owner"):
+		return -1
+	var best := -1
+	if MapManager.has_method("get_adjacent_provinces"):
+		var owned: Array = MapManager.get_provinces_by_owner(player)
+		for pid_v in owned:
+			var pid := int(pid_v)
+			var nbrs: Array = MapManager.get_adjacent_provinces(pid, true)
+			for nid_v in nbrs:
+				var n: Province = MapManager.get_province(int(nid_v))
+				if n == null or bool(n.is_sea):
+					continue
+				if str(n.owner_tag).strip_edges().to_upper() != foe:
+					continue
+				var nid := int(nid_v)
+				if best < 0 or nid < best:
+					best = nid
+	if best > 0:
+		return best
+	var foe_land: Array = MapManager.get_provinces_by_owner(foe)
+	for raw_f in foe_land:
+		var fp: Province = MapManager.get_province(int(raw_f))
+		if fp == null or bool(fp.is_sea):
+			continue
+		return int(raw_f)
+	return -1
 
 
 static func _chip_goal_display_name(tag: String) -> String:
