@@ -48,6 +48,8 @@ var _family_units_produced: Dictionary = {}
 var _stance_presets: Dictionary = {}
 var _doctrine_presets: Dictionary = {}
 var _focus_presets: Dictionary = {}
+## Unknown focus ids warned once. A repeat apply_focus stays false and silent.
+var _unknown_focus_warn_count: Dictionary = {}
 var _rules: Dictionary = {}
 ## National resource pool used to pay refinement / shakedown project costs (steel, fuel, etc.).
 var national_stockpile: Dictionary = {}
@@ -500,10 +502,16 @@ func revoke_doctrine(doctrine_id: String) -> void:
 func apply_focus(focus_id: String) -> bool:
 	var preset: Dictionary = _focus_presets.get(focus_id, {})
 	if preset.is_empty():
-		push_warning("Unknown focus modifier: " + focus_id)
+		if not _unknown_focus_warn_count.has(focus_id):
+			_unknown_focus_warn_count[focus_id] = 1
+			push_warning("Unknown focus modifier: " + focus_id)
 		return false
 	register_modifier(ProductionModifier.from_dict(preset))
 	return true
+
+
+func focus_warning_count(focus_id: String) -> int:
+	return int(_unknown_focus_warn_count.get(focus_id, 0))
 
 
 func revoke_focus(focus_id: String) -> void:

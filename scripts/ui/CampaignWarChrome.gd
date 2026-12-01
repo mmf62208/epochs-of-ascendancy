@@ -22,6 +22,11 @@ extends RefCounted
 
 
 const BORDER_NOT_REQUIRED_HINT := "Border not required — claim is on the nation."
+const READY_NOTICE := "Justification ready: you can declare war on %s."
+
+## Tags already toasted (or already ready when the watch attached / a save loaded).
+static var _ready_watch_on: bool = false
+static var _ready_fired: Dictionary = {}
 
 
 ## True when `other` is the player's own nation (tag or display name).
@@ -181,9 +186,14 @@ static func mount(host: Node, province: Province) -> void:
 	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	if province == null or bool(province.is_sea):
 		btn.visible = false
+		if btn.has_meta("declare_pid"):
+			btn.remove_meta("declare_pid")
+		_bind_button_refresh(btn)
 		return
+	btn.set_meta("declare_pid", int(province.id))
 	if typeof(WarStateDomain) == TYPE_NIL or not WarStateDomain.loop_enabled():
 		btn.visible = false
+		_bind_button_refresh(btn)
 		return
 	var player := "GER"
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
@@ -191,10 +201,11 @@ static func mount(host: Node, province: Province) -> void:
 	var owner := str(province.owner_tag).strip_edges().to_upper()
 	if not inspector_offers_justify(player, owner):
 		btn.visible = false
+		_bind_button_refresh(btn)
 		return
 	apply_button(btn, button_state_for_owner(player, owner))
-	if btn.visible:
-		btn.set_meta("declare_pid", int(province.id))
+	_bind_button_refresh(btn)
+	ensure_ready_watch()
 
 
 static func _on_pressed(host: Node) -> void:
@@ -218,6 +229,7 @@ static func _on_pressed(host: Node) -> void:
 			GameData.apply_war_goal_live("justify", pid)
 		_toast("Justification started")
 	mount(host, p)
+	refresh_open_buttons()
 
 
 static func refresh_top_bar_war_readout() -> void:
@@ -232,3 +244,182 @@ static func refresh_top_bar_war_readout() -> void:
 static func _toast(text: String) -> void:
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
 		LeaderEventUI.show_toast(text, 2.5)
+
+
+## Re-read every mounted inspector button. War clicks do not wait for the next day.
+static func refresh_open_buttons() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null:
+		return
+	_refresh_declare_buttons(tree.root)
+
+
+static func _refresh_declare_buttons(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node is Button and str(node.name) == "BtnDeclareWar":
+		_reapply_mounted_button(node as Button)
+	for child in node.get_children():
+		if child is Node:
+			_refresh_declare_buttons(child)
+
+
+static func _bind_button_refresh(btn: Button) -> void:
+	if btn == null or not is_instance_valid(btn):
+		return
+	if bool(btn.get_meta("cwc_day_bound", false)):
+		return
+	if typeof(TimeManager) == TYPE_NIL or not TimeManager.has_signal("game_day_advanced"):
+		return
+	var day_cb := _on_mounted_day.bind(btn)
+	btn.set_meta("cwc_day_cb", day_cb)
+	btn.set_meta("cwc_day_bound", true)
+	if not TimeManager.game_day_advanced.is_connected(day_cb):
+		TimeManager.game_day_advanced.connect(day_cb)
+	var free_cb := _on_mounted_free.bind(btn)
+	btn.set_meta("cwc_free_cb", free_cb)
+	if not btn.tree_exiting.is_connected(free_cb):
+		btn.tree_exiting.connect(free_cb)
+
+
+static func _on_mounted_free(btn: Button) -> void:
+	if btn == null or typeof(TimeManager) == TYPE_NIL or not TimeManager.has_signal("game_day_advanced"):
+		return
+	var raw: Variant = btn.get_meta("cwc_day_cb", Callable())
+	if raw is Callable:
+		var day_cb: Callable = raw
+		if day_cb.is_valid() and TimeManager.game_day_advanced.is_connected(day_cb):
+			TimeManager.game_day_advanced.disconnect(day_cb)
+
+
+static func _on_mounted_day(_year: int, _month: int, _day: int, btn: Button) -> void:
+	if btn == null or not is_instance_valid(btn):
+		return
+	_reapply_mounted_button(btn)
+
+
+static func _reapply_mounted_button(btn: Button) -> void:
+	if btn == null or not is_instance_valid(btn):
+		return
+	var pid := int(btn.get_meta("declare_pid", -1))
+	if pid <= 0 or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		btn.visible = false
+		return
+	var province: Province = MapManager.get_province(pid)
+	if province == null or bool(province.is_sea):
+		btn.visible = false
+		return
+	var player := "GER"
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	var owner := str(province.owner_tag).strip_edges().to_upper()
+	if not inspector_offers_justify(player, owner):
+		btn.visible = false
+		return
+	apply_button(btn, button_state_for_owner(player, owner))
+
+
+## One notice per target per game. Already-ready targets at attach time, and
+## again after a load, are marked fired so the next day does not toast them.
+## Reads campaign_wars in place. Does not call WarStateDomain._state().
+static func ensure_ready_watch() -> void:
+	if _ready_watch_on:
+		return
+	_ready_watch_on = true
+	_suppress_currently_ready()
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
+		if not TimeManager.game_day_advanced.is_connected(_on_ready_day):
+			TimeManager.game_day_advanced.connect(_on_ready_day)
+	if typeof(SaveLoadManager) != TYPE_NIL and SaveLoadManager.has_signal("load_completed"):
+		if not SaveLoadManager.load_completed.is_connected(_on_justify_ready_loaded):
+			SaveLoadManager.load_completed.connect(_on_justify_ready_loaded)
+
+
+static func reset_ready_notices_for_test() -> void:
+	_ready_fired.clear()
+
+
+static func _on_justify_ready_loaded(_slot: String) -> void:
+	_suppress_currently_ready()
+
+
+static func _on_ready_day(_year: int, _month: int, _day: int) -> void:
+	for tag_v in _ready_defenders_readonly():
+		var tag := str(tag_v)
+		if _ready_fired.has(tag):
+			continue
+		_ready_fired[tag] = true
+		_post_ready_notice(tag)
+
+
+static func _suppress_currently_ready() -> void:
+	for tag_v in _ready_defenders_readonly():
+		_ready_fired[str(tag_v)] = true
+
+
+static func _post_ready_notice(tag: String) -> void:
+	var name := display_name_for_tag(tag)
+	if name.strip_edges().is_empty():
+		name = tag
+	var line := READY_NOTICE % name
+	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("post_news"):
+		LeaderEventUI.post_news(line, line, "war")
+	elif typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
+		LeaderEventUI.show_toast(line, 4.0)
+
+
+static func _ready_defenders_readonly() -> Array:
+	var out: Array = []
+	if typeof(GameData) == TYPE_NIL or typeof(WarStateDomain) == TYPE_NIL:
+		return out
+	if not WarStateDomain.loop_enabled():
+		return out
+	var raw: Variant = GameData.peace_state.get("campaign_wars", null)
+	if not (raw is Dictionary):
+		return out
+	var st: Dictionary = raw
+	var just_v: Variant = st.get("justifies", null)
+	if not (just_v is Dictionary):
+		return out
+	var player := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	if player.is_empty():
+		return out
+	var day := 0
+	if typeof(TimeManager) != TYPE_NIL and "total_days_elapsed" in TimeManager:
+		day = int(TimeManager.total_days_elapsed)
+	var just: Dictionary = just_v
+	for key_v in just.keys():
+		var row_v: Variant = just[key_v]
+		if not (row_v is Dictionary):
+			continue
+		var row: Dictionary = row_v
+		if str(row.get("kind", "")) != "player":
+			continue
+		if str(row.get("attacker", "")).strip_edges().to_upper() != player:
+			continue
+		var defender := str(row.get("defender", "")).strip_edges().to_upper()
+		if defender.is_empty():
+			continue
+		if int(row.get("ready_day", 999999)) > day:
+			continue
+		if _pair_at_war_readonly(st, player, defender):
+			continue
+		out.append(defender)
+	return out
+
+
+static func _pair_at_war_readonly(st: Dictionary, a: String, b: String) -> bool:
+	var wars_v: Variant = st.get("wars", null)
+	if not (wars_v is Dictionary):
+		return false
+	var x := a.strip_edges().to_upper()
+	var y := b.strip_edges().to_upper()
+	if x.is_empty() or y.is_empty() or x == y:
+		return false
+	if x > y:
+		var swap := x
+		x = y
+		y = swap
+	return (wars_v as Dictionary).has("%s|%s" % [x, y])

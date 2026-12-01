@@ -188,6 +188,8 @@ func _build_layer() -> void:
 
 
 func _connect_signals() -> void:
+	if typeof(CampaignWarChrome) != TYPE_NIL:
+		CampaignWarChrome.ensure_ready_watch()
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
 		if not TimeManager.game_day_advanced.is_connected(_on_day):
 			TimeManager.game_day_advanced.connect(_on_day)

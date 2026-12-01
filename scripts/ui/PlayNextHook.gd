@@ -1132,17 +1132,42 @@ static func score_chip_target(player_tag: String, defender: String) -> float:
 	return 0.42
 
 
+## Read-only chip target. suggest_player_target follows the live player, so a
+## mismatched argument returns empty instead of another nation's foe.
+static func chip_goal_target_tag(player_tag: String = "") -> String:
+	if typeof(WarStateDomain) == TYPE_NIL or not WarStateDomain.loop_enabled():
+		return ""
+	var player := player_tag.strip_edges().to_upper()
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		var live := str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+		if player.is_empty():
+			player = live
+		elif not live.is_empty() and live != player:
+			return ""
+	var suggested: Dictionary = WarStateDomain.suggest_player_target()
+	var tag := str(suggested.get("tag", "")).strip_edges().to_upper()
+	if tag.is_empty() or tag == player:
+		return ""
+	return tag
+
+
 static func goal_why_line(defender: String, display_name: String) -> String:
 	var name := display_name.strip_edges()
 	if name.is_empty():
 		name = defender.strip_edges().to_upper()
+	var player := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	var foe := defender.strip_edges().to_upper()
+	if not player.is_empty() and typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.loop_enabled():
+		if WarStateDomain.is_at_war(player, foe):
+			return "At war with %s" % name
+		if WarStateDomain.player_justify_is_ready_for(foe):
+			return "Ready: declare war on %s" % name
 	var days := 0
 	if typeof(WarStateDomain) != TYPE_NIL:
 		days = maxi(0, int(WarStateDomain.player_justify_days_left(defender)))
 	var because := "borders your frontier"
-	var player := ""
-	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
-		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
 	if not player.is_empty() and typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("has_guarantee"):
 		if bool(RelationsManager.has_guarantee(defender, player)):
 			because = "%s guarantees your frontier" % name
