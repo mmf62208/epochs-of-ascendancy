@@ -705,14 +705,14 @@ func _ready_notice_toast_open() -> bool:
 	return false
 
 
-## Raise only the justification-ready toast while the guide card is up.
-## Other always_show toasts stay on the default layer.
+## Ready notice uses layer 119 every time it is shown, guide card or not.
+## Other toasts stay on the default layer. Dismiss restores 90.
 func _apply_ready_notice_layer(entry: Dictionary) -> void:
 	if _toast_layer == null:
 		return
 	var title := str(entry.get("title", "")).strip_edges()
 	var always := bool(entry.get("always_show", false))
-	if title == READY_NOTICE_TITLE and always and _guide_card_visible():
+	if title == READY_NOTICE_TITLE and always:
 		_toast_layer.layer = READY_NOTICE_LAYER
 		return
 	if not _ready_notice_toast_open():

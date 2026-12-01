@@ -393,6 +393,15 @@ static func _post_ready_notice(tag: String) -> void:
 	var body := READY_NOTICE_BODY % name
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("post_news"):
 		LeaderEventUI.post_news(title, body, "war", true)
+		var nation := ""
+		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+			nation = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+		var layer := 90
+		if "_toast_layer" in LeaderEventUI:
+			var layer_v: Variant = LeaderEventUI.get("_toast_layer")
+			if layer_v is CanvasLayer:
+				layer = int((layer_v as CanvasLayer).layer)
+		print("[READY_NOTICE] nation=%s target=%s layer=%d" % [nation, tag.strip_edges().to_upper(), layer])
 	elif typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
 		LeaderEventUI.show_toast("%s. %s" % [title, body], 4.0)
 
@@ -466,18 +475,74 @@ static func _province_for_attack_button(attack: Button) -> Province:
 
 ## The renderer's own Attack button is relabeled from current war state.
 ## A loose test button is not the renderer's button, so it stays on the hide path.
+## Live layout reparents BtnAttackProvince under InspectorActions, so the
+## declare button is an ancestor, not the parent, and the passed province is
+## often null. Resolve the open inspector's province, then repaint. War state
+## is already updated by the caller (declare returns before refresh).
 static func _repaint_live_attack_button(attack: Button, province: Province) -> void:
-	if attack == null or not is_instance_valid(attack) or province == null:
+	if attack == null or not is_instance_valid(attack):
 		return
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
 		return
-	var mr := tree.get_first_node_in_group("map_renderer")
-	if mr == null or not is_instance_valid(mr) or not mr.has_method("_update_attack_button"):
+	var owner_mr: Node = null
+	var renderers: Array = tree.get_nodes_in_group("map_renderer")
+	for mr_v in renderers:
+		var mr: Node = mr_v as Node
+		if mr == null or not is_instance_valid(mr) or not mr.has_method("_update_attack_button"):
+			continue
+		if mr.get("_btn_attack") == attack:
+			owner_mr = mr
+			break
+	if owner_mr == null:
 		return
-	if mr.get("_btn_attack") != attack:
+	var shown: Province = null
+	var panel_v: Variant = owner_mr.get("info_panel")
+	var panel_open := panel_v is CanvasItem and (panel_v as CanvasItem).visible
+	if panel_open and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+		var sid := int(owner_mr.get("selected_province_id"))
+		if sid > 0:
+			shown = MapManager.get_province(sid)
+	if shown == null:
+		shown = province
+	if shown == null and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+		var walk: Node = attack
+		while walk != null:
+			var dw := walk.get_node_or_null("BtnDeclareWar") as Button
+			if dw != null:
+				var pid := int(dw.get_meta("declare_pid", -1))
+				if pid > 0:
+					shown = MapManager.get_province(pid)
+					if shown != null:
+						break
+			walk = walk.get_parent()
+	if shown == null:
 		return
-	mr.call("_update_attack_button", province)
+	owner_mr.call("_update_attack_button", shown)
+	if bool(attack.get_meta("cwc_live_attack_day_bound", false)):
+		return
+	if typeof(TimeManager) == TYPE_NIL or not TimeManager.has_signal("game_day_advanced"):
+		return
+	attack.set_meta("cwc_live_attack_day_bound", true)
+	var day_cb: Callable = func(_year: int, _month: int, _day: int) -> void:
+		if not is_instance_valid(attack):
+			return
+		_repaint_live_attack_button(attack, null)
+	attack.set_meta("cwc_live_attack_day_cb", day_cb)
+	if not TimeManager.game_day_advanced.is_connected(day_cb):
+		TimeManager.game_day_advanced.connect(day_cb)
+	var free_cb: Callable = func() -> void:
+		if typeof(TimeManager) == TYPE_NIL or not TimeManager.has_signal("game_day_advanced"):
+			return
+		if not is_instance_valid(attack):
+			return
+		var raw: Variant = attack.get_meta("cwc_live_attack_day_cb", Callable())
+		if raw is Callable:
+			var bound: Callable = raw
+			if bound.is_valid() and TimeManager.game_day_advanced.is_connected(bound):
+				TimeManager.game_day_advanced.disconnect(bound)
+	if not attack.tree_exiting.is_connected(free_cb):
+		attack.tree_exiting.connect(free_cb)
 
 
 static func _refresh_stale_attack_button(attack: Button, player: String = "", owner: String = "") -> void:

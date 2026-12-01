@@ -26730,12 +26730,13 @@ func _update_attack_button(province: Province) -> void:
 	var foe := province.controller_tag.strip_edges().to_upper()
 	if foe.is_empty():
 		foe = province.owner_tag.strip_edges().to_upper()
-	var at_war_with_owner := (
-		typeof(WarStateDomain) != TYPE_NIL
-		and WarStateDomain.loop_enabled()
-		and not foe.is_empty()
-		and WarStateDomain.is_at_war(p_tag, foe)
-	)
+	var owner_tag := province.owner_tag.strip_edges().to_upper()
+	var at_war_with_owner := false
+	if typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.loop_enabled():
+		if not foe.is_empty() and WarStateDomain.is_at_war(p_tag, foe):
+			at_war_with_owner = true
+		elif not owner_tag.is_empty() and WarStateDomain.is_at_war(p_tag, owner_tag):
+			at_war_with_owner = true
 	# Inspector on enemy: keep Attack visible; disable with can_assault reason (strip Assault is OOB).
 	if panel_open and non_friendly:
 		if can_attack:
@@ -26749,16 +26750,13 @@ func _update_attack_button(province: Province) -> void:
 			return
 		var reason := str(preview.get("reason", "")).strip_edges()
 		if at_war_with_owner:
-			# A war is open. Never repaint the pre-declare "justify first" label,
-			# and never leave the button visible with an empty caption.
-			if reason.is_empty() or reason.to_lower().contains("justify"):
-				_btn_attack.visible = false
-				_btn_attack.text = ""
-				_btn_attack.tooltip_text = ""
-				return
+			# War is open. Keep a real caption. Hiding the row left a blank gap,
+			# and "justify first" is only the pre-declare label.
 			_btn_attack.visible = true
 			_btn_attack.disabled = true
 			_btn_attack.text = "Attack"
+			if reason.is_empty() or reason.to_lower().contains("justify"):
+				reason = "At war"
 			_btn_attack.tooltip_text = reason
 			_btn_attack.mouse_filter = Control.MOUSE_FILTER_STOP
 			return

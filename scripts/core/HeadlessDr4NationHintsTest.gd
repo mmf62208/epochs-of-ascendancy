@@ -12,6 +12,15 @@ extends SceneTree
 const PLAY_SIZE := Vector2i(1280, 800)
 const READY_PREFIX := "Justification ready: you can declare war on "
 
+class _ReadyNoticeLog extends Logger:
+	var lines: PackedStringArray = PackedStringArray()
+
+	func _log_message(message: String, _error: bool) -> void:
+		var t := message.strip_edges()
+		if t.begins_with("[READY_NOTICE]") and lines.size() < 8:
+			lines.append(t)
+
+
 var _failures: int = 0
 
 
@@ -57,6 +66,7 @@ func _run() -> void:
 	await _test_justify_ready_declare()
 	await _test_ready_notice_toast_coalesce()
 	await _test_fix2()
+	await _test_fix3()
 
 
 func _test_guide_copy() -> void:
@@ -811,6 +821,283 @@ func _assert_sakju_supply(mm: Node) -> void:
 		_pass("Sakju Garrison 4 card contains Supply")
 	OS.set_environment("EOA_LIVE_F5_EQUIV", "")
 	mr.queue_free()
+
+
+## FIX r3. Live Attack row (renderer-owned, reparented under InspectorActions)
+## after the declare path, and the ready notice on layer 119 with or without
+## the guide card, one [READY_NOTICE] line, then layer 90 after dismiss.
+func _test_fix3() -> void:
+	var ui := get_root().get_node_or_null("LeaderEventUI")
+	var chrome := _script("res://scripts/ui/CampaignWarChrome.gd")
+	var mm := get_root().get_node_or_null("MapManager")
+	var tm := get_root().get_node_or_null("TimeManager")
+	if ui == null or chrome == null or mm == null or tm == null:
+		_fail("fix3 autoloads missing")
+		return
+	if ui.has_method("clear_session_notices"):
+		ui.call("clear_session_notices")
+	if "news_history" in ui:
+		ui.news_history.clear()
+	if "force_toast_ui" in ui:
+		ui.set("force_toast_ui", true)
+	chrome.call("reset_ready_notices_for_test")
+	_set_guide_card_visible(false)
+	if bool(ui.call("_guide_card_visible")):
+		_fail("guide card still visible before the no-guide ready notice")
+	else:
+		_pass("guide card hidden for the no-guide ready notice")
+	var spy := _ReadyNoticeLog.new()
+	OS.add_logger(spy)
+	_set_player("GER")
+	_war().call("reset_for_test")
+	_war().call("clear_rule_overrides")
+	_war().call("set_rule_overrides", {"player_justify_days": 1})
+	chrome.call("ensure_ready_watch")
+	chrome.call("reset_ready_notices_for_test")
+	var pol_pid := _border_to(mm, "GER", "POL")
+	if pol_pid <= 0:
+		_fail("fix3 no GER–POL border")
+		OS.remove_logger(spy)
+		return
+	var started: Dictionary = _war().call("begin_player_justify_from_province", pol_pid)
+	if not bool(started.get("ok", false)):
+		_fail("fix3 POL justify failed %s" % str(started))
+		OS.remove_logger(spy)
+		return
+	tm.call("set_paused", false)
+	tm.call("advance_days", 1)
+	await process_frame
+	var want_ger := "[READY_NOTICE] nation=GER target=POL layer=119"
+	var layer_off := _toast_layer_number(ui)
+	print("DR4_FIX3 no_guide layer=%d lines=%s" % [layer_off, str(spy.lines)])
+	if layer_off != 119:
+		_fail("ready notice without guide card want layer 119 got %d" % layer_off)
+	elif not _ready_line_once(spy, want_ger):
+		_fail("ready notice without guide want one line '%s' got %s" % [want_ger, str(spy.lines)])
+	else:
+		_pass("ready notice without guide card is layer 119 (%s)" % want_ger)
+	var before_next := spy.lines.size()
+	tm.call("advance_days", 1)
+	await process_frame
+	print("DR4_FIX3 next_day lines=%s" % str(spy.lines))
+	if spy.lines.size() != before_next or not _ready_line_once(spy, want_ger):
+		_fail("ready notice printed again the next day: %s" % str(spy.lines))
+	else:
+		_pass("ready notice stays one line the next day")
+	_dismiss_ready_toasts(ui)
+	await process_frame
+	var layer_back := _toast_layer_number(ui)
+	print("DR4_FIX3 after_dismiss layer=%d" % layer_back)
+	if layer_off != 119 or layer_back != 90:
+		_fail("ready notice layer want 119 then 90 after dismiss got %d then %d" % [layer_off, layer_back])
+	else:
+		_pass("ready notice layer returns to 90 after dismiss")
+	OS.remove_logger(spy)
+	_set_guide_card_visible(true)
+	if not bool(ui.call("_guide_card_visible")):
+		_fail("guide card did not stay visible")
+	else:
+		_pass("guide card visible for the second ready notice")
+	var spy_g := _ReadyNoticeLog.new()
+	OS.add_logger(spy_g)
+	_set_player("JAP")
+	_war().call("reset_for_test")
+	_war().call("set_rule_overrides", {"player_justify_days": 1})
+	chrome.call("reset_ready_notices_for_test")
+	var chi_pid := _border_to(mm, "JAP", "CHI")
+	if chi_pid <= 0:
+		_fail("fix3 no JAP–CHI border")
+	else:
+		var chi_started: Dictionary = _war().call("begin_player_justify_from_province", chi_pid)
+		if not bool(chi_started.get("ok", false)):
+			_fail("fix3 CHI justify failed %s" % str(chi_started))
+		else:
+			tm.call("set_paused", false)
+			tm.call("advance_days", 1)
+			await process_frame
+			var want_jap := "[READY_NOTICE] nation=JAP target=CHI layer=119"
+			var layer_on := _toast_layer_number(ui)
+			print("DR4_FIX3 guide layer=%d lines=%s" % [layer_on, str(spy_g.lines)])
+			if layer_on != 119 or not _ready_line_once(spy_g, want_jap):
+				_fail("ready notice with guide card want layer 119 and '%s' got layer %d lines %s" % [want_jap, layer_on, str(spy_g.lines)])
+			else:
+				_pass("ready notice with guide card is layer 119 (%s)" % want_jap)
+			var n_before := spy_g.lines.size()
+			tm.call("advance_days", 1)
+			await process_frame
+			if spy_g.lines.size() != n_before:
+				_fail("guide ready notice printed again the next day: %s" % str(spy_g.lines))
+			else:
+				_pass("guide ready notice stays one line the next day")
+			_dismiss_ready_toasts(ui)
+			await process_frame
+			if _toast_layer_number(ui) != 90:
+				_fail("guide ready notice left layer %d" % _toast_layer_number(ui))
+			else:
+				_pass("guide ready notice layer returns to 90")
+	OS.remove_logger(spy_g)
+	_set_guide_card_visible(false)
+	await _assert_live_attack_row(mm, tm, "GER", "POL")
+	_war().call("reset_for_test")
+	chrome.call("reset_ready_notices_for_test")
+	await _assert_live_attack_row(mm, tm, "JAP", "CHI")
+	_war().call("clear_rule_overrides")
+	_war().call("reset_for_test")
+	chrome.call("reset_ready_notices_for_test")
+	_set_guide_card_visible(false)
+	OS.set_environment("EOA_TUTORIAL", "")
+	if "force_toast_ui" in ui:
+		ui.set("force_toast_ui", false)
+	var guide := get_root().get_node_or_null("FirstSessionGuide")
+	if guide != null:
+		guide.set_process(true)
+
+
+func _assert_live_attack_row(mm: Node, tm: Node, player: String, defender: String) -> void:
+	_set_player(player)
+	_war().call("reset_for_test")
+	_war().call("clear_rule_overrides")
+	_war().call("set_rule_overrides", {"player_justify_days": 1})
+	var pid := _border_to(mm, player, defender)
+	if pid <= 0:
+		_fail("%s no border with %s" % [player, defender])
+		return
+	var started: Dictionary = _war().call("begin_player_justify_from_province", pid)
+	if not bool(started.get("ok", false)):
+		_fail("%s justify %s failed %s" % [player, defender, str(started)])
+		return
+	tm.call("set_paused", false)
+	tm.call("advance_days", 1)
+	await process_frame
+	var prov: Object = mm.call("get_province", pid)
+	var scr: Script = load("res://scripts/map/MapRenderer.gd") as Script
+	var mr: Node = scr.new() as Node
+	var panel := Panel.new()
+	panel.name = "Dr4LiveInspector"
+	panel.visible = true
+	panel.size = Vector2(560, 220)
+	mr.set("info_panel", panel)
+	mr.set("selected_province_id", pid)
+	root.add_child(mr)
+	root.add_child(panel)
+	await process_frame
+	mr.call("_update_attack_button", prov)
+	var chrome := _script("res://scripts/ui/CampaignWarChrome.gd")
+	chrome.call("mount", panel, prov)
+	var attack := panel.find_child("BtnAttackProvince", true, false) as Button
+	if attack == null or mr.get("_btn_attack") != attack:
+		_fail("%s Attack button is not the renderer button" % player)
+		mr.queue_free()
+		panel.queue_free()
+		return
+	var header := VBoxContainer.new()
+	header.name = "InspectorHeader"
+	panel.add_child(header)
+	var flow := HFlowContainer.new()
+	flow.name = "InspectorActions"
+	header.add_child(flow)
+	var attack_parent: Node = attack.get_parent()
+	if attack_parent != null:
+		attack_parent.remove_child(attack)
+	flow.add_child(attack)
+	if panel.get_node_or_null("BtnAttackProvince") != null:
+		_fail("%s Attack button stayed a direct child of the panel" % player)
+		mr.queue_free()
+		panel.queue_free()
+		return
+	var before := attack.text.strip_edges()
+	print("DR4_FIX3 %s attack before vis=%s text=%s" % [player, str(attack.visible), before])
+	if before.find("justify") < 0:
+		_fail("%s pre-declare Attack want justify first got %s" % [player, before])
+	var declare := panel.get_node_or_null("BtnDeclareWar") as Button
+	if declare == null:
+		_fail("%s declare button missing on the open inspector" % player)
+		mr.queue_free()
+		panel.queue_free()
+		return
+	declare.pressed.emit()
+	await process_frame
+	var immediate := attack.text.strip_edges()
+	print("DR4_FIX3 %s attack immediate vis=%s text=%s" % [player, str(attack.visible), immediate])
+	if not _attack_row_ok(attack):
+		_fail("%s right after declare want Attack / Attack from <hex>, got visible=%s text=%s" % [player, str(attack.visible), immediate])
+	else:
+		_pass("%s Attack row right after declare is '%s'" % [player, immediate])
+	var day0 := int(tm.get("total_days_elapsed"))
+	tm.call("set_paused", false)
+	tm.call("advance_days", 2)
+	await process_frame
+	var day1 := int(tm.get("total_days_elapsed"))
+	var later := attack.text.strip_edges()
+	print("DR4_FIX3 %s attack +2d vis=%s text=%s days=%d->%d" % [player, str(attack.visible), later, day0, day1])
+	if day1 < day0 + 2:
+		_fail("%s clock did not advance 2 days (%d -> %d)" % [player, day0, day1])
+	elif not _attack_row_ok(attack):
+		_fail("%s Attack row 2 days later want Attack / Attack from <hex>, got visible=%s text=%s" % [player, str(attack.visible), later])
+	else:
+		_pass("%s Attack row 2 days later is still '%s'" % [player, later])
+	mr.queue_free()
+	panel.queue_free()
+	await process_frame
+
+
+func _attack_row_ok(btn: Button) -> bool:
+	if btn == null or not is_instance_valid(btn) or not btn.visible:
+		return false
+	var text := btn.text.strip_edges()
+	if text.is_empty() or text.to_lower().find("justify") >= 0:
+		return false
+	if text == "Attack":
+		return true
+	return text.begins_with("Attack from ") and text.length() > "Attack from ".length()
+
+
+func _ready_line_once(spy: _ReadyNoticeLog, want: String) -> bool:
+	var n := 0
+	for line_v in spy.lines:
+		var line := str(line_v).strip_edges()
+		if line == want or line.begins_with(want):
+			n += 1
+	return n == 1 and spy.lines.size() == 1
+
+
+func _dismiss_ready_toasts(ui: Node) -> void:
+	if ui == null:
+		return
+	var box: Variant = ui.get("_toast_container")
+	if not (box is Node):
+		return
+	var kids: Array = (box as Node).get_children()
+	for c_v in kids:
+		var c: Node = c_v as Node
+		if c != null and c.has_meta("eoa_justify_ready_toast") and bool(c.get_meta("eoa_justify_ready_toast")):
+			ui.call("_dismiss_toast", c)
+
+
+func _set_guide_card_visible(show_card: bool) -> void:
+	var guide := get_root().get_node_or_null("FirstSessionGuide")
+	if guide == null:
+		return
+	guide.set_process(false)
+	if not show_card:
+		if guide.has_method("_hide_card"):
+			guide.call("_hide_card")
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	OS.set_environment("EOA_TUTORIAL", "1")
+	var card_v: Variant = guide.get("_card")
+	if card_v is CanvasItem:
+		(card_v as CanvasItem).visible = true
+	if guide.has_method("_present_card"):
+		var domain := _script("res://scripts/core/TutorialGuideDomain.gd")
+		var prog: Dictionary = domain.call("empty_progress")
+		prog["enabled"] = true
+		prog["answered"] = true
+		prog["reshow_welcome"] = false
+		prog["done_steps"] = ["welcome", "time", "map_modes", "inspector", "units", "justify", "justify_wait"]
+		var row: Dictionary = domain.call("evaluate", _guide_snap({"player_justify_ready": true, "justify_tag": "POL"}), prog)
+		row["visible"] = true
+		guide.call("_present_card", row)
 
 
 func _make_goal_chip(tag: String, display: String, start_text: String) -> Button:
