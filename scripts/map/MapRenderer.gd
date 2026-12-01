@@ -23642,6 +23642,7 @@ func _show_unit_detail_popup(formation: Object) -> void:
 		var att_tag := str(bat.get("att_tag", tag))
 		var def_tag := str(bat.get("def_tag", "?"))
 		lines.append("Fight · %s vs %s" % [att_tag, def_tag])
+		lines.append(battle_day_label(int(bat.get("days_elapsed", 0)), int(bat.get("est_days", 0))))
 		body.text = "\n".join(lines)
 		var hook := str(bat.get("next_hook", ""))
 		if hook.is_empty() and BattleManager.has_method("land_battle_next_hook"):
@@ -25653,6 +25654,9 @@ const _ASSAULT_CONFIRM_WINDOW_MS: int = 5000
 var _assault_execute_busy: bool = false
 ## Player-selected map unit (grey pin click) for move / assault staging.
 var selected_formation_id: String = ""
+## Hop-2 enemy remembered for the march-first line. Not an attack target.
+var _open_fight_hop2_enemy_pid: int = -1
+var _open_fight_hop2_enemy_name: String = ""
 ## One-shot toast when hex-click happens while pins are hidden (strategic / master-off).
 var _unit_pick_strategic_hint_shown: bool = false
 
@@ -25676,6 +25680,11 @@ func _open_fight_keeps_domain_card(fid: String) -> bool:
 		return false
 	if not _formation_type_blocks_land_open(fo) and not _formation_is_fleet_counter(fo):
 		return false
+	_show_inspector_toast(
+		open_fight_refuse_line("fleet, air, or space unit stays on its card"),
+		3.2,
+		true,
+	)
 	selected_formation_id = use_fid
 	if "stationed_province_id" in fo:
 		var stay := int(fo.stationed_province_id)
@@ -25786,10 +25795,272 @@ func _open_fight_block_reason(can_ok: bool, can_reason: String, enemy_pid: int) 
 		return ""
 	var why := can_reason.strip_edges()
 	if why.is_empty():
-		why = "Cannot start this battle"
+		return open_fight_refuse_line("can_assault refused")
 	if why.begins_with("Not at war") and not why.contains("justify a war goal first"):
 		why = "%s — justify a war goal first" % why
 	return why
+
+
+## Display only. odds_attacker_win is a win chance (share of power), clamped
+## 10–90 in the preview. The old "odds ~55%" prefix read as a minus.
+static func open_fight_power_odds_line(attack_power: float, defense_power: float, odds_attacker_win: float) -> String:
+	var win := clampf(odds_attacker_win, 0.0, 100.0)
+	return "Power · %.0f vs %.0f · win chance %.0f%%" % [attack_power, defense_power, win]
+
+
+## days_needed and capital_days come from BattleManager constants / empty_hex_capture_days_needed.
+static func open_fight_empty_hex_line(target_name: String, staging_name: String, days_needed: int, capital_days: int) -> String:
+	var target := target_name.strip_edges()
+	if target.is_empty():
+		target = "This hex"
+	var staging := staging_name.strip_edges()
+	if staging.is_empty():
+		staging = "the staging hex"
+	return "%s is undefended. Capture takes %d days (%d for a capital). Keep this unit on %s; it keeps sieging." % [
+		target, days_needed, capital_days, staging,
+	]
+
+
+static func open_fight_hop2_line(enemy_name: String) -> String:
+	var name := enemy_name.strip_edges()
+	if name.is_empty():
+		name = "unknown hex"
+	return "No adjacent enemy. Nearest enemy: %s, 2 hexes away: march first." % name
+
+
+static func open_fight_supply_line(staging_name: String, supply: float, min_supply: float, kind: String) -> String:
+	var hex_name := staging_name.strip_edges()
+	if hex_name.is_empty():
+		hex_name = "staging hex"
+	var k := kind.strip_edges().to_lower()
+	if k == "encircled":
+		return "Out of supply: %s supply %.2f, needs %.2f (encircled %.2f)" % [hex_name, supply, min_supply, supply]
+	if k == "pocket":
+		return "Out of supply: %s supply %.2f, needs %.2f (no friendly neighbouring hex)" % [hex_name, supply, min_supply]
+	if k.is_empty():
+		k = "out of supply"
+	return "Out of supply: %s supply %.2f, needs %.2f (%s)" % [hex_name, supply, min_supply, k]
+
+
+static func open_fight_refuse_line(why: String) -> String:
+	var code := why.strip_edges()
+	if code.is_empty():
+		code = "unknown"
+	return "Could not open fight: %s" % code
+
+
+static func open_fight_start_toast(assault: Dictionary) -> String:
+	var msg := str(assault.get("message", "")).strip_edges()
+	if msg.is_empty():
+		msg = str(assault.get("reason", "")).strip_edges()
+	if msg.begins_with("Siege "):
+		return msg
+	if bool(assault.get("success", false)) and bool(assault.get("instant", false)):
+		if msg.is_empty():
+			msg = "empty hex · no Hold/Withdraw"
+		return "Start battle · %s" % msg
+	if msg.is_empty():
+		return open_fight_refuse_line("no reason")
+	if msg.begins_with("Could not open fight"):
+		return msg
+	return "Start battle · %s" % msg
+
+
+## days_elapsed stays 0 until the next day tick. Do not invent a fought day.
+static func battle_day_label(days_elapsed: int, est_days: int) -> String:
+	if days_elapsed <= 0:
+		if est_days > 0:
+			return "Starts at next day tick · est. %d days" % est_days
+		return "Starts at next day tick"
+	if est_days > 0:
+		return "Day %d/%d" % [days_elapsed, est_days]
+	return "Day %d" % days_elapsed
+
+
+## Read-only Open fight sheet. Does not start a battle or write the world.
+## enemy_pid <= 0 is not an attack: hop-2 is a march-first line, never odds.
+func compose_open_fight_view(
+	attacker_tag: String,
+	from_pid: int,
+	enemy_pid: int,
+	fid: String,
+	hop2_pid: int = -1,
+	hop2_name: String = "",
+) -> Dictionary:
+	var lines: PackedStringArray = PackedStringArray()
+	var view := {
+		"kind": "none",
+		"def_tag": "",
+		"def_name": "",
+		"terrain": "",
+		"lines": lines,
+		"show_odds": false,
+		"odds_line": "",
+		"button_enabled": false,
+		"block_reason": "",
+		"staging_pid": from_pid,
+		"staging_name": "",
+		"attack_power": 0.0,
+		"defense_power": 0.0,
+		"recommendation": "",
+	}
+	if enemy_pid <= 0:
+		var why := ""
+		if hop2_pid > 0:
+			view["kind"] = "hop2"
+			var hname := hop2_name.strip_edges()
+			if hname.is_empty() and provinces.has(hop2_pid):
+				var hp: Province = provinces[hop2_pid] as Province
+				if hp != null:
+					hname = str(hp.name)
+			why = open_fight_hop2_line(hname)
+		else:
+			view["kind"] = "none"
+			why = "No adjacent enemy. March next to a hostile hex, then Open fight."
+		lines.append("Defender · —")
+		lines.append(why)
+		view["lines"] = lines
+		view["block_reason"] = why
+		return view
+	if not provinces.has(enemy_pid) or not provinces.has(from_pid):
+		return _open_fight_invalid_view(view, lines)
+	var tp: Province = provinces[enemy_pid] as Province
+	var fp: Province = provinces[from_pid] as Province
+	if tp == null or fp == null:
+		return _open_fight_invalid_view(view, lines)
+	var def_tag := str(tp.owner_tag).strip_edges().to_upper()
+	view["kind"] = "defended"
+	view["def_tag"] = def_tag
+	view["def_name"] = str(tp.name)
+	view["terrain"] = str(tp.terrain)
+	var can_ok := false
+	var can_reason := ""
+	var staging_pid := from_pid
+	var staging_name := _province_display_name(from_pid)
+	if staging_name.strip_edges().is_empty():
+		staging_name = str(fp.name)
+	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("can_assault_province"):
+		var can_pre: Dictionary = BattleManager.can_assault_province(attacker_tag, enemy_pid, from_pid)
+		can_ok = bool(can_pre.get("ok", false))
+		can_reason = str(can_pre.get("reason", ""))
+		if can_ok:
+			var staged := int(can_pre.get("from_province_id", from_pid))
+			if staged > 0:
+				staging_pid = staged
+			var staged_name := str(can_pre.get("from_province_name", "")).strip_edges()
+			if not staged_name.is_empty():
+				staging_name = staged_name
+			elif provinces.has(staging_pid):
+				staging_name = _province_display_name(staging_pid)
+	view["staging_pid"] = staging_pid
+	view["staging_name"] = staging_name
+	var unit_here := _province_display_name(from_pid)
+	if unit_here.strip_edges().is_empty():
+		unit_here = str(fp.name)
+	if staging_pid != from_pid and staging_pid > 0:
+		lines.append("Stages from %s (unit is at %s)" % [staging_name, unit_here])
+	else:
+		lines.append("Stages from %s" % staging_name)
+	var empty := true
+	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("get_divisions_at_province"):
+		empty = BattleManager.get_divisions_at_province(enemy_pid, def_tag).is_empty()
+	if empty:
+		view["kind"] = "empty"
+		var days_needed := int(BattleManager.LIGHT_CAPTURE_ORDINARY_DAYS)
+		if BattleManager.has_method("empty_hex_capture_days_needed"):
+			days_needed = int(BattleManager.empty_hex_capture_days_needed(enemy_pid))
+		var capital_days := int(BattleManager.LIGHT_CAPTURE_CAPITAL_DAYS)
+		lines.append("No defenders")
+		lines.append(open_fight_empty_hex_line(str(tp.name), staging_name, days_needed, capital_days))
+		var allowed := true
+		var allow_reason := ""
+		var supply := 1.0
+		if BattleManager.has_method("light_capture_allowed"):
+			var gate: Dictionary = BattleManager.light_capture_allowed(attacker_tag, staging_pid, enemy_pid, fid)
+			allowed = bool(gate.get("ok", false))
+			allow_reason = str(gate.get("reason", ""))
+			if gate.has("supply"):
+				supply = float(gate.get("supply", supply))
+		var supply_line := ""
+		if not allowed:
+			supply_line = allow_reason
+			if allow_reason == "out of supply" or allow_reason.is_empty():
+				var kind := ""
+				var sup_show := supply
+				if BattleManager.has_method("_land_side_supply_state"):
+					var row: Dictionary = BattleManager._land_side_supply_state(attacker_tag, staging_pid)
+					kind = str(row.get("kind", ""))
+					sup_show = float(row.get("supply", supply))
+				supply_line = open_fight_supply_line(
+					staging_name,
+					sup_show,
+					float(BattleManager.LIGHT_CAPTURE_MIN_SUPPLY),
+					kind,
+				)
+			elif allow_reason == "not adjacent":
+				supply_line = "Not adjacent to %s" % staging_name
+		# can_assault is what actually refuses the order. A supply note explains
+		# the siege only when the assault itself would be allowed.
+		if not can_ok:
+			var blocked := _open_fight_block_reason(false, can_reason, enemy_pid)
+			view["block_reason"] = blocked
+			lines.append(blocked)
+			if not supply_line.is_empty():
+				lines.append(supply_line)
+		elif not supply_line.is_empty():
+			view["block_reason"] = supply_line
+			lines.append(supply_line)
+		else:
+			view["button_enabled"] = true
+		view["lines"] = lines
+		view["show_odds"] = false
+		return view
+	var atk_p := 0.0
+	var def_p := 0.0
+	var odds := 0.0
+	var rec := ""
+	if typeof(ProvinceInsight) != TYPE_NIL:
+		var pre: Dictionary = ProvinceInsight.get_battle_preview(fp, tp)
+		atk_p = float(pre.get("attack_power", 0.0))
+		def_p = float(pre.get("defense_power", 0.0))
+		odds = float(pre.get("odds_attacker_win", 0.0))
+		var card_v: Variant = pre.get("assault_card", {})
+		if card_v is Dictionary:
+			rec = str((card_v as Dictionary).get("recommendation", ""))
+		if rec.is_empty():
+			rec = str(pre.get("assault_recommendation", ""))
+	var odds_line := ""
+	if atk_p > 0.0 or def_p > 0.0 or odds > 0.0:
+		odds_line = open_fight_power_odds_line(atk_p, def_p, odds)
+	view["attack_power"] = atk_p
+	view["defense_power"] = def_p
+	view["odds_line"] = odds_line
+	view["show_odds"] = not odds_line.is_empty()
+	view["recommendation"] = rec
+	if can_ok:
+		view["button_enabled"] = true
+	else:
+		var blocked_def := _open_fight_block_reason(false, can_reason, enemy_pid)
+		if blocked_def.is_empty():
+			blocked_def = open_fight_refuse_line("can_assault refused")
+		view["block_reason"] = blocked_def
+		lines.append("Blocked · %s" % blocked_def)
+	if not bool(view["button_enabled"]) and str(view["block_reason"]).strip_edges().is_empty():
+		view["block_reason"] = open_fight_refuse_line("no reason")
+	view["lines"] = lines
+	return view
+
+
+func _open_fight_invalid_view(view: Dictionary, lines: PackedStringArray) -> Dictionary:
+	var bad := open_fight_refuse_line("target province invalid")
+	lines.append("Defender · —")
+	lines.append(bad)
+	view["kind"] = "invalid"
+	view["lines"] = lines
+	view["block_reason"] = bad
+	view["button_enabled"] = false
+	view["show_odds"] = false
+	return view
 
 
 func _attack_not_at_war_hint(reason: String) -> String:
@@ -25899,12 +26170,27 @@ func _open_fight_player_has_war(tag: String) -> bool:
 	return int(WarStateDomain.war_count(tag)) > 0
 
 
+func _remember_open_fight_hop2(pid: int) -> void:
+	_open_fight_hop2_enemy_pid = pid
+	_open_fight_hop2_enemy_name = ""
+	if provinces.has(pid):
+		var hp: Province = provinces[pid] as Province
+		if hp != null:
+			_open_fight_hop2_enemy_name = str(hp.name).strip_edges()
+	if _open_fight_hop2_enemy_name.is_empty():
+		_open_fight_hop2_enemy_name = _province_display_name(pid)
+
+
 func _adjacent_enemy_province_id(from_pid: int, owner_tag: String = "") -> int:
 	# COMBAT-1: prefer a neighbor that already has defending units so Open
 	# fight → Start opens a real fight (empty Haut-Rhin was first-adjacent
 	# instant capture). Empty enemy is fallback only. Not a chip pick rule.
 	# FIRST20-UX-WAR: layer at-war preference on top via is_at_war. Never
 	# default to a neutral while the player is already at war.
+	# Hop-2 is march-first readout only. It is not returned as an attack target
+	# (camera / info do not call this). An adjacent empty hex beats a hop-2 enemy.
+	_open_fight_hop2_enemy_pid = -1
+	_open_fight_hop2_enemy_name = ""
 	var tag := owner_tag.strip_edges().to_upper()
 	if tag.is_empty():
 		tag = _player_tag()
@@ -25968,24 +26254,28 @@ func _adjacent_enemy_province_id(from_pid: int, owner_tag: String = "") -> int:
 					hop2_war_empty = pid2
 			elif hop2_peace_empty < 0:
 				hop2_peace_empty = pid2
-	# Defended before empty, adj before hop-2, at-war before peace.
+	# Remember the nearest hop-2 name. Never return it as the attack target.
+	var hop2_note := -1
+	if hop2_war_def > 0:
+		hop2_note = hop2_war_def
+	elif hop2_war_empty > 0:
+		hop2_note = hop2_war_empty
+	elif not _open_fight_player_has_war(tag):
+		if hop2_peace_def > 0:
+			hop2_note = hop2_peace_def
+		elif hop2_peace_empty > 0:
+			hop2_note = hop2_peace_empty
+	if hop2_note > 0:
+		_remember_open_fight_hop2(hop2_note)
 	if adj_war_def > 0:
 		return adj_war_def
-	if hop2_war_def > 0:
-		return hop2_war_def
 	if adj_war_empty > 0:
 		return adj_war_empty
-	if hop2_war_empty > 0:
-		return hop2_war_empty
 	if _open_fight_player_has_war(tag):
 		return -1
 	if adj_peace_def > 0:
 		return adj_peace_def
-	if hop2_peace_def > 0:
-		return hop2_peace_def
-	if adj_peace_empty > 0:
-		return adj_peace_empty
-	return hop2_peace_empty
+	return adj_peace_empty
 
 
 func _province_has_defending_units(pid: int, owner_tag: String) -> bool:
@@ -26052,6 +26342,7 @@ func _show_open_fight_sheet(
 ) -> void:
 	var ui := get_node_or_null("UI") as CanvasLayer
 	if ui == null:
+		_show_inspector_toast(open_fight_refuse_line("fight sheet has no UI layer"), 3.2, true)
 		return
 	_hold_camera_now()
 	_reset_left_gesture_state()
@@ -26074,34 +26365,16 @@ func _show_open_fight_sheet(
 		old.free()
 	var att_name := open_fight_attacker_label(formation, fid)
 	var from_name := _province_display_name(from_pid)
-	var def_tag := ""
-	var def_name := "no adjacent enemy"
-	var terrain := ""
-	var atk_p := 0.0
-	var def_p := 0.0
-	var odds := 0.0
-	var rec := ""
-	var can_ok := false
-	var can_reason := "March next to an enemy hex"
-	if enemy_pid > 0 and provinces.has(enemy_pid) and provinces.has(from_pid):
-		var tp: Province = provinces[enemy_pid] as Province
-		var fp: Province = provinces[from_pid] as Province
-		if tp != null:
-			def_tag = str(tp.owner_tag).strip_edges().to_upper()
-			def_name = str(tp.name)
-			terrain = str(tp.terrain)
-		if typeof(ProvinceInsight) != TYPE_NIL and fp != null and tp != null:
-			var pre: Dictionary = ProvinceInsight.get_battle_preview(fp, tp)
-			atk_p = float(pre.get("attack_power", 0.0))
-			def_p = float(pre.get("defense_power", 0.0))
-			odds = float(pre.get("odds_attacker_win", 0.0))
-			var card_v: Variant = pre.get("assault_card", {})
-			if card_v is Dictionary:
-				rec = str((card_v as Dictionary).get("recommendation", ""))
-		if typeof(BattleManager) != TYPE_NIL:
-			var can_pre: Dictionary = BattleManager.can_assault_province(attacker_tag, enemy_pid, from_pid)
-			can_ok = bool(can_pre.get("ok", false))
-			can_reason = str(can_pre.get("reason", can_reason))
+	var hop2_pid := -1
+	var hop2_name := ""
+	if enemy_pid <= 0:
+		hop2_pid = _open_fight_hop2_enemy_pid
+		hop2_name = _open_fight_hop2_enemy_name
+	var view := compose_open_fight_view(attacker_tag, from_pid, enemy_pid, fid, hop2_pid, hop2_name)
+	var def_tag := str(view.get("def_tag", ""))
+	var def_name := str(view.get("def_name", ""))
+	var terrain := str(view.get("terrain", ""))
+	var kind := str(view.get("kind", ""))
 	var panel := PanelContainer.new()
 	panel.name = "OpenFightSheet"
 	panel.z_index = 90
@@ -26155,19 +26428,23 @@ func _show_open_fight_sheet(
 		if not def_shown.is_empty():
 			def_nation = def_shown
 	lines.append("Attacker · %s · %s @ %s" % [att_nation, att_name, from_name])
-	if enemy_pid > 0:
-		lines.append("Defender · %s · %s" % [def_nation, def_name])
+	var view_lines: PackedStringArray = PackedStringArray()
+	var view_lines_v: Variant = view.get("lines", PackedStringArray())
+	if view_lines_v is PackedStringArray:
+		view_lines = view_lines_v
+	if kind == "none" or kind == "hop2" or kind == "invalid":
+		lines.append_array(view_lines)
+	else:
+		var shown_def := def_name if not def_name.is_empty() else "unknown hex"
+		lines.append("Defender · %s · %s" % [def_nation, shown_def])
 		if not terrain.is_empty():
 			lines.append("Terrain · %s" % terrain.capitalize())
-		if atk_p > 0.0 or def_p > 0.0:
-			lines.append("Power · %.0f vs %.0f · odds ~%.0f%%" % [atk_p, def_p, odds])
+		lines.append_array(view_lines)
+		if bool(view.get("show_odds", false)):
+			lines.append(str(view.get("odds_line", "")))
+		var rec := str(view.get("recommendation", "")).strip_edges()
 		if not rec.is_empty():
 			lines.append(rec)
-		if not can_ok:
-			lines.append("Blocked · %s" % _open_fight_block_reason(false, can_reason, enemy_pid))
-	else:
-		lines.append("Defender · —")
-		lines.append("No adjacent enemy. March next to a hostile hex, then Open fight.")
 	if not candidates.is_empty():
 		var unit_bits: PackedStringArray = PackedStringArray()
 		for row_v in candidates:
@@ -26184,8 +26461,10 @@ func _show_open_fight_sheet(
 		RetrowaveTheme.style_body_label(body)
 	vbox.add_child(body)
 	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("start_land_battle"):
-		var block_reason := _open_fight_block_reason(can_ok, can_reason, enemy_pid)
-		var start_enabled := enemy_pid > 0 and can_ok
+		var block_reason := str(view.get("block_reason", "")).strip_edges()
+		var start_enabled := enemy_pid > 0 and bool(view.get("button_enabled", false))
+		if not start_enabled and block_reason.is_empty():
+			block_reason = open_fight_refuse_line("no reason")
 		if not start_enabled:
 			var warn := Label.new()
 			warn.name = "OpenFightBlock"
@@ -26222,10 +26501,7 @@ func _show_open_fight_sheet(
 					_show_unit_detail_popup(formation)
 				_show_inspector_toast("Open fight · battle opened · Press/Hold/Withdraw on the unit card", 4.0)
 			else:
-				var why := str(assault.get("reason", "no multi-day fight"))
-				if bool(assault.get("success", false)) and bool(assault.get("instant", false)):
-					why = "empty hex · no Hold/Withdraw"
-				_show_inspector_toast("Start battle · %s" % why, 3.2, true)
+				_show_inspector_toast(open_fight_start_toast(assault), 3.2, true)
 		)
 		vbox.add_child(start_btn)
 

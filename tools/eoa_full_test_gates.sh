@@ -4,11 +4,11 @@
 #
 # Usage (from repo root):
 #   tools/eoa_full_test_gates.sh
-#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1, audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title
+#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1, audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout
 #   tools/eoa_full_test_gates.sh --with-perf  # also map-tick perf sample
 #   tools/eoa_full_test_gates.sh --log DIR    # write logs under DIR (plus eoa-gates-step-timings.json)
 #
-# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (one Godot process per case a–g; expected wall unfixed: several minutes total; fixed: < ~70s total), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest.
+# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (one Godot process per case a–g; expected wall unfixed: several minutes total; fixed: < ~70s total), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest.
 # Full path also runs launch_campaign_save1_identity (MW200 SaveStateHash identity + 60-day twin).
 # Full path calls tools/run_godot.sh, which exits 1 immediately if no binary
 # is found (fail-closed; it must not hang).
@@ -289,6 +289,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     log "FAIL headless_dr1_menu_load GODOT_BUSY"
     log "FAIL headless_dr1_esc GODOT_BUSY"
     log "FAIL headless_dr1_title GODOT_BUSY"
+    log "FAIL headless_dr2_attack_readout GODOT_BUSY"
     FAILED=1
   else
     run_step headless_garrison1 env \
@@ -743,6 +744,24 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       if ! grep -q "HeadlessDr1TitleTest: RESULT=PASS" "$log"; then
         echo "[eoa-gates] FAIL headless_dr1_title missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
+    run_step headless_dr2_attack_readout bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessDr2AttackReadoutTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr2_attack_readout SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessDr2AttackReadoutTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr2_attack_readout missing RESULT=PASS"
         exit 1
       fi
       exit "$code"
