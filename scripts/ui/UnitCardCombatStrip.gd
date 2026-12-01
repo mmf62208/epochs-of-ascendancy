@@ -17,6 +17,15 @@ static func lines_for(formation: Object) -> PackedStringArray:
 	if fold.is_empty() or fold.begins_with("Strength"):
 		fold = "Fill —% · TOE —"
 	lines.append(fold)
+	# Under Fill/TOE. MapRenderer keeps Supply / Below / Fill on the card face.
+	var supply_lines := _land_supply_card_lines(formation)
+	for sup_i in supply_lines.size():
+		var sup_ln := str(supply_lines[sup_i]).strip_edges()
+		if not sup_ln.is_empty():
+			lines.append(sup_ln)
+	var fill_why := _fill_reason_line(formation)
+	if not fill_why.is_empty():
+		lines.append(fill_why)
 	var xp := _safe_float_prop(formation, "combat_experience", 48.0)
 	lines.append("XP %s" % xp_band(xp))
 	if "planning" in formation:
@@ -27,10 +36,6 @@ static func lines_for(formation: Object) -> PackedStringArray:
 		var loss := str(formation.get("last_equip_loss_plain")).strip_edges()
 		if not loss.is_empty():
 			lines.append(loss)
-	if "last_supply_plain" in formation:
-		var sup := str(formation.get("last_supply_plain")).strip_edges()
-		if not sup.is_empty():
-			lines.append(sup)
 	var str_v := _safe_float_prop(formation, "strength", 1.0)
 	lines.append("Strength %.0f%%" % _as_percent(str_v))
 	var ft := str(formation.get("formation_type")) if "formation_type" in formation else ""
@@ -118,6 +123,12 @@ static func tooltip_lines_for(formation: Object) -> PackedStringArray:
 	var stock := _stockpile_stock_line(formation)
 	if not stock.is_empty():
 		tips.append(stock)
+	# Battle stamp stays on the tooltip for air/fleet/space. Land uses the live
+	# capture-gate line on the card face instead of this snapshot.
+	if not _is_land_supply_formation(formation) and "last_supply_plain" in formation:
+		var stamped := str(formation.get("last_supply_plain")).strip_edges()
+		if not stamped.is_empty():
+			tips.append(stamped)
 	var clog := _combat_log_tip_lines(formation)
 	for ln in clog:
 		tips.append(ln)
@@ -285,6 +296,113 @@ static func _fill_toe_fold_line(formation: Object, comp: Dictionary) -> String:
 	if fill_s.is_empty():
 		return toe_s
 	return "%s · %s" % [fill_s, toe_s]
+
+
+## Land supply readout. Same pure read as the empty-hex capture gate
+## (BattleManager._land_side_supply_state). No public wrapper; do not edit
+## BattleManager. Air, fleet, and space formations stay without this line.
+static func _is_land_supply_formation(formation: Object) -> bool:
+	if formation == null or not is_instance_valid(formation):
+		return false
+	var ft := ""
+	if "formation_type" in formation:
+		ft = str(formation.get("formation_type")).strip_edges().to_lower()
+	if ft == "air_wing" or ft == "air_squadron" or ft == "air_group":
+		return false
+	if ft == "fleet" or ft == "task_force" or ft == "ship":
+		return false
+	if ft == "space_wing" or ft == "orbital_group":
+		return false
+	return true
+
+
+static func _land_supply_card_lines(formation: Object) -> PackedStringArray:
+	var out: PackedStringArray = PackedStringArray()
+	if not _is_land_supply_formation(formation):
+		return out
+	var tag := ""
+	if "country_tag" in formation:
+		tag = str(formation.get("country_tag")).strip_edges().to_upper()
+	var pid := -1
+	if "stationed_province_id" in formation:
+		var pid_v: Variant = formation.get("stationed_province_id")
+		if typeof(pid_v) == TYPE_INT or typeof(pid_v) == TYPE_FLOAT:
+			pid = int(pid_v)
+	if tag.is_empty() or pid <= 0:
+		return out
+	if typeof(MapManager) == TYPE_NIL or MapManager == null or not MapManager.has_method("get_province"):
+		return out
+	var prov: Province = MapManager.get_province(pid)
+	if prov == null:
+		return out
+	if typeof(BattleManager) == TYPE_NIL or BattleManager == null:
+		return out
+	if not BattleManager.has_method("_land_side_supply_state"):
+		return out
+	var raw: Variant = BattleManager.call("_land_side_supply_state", tag, pid)
+	if not (raw is Dictionary):
+		return out
+	var state: Dictionary = raw as Dictionary
+	var supply := float(state.get("supply", 1.0))
+	var friends := int(state.get("friends", 0))
+	var kind := str(state.get("kind", "connected"))
+	var pct := int(round(supply * 100.0))
+	var line := "Supply %d%% · connected" % pct
+	if kind == "pocket":
+		line = "Supply %d%% · POCKET: no friendly neighbouring hex" % pct
+	elif kind == "encircled":
+		line = "Supply %d%% · ENCIRCLED" % pct
+	elif kind == "thin":
+		if friends == 1:
+			line = "Supply %d%% · thin corridor (1 friendly neighbour)" % pct
+		else:
+			line = "Supply %d%% · thin corridor (%d friendly neighbours)" % [pct, friends]
+	out.append(line)
+	var min_supply := float(BattleManager.LIGHT_CAPTURE_MIN_SUPPLY)
+	if supply + 0.0001 < min_supply:
+		var min_pct := int(round(min_supply * 100.0))
+		out.append("Below %d%%: cannot capture empty hexes from here" % min_pct)
+	return out
+
+
+## Plain reason when tracked Fill is 0–49%. Fill is equipment vs TOE, never supply.
+static func _fill_reason_line(formation: Object) -> String:
+	if formation == null or not is_instance_valid(formation):
+		return ""
+	if not _fill_is_tracked(formation):
+		return ""
+	var pct := shared_display_percent(formation)
+	if pct < 0 or pct >= 50:
+		return ""
+	var why := "equipment on hand is below half the TOE"
+	if pct <= 0:
+		why = "no equipment issued yet"
+	var stock := _fill_stockpile_clause(formation)
+	var tail := "Fill refills daily from your national stockpile; it is not supply and not strength."
+	if stock.is_empty():
+		return "Fill %d%%: %s. %s" % [pct, why, tail]
+	return "Fill %d%%: %s. %s %s" % [pct, why, stock, tail]
+
+
+## Uses _stockpile_stock_line. Empty string when the stockpile cannot be read.
+## "National stockpile is empty." only after a real stockpile dictionary comes back at zero.
+static func _fill_stockpile_clause(formation: Object) -> String:
+	var stock_line := _stockpile_stock_line(formation)
+	if not stock_line.is_empty():
+		return "National stockpile is not empty (%s)." % stock_line
+	if typeof(ProductionManager) == TYPE_NIL or ProductionManager == null:
+		return ""
+	if not ProductionManager.has_method("get_country_equipment_stockpile"):
+		return ""
+	var tag := ""
+	if formation != null and is_instance_valid(formation) and "country_tag" in formation:
+		tag = str(formation.get("country_tag")).strip_edges().to_upper()
+	if tag.is_empty():
+		return ""
+	var st_v: Variant = ProductionManager.call("get_country_equipment_stockpile", tag)
+	if not (st_v is Dictionary):
+		return ""
+	return "National stockpile is empty."
 
 
 static func _stockpile_stock_line(formation: Object) -> String:
