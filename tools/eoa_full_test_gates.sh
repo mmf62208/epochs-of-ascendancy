@@ -4,11 +4,12 @@
 #
 # Usage (from repo root):
 #   tools/eoa_full_test_gates.sh
-#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1, audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout
+#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout
 #   tools/eoa_full_test_gates.sh --with-perf  # also map-tick perf sample
 #   tools/eoa_full_test_gates.sh --log DIR    # write logs under DIR (plus eoa-gates-step-timings.json)
 #
-# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (one Godot process per case a–g; expected wall unfixed: several minutes total; fixed: < ~70s total), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest.
+# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (DR2-FU-10: cases a–f share one Godot process and free OrderCommandPanel between cases, so each case still opens a fresh panel; case g stays its own process for DesignManager cache invalidation with no panel; warm add_child budget is 620ms — typical 406–451 and loaded 510 pass, 1.5× typical high 676 fails; nothing moved out of --quick), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest, then HeadlessDr3SupplyReadoutTest.
+# DR2-FU-10 moved nothing out of --quick. test_eng_map_finish2.test_map_integrity_not_up still runs here; its invalid-polygon assert scans only the ids it checks (same predicate; full-board scan remains the default of count_invalid_polygons). The full gate (no --quick) still does not launch HeadlessOrdersPerf1Test or HeadlessGarrison1Test.
 # Full path also runs launch_campaign_save1_identity (MW200 SaveStateHash identity + 60-day twin).
 # Full path calls tools/run_godot.sh, which exits 1 immediately if no binary
 # is found (fail-closed; it must not hang).
@@ -37,7 +38,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,16p' "$0"
       exit 0
       ;;
     *)
@@ -370,9 +371,13 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
-    # HeadlessOrdersPerf1Test: one Godot process per case a–g.
-    # Expected wall: unfixed several minutes total; fixed < ~70s total.
-    # Per-case timeout = cap + margin (150s a–f, 400s g); --kill-after=10 SIGKILL backstop.
+    # HeadlessOrdersPerf1Test (DR2-FU-10): cases a–f share one Godot boot.
+    # The test frees OrderCommandPanel between those cases, so each case still
+    # starts with no live panel (same measurement entry as one process per case).
+    # Case g stays a second process: DesignManager cache invalidation, no panel.
+    # Nothing moved out of --quick. Full gate does not launch this test.
+    # Batch cap 240s; g cap 400s; --kill-after=10 SIGKILL backstop.
+    # In-test watchdog still hard-kills a hung step at 120s (300s for g revoke).
     run_step headless_orders_perf1 bash -c '
       exec 9>"${HOME}/.eoa_godot.lock"
       flock -n 9 || exit 1
@@ -425,12 +430,7 @@ if [[ "$QUICK" -eq 1 ]]; then
           echo "HeadlessOrdersPerf1Test: case=$case PASS"
         fi
       }
-      run_one a 150
-      run_one b 150
-      run_one c 150
-      run_one d 150
-      run_one e 150
-      run_one f 150
+      run_one "a,b,c,d,e,f" 240
       run_one g 400
       if [ "$nfail" -eq 0 ]; then
         echo "HeadlessOrdersPerf1Test: RESULT=PASS failures=0 cases_failed=[]"
