@@ -456,27 +456,34 @@ def _ring_of_base_point(points) -> List[Tuple[float, float]]:
     return _clean([(float(p[0]), float(p[1])) for p in points])
 
 
-def count_invalid_polygons(board: Path = DEFAULT_DIR) -> dict:
+def count_invalid_polygons(board: Path = DEFAULT_DIR, only_ids: Optional[Iterable[int]] = None) -> dict:
     """Rings Godot cannot triangulate: short, empty, or self-crossing.
 
     A self-crossing is a non-adjacent edge meeting, the same test as
     gap_china2_outline._self_kinds, counted once per province.
+
+    ``only_ids`` limits the scan to those province ids. The predicate is
+    unchanged. Omit it to scan the whole board (apply scripts, measure CLI).
     """
     from gap_china2_outline import _self_kinds
 
+    wanted = None if only_ids is None else {int(i) for i in only_ids}
     geo = _load(board / "provinces_geometry.json")
     bad = []
     for g in geo["provinces"]:
+        pid = int(g["id"])
+        if wanted is not None and pid not in wanted:
+            continue
         ring = _ring_of_base_point(g.get("points") or [])
         if len(ring) < 3:
-            bad.append({"id": int(g["id"]), "kind": "short"})
+            bad.append({"id": pid, "kind": "short"})
             continue
         if abs(_area(ring)) < 0.5:
-            bad.append({"id": int(g["id"]), "kind": "sliver"})
+            bad.append({"id": pid, "kind": "sliver"})
             continue
         kinds = _self_kinds(ring)
         if kinds:
-            bad.append({"id": int(g["id"]), "kind": kinds[0]})
+            bad.append({"id": pid, "kind": kinds[0]})
     return {"count": len(bad), "ids": bad}
 
 

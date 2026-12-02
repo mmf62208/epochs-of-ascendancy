@@ -130,7 +130,11 @@ class EngMapFinish2Test(unittest.TestCase):
         )
 
     def test_map_integrity_not_up(self) -> None:
-        inv = count_invalid_polygons(BOARD)
+        # The assert is only these ids (and the Lake Ontario pairs below).
+        # A full-board self-cross scan is the same predicate on every ring
+        # (~66s here) and its other hits are not this assert, so the scan
+        # stays on the ids the assert names. Callers that omit only_ids
+        # still walk the whole board.
         our = {
             NY_WEST_ID,
             LAKE_ONTARIO_ID,
@@ -145,6 +149,7 @@ class EngMapFinish2Test(unittest.TestCase):
             LONDON_ID,
             WINDSOR_SARNIA_ID,
         }
+        inv = count_invalid_polygons(BOARD, only_ids=our)
         bad_ours = [row for row in inv.get("ids") or [] if int(row.get("id") or 0) in our]
         self.assertEqual(bad_ours, [])
         overlaps = count_land_sea_overlaps(BOARD, min_px=2)
