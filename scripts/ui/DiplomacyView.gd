@@ -121,7 +121,8 @@ func _ready() -> void:
 	close_btn.pressed.connect(_on_close_pressed)
 
 	# Default selection. A chip click can set eoa_focus_country before the window opens.
-	_selected_country = "GER" if _player_country != "GER" else "SOV"
+	# That meta still wins over war, chip, and the old GER/SOV fallback.
+	_selected_country = _default_country()
 	if has_meta("eoa_focus_country"):
 		var focused := str(get_meta("eoa_focus_country")).strip_edges().to_upper()
 		if not focused.is_empty():
@@ -135,6 +136,26 @@ func _ready() -> void:
 	margin.modulate.a = 0.0
 	var tw := create_tween()
 	tw.tween_property(margin, "modulate:a", 1.0, 0.12)
+
+## (a) current war enemy, (b) non-GER first-session chip target, (c) GER/SOV fallback.
+## Germany at peace stays on SOV. The chip goal for GER is France; applying it
+## here would move the peace default off SOV.
+func _default_country() -> String:
+	var player := str(_player_country).strip_edges().to_upper()
+	if typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.loop_enabled():
+		var enemies: Array = WarStateDomain.enemies_of(player)
+		if not enemies.is_empty():
+			var foe := str(enemies[0]).strip_edges().to_upper()
+			if not foe.is_empty() and foe != player:
+				return foe
+	if player != "GER" and typeof(PlayNextHook) != TYPE_NIL:
+		var chip := PlayNextHook.chip_goal_target_tag(player)
+		if not chip.is_empty() and chip != player:
+			return chip
+	if player != "GER":
+		return "GER"
+	return "SOV"
+
 
 ## Pre-select a nation. Safe before the window enters the tree.
 func focus_country(tag: String) -> void:
@@ -521,6 +542,8 @@ func _on_justify_war_pressed() -> void:
 		if typeof(LeaderEventUI) != TYPE_NIL:
 			LeaderEventUI.show_toast("Justification started", 2.5)
 	_sync_justify_button()
+	if typeof(CampaignWarChrome) != TYPE_NIL:
+		CampaignWarChrome.refresh_open_buttons()
 
 func _on_country_selected(_index: int) -> void:
 	var meta: Variant = country_selector.get_item_metadata(_index)

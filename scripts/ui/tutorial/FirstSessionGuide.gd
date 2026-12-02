@@ -188,6 +188,10 @@ func _build_layer() -> void:
 
 
 func _connect_signals() -> void:
+	if typeof(CampaignWarChrome) != TYPE_NIL:
+		CampaignWarChrome.ensure_ready_watch()
+	if typeof(PlayNextHook) != TYPE_NIL:
+		PlayNextHook.ensure_chip_watch()
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
 		if not TimeManager.game_day_advanced.is_connected(_on_day):
 			TimeManager.game_day_advanced.connect(_on_day)
@@ -382,8 +386,40 @@ func _present_card(result: Dictionary) -> void:
 	if not _card_model_unchanged(result):
 		_card.present(result)
 	_card.set_dont_show_again(_dont_show)
+	_fit_card_to_copy(result)
 	_spotlight.visible = bool(result.get("spotlight", false))
 	_update_highlight(result)
+
+
+## Ready/declare copy is longer than TutorialCard's 4-line body cap. Unclip
+## and hug so "Poland." and "Declaring does not move troops." stay visible.
+func _fit_card_to_copy(result: Dictionary) -> void:
+	if _card == null or not is_instance_valid(_card):
+		return
+	var body := _card.find_child("Body", true, false) as Label
+	if body == null:
+		return
+	var sid := str(result.get("step_id", ""))
+	var copy := str(result.get("body", body.text))
+	var ready_copy := sid == "declare" or copy.find("Declaring does not move troops") >= 0
+	if not ready_copy:
+		return
+	body.max_lines_visible = -1
+	body.clip_text = false
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_card.clip_contents = false
+	if _card.has_method("_hug_content"):
+		_card.call("_hug_content")
+	else:
+		_card.update_minimum_size()
+		var fitted := _card.get_combined_minimum_size()
+		var w := maxf(_card.size.x, fitted.x)
+		var h := fitted.y
+		_card.size = Vector2(w, h)
+	var min_s := _card.get_combined_minimum_size()
+	if _card.size.y + 1.0 < min_s.y:
+		_card.size.y = min_s.y
 
 
 func _hide_card() -> void:
@@ -1254,7 +1290,7 @@ func _avoid_rects_host(target_host: Rect2) -> Array:
 	var out: Array = []
 	if target_host.size.x > 1.0 and target_host.size.y > 1.0:
 		out.append(target_host.grow(AVOID_PAD))
-	for node_name in ["InfoPanel", "UnitDetailPopup", "OpenFightSheet"]:
+	for node_name in ["InfoPanel", "UnitDetailPopup", "OpenFightSheet", "PlayNextHookChip"]:
 		var node := _find_named(node_name)
 		if node is Control and _node_visible_in_tree(node):
 			out.append(_rect_to_host((node as Control).get_global_rect()))

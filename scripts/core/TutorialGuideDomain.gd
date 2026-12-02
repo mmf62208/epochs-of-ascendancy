@@ -12,6 +12,9 @@ const DEFAULT_TARGET_NAME := "Poland"
 const STEP_COUNT := 12
 const SAVE_FALLBACK_MINUTES := 15.0
 const FIGHT_WAIT_BODY := "Move a division onto the border with Poland"
+## Presented copy only. The JSON chip is a label, not a button (TutorialCard).
+const DECLARE_CARD_BODY := "The clock is paused because your claim is ready. The guide stopped time on purpose; this is not a freeze. Press 1x or Space to resume. The line on this card is a reminder, not a button. Click a Polish province and press Declare war on Poland in the province panel, or use Dipl. Declaring does not move troops."
+const JUSTIFY_WAIT_CARD_BODY := "Justifying takes 14 days. Unpause and let the clock run. When the claim is ready, the guide pauses the clock on purpose so you can declare. The guide pauses the game for you when it is ready."
 const WAR_SKIP_TITLE := "You are at war with %s"
 const QA_ENVS: PackedStringArray = [
 	"EOA_SKIP_TITLE",
@@ -339,12 +342,18 @@ static func _card_result(
 	complete: bool
 ) -> Dictionary:
 	var accent := str(step.get("accent", "cyan"))
+	var sid := str(step.get("id", ""))
 	var body := body_override
 	if body.is_empty():
-		if str(step.get("id", "")) == "justify" and not bool(snapshot.get("inspector_on_target", false)):
+		if sid == "justify" and not bool(snapshot.get("inspector_on_target", false)):
 			body = str(step.get("body_no_inspector", step.get("body", "")))
 		else:
 			body = str(step.get("body", ""))
+	if state != "done" and body_override.is_empty():
+		if sid == "declare":
+			body = DECLARE_CARD_BODY
+		elif sid == "justify_wait":
+			body = JUSTIFY_WAIT_CARD_BODY
 	var title := str(step.get("title", ""))
 	var done_title := str(step.get("done_title", ""))
 	var done_body := str(step.get("done_body", ""))
@@ -380,6 +389,14 @@ static func _card_result(
 	if raw_keys is Array:
 		for k in raw_keys:
 			keys.append(fill_copy(str(k), snapshot))
+	if sid == "declare" and state != "done":
+		var kept_keys: Array = []
+		for key_v in keys:
+			var key_s := str(key_v)
+			if key_s.begins_with("Declare war"):
+				continue
+			kept_keys.append(key_s)
+		keys = kept_keys
 	var progress_row := {}
 	var spec_prog: Variant = step.get("progress", {})
 	if spec_prog is Dictionary and not (spec_prog as Dictionary).is_empty():

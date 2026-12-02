@@ -7,6 +7,10 @@ signal news_posted(entry: Dictionary)
 
 const MAX_NEWS_ITEMS := 40
 const TOAST_DURATION_SEC := 6.0
+const TOAST_LAYER_DEFAULT := 90
+## Above FirstSessionGuide (118), below the campaign end screen (125).
+const READY_NOTICE_LAYER := 119
+const READY_NOTICE_TITLE := "Justification ready"
 const TOAST_DISMISSING_META := "eoa_toast_dismissing"
 const NOTICE_CLOSE_GROUP := "eoa_ui_close_x"
 const TOAST_PTR_MOVE_PX: float = 6.0
@@ -36,6 +40,8 @@ var _toast_ptr_anchor: Vector2 = Vector2.ZERO
 ## Headless INPUT-1 / toast-click guards opt in. Product `post_news` / `show_toast`
 ## stay skipped in headless so Maginot / CompleteTest quit after RESULT=PASS.
 var force_toast_ui: bool = false
+## Headless DR-4: opt the coalesce path on without a windowed DisplayServer.
+var force_live_f5_toast_path: bool = false
 ## After campaign_end latches: no new event windows (retirement, replacement).
 var _campaign_end_hold: bool = false
 
@@ -81,7 +87,7 @@ func _ensure_toast_layer() -> void:
 		return
 	_toast_layer = CanvasLayer.new()
 	_toast_layer.name = "LeaderNewsLayer"
-	_toast_layer.layer = 90
+	_toast_layer.layer = TOAST_LAYER_DEFAULT
 	add_child(_toast_layer)
 
 	_toast_container = VBoxContainer.new()
@@ -361,7 +367,7 @@ func _dismiss_leader_popups() -> void:
 			n.queue_free()
 
 
-func post_news(title: String, body: String, category: String = "general") -> void:
+func post_news(title: String, body: String, category: String = "general", always_show: bool = false) -> void:
 	var year := 1936
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_current_year"):
 		year = LeaderManager.get_current_year()
@@ -371,6 +377,7 @@ func post_news(title: String, body: String, category: String = "general") -> voi
 		"category": category,
 		"year": year,
 		"time": Time.get_unix_time_from_system(),
+		"always_show": always_show,
 	}
 	news_history.append(entry)
 	if news_history.size() > MAX_NEWS_ITEMS:
@@ -378,18 +385,19 @@ func post_news(title: String, body: String, category: String = "general") -> voi
 	news_posted.emit(entry)
 	if str(title).strip_edges() == "Province captured" or "Province captured" in str(body):
 		print(
-			"MAIN_FIX1_CAPTURE_SRC who=LeaderEventUI.post_news title=%s body=%s cat=%s skip_ui=%s coalesce=%s"
+			"MAIN_FIX1_CAPTURE_SRC who=LeaderEventUI.post_news title=%s body=%s cat=%s skip_ui=%s coalesce=%s always_show=%s"
 			% [
 				title,
 				body,
 				category,
 				str(_should_skip_toast_ui()),
-				str(_should_coalesce_live_f5_combat_toast(category)),
+				str(_should_coalesce_live_f5_combat_toast(category, always_show)),
+				str(always_show),
 			]
 		)
 	if _should_skip_toast_ui():
 		return
-	if _should_coalesce_live_f5_combat_toast(category):
+	if _should_coalesce_live_f5_combat_toast(category, always_show):
 		return
 	_show_toast(entry)
 
@@ -411,14 +419,20 @@ func _should_skip_toast_ui() -> bool:
 
 
 func _live_f5_toast_path() -> bool:
+	if force_live_f5_toast_path:
+		return true
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("is_live_f5_play_path"):
 		return bool(TimeManager.is_live_f5_play_path())
 	return DisplayServer.get_name() != "headless" and not OS.has_feature("dedicated_server")
 
 
-func _should_coalesce_live_f5_combat_toast(category: String) -> bool:
+func _should_coalesce_live_f5_combat_toast(category: String, always_show: bool = false) -> bool:
 	# Stacked Province-captured cards on layer 90 stole 4x/pause after ~6 Jan.
 	# Keep one combat toast; news_history still records every capture.
+	# Justification-ready notices pass always_show so an existing combat toast
+	# cannot drop them. Combat/capture coalescing is unchanged.
+	if always_show:
+		return false
 	if not _live_f5_toast_path():
 		return false
 	var cat := category.strip_edges().to_lower()
@@ -617,7 +631,10 @@ func _show_toast(entry: Dictionary) -> void:
 			"MAIN_FIX1_CAPTURE_SRC who=LeaderEventUI._show_toast title=%s body=%s"
 			% [str(entry.get("title", "")), str(entry.get("body", ""))]
 		)
+	if str(entry.get("title", "")).strip_edges() == READY_NOTICE_TITLE and bool(entry.get("always_show", false)):
+		panel.set_meta("eoa_justify_ready_toast", true)
 	_toast_container.add_child(panel)
+	_apply_ready_notice_layer(entry)
 	_trim_live_f5_toast_stack()
 	_trim_toast_stack_to(4)
 
@@ -662,6 +679,52 @@ func _dismiss_toast(panel: Variant = null) -> void:
 		# Deferred free so the same leftover release cannot pick while the
 		# Control is mid-pressed teardown (TipDismiss / BEGIN-1 leftover class).
 		call_deferred("_free_notice_toast_node", node)
+	_restore_toast_layer_after_ready_notice()
+
+
+func _guide_card_visible() -> bool:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var guide := tree.root.get_node_or_null("FirstSessionGuide")
+	if guide == null:
+		return false
+	var card: Variant = guide.get("_card")
+	if not (card is CanvasItem):
+		return false
+	var ci := card as CanvasItem
+	return ci.visible and ci.is_visible_in_tree()
+
+
+func _ready_notice_toast_open() -> bool:
+	if _toast_container == null:
+		return false
+	for c in _toast_container.get_children():
+		if c != null and c.has_meta("eoa_justify_ready_toast") and bool(c.get_meta("eoa_justify_ready_toast")):
+			return true
+	return false
+
+
+## Ready notice uses layer 119 every time it is shown, guide card or not.
+## Other toasts stay on the default layer. Dismiss restores 90.
+func _apply_ready_notice_layer(entry: Dictionary) -> void:
+	if _toast_layer == null:
+		return
+	var title := str(entry.get("title", "")).strip_edges()
+	var always := bool(entry.get("always_show", false))
+	if title == READY_NOTICE_TITLE and always:
+		_toast_layer.layer = READY_NOTICE_LAYER
+		return
+	if not _ready_notice_toast_open():
+		_toast_layer.layer = TOAST_LAYER_DEFAULT
+
+
+func _restore_toast_layer_after_ready_notice() -> void:
+	if _toast_layer == null:
+		return
+	if _ready_notice_toast_open():
+		return
+	_toast_layer.layer = TOAST_LAYER_DEFAULT
 
 
 func _user_close_toast(panel_ref: Variant) -> void:

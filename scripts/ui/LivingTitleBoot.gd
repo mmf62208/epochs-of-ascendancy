@@ -610,15 +610,15 @@ func _refresh_choice_buttons() -> void:
 			RetrowaveTheme.style_primary_button(ebtn)
 		else:
 			RetrowaveTheme.style_secondary_button(ebtn)
+	var place := str(NATION_LABELS.get(_tag, _tag))
 	if _begin_btn != null:
-		var place := str(NATION_LABELS.get(_tag, _tag))
 		_begin_btn.text = "Begin · %s · %d" % [place, _year]
 		_begin_btn.tooltip_text = begin_campaign_tooltip(_tag, _year)
 	if _status != null:
 		if smoke_auto_begin_enabled():
 			_status.text = "SMOKE AUTO-BEGIN armed — title will dismiss without a click. Product Begin/Esc still FAIL until post-boot EOA_LIVE_RAW_* arrives."
 		else:
-			_status.text = "Click Begin · Germany · 1936 or press Enter / Space. Esc opens Command Center; Esc again closes it (Esc is not required to start)."
+			_status.text = "Click Begin · %s · %d or press Enter / Space. Esc opens Command Center; Esc again closes it (Esc is not required to start)." % [place, _year]
 
 
 static func begin_campaign_tooltip(tag: String = "GER", year: int = 1936) -> String:
