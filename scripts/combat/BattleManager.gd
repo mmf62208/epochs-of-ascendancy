@@ -47,6 +47,8 @@ var _next_land_battle_seq: int = 1
 var _last_land_aar: Dictionary = {}
 ## Set when a light capture posts a notice. Empty when the capture does not run.
 var last_capture_notice: String = ""
+## FIRST-FIGHT-1: last player empty-hex continue/refusal (UI reads only).
+var last_player_siege_continue: Dictionary = {}
 ## Cover an empty own hex the day an enemy division stands next to it.
 const COVER_WITHIN_DAYS := 1
 ## SIM-1104-A: empty-hex light capture pacing (contiguous pressure, one siege per tag).
@@ -1511,6 +1513,15 @@ func _notify_land_battle_day_surface() -> void:
 			mr.call_deferred("refresh_after_land_battle_day")
 
 
+func _notify_player_siege_continue_surface() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	for mr in tree.get_nodes_in_group("map_renderer"):
+		if mr.has_method("refresh_after_player_siege_continue"):
+			mr.call_deferred("refresh_after_player_siege_continue")
+
+
 func get_open_land_battles() -> Array:
 	var out: Array = []
 	for raw in _open_land_battles:
@@ -2135,6 +2146,170 @@ func _active_empty_siege_opportunity(tag: String) -> Dictionary:
 		"siege_continue": true,
 		"defender_power": 1.0,
 	}
+
+
+## Same player-tag resolution as try_ai_start_land_battles (1052-1063).
+func _human_player_tag_for_land() -> String:
+	var player_tag := "GER"
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		var pt := str(LeaderManager.call("get_player_country_tag")).strip_edges().to_upper()
+		if not pt.is_empty():
+			player_tag = pt
+	elif typeof(SessionPlayers) != TYPE_NIL:
+		for slot in SessionPlayers.slots:
+			if slot is Dictionary and str((slot as Dictionary).get("control", "")).to_lower() == "human":
+				var ht := str((slot as Dictionary).get("tag", "")).strip_edges().to_upper()
+				if not ht.is_empty():
+					player_tag = ht
+				break
+	return player_tag
+
+
+func _empty_hex_siege_continue_refuse_reason(tag: String, row: Dictionary) -> String:
+	var to_id := int(row.get("to_id", -1))
+	var from_id := int(row.get("from_id", -1))
+	var fid := str(row.get("fid", "")).strip_edges()
+	if to_id <= 0 or from_id <= 0 or fid.is_empty():
+		return "siege no longer valid"
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return "siege no longer valid"
+	var target: Province = MapManager.get_province(to_id)
+	if target == null:
+		return "target missing"
+	var def_tag := _province_controller_tag(target)
+	if def_tag.is_empty() or def_tag == tag:
+		return "target no longer enemy"
+	if not get_divisions_at_province(to_id, def_tag).is_empty():
+		return "target now defended"
+	var gate: Dictionary = light_capture_allowed(tag, from_id, to_id, fid)
+	if not bool(gate.get("ok", false)):
+		return str(gate.get("reason", "siege no longer valid"))
+	return ""
+
+
+func player_empty_hex_siege_status(tag: String = "", to_id: int = -1, fid: String = "") -> String:
+	var t := tag.strip_edges().to_upper()
+	if t.is_empty():
+		t = _human_player_tag_for_land()
+	var row_v: Variant = _empty_hex_siege.get(t, {})
+	if not (row_v is Dictionary) or (row_v as Dictionary).is_empty():
+		return ""
+	var row: Dictionary = row_v
+	if to_id > 0 and int(row.get("to_id", -1)) != to_id:
+		return ""
+	var want_fid := fid.strip_edges()
+	if not want_fid.is_empty() and str(row.get("fid", "")) != want_fid:
+		return ""
+	var pname := "this hex"
+	var pid := int(row.get("to_id", -1))
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province") and pid > 0:
+		var p: Province = MapManager.get_province(pid)
+		if p != null:
+			var named := str(p.name).strip_edges()
+			if not named.is_empty():
+				pname = named
+	# Persistent status after the day's continue. Same-day re-click toast still
+	# uses already_today inside start_land_battle.
+	return empty_hex_siege_open_message(row, pname, false)
+
+
+func peek_last_player_siege_continue() -> Dictionary:
+	return last_player_siege_continue.duplicate()
+
+
+func apply_player_empty_hex_siege_command(cmd: Dictionary) -> Dictionary:
+	var action := str(cmd.get("action", "")).strip_edges()
+	if action != "continue_empty_hex_siege":
+		return {"success": false, "reason": "unknown action"}
+	var who := str(cmd.get("who", "")).strip_edges().to_upper()
+	var targets_v: Variant = cmd.get("targets", {})
+	var targets: Dictionary = targets_v if targets_v is Dictionary else {}
+	return start_land_battle(
+		who,
+		int(targets.get("to_id", -1)),
+		int(targets.get("from_id", -1)),
+		str(targets.get("fid", "")),
+	)
+
+
+## Daily player-only empty-hex continue. One command per day, outside the AI planner.
+func continue_player_empty_hex_sieges(day_index: int = 0) -> Dictionary:
+	var out := {
+		"ok": true,
+		"skipped": true,
+		"applied": false,
+		"captured": false,
+		"refused": false,
+		"reason": "",
+		"message": "",
+		"command": {},
+		"siege": {},
+		"day": int(day_index),
+	}
+	last_player_siege_continue = out
+	if include_player_in_ai_land_battles:
+		out["reason"] = "player_in_ai_land_battles"
+		last_player_siege_continue = out
+		return out
+	if not _interactive_light_sim():
+		out["reason"] = "not_light_sim"
+		last_player_siege_continue = out
+		return out
+	var player_tag := _human_player_tag_for_land()
+	if player_tag.is_empty():
+		out["reason"] = "no_player"
+		last_player_siege_continue = out
+		return out
+	var row_v: Variant = _empty_hex_siege.get(player_tag, {})
+	if not (row_v is Dictionary) or (row_v as Dictionary).is_empty():
+		out["reason"] = "no_siege"
+		last_player_siege_continue = out
+		return out
+	var row: Dictionary = row_v
+	var refuse := _empty_hex_siege_continue_refuse_reason(player_tag, row)
+	var opp: Dictionary = _active_empty_siege_opportunity(player_tag)
+	if opp.is_empty() or not refuse.is_empty():
+		if _empty_hex_siege.has(player_tag):
+			_empty_hex_siege.erase(player_tag)
+		out["ok"] = false
+		out["skipped"] = false
+		out["refused"] = true
+		out["reason"] = refuse if not refuse.is_empty() else "siege no longer valid"
+		out["message"] = str(out["reason"])
+		last_player_siege_continue = out
+		_notify_player_siege_continue_surface()
+		return out
+	var cmd := {
+		"who": player_tag,
+		"action": "continue_empty_hex_siege",
+		"targets": {
+			"from_id": int(opp.get("from_id", row.get("from_id", -1))),
+			"to_id": int(opp.get("to_id", row.get("to_id", -1))),
+			"fid": str(opp.get("formation_id", row.get("fid", ""))),
+		},
+		"day": int(day_index),
+	}
+	var applied: Dictionary = apply_player_empty_hex_siege_command(cmd)
+	var siege_raw: Variant = applied.get("siege", {})
+	var siege_d: Dictionary = siege_raw if siege_raw is Dictionary else {}
+	out["skipped"] = false
+	out["applied"] = true
+	out["command"] = cmd
+	out["ok"] = bool(applied.get("success", false))
+	out["siege"] = siege_d
+	out["captured"] = bool(siege_d.get("captured", false)) or bool(applied.get("light_capture", false))
+	if out["captured"]:
+		out["message"] = last_capture_notice
+		out["reason"] = last_capture_notice
+	else:
+		out["message"] = str(applied.get("message", applied.get("reason", "")))
+		out["reason"] = str(applied.get("reason", ""))
+		if not bool(applied.get("success", false)):
+			out["ok"] = false
+			out["refused"] = true
+	last_player_siege_continue = out
+	_notify_player_siege_continue_surface()
+	return out
 
 
 func _ai_min_attack_ratio(tag: String = "") -> float:
