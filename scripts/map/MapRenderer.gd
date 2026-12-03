@@ -553,6 +553,8 @@ var _last_combat_outcome_text: String = ""
 var _last_inspector_toast: String = ""
 ## COMBAT-1: last AAR line already shown so day_emit + post-tick do not double-toast.
 var _last_surfaced_aar_line: String = ""
+## FIRST-FIGHT-1: last auto-continue / capture / refusal toast already shown.
+var _last_surfaced_player_siege_line: String = ""
 
 var _btn_attack: Button = null
 var _btn_open_fight: Button = null
@@ -25973,6 +25975,12 @@ func compose_open_fight_view(
 		var capital_days := int(BattleManager.LIGHT_CAPTURE_CAPITAL_DAYS)
 		lines.append("No defenders")
 		lines.append(open_fight_empty_hex_line(str(tp.name), staging_name, days_needed, capital_days))
+		if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("player_empty_hex_siege_status"):
+			var live_siege := str(
+				BattleManager.call("player_empty_hex_siege_status", attacker_tag, enemy_pid, fid)
+			).strip_edges()
+			if not live_siege.is_empty():
+				lines.append(live_siege)
 		var allowed := true
 		var allow_reason := ""
 		var supply := 1.0
@@ -28763,6 +28771,41 @@ func refresh_after_land_battle_day() -> void:
 	_sync_land_battle_bubbles()
 	_refresh_open_fight_card_after_tick()
 	_surface_last_land_aar_toast()
+
+
+## FIRST-FIGHT-1: auto-continue toast / capture notice. Read-only; no world writes.
+func refresh_after_player_siege_continue() -> void:
+	_surface_player_siege_continue_toast()
+	_refresh_open_fight_card_after_tick()
+
+
+func _surface_player_siege_continue_toast() -> void:
+	if typeof(BattleManager) == TYPE_NIL:
+		return
+	var row: Dictionary = {}
+	if BattleManager.has_method("peek_last_player_siege_continue"):
+		var peeked: Variant = BattleManager.call("peek_last_player_siege_continue")
+		if peeked is Dictionary:
+			row = peeked
+	elif "last_player_siege_continue" in BattleManager:
+		var raw_v: Variant = BattleManager.get("last_player_siege_continue")
+		if raw_v is Dictionary:
+			row = raw_v
+	if bool(row.get("skipped", true)):
+		return
+	var toast := str(row.get("message", "")).strip_edges()
+	if toast.is_empty():
+		toast = str(row.get("reason", "")).strip_edges()
+	if bool(row.get("captured", false)):
+		var notice := ""
+		if "last_capture_notice" in BattleManager:
+			notice = str(BattleManager.get("last_capture_notice")).strip_edges()
+		if not notice.is_empty():
+			toast = notice
+	if toast.is_empty() or toast == _last_surfaced_player_siege_line:
+		return
+	_last_surfaced_player_siege_line = toast
+	_show_inspector_toast(toast, 3.2, bool(row.get("refused", false)))
 
 
 func _surface_last_land_aar_toast() -> void:
