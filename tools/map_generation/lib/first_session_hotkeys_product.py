@@ -719,7 +719,12 @@ def build_first_session_hotkeys_product(
             and "Attacker" in _slice_func(ren, "_show_open_fight_sheet")
             and "Defender" in _slice_func(ren, "_show_open_fight_sheet")
             and "Start battle" in _slice_func(ren, "_show_open_fight_sheet")
-            and "710739" in open_fn
+            and "710739" not in open_fn
+            and "710173" not in open_fn
+            and "field_designed_unit" not in open_fn
+            and "_open_fight_is_player_land" in open_fn
+            and "_open_fight_refuse_no_unit" in open_fn
+            and "_player_tag()" in open_fn
             and "ensure_playable_front_chips" not in open_fn
             and "func _try_open_land_unit_at_world" in ren
             and "_open_fight_from_formation_id" in _slice_func(ren, "_try_open_land_unit_at_world")

@@ -12,6 +12,7 @@
 # DR2-FU-10 moved nothing out of --quick. test_eng_map_finish2.test_map_integrity_not_up still runs here; its invalid-polygon assert scans only the ids it checks (same predicate; full-board scan remains the default of count_invalid_polygons). The full gate (no --quick) still does not launch HeadlessOrdersPerf1Test or HeadlessGarrison1Test.
 # Full path (no --quick) runs full_board_invalid_polygons before Godot: count_invalid_polygons on the whole board (no only_ids), ceiling 58. That step is not in --quick. A higher count fails; a lower count warns and the step still passes.
 # Full path also runs launch_campaign_save1_identity (MW200 SaveStateHash identity + 60-day twin).
+# Full path also runs headless_open_fight_owner1 (OPEN-FIGHT-OWNER-1). Not in --quick.
 # Full path calls tools/run_godot.sh, which exits 1 immediately if no binary
 # is found (fail-closed; it must not hang).
 # NE board/QC needs numpy+Pillow: pip install -r tools/map_generation/requirements.txt
@@ -1271,6 +1272,27 @@ else
 
   run_step launch_main_fix1_declare_toast \
     tools/eoa_main_fix1_declare_toast_guard.sh || fail
+
+  # OPEN-FIGHT-OWNER-1. Full lane only: tiny fixture, one Godot boot.
+  # Not in --quick (34 steps, ~580s / 585s bar stays put).
+  run_step headless_open_fight_owner1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessOpenFightOwner1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_open_fight_owner1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessOpenFightOwner1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_open_fight_owner1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
 
   if [[ "$WITH_PERF" -eq 1 ]]; then
     # Perf sample is evidence only — soft 30fps FAIL is OK
