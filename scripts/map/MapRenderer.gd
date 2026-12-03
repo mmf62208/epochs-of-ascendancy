@@ -26093,70 +26093,126 @@ func _style_open_fight_blocked_button(btn: Button) -> void:
 	btn.add_theme_color_override("font_disabled_color", dim)
 
 
+func _open_fight_is_player_land(fo: Object) -> bool:
+	if fo == null or not _formation_is_player_tag(fo):
+		return false
+	if _formation_type_blocks_land_open(fo) or _formation_is_fleet_counter(fo):
+		return false
+	var ft := str(fo.formation_type) if "formation_type" in fo else ""
+	return ft == Formation.TYPE_DIVISION or ft == Formation.TYPE_GARRISON
+
+
+func _open_fight_fid_is_player_land_for(fid: String, target_pid: int) -> bool:
+	var use := fid.strip_edges()
+	if use.is_empty() or typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return false
+	var fo: Object = LeaderManager.get_formation(use)
+	if not _open_fight_is_player_land(fo):
+		return false
+	var here := int(fo.stationed_province_id) if "stationed_province_id" in fo else -1
+	if here <= 0:
+		return false
+	if target_pid <= 0:
+		return true
+	return bool(_open_fight_neighbor_ids(target_pid).has(here))
+
+
+func _open_fight_open_player_land(fo: Object, fid: String) -> void:
+	var tag := _player_tag()
+	if "country_tag" in fo:
+		var row_tag := str(fo.country_tag).strip_edges().to_upper()
+		if not row_tag.is_empty():
+			tag = row_tag
+	var here := int(fo.stationed_province_id) if "stationed_province_id" in fo else -1
+	var enemy := -1
+	if here > 0:
+		enemy = _adjacent_enemy_province_id(here, tag)
+	selected_formation_id = fid
+	if here > 0:
+		attack_staging_province_id = here
+	_show_open_fight_sheet(fid, fo, here, enemy, tag)
+
+
+func _open_fight_open_candidate(use: Dictionary, focus_pid: int, rows: Array) -> void:
+	var tag := _player_tag()
+	var fo: Object = use.get("formation") as Object
+	var fid := str(use.get("fid", ""))
+	var from_pid := int(use.get("station_pid", focus_pid))
+	if fo != null and "country_tag" in fo:
+		var row_tag := str(fo.country_tag).strip_edges().to_upper()
+		if not row_tag.is_empty():
+			tag = row_tag
+	var enemy := -1
+	if from_pid > 0:
+		enemy = _adjacent_enemy_province_id(from_pid, tag)
+	selected_formation_id = fid
+	if from_pid > 0:
+		attack_staging_province_id = from_pid
+	_show_open_fight_sheet(fid, fo, from_pid, enemy, tag, rows)
+
+
+func _open_fight_first_player_land_on_a_front() -> Object:
+	# Empty id and no inspected hex (unit-card fallback). The player's own
+	# stationed land unit that already touches an enemy. Never another country.
+	var tag := _player_tag()
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formations_for_country"):
+		return null
+	for f_v in LeaderManager.get_formations_for_country(tag):
+		var f: Object = f_v as Object
+		if not _open_fight_is_player_land(f):
+			continue
+		var here := int(f.stationed_province_id) if "stationed_province_id" in f else -1
+		if here <= 0:
+			continue
+		if _adjacent_enemy_province_id(here, tag) > 0:
+			return f
+	return null
+
+
+func _open_fight_refuse_no_unit(tag: String, focus_pid: int) -> void:
+	_open_fight_hop2_enemy_pid = -1
+	_open_fight_hop2_enemy_name = ""
+	_show_open_fight_sheet("", null, focus_pid, -1, tag, [], "No unit in range, march first.")
+
+
 func _open_fight_from_formation_id(fid: String) -> void:
 	if _open_fight_keeps_domain_card(fid):
 		return
-	# Prefer the selected unit's current hex + an adjacent enemy so Play can
-	# Open fight → Start without Ctrl (xdotool Ctrl is intermittent).
-	# First-session fallback stays GER Maginot 710173 → FRA 710739.
-	# COMBAT-1: `_adjacent_enemy_province_id` prefers a neighbor with
-	# defending units (Play soft: empty Haut-Rhin was first, instant capture).
-	# The province inspector does not use this fallback. It calls
-	# `_open_fight_from_inspector`, which only offers units in or next to
-	# the inspected province.
-	const GER_FRONT := 710173
-	const FRA_FRONT := 710739
+	# Player land unit at its real hex, or the player's unit in or next to the
+	# inspected province. A foreign or empty id does not spawn or teleport a
+	# German division onto the Maginot front.
 	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
 		_show_inspector_toast("Open fight · no army list", 3.0, true)
 		return
-	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("get_divisions_at_province"):
-		if BattleManager.get_divisions_at_province(FRA_FRONT, "FRA").is_empty() \
-				and LeaderManager.has_method("field_designed_unit"):
-			LeaderManager.field_designed_unit("FRA", "infantry_1936", FRA_FRONT, "land")
-		if BattleManager.get_divisions_at_province(GER_FRONT, "GER").is_empty() \
-				and LeaderManager.has_method("field_designed_unit"):
-			LeaderManager.field_designed_unit("GER", "panzer_iii_j_medium", GER_FRONT, "land")
-	var att_fid := ""
-	var fo: Object = LeaderManager.get_formation(fid) if not fid.is_empty() else null
-	var from_pid := GER_FRONT
-	var enemy_pid := FRA_FRONT
-	if fo != null and "country_tag" in fo:
-		att_fid = fid
-		var tag_here := str(fo.country_tag).strip_edges().to_upper()
+	var use_fid := fid.strip_edges()
+	var fo: Object = LeaderManager.get_formation(use_fid) if not use_fid.is_empty() else null
+	if _open_fight_is_player_land(fo):
 		var here := int(fo.stationed_province_id) if "stationed_province_id" in fo else -1
-		var local_enemy := _adjacent_enemy_province_id(here, tag_here)
 		if here > 0:
-			# FIRST20-UX-WAR: a stationed unit keeps its hex. Empty enemy
-			# opens the existing "No adjacent enemy" sheet — do not teleport
-			# to Maginot (first-session empty-fid fallback stays below).
-			from_pid = here
-			enemy_pid = local_enemy
-		elif tag_here == "GER":
-			if "stationed_province_id" in fo:
-				fo.stationed_province_id = GER_FRONT
-			from_pid = GER_FRONT
-			enemy_pid = FRA_FRONT
-	if att_fid.is_empty() and LeaderManager.has_method("get_formations_for_country"):
-		for f in LeaderManager.get_formations_for_country("GER"):
-			if f == null:
-				continue
-			var ft := str(f.formation_type) if "formation_type" in f else ""
-			if ft != Formation.TYPE_DIVISION and ft != Formation.TYPE_GARRISON:
-				continue
-			if "stationed_province_id" in f:
-				f.stationed_province_id = GER_FRONT
-			att_fid = str(f.formation_id) if "formation_id" in f else ""
-			fo = f
-			from_pid = GER_FRONT
-			enemy_pid = FRA_FRONT
-			break
-	if att_fid.is_empty() or fo == null:
-		# Still open the Maginot sheet — Play: button was tooltip-only / no-op.
-		_show_open_fight_sheet("", null, GER_FRONT, FRA_FRONT, "GER")
+			_open_fight_open_player_land(fo, use_fid)
+			return
+	var focus_pid := selected_province_id
+	if focus_pid <= 0:
+		focus_pid = attack_staging_province_id
+	if focus_pid > 0:
+		var rows: Array = _open_fight_candidates_for_province(focus_pid)
+		if rows.is_empty():
+			_open_fight_refuse_no_unit(_player_tag(), focus_pid)
+			return
+		var use: Dictionary = rows[0]
+		if not use_fid.is_empty():
+			for row_v in rows:
+				if row_v is Dictionary and str((row_v as Dictionary).get("fid", "")) == use_fid:
+					use = row_v
+					break
+		_open_fight_open_candidate(use, focus_pid, rows)
 		return
-	selected_formation_id = att_fid
-	attack_staging_province_id = from_pid
-	_show_open_fight_sheet(att_fid, fo, from_pid, enemy_pid, str(fo.country_tag) if "country_tag" in fo else "GER")
+	var parked: Object = _open_fight_first_player_land_on_a_front()
+	if parked != null:
+		var parked_fid := str(parked.formation_id) if "formation_id" in parked else ""
+		_open_fight_open_player_land(parked, parked_fid)
+		return
+	_open_fight_refuse_no_unit(_player_tag(), -1)
 
 
 func _open_fight_owner_is_at_war(tag: String, other: String) -> bool:
@@ -26339,7 +26395,8 @@ func _show_open_fight_sheet(
 	from_pid: int,
 	enemy_pid: int,
 	attacker_tag: String,
-	candidates: Array = []
+	candidates: Array = [],
+	extra_line: String = "",
 ) -> void:
 	var ui := get_node_or_null("UI") as CanvasLayer
 	if ui == null:
@@ -26457,6 +26514,9 @@ func _show_open_fight_sheet(
 			lines.append("Units · %s" % ", ".join(unit_bits))
 	elif fid.is_empty():
 		lines.append("No unit in or next to this province.")
+	var note := extra_line.strip_edges()
+	if not note.is_empty():
+		lines.append(note)
 	body.text = "\n".join(lines)
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_body_label(body)
@@ -26515,7 +26575,14 @@ func _try_execute_province_attack(target_pid: int, target_province: Province) ->
 		_show_inspector_toast("Set player country (TopInfoBar) before attacking.", 3.0, true)
 		return true
 	# Play: Ctrl+click must open the Attacker/Defender sheet (not a toast / not a silent no-op).
-	_open_fight_from_formation_id(selected_formation_id)
+	# The sheet is the player's unit for this hex. An empty or foreign selection
+	# must not open another country's front.
+	if target_pid > 0:
+		selected_province_id = target_pid
+	var fight_fid := selected_formation_id
+	if not _open_fight_fid_is_player_land_for(fight_fid, target_pid):
+		fight_fid = ""
+	_open_fight_from_formation_id(fight_fid)
 	return true
 
 	var from_pid := attack_staging_province_id
