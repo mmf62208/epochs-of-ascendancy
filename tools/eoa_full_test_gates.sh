@@ -10,6 +10,7 @@
 #
 # --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (DR2-FU-10: cases a–f share one Godot process and free OrderCommandPanel between cases, so each case still opens a fresh panel; case g stays its own process for DesignManager cache invalidation with no panel; warm add_child budget is 620ms — typical 406–451 and loaded 510 pass, 1.5× typical high 676 fails; nothing moved out of --quick), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest, then HeadlessDr3SupplyReadoutTest.
 # DR2-FU-10 moved nothing out of --quick. test_eng_map_finish2.test_map_integrity_not_up still runs here; its invalid-polygon assert scans only the ids it checks (same predicate; full-board scan remains the default of count_invalid_polygons). The full gate (no --quick) still does not launch HeadlessOrdersPerf1Test or HeadlessGarrison1Test.
+# Full path (no --quick) runs full_board_invalid_polygons before Godot: count_invalid_polygons on the whole board (no only_ids), ceiling 58. That step is not in --quick. A higher count fails; a lower count warns and the step still passes.
 # Full path also runs launch_campaign_save1_identity (MW200 SaveStateHash identity + 60-day twin).
 # Full path calls tools/run_godot.sh, which exits 1 immediately if no binary
 # is found (fail-closed; it must not hang).
@@ -38,7 +39,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,16p' "$0"
+      sed -n '2,17p' "$0"
       exit 0
       ;;
     *)
@@ -794,6 +795,14 @@ if [[ "$QUICK" -eq 1 ]]; then
   emit_timing_report
   exit 1
 fi
+
+# POLY-SCAN-NIGHTLY: full-board invalid-polygon ceiling. Not a --quick step.
+# unit_board_play_path still runs test_eng_map_finish2, which scans only the
+# ids that assert names. This step calls count_invalid_polygons with no
+# only_ids. Count above 58 fails. A drop prints a warning and still passes.
+run_step full_board_invalid_polygons \
+  "$PYTHON" -m unittest \
+    tools.map_generation.tests.test_full_board_invalid_polygons -v || fail
 
 # --- Godot headless (full) ---
 if [[ ! -x tools/run_godot.sh ]]; then
