@@ -174,6 +174,11 @@ var _designs_version: int = 0
 var _active_designs_memo: Dictionary = {}
 ## tag|version|templates|year|tech|factory_fp -> classification pack
 var _classification_pack_memo: Dictionary = {}
+## Memory-only role counts for is_only_design_in_role. Not saved.
+## Key is tag|designs_version|template_count|tech fingerprint (ids, not just a count).
+var _role_count_memo: Dictionary = {}
+var _role_count_key: String = ""
+var _role_count_ready: bool = false
 
 
 func get_designs_version() -> int:
@@ -184,6 +189,9 @@ func _bump_designs_version() -> void:
 	_designs_version += 1
 	_active_designs_memo.clear()
 	_classification_pack_memo.clear()
+	_role_count_memo.clear()
+	_role_count_key = ""
+	_role_count_ready = false
 
 
 func _ready() -> void:
@@ -352,6 +360,13 @@ func get_design_domain(design_id: String) -> String:
 func is_only_design_in_role(country_tag: String, design_id: String) -> bool:
 	var tag := _norm_tag(country_tag)
 	var role := get_lifecycle_role(design_id)
+	return int(_role_buildable_counts(tag).get(role, 0)) <= 1
+
+
+## Test hook: the pre-cache per-call scan. Not used by the picker.
+func debug_is_only_design_in_role_uncached(country_tag: String, design_id: String) -> bool:
+	var tag := _norm_tag(country_tag)
+	var role := get_lifecycle_role(design_id)
 	var count := 0
 	for did in _buildable_design_ids(tag, null):
 		if get_lifecycle_role(did) != role:
@@ -359,6 +374,65 @@ func is_only_design_in_role(country_tag: String, design_id: String) -> bool:
 		if _is_tech_buildable(tag, did):
 			count += 1
 	return count <= 1
+
+
+## Same loop as the old per-call scan: buildable ids, then tech re-check, counted by role.
+## One pass per cache key so picker rows do not rescan the catalog for every label.
+func _role_buildable_counts(country_tag: String) -> Dictionary:
+	var tag := _norm_tag(country_tag)
+	var key := _role_count_cache_key(tag)
+	if _role_count_ready and key == _role_count_key:
+		return _role_count_memo
+	var counts: Dictionary = {}
+	for did in _buildable_design_ids(tag, null):
+		if not _is_tech_buildable(tag, did):
+			continue
+		var role := get_lifecycle_role(did)
+		counts[role] = int(counts.get(role, 0)) + 1
+	_role_count_memo = counts
+	_role_count_key = key
+	_role_count_ready = true
+	return _role_count_memo
+
+
+func _role_count_cache_key(tag: String) -> String:
+	return "%s|%d|%d|%s" % [
+		tag,
+		_designs_version,
+		_template_count(),
+		_tech_state_fingerprint(tag),
+	]
+
+
+## Completed-tech ids plus category unlocks and rule flags, so a same-count swap invalidates.
+func _tech_state_fingerprint(country_tag: String) -> String:
+	var tag := _norm_tag(country_tag)
+	if typeof(TechnologyManager) == TYPE_NIL or tag.is_empty():
+		return "0"
+	if not ("country_state" in TechnologyManager):
+		return "0"
+	var cs: Variant = TechnologyManager.country_state
+	if not (cs is Dictionary):
+		return "0"
+	var st: Variant = (cs as Dictionary).get(tag, {})
+	if not (st is Dictionary):
+		return "0"
+	var state: Dictionary = st as Dictionary
+	var ids: PackedStringArray = PackedStringArray()
+	var completed: Variant = state.get("completed", {})
+	if completed is Dictionary:
+		for tech_id in (completed as Dictionary).keys():
+			ids.append("c:%s" % str(tech_id))
+	var cats: Variant = state.get("unlocked_production_categories", {})
+	if cats is Dictionary:
+		for cat_id in (cats as Dictionary).keys():
+			ids.append("p:%s" % str(cat_id))
+	var flags: Variant = state.get("rule_flags", [])
+	if flags is Array:
+		for flag in flags:
+			ids.append("f:%s" % str(flag))
+	ids.sort()
+	return "|".join(ids) if not ids.is_empty() else "0"
 
 
 func get_design_nation_tag(design_id: String) -> String:
