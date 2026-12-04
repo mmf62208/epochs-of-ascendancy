@@ -29,6 +29,18 @@ const SUPPORT_RADIO_MODIFIERS: Dictionary = {
 	"radio_iii": {"encryption": 1.0},
 }
 
+## Session memory for province-fit scans. Not saved. Cleared when tech, province,
+## ownership, or factory signals move, and when the per-tag state stamp changes.
+static var _fast_province_scan: bool = true
+static var _province_fit_cache_on: bool = true
+static var _invalidation_hooked: bool = false
+static var _fit_memo: Dictionary = {}
+static var _best_memo: Dictionary = {}
+static var _prereq_memo: Dictionary = {}
+static var _memo_stamp: Dictionary = {}
+static var _stamp_by_tag: Dictionary = {}
+static var _terrain_allow_memo: Dictionary = {}
+
 static func technology_section_header() -> String:
 	return "%s── 🔬 Technology ──[/color]" % COLOR_HEADER
 
@@ -1068,7 +1080,298 @@ static func find_better_build_province_names(
 	return names
 
 
+static func debug_set_province_fit_cache(enabled: bool) -> void:
+	_province_fit_cache_on = enabled
+	_invalidate_province_fit_memos()
+
+
+static func debug_set_fast_province_scan(enabled: bool) -> void:
+	_fast_province_scan = enabled
+	_invalidate_province_fit_memos()
+
+
+static func _invalidate_province_fit_memos() -> void:
+	_fit_memo.clear()
+	_best_memo.clear()
+	_prereq_memo.clear()
+	_memo_stamp.clear()
+	_stamp_by_tag.clear()
+	_terrain_allow_memo.clear()
+
+
+static func _ensure_invalidation_hooks() -> void:
+	if _invalidation_hooked:
+		return
+	if typeof(MapManager) == TYPE_NIL or typeof(TechnologyManager) == TYPE_NIL:
+		return
+	_invalidation_hooked = true
+	if MapManager.has_signal("province_data_changed"):
+		MapManager.province_data_changed.connect(func(_province_id: int, _what: String) -> void:
+			_invalidate_province_fit_memos()
+		)
+	if TechnologyManager.has_signal("research_state_changed"):
+		TechnologyManager.research_state_changed.connect(func(_country_tag: String) -> void:
+			_invalidate_province_fit_memos()
+		)
+	if typeof(FactoryManager) != TYPE_NIL:
+		if FactoryManager.has_signal("factory_captured"):
+			FactoryManager.factory_captured.connect(
+				func(_factory_id: int, _old_owner: String, _new_owner: String) -> void:
+					_invalidate_province_fit_memos()
+			)
+		if FactoryManager.has_signal("factory_repaired"):
+			FactoryManager.factory_repaired.connect(func(_factory_id: int) -> void:
+				_invalidate_province_fit_memos()
+			)
+		if FactoryManager.has_signal("factory_damaged"):
+			FactoryManager.factory_damaged.connect(func(_factory_id: int, _damage_amount: float) -> void:
+				_invalidate_province_fit_memos()
+			)
+
+
+static func _tech_state_fingerprint(tag: String) -> String:
+	if typeof(TechnologyManager) == TYPE_NIL or tag.is_empty():
+		return "0"
+	if not ("country_state" in TechnologyManager):
+		return "0"
+	var cs: Variant = TechnologyManager.country_state
+	if not (cs is Dictionary):
+		return "0"
+	var st: Variant = (cs as Dictionary).get(tag, {})
+	if not (st is Dictionary):
+		return "0"
+	var state: Dictionary = st as Dictionary
+	var ids: PackedStringArray = PackedStringArray()
+	var completed: Variant = state.get("completed", {})
+	if completed is Dictionary:
+		for tech_id in (completed as Dictionary).keys():
+			ids.append("c:%s" % str(tech_id))
+	var cats: Variant = state.get("unlocked_production_categories", {})
+	if cats is Dictionary:
+		for cat_id in (cats as Dictionary).keys():
+			ids.append("p:%s" % str(cat_id))
+	var flags: Variant = state.get("rule_flags", [])
+	if flags is Array:
+		for flag in flags:
+			ids.append("f:%s" % str(flag))
+	ids.sort()
+	return "|".join(ids) if not ids.is_empty() else "0"
+
+
+static func _province_factory_stamp(tag: String) -> String:
+	if typeof(MapManager) == TYPE_NIL or tag.is_empty():
+		return "0"
+	var bits: PackedStringArray = PackedStringArray()
+	for pid in MapManager.get_provinces_by_controller(tag):
+		var p: Province = MapManager.get_province(int(pid))
+		if p == null:
+			bits.append("x%d" % int(pid))
+			continue
+		var port := 1 if p.resolve_has_port() else 0
+		var sea := 1 if p.is_sea else 0
+		var fc := 0
+		var types := ""
+		if typeof(FactoryManager) != TYPE_NIL:
+			var facs: Array[Factory] = FactoryManager.get_factories_in_province(p.id)
+			fc = facs.size()
+			var type_bits: PackedStringArray = PackedStringArray()
+			for fac in facs:
+				if fac == null:
+					continue
+				type_bits.append(str(fac.factory_type))
+			type_bits.sort()
+			types = ",".join(type_bits)
+		bits.append("%d:%d:%s:%s:%s:%s:%d:%d:%d:%s" % [
+			p.id,
+			p.development_level,
+			str(p.terrain).strip_edges().to_lower(),
+			p.name,
+			p.owner_tag.strip_edges().to_upper(),
+			p.controller_tag.strip_edges().to_upper(),
+			sea,
+			port,
+			fc,
+			types,
+		])
+	return "|".join(bits) if not bits.is_empty() else "0"
+
+
+static func _fit_state_stamp(tag: String) -> String:
+	_ensure_invalidation_hooks()
+	var designs_version := 0
+	if typeof(DesignManager) != TYPE_NIL and DesignManager.has_method("get_designs_version"):
+		designs_version = int(DesignManager.get_designs_version())
+	var frame_key := "%d|%d|%s" % [
+		Engine.get_process_frames(),
+		designs_version,
+		_tech_state_fingerprint(tag),
+	]
+	var cached: Variant = _stamp_by_tag.get(tag, {})
+	if cached is Dictionary:
+		var row: Dictionary = cached as Dictionary
+		if str(row.get("frame_key", "")) == frame_key and row.has("stamp"):
+			return str(row["stamp"])
+	var stamp := "%s|%s" % [frame_key, _province_factory_stamp(tag)]
+	_stamp_by_tag[tag] = {"frame_key": frame_key, "stamp": stamp}
+	return stamp
+
+
+static func _sync_memo_stamp(tag: String, stamp: String) -> void:
+	if str(_memo_stamp.get(tag, "")) == stamp:
+		return
+	_memo_stamp[tag] = stamp
+	_fit_memo.erase(tag)
+	_best_memo.erase(tag)
+	_prereq_memo.erase(tag)
+
+
+static func _scan_country_tag(current: Province, country_tag: String) -> String:
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty() and current != null:
+		tag = ProvinceInsight.country_tag_for_province(current)
+	return tag
+
+
+static func _scan_national_block(tag: String, design_id: String) -> bool:
+	if _province_fit_cache_on:
+		var bucket: Dictionary = {}
+		if _prereq_memo.has(tag) and _prereq_memo[tag] is Dictionary:
+			bucket = _prereq_memo[tag] as Dictionary
+		if bucket.has(design_id):
+			return bool(bucket[design_id])
+	var blocked := false
+	if typeof(DesignManager) != TYPE_NIL and not tag.is_empty():
+		if not DesignManager.country_may_use_design(tag, design_id):
+			blocked = true
+	if not blocked and typeof(TechnologyManager) != TYPE_NIL and not tag.is_empty():
+		var avail: Dictionary = TechnologyManager.get_design_availability(tag, design_id)
+		if not bool(avail.get("available", true)):
+			blocked = true
+	if _province_fit_cache_on:
+		if not _prereq_memo.has(tag):
+			_prereq_memo[tag] = {}
+		(_prereq_memo[tag] as Dictionary)[design_id] = blocked
+	return blocked
+
+
+static func _terrain_allowed_cached(province: Province, domain: String) -> bool:
+	var terrain := str(province.terrain).strip_edges().to_lower()
+	var d := domain.strip_edges().to_lower()
+	var sea := 1 if province.is_sea else 0
+	var port := 1 if province.resolve_has_port() else 0
+	var key := "%s|%s|%d|%d" % [terrain, d, sea, port]
+	if _terrain_allow_memo.has(key):
+		return bool(_terrain_allow_memo[key])
+	var gate := _evaluate_terrain_gate(province, d)
+	var allowed := bool(gate.get("allowed", true))
+	_terrain_allow_memo[key] = allowed
+	return allowed
+
+
+static func _factory_cache_bits(factory: Factory) -> String:
+	if factory == null:
+		return "-1|"
+	return "%d|%s" % [int(factory.factory_id), str(factory.factory_type)]
+
+
 static func find_best_provinces_for_design(
+	current: Province,
+	design_id: String,
+	country_tag: String = "",
+	factory: Factory = null,
+	limit: int = 2,
+) -> PackedStringArray:
+	if not _fast_province_scan:
+		return _find_best_provinces_legacy(current, design_id, country_tag, factory, limit)
+	if (
+		not _province_fit_cache_on
+		or current == null
+		or design_id.strip_edges().is_empty()
+		or limit <= 0
+	):
+		return _find_best_provinces_fast(current, design_id, country_tag, factory, limit)
+	var tag := _scan_country_tag(current, country_tag)
+	var stamp := _fit_state_stamp(tag)
+	_sync_memo_stamp(tag, stamp)
+	var key := "%d|%s|%s|%d" % [current.id, design_id, _factory_cache_bits(factory), limit]
+	var bucket: Dictionary = {}
+	if _best_memo.has(tag) and _best_memo[tag] is Dictionary:
+		bucket = _best_memo[tag] as Dictionary
+	if bucket.has(key):
+		var cached_names: Variant = bucket[key]
+		if cached_names is PackedStringArray:
+			return (cached_names as PackedStringArray).duplicate()
+		if cached_names is Array:
+			var copy := PackedStringArray()
+			for item in cached_names:
+				copy.append(str(item))
+			return copy
+	var names := _find_best_provinces_fast(current, design_id, country_tag, factory, limit)
+	if not _best_memo.has(tag):
+		_best_memo[tag] = {}
+	(_best_memo[tag] as Dictionary)[key] = names.duplicate()
+	return names
+
+
+static func _find_best_provinces_fast(
+	current: Province,
+	design_id: String,
+	country_tag: String = "",
+	factory: Factory = null,
+	limit: int = 2,
+) -> PackedStringArray:
+	## Same candidate set and score as the legacy gate scan.
+	## National catalog and tech are identical for every province when the gate
+	## is called with factory=null, so a failure there returns no names.
+	## Development and terrain are checked directly. The nested find_better
+	## inside a failed gate does not change `allowed` and is not repeated.
+	var names: PackedStringArray = []
+	if current == null or design_id.strip_edges().is_empty() or typeof(MapManager) == TYPE_NIL or limit <= 0:
+		return names
+	var tag := _scan_country_tag(current, country_tag)
+	if _scan_national_block(tag, design_id):
+		return names
+	var domain := _design_domain(design_id)
+	var base_min := min_development_for_design(design_id, "")
+	var candidates: Array[Dictionary] = []
+	for pid in MapManager.get_provinces_by_controller(tag):
+		if int(pid) == current.id:
+			continue
+		var p: Province = MapManager.get_province(int(pid))
+		if p == null:
+			continue
+		var min_dev := base_min + _terrain_development_bonus(str(p.terrain), domain)
+		if p.development_level < min_dev:
+			continue
+		if not _terrain_allowed_cached(p, domain):
+			continue
+		var score := p.development_level
+		if typeof(FactoryManager) != TYPE_NIL:
+			var facs: Array[Factory] = FactoryManager.get_factories_in_province(p.id)
+			var fc := facs.size()
+			score += fc * 3
+			if factory != null and fc > 0:
+				for fac in facs:
+					if fac != null and fac.factory_type == factory.factory_type:
+						score += 2
+						break
+		candidates.append({"name": p.name, "score": score, "dev": p.development_level})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a.get("score", 0)) > int(b.get("score", 0))
+	)
+	for entry in candidates:
+		if names.size() >= limit:
+			break
+		var label := str(entry.get("name", ""))
+		if label.is_empty():
+			continue
+		if int(entry.get("dev", 0)) > current.development_level:
+			label += " (dev %d)" % int(entry["dev"])
+		names.append(label)
+	return names
+
+
+static func _find_best_provinces_legacy(
 	current: Province,
 	design_id: String,
 	country_tag: String = "",
@@ -2086,6 +2389,41 @@ static func build_province_production_profile_chip(province: Province) -> String
 
 
 static func evaluate_design_province_fit(
+	province: Province,
+	design_id: String,
+	country_tag: String = "",
+	factory: Factory = null,
+) -> Dictionary:
+	if (
+		not _province_fit_cache_on
+		or province == null
+		or design_id.strip_edges().is_empty()
+	):
+		return _evaluate_design_province_fit_uncached(province, design_id, country_tag, factory)
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty():
+		tag = _scan_country_tag(province, country_tag)
+	var stamp := _fit_state_stamp(tag)
+	_sync_memo_stamp(tag, stamp)
+	var key := "%d|%s|%s|%s" % [
+		province.id,
+		design_id,
+		country_tag.strip_edges().to_upper(),
+		_factory_cache_bits(factory),
+	]
+	var bucket: Dictionary = {}
+	if _fit_memo.has(tag) and _fit_memo[tag] is Dictionary:
+		bucket = _fit_memo[tag] as Dictionary
+	if bucket.has(key) and bucket[key] is Dictionary:
+		return (bucket[key] as Dictionary).duplicate(true)
+	var fit := _evaluate_design_province_fit_uncached(province, design_id, country_tag, factory)
+	if not _fit_memo.has(tag):
+		_fit_memo[tag] = {}
+	(_fit_memo[tag] as Dictionary)[key] = fit.duplicate(true)
+	return fit
+
+
+static func _evaluate_design_province_fit_uncached(
 	province: Province,
 	design_id: String,
 	country_tag: String = "",

@@ -57,6 +57,13 @@ var selected_design: String = ""
 var _relocate_map_button: Button = null
 var _relocate_target_pid: int = -1
 var _relocate_target_name: String = ""
+## True once the empty popup has been shown and the list fill has started.
+var _fill_started: bool = false
+## Set when fill begins with the window already visible and the list still empty.
+var first_frame_before_fill: bool = false
+var fill_complete: bool = false
+## One fit-sort rank per design for the current rebuild. Not saved.
+var _fit_sort_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -107,10 +114,37 @@ func _ready() -> void:
 	show_obsolete_check.toggled.connect(_on_filters_changed)
 	design_list.item_activated.connect(_on_design_activated)
 
-	_rebuild_list()
+	# Open the empty window before the catalog scan. A drawn frame (or the
+	# headless process-frame fallback) fills the list afterwards. Search and
+	# filter changes before that frame are applied by the deferred fill.
 	_update_legend_visibility()
 	search_edit.call_deferred("grab_focus")
 	popup_centered()
+	if not RenderingServer.frame_post_draw.is_connected(_on_first_frame_fill):
+		RenderingServer.frame_post_draw.connect(_on_first_frame_fill, CONNECT_ONE_SHOT)
+	_arm_headless_fill_fallback()
+
+
+func _arm_headless_fill_fallback() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	await tree.process_frame
+	if not is_inside_tree() or _fill_started:
+		return
+	await tree.process_frame
+	if not is_inside_tree() or _fill_started:
+		return
+	_on_first_frame_fill()
+
+
+func _on_first_frame_fill() -> void:
+	if _fill_started:
+		return
+	_fill_started = true
+	first_frame_before_fill = visible and design_list != null and design_list.item_count == 0
+	_rebuild_list()
+	fill_complete = true
 
 
 func _legend_key_text() -> String:
@@ -131,8 +165,22 @@ func _update_legend_visibility() -> void:
 		legend_label.tooltip_text = ""
 
 
+## Use the root/DisplayServer size, not this Window's own 1×1 sub-viewport.
+## Same rule as DomainDesignPopup._clamp_to_viewport.
+func _root_viewport_size() -> Vector2:
+	var ds := DisplayServer.window_get_size()
+	if ds.x >= 200 and ds.y >= 200:
+		return Vector2(ds.x, ds.y)
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		var root_rect := tree.root.get_visible_rect()
+		if root_rect.size.x >= 200.0 and root_rect.size.y >= 200.0:
+			return root_rect.size
+	return Vector2(1280, 800)
+
+
 func _clamp_window_to_viewport() -> void:
-	var vp_size := get_viewport().get_visible_rect().size
+	var vp_size := _root_viewport_size()
 	var max_w := mini(MAX_WINDOW_SIZE.x, int(vp_size.x * 0.9))
 	var max_h := mini(MAX_WINDOW_SIZE.y, int(vp_size.y * 0.85))
 	max_size = Vector2i(max_w, max_h)
@@ -392,6 +440,9 @@ func _count_visible_in_list(design_ids: Array, needle: String) -> int:
 
 
 func _rebuild_list() -> void:
+	if not _fill_started:
+		return
+	_fit_sort_cache.clear()
 	design_list.clear()
 	_list_entries.clear()
 	selected_design = ""
@@ -633,23 +684,27 @@ func _domain_filter_label() -> String:
 
 
 func _design_fit_sort_key(design_id: String) -> int:
+	if _fit_sort_cache.has(design_id):
+		return int(_fit_sort_cache[design_id])
+	var key := 50
 	var prov := _get_province()
-	if prov == null or typeof(MapTechnologyContext) == TYPE_NIL:
-		return 50
-	var fit: Dictionary = MapTechnologyContext.evaluate_design_province_fit(
-		prov, design_id, country_tag, _get_factory(),
-	)
-	match str(fit.get("rating", "")):
-		"good":
-			return 0
-		"fair":
-			return 1
-		"poor":
-			return 2
-		"blocked":
-			return 3
-		_:
-			return 4
+	if prov != null and typeof(MapTechnologyContext) != TYPE_NIL:
+		var fit: Dictionary = MapTechnologyContext.evaluate_design_province_fit(
+			prov, design_id, country_tag, _get_factory(),
+		)
+		match str(fit.get("rating", "")):
+			"good":
+				key = 0
+			"fair":
+				key = 1
+			"poor":
+				key = 2
+			"blocked":
+				key = 3
+			_:
+				key = 4
+	_fit_sort_cache[design_id] = key
+	return key
 
 
 func _domain_province_fit_hint(province: Province) -> String:
@@ -1155,7 +1210,7 @@ func _apply_row_color(
 func _sync_list_scroll_size() -> void:
 	var row_h := float(design_list.get_theme_constant("v_separation", "ItemList")) + 22.0
 	var content_h := float(maxi(design_list.get_item_count(), 1)) * row_h
-	var vp_size := get_viewport().get_visible_rect().size
+	var vp_size := _root_viewport_size()
 	var viewport_budget := clampf(float(vp_size.y) * 0.85 - 320.0, float(MIN_LIST_HEIGHT), float(MAX_LIST_HEIGHT))
 	design_list.custom_minimum_size.y = content_h
 	list_scroll.custom_minimum_size.y = clampf(content_h, float(MIN_LIST_HEIGHT), viewport_budget)
