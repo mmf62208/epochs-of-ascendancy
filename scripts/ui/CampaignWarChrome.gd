@@ -238,16 +238,27 @@ static func _on_pressed(host: Node) -> void:
 	if p != null:
 		owner = str(p.owner_tag).strip_edges().to_upper()
 	if WarStateDomain.player_justify_is_ready_for(owner):
-		if typeof(PlayNextHook) != TYPE_NIL:
-			PlayNextHook.note_declare_target(owner, pid)
-		var declared: Dictionary = WarStateDomain.player_declare_from_province(pid)
-		_toast(str(declared.get("reason", "War declared")))
-		refresh_top_bar_war_readout()
-	else:
-		WarStateDomain.begin_player_justify_from_province(pid)
-		if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_war_goal_live"):
-			GameData.apply_war_goal_live("justify", pid)
-		_toast("Justification started")
+		var confirm_host := host
+		var confirm_pid := pid
+		var confirm_owner := owner
+		var confirm_prov: Province = p
+		var confirm_script: GDScript = load("res://scripts/ui/DeclareWarConfirm.gd") as GDScript
+		confirm_script.call("open", confirm_owner, func() -> void:
+			if typeof(PlayNextHook) != TYPE_NIL:
+				PlayNextHook.note_declare_target(confirm_owner, confirm_pid)
+			var declared: Dictionary = WarStateDomain.player_declare_from_province(confirm_pid)
+			_toast(str(confirm_script.call("result_text", declared, confirm_owner)))
+			refresh_top_bar_war_readout()
+			mount(confirm_host, confirm_prov)
+			refresh_open_buttons()
+			if typeof(PlayNextHook) != TYPE_NIL:
+				PlayNextHook.refresh_goal_chip()
+		)
+		return
+	WarStateDomain.begin_player_justify_from_province(pid)
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_war_goal_live"):
+		GameData.apply_war_goal_live("justify", pid)
+	_toast("Justification started")
 	mount(host, p)
 	refresh_open_buttons()
 	if typeof(PlayNextHook) != TYPE_NIL:

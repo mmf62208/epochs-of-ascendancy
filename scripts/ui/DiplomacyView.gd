@@ -530,17 +530,25 @@ func _on_justify_war_pressed() -> void:
 			LeaderEventUI.show_toast("No province of %s to justify against" % _nation_label(other), 2.5)
 		return
 	if WarStateDomain.player_justify_is_ready_for(other):
-		var declared: Dictionary = WarStateDomain.player_declare_from_province(pid)
-		if typeof(LeaderEventUI) != TYPE_NIL:
-			LeaderEventUI.show_toast(str(declared.get("reason", "War declared")), 2.5)
-		if typeof(CampaignWarChrome) != TYPE_NIL:
-			CampaignWarChrome.refresh_top_bar_war_readout()
-	else:
-		WarStateDomain.begin_player_justify_from_province(pid)
-		if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_war_goal_live"):
-			GameData.apply_war_goal_live("justify", pid)
-		if typeof(LeaderEventUI) != TYPE_NIL:
-			LeaderEventUI.show_toast("Justification started", 2.5)
+		var confirm_pid := pid
+		var confirm_other := other
+		var confirm_script: GDScript = load("res://scripts/ui/DeclareWarConfirm.gd") as GDScript
+		confirm_script.call("open", confirm_other, func() -> void:
+			var declared: Dictionary = WarStateDomain.player_declare_from_province(confirm_pid)
+			if typeof(LeaderEventUI) != TYPE_NIL:
+				LeaderEventUI.show_toast(str(confirm_script.call("result_text", declared, confirm_other)), 2.5)
+			if typeof(CampaignWarChrome) != TYPE_NIL:
+				CampaignWarChrome.refresh_top_bar_war_readout()
+			_sync_justify_button()
+			if typeof(CampaignWarChrome) != TYPE_NIL:
+				CampaignWarChrome.refresh_open_buttons()
+		)
+		return
+	WarStateDomain.begin_player_justify_from_province(pid)
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_war_goal_live"):
+		GameData.apply_war_goal_live("justify", pid)
+	if typeof(LeaderEventUI) != TYPE_NIL:
+		LeaderEventUI.show_toast("Justification started", 2.5)
 	_sync_justify_button()
 	if typeof(CampaignWarChrome) != TYPE_NIL:
 		CampaignWarChrome.refresh_open_buttons()
