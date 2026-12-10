@@ -1,0 +1,16 @@
+{
+  "_doc": "Read-only nation tag lists for war and land-battle AI. Flat top-level keys so a later mod-folder overlay can replace one array. Element order matches the old GDScript constants. CHI is absent from world_full on purpose for now; adding China to world_full is a separate later decision (OP, Dec 10 2026). Valid tags are the union of country tags read from shipped world_full and world_accurate scenario countries and province ownership, not a hardcoded list.",
+  "version": 1,
+  "democracy_tags": ["FRA", "ENG", "USA"],
+  "declare_extra_targets": ["POL", "CHI"],
+  "preferred_foes": {
+    "GER": ["FRA", "POL", "SOV"],
+    "FRA": ["GER", "ITA"],
+    "SOV": ["POL", "GER"],
+    "JAP": ["CHI", "SOV"],
+    "USA": ["JAP"],
+    "ITA": ["FRA"],
+    "ENG": ["GER"],
+    "POL": ["GER", "SOV"]
+  }
+}

@@ -26,16 +26,24 @@ const PERSONALITY_AGGRESSION := {
 	"POL": 0.52,
 }
 
-const PREFERRED_FOES := {
-	"GER": ["FRA", "POL", "SOV"],
-	"FRA": ["GER", "ITA"],
-	"SOV": ["POL", "GER"],
-	"JAP": ["CHI", "SOV"],
-	"USA": ["JAP"],
-	"ITA": ["FRA"],
-	"ENG": ["GER"],
-	"POL": ["GER", "SOV"],
-}
+## Nation-tag tables moved to res://data/diplomacy/nation_tag_lists.json.
+## CHI is absent from world_full on purpose for now; adding China to world_full is a separate later decision (OP, Dec 10 2026).
+const NATION_TAG_LISTS_PATH := "res://data/diplomacy/nation_tag_lists.json"
+const SCENARIO_WORLD_FULL := "res://data/scenarios/world_full.json"
+const SCENARIO_WORLD_ACCURATE := "res://data/scenarios/world_accurate.json"
+const OWNERSHIP_WORLD_FULL := "res://data/provinces_world_full"
+const OWNERSHIP_WORLD_ACCURATE := "res://data/provinces_world_accurate"
+
+static var _lists_ready: bool = false
+static var _lists_error: String = ""
+static var _democracy_tags: Array = []
+static var _declare_extra_targets: Array = []
+static var _preferred_foes: Dictionary = {}
+static var _tag_sets_ready: bool = false
+static var _tag_sets_error: String = ""
+static var _shipped_tags: Dictionary = {}
+static var _world_full_tags: Dictionary = {}
+static var _tag_sources: PackedStringArray = PackedStringArray()
 
 
 static func personality_aggression(tag: String) -> float:
@@ -50,7 +58,7 @@ static func score_opportunity(opp: Dictionary, player_tag: String = "") -> float
 	var foe := str(opp.get("defender_tag", opp.get("def_tag", ""))).strip_edges().to_upper()
 	var player := player_tag.strip_edges().to_upper()
 	var score := personality_aggression(tag) * 10.0
-	var prefs: Array = PREFERRED_FOES.get(tag, [])
+	var prefs: Array = preferred_foes(tag)
 	if not foe.is_empty() and prefs.has(foe):
 		score += 2.5
 	if not player.is_empty() and foe == player:
@@ -207,7 +215,7 @@ static func score_march_to_front(opp: Dictionary, player_tag: String = "") -> fl
 	var foe := str(opp.get("defender_tag", opp.get("def_tag", ""))).strip_edges().to_upper()
 	var player := player_tag.strip_edges().to_upper()
 	var score := personality_aggression(tag) * 10.0
-	var prefs: Array = PREFERRED_FOES.get(tag, [])
+	var prefs: Array = preferred_foes(tag)
 	if not foe.is_empty() and prefs.has(foe):
 		score += 2.5
 	if not player.is_empty() and foe == player:
@@ -399,3 +407,287 @@ static func plan_follow_on(
 		"live_api": "start_land_battle",
 		"never_instant": true,
 	}
+
+
+static func democracy_tags() -> Array:
+	_ensure_lists()
+	return _democracy_tags.duplicate()
+
+
+static func declare_extra_targets() -> Array:
+	_ensure_lists()
+	return _declare_extra_targets.duplicate()
+
+
+## Copy of the ordered foe list. Missing tags return an empty array, same as the old dict get.
+static func preferred_foes(tag: String) -> Array:
+	_ensure_lists()
+	var key := tag.strip_edges().to_upper()
+	var raw: Variant = _preferred_foes.get(key, [])
+	if raw is Array:
+		return (raw as Array).duplicate()
+	return []
+
+
+static func tag_in_world_full(tag: String) -> bool:
+	var err := _ensure_tag_sets()
+	if not err.is_empty():
+		return false
+	return _world_full_tags.has(tag.strip_edges().to_upper())
+
+
+static func tag_in_shipped_scenarios(tag: String) -> bool:
+	var err := _ensure_tag_sets()
+	if not err.is_empty():
+		return false
+	return _shipped_tags.has(tag.strip_edges().to_upper())
+
+
+static func world_full_tag_count() -> int:
+	_ensure_tag_sets()
+	return _world_full_tags.size()
+
+
+static func shipped_scenario_tag_count() -> int:
+	_ensure_tag_sets()
+	return _shipped_tags.size()
+
+
+static func shipped_scenario_tag_sources() -> PackedStringArray:
+	_ensure_tag_sets()
+	return _tag_sources.duplicate()
+
+
+## Empty string when data matches the schema. Names the file and the problem otherwise.
+static func nation_tag_lists_schema_error(data: Variant, source_name: String = NATION_TAG_LISTS_PATH) -> String:
+	var sets_err := _ensure_tag_sets()
+	if not sets_err.is_empty():
+		return sets_err
+	if not (data is Dictionary):
+		return "nation_tag_lists: %s is not a JSON object" % source_name
+	var body: Dictionary = data
+	var required: Array = ["democracy_tags", "declare_extra_targets", "preferred_foes"]
+	for key_v in required:
+		var key := str(key_v)
+		if not body.has(key):
+			return "nation_tag_lists: %s missing key %s" % [source_name, key]
+	var dem_err := _string_tag_array_error(body.get("democracy_tags"), source_name, "democracy_tags")
+	if not dem_err.is_empty():
+		return dem_err
+	var extra_err := _string_tag_array_error(body.get("declare_extra_targets"), source_name, "declare_extra_targets")
+	if not extra_err.is_empty():
+		return extra_err
+	var prefs_v: Variant = body.get("preferred_foes")
+	if not (prefs_v is Dictionary):
+		return "nation_tag_lists: %s preferred_foes is not an object" % source_name
+	var prefs: Dictionary = prefs_v
+	for foe_key in prefs.keys():
+		var key_err := _tag_member_error(str(foe_key), source_name, "preferred_foes key")
+		if not key_err.is_empty():
+			return key_err
+		var row_err := _string_tag_array_error(prefs[foe_key], source_name, "preferred_foes.%s" % str(foe_key))
+		if not row_err.is_empty():
+			return row_err
+	return ""
+
+
+static func nation_tag_lists_error_for_text(text: String, source_name: String = NATION_TAG_LISTS_PATH) -> String:
+	var parsed: Variant = JSON.parse_string(text)
+	if parsed == null:
+		return "nation_tag_lists: %s is not valid JSON" % source_name
+	return nation_tag_lists_schema_error(parsed, source_name)
+
+
+static func nation_tag_lists_error_for_path(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return "nation_tag_lists: missing file %s" % path
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return "nation_tag_lists: unreadable file %s" % path
+	var text := f.get_as_text()
+	f.close()
+	return nation_tag_lists_error_for_text(text, path)
+
+
+static func _ensure_lists() -> void:
+	if _lists_ready:
+		return
+	_lists_ready = true
+	var err := nation_tag_lists_error_for_path(NATION_TAG_LISTS_PATH)
+	if not err.is_empty():
+		_lists_error = err
+		push_error(err)
+		return
+	var f := FileAccess.open(NATION_TAG_LISTS_PATH, FileAccess.READ)
+	if f == null:
+		_lists_error = "nation_tag_lists: unreadable file %s" % NATION_TAG_LISTS_PATH
+		push_error(_lists_error)
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		_lists_error = "nation_tag_lists: %s is not a JSON object" % NATION_TAG_LISTS_PATH
+		push_error(_lists_error)
+		return
+	_store_lists(parsed)
+
+
+static func _store_lists(data: Dictionary) -> void:
+	var demos: Variant = data.get("democracy_tags", [])
+	if demos is Array:
+		_democracy_tags = (demos as Array).duplicate()
+	var extras: Variant = data.get("declare_extra_targets", [])
+	if extras is Array:
+		_declare_extra_targets = (extras as Array).duplicate()
+	var prefs_v: Variant = data.get("preferred_foes", {})
+	if not (prefs_v is Dictionary):
+		return
+	var prefs_in: Dictionary = prefs_v
+	for key_v in prefs_in.keys():
+		var row_v: Variant = prefs_in[key_v]
+		if row_v is Array:
+			_preferred_foes[str(key_v)] = (row_v as Array).duplicate()
+
+
+static func _ensure_tag_sets() -> String:
+	if _tag_sets_ready:
+		return _tag_sets_error
+	var shipped: Dictionary = {}
+	var full_tags: Dictionary = {}
+	var sources_acc: Array = []
+	var err := _fill_tag_sets(shipped, full_tags, sources_acc)
+	var packed := PackedStringArray()
+	for item in sources_acc:
+		packed.append(str(item))
+	_shipped_tags = shipped
+	_world_full_tags = full_tags
+	_tag_sources = packed
+	_tag_sets_error = err
+	_tag_sets_ready = true
+	return err
+
+
+static func _fill_tag_sets(shipped: Dictionary, full_tags: Dictionary, sources: Array) -> String:
+	var full_read: Dictionary = _read_json_object(SCENARIO_WORLD_FULL)
+	if not bool(full_read.get("ok", false)):
+		return str(full_read.get("error", ""))
+	sources.append(SCENARIO_WORLD_FULL)
+	var full_err := _add_country_tags(full_read.get("data"), SCENARIO_WORLD_FULL, full_tags)
+	if not full_err.is_empty():
+		return full_err
+	var ship_full_err := _add_country_tags(full_read.get("data"), SCENARIO_WORLD_FULL, shipped)
+	if not ship_full_err.is_empty():
+		return ship_full_err
+	var own_full_err := _add_ownership_dir(OWNERSHIP_WORLD_FULL, full_tags, sources)
+	if not own_full_err.is_empty():
+		return own_full_err
+	var own_ship_err := _add_ownership_dir(OWNERSHIP_WORLD_FULL, shipped, sources)
+	if not own_ship_err.is_empty():
+		return own_ship_err
+	var acc_read: Dictionary = _read_json_object(SCENARIO_WORLD_ACCURATE)
+	if not bool(acc_read.get("ok", false)):
+		return str(acc_read.get("error", ""))
+	sources.append(SCENARIO_WORLD_ACCURATE)
+	var acc_err := _add_country_tags(acc_read.get("data"), SCENARIO_WORLD_ACCURATE, shipped)
+	if not acc_err.is_empty():
+		return acc_err
+	return _add_ownership_dir(OWNERSHIP_WORLD_ACCURATE, shipped, sources)
+
+
+static func _read_json_object(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {"ok": false, "error": "nation_tag_lists: missing file %s" % path}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return {"ok": false, "error": "nation_tag_lists: unreadable file %s" % path}
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return {"ok": false, "error": "nation_tag_lists: %s is not a JSON object" % path}
+	return {"ok": true, "error": "", "data": parsed}
+
+
+static func _add_country_tags(data: Variant, path: String, into: Dictionary) -> String:
+	if not (data is Dictionary):
+		return "nation_tag_lists: %s is not a JSON object" % path
+	var countries: Variant = (data as Dictionary).get("countries", [])
+	if not (countries is Array):
+		return "nation_tag_lists: %s countries is not an array" % path
+	for row_v in countries:
+		if not (row_v is Dictionary):
+			return "nation_tag_lists: %s countries entry is not an object" % path
+		var tag := str((row_v as Dictionary).get("tag", "")).strip_edges().to_upper()
+		if not tag.is_empty():
+			into[tag] = true
+	return ""
+
+
+static func _add_ownership_dir(dir_path: String, into: Dictionary, sources: Array) -> String:
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return "nation_tag_lists: cannot open %s" % dir_path
+	var names: PackedStringArray = dir.get_files()
+	names.sort()
+	var found := 0
+	for name in names:
+		if not name.begins_with("province_ownership_") or not name.ends_with(".json"):
+			continue
+		found += 1
+		var path := dir_path.path_join(name)
+		var read: Dictionary = _read_json_object(path)
+		if not bool(read.get("ok", false)):
+			return str(read.get("error", ""))
+		if not sources.has(path):
+			sources.append(path)
+		var owners_err := _add_owner_tags(read.get("data"), path, into)
+		if not owners_err.is_empty():
+			return owners_err
+	if found == 0:
+		return "nation_tag_lists: no province_ownership_*.json in %s" % dir_path
+	return ""
+
+
+static func _add_owner_tags(data: Variant, path: String, into: Dictionary) -> String:
+	if not (data is Dictionary):
+		return "nation_tag_lists: %s is not a JSON object" % path
+	var owners: Variant = (data as Dictionary).get("owners", {})
+	if not (owners is Dictionary):
+		return "nation_tag_lists: %s owners is not an object" % path
+	var table: Dictionary = owners
+	for pid_key in table.keys():
+		var tag := str(table[pid_key]).strip_edges().to_upper()
+		if not tag.is_empty():
+			into[tag] = true
+	return ""
+
+
+static func _string_tag_array_error(value: Variant, source_name: String, label: String) -> String:
+	if not (value is Array):
+		return "nation_tag_lists: %s %s is not an array" % [source_name, label]
+	var arr: Array = value
+	for i in arr.size():
+		var elem: Variant = arr[i]
+		if not (elem is String):
+			return "nation_tag_lists: %s %s element %d is not a string" % [source_name, label, i]
+		var tag_err := _tag_member_error(str(elem), source_name, "%s element %d" % [label, i])
+		if not tag_err.is_empty():
+			return tag_err
+	return ""
+
+
+static func _tag_member_error(tag: String, source_name: String, where: String) -> String:
+	if not _is_upper_tag(tag):
+		return "nation_tag_lists: %s %s '%s' is not an upper-case 3-letter tag" % [source_name, where, tag]
+	if not _shipped_tags.has(tag):
+		return "nation_tag_lists: %s tag %s is not in the shipped scenario tag union (world_full + world_accurate)" % [source_name, tag]
+	return ""
+
+
+static func _is_upper_tag(tag: String) -> bool:
+	if tag.length() != 3:
+		return false
+	for i in 3:
+		var code := tag.unicode_at(i)
+		if code < 65 or code > 90:
+			return false
+	return true

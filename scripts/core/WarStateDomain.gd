@@ -15,9 +15,17 @@ static var _override: Dictionary = {}
 static var _booting: bool = false
 static var _reject_counters: Dictionary = {}
 
-const DEMOCRACY_TAGS := ["FRA", "ENG", "USA"]
-const DECLARE_EXTRA_TARGETS := ["POL", "CHI"]
 const REJECT_LOG_ENV := "EOA_AI_REJECT_LOG"
+
+
+## Lists live in res://data/diplomacy/nation_tag_lists.json (LandBattleAi cache).
+## CHI is absent from world_full on purpose for now; adding China to world_full is a separate later decision (OP, Dec 10 2026).
+static func democracy_tags() -> Array:
+	return LandBattleAi.democracy_tags()
+
+
+static func declare_extra_targets() -> Array:
+	return LandBattleAi.declare_extra_targets()
 
 
 static func loop_enabled() -> bool:
@@ -575,7 +583,7 @@ static func suggest_player_target() -> Dictionary:
 	var neighbours := land_neighbours(tag)
 	var preferred: Array = []
 	if typeof(LandBattleAi) != TYPE_NIL:
-		var prefs: Variant = LandBattleAi.PREFERRED_FOES.get(tag, [])
+		var prefs: Variant = LandBattleAi.preferred_foes(tag)
 		if prefs is Array:
 			preferred = prefs
 	var target := ""
@@ -867,7 +875,7 @@ static func _pick_declare_target(tag: String, player: String, may_player: bool, 
 	var neighbours := land_neighbours(tag)
 	var ordered: Array = []
 	if typeof(LandBattleAi) != TYPE_NIL:
-		var prefs: Variant = LandBattleAi.PREFERRED_FOES.get(tag, [])
+		var prefs: Variant = LandBattleAi.preferred_foes(tag)
 		if prefs is Array:
 			for p in prefs:
 				var pt := _tag(str(p))
@@ -1120,7 +1128,7 @@ static func _declare_pool_ok(foe: String) -> bool:
 	var t := _tag(foe)
 	if t.is_empty():
 		return false
-	if DECLARE_EXTRA_TARGETS.has(t):
+	if declare_extra_targets().has(t):
 		return true
 	var majors: Variant = rules().get("scenario_majors", [])
 	if majors is Array:
@@ -1131,7 +1139,7 @@ static func _declare_pool_ok(foe: String) -> bool:
 
 
 static func _is_democracy(tag: String) -> bool:
-	return DEMOCRACY_TAGS.has(_tag(tag))
+	return democracy_tags().has(_tag(tag))
 
 
 static func _is_scenario_major(tag: String) -> bool:
