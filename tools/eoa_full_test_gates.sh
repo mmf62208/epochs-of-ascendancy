@@ -1263,6 +1263,25 @@ else
     exit "$code"
   ' || fail
 
+  run_step headless_declare_war_confirm1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . --resolution 1280x800 \
+      -s res://scripts/core/HeadlessDeclareWarConfirm1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_declare_war_confirm1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessDeclareWarConfirm1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_declare_war_confirm1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
   run_step launch_campaign_loop1_soak \
     tools/eoa_campaign_loop1_soak.sh || fail
 
