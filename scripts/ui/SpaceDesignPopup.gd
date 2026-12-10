@@ -175,6 +175,21 @@ func _on_finalize() -> void:
 	queue_free()
 
 func set_player_tag(tag: String) -> void:
-	_current_tag = tag.to_upper()
+	_current_tag = tag.strip_edges().to_upper()
+	if _current_tag.is_empty():
+		_current_tag = "USA"
+	_refresh_title()
+
+
+func _refresh_title() -> void:
+	if _title_label == null:
+		return
+	var nation := _current_tag
+	var mm: Node = get_node_or_null("/root/MapManager")
+	if mm != null and mm.has_method("country_display_name"):
+		var n := str(mm.call("country_display_name", _current_tag)).strip_edges()
+		if not n.is_empty():
+			nation = n
+	_title_label.text = "Space Designer — %s" % nation
 
 # Call with: var popup = preload("res://scripts/ui/SpaceDesignPopup.gd").new(); add_child(popup); popup.set_player_tag("USA")

@@ -118,7 +118,22 @@ func set_player_tag(tag: String) -> void:
 	_current_tag = tag.strip_edges().to_upper()
 	if _current_tag.is_empty():
 		_current_tag = "USA"
+	_refresh_title()
 	_refresh_organize_options()
+
+
+func _nation_display_name() -> String:
+	var mm := _autoload("MapManager")
+	if mm != null and mm.has_method("country_display_name"):
+		var n := str(mm.call("country_display_name", _current_tag)).strip_edges()
+		if not n.is_empty():
+			return n
+	return _current_tag
+
+
+func _refresh_title() -> void:
+	# Ink 3.1: em dash, nation display name, no domain in the window title.
+	title = "Unit Designer — %s" % _nation_display_name()
 
 
 func set_domain(domain: String) -> void:
@@ -659,7 +674,7 @@ func _refresh_for_domain() -> void:
 			_symbol_id = str(syms[0])
 			_symbol_option.select(0)
 		_refresh_symbol_preview()
-	title = "Unit Designer - %s (%s)" % [_domain.capitalize(), _current_tag]
+	_refresh_title()
 	if _mobility_row:
 		_mobility_row.visible = _domain == "land"
 	if _armor_add_row:
