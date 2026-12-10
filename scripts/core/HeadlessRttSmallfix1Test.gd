@@ -691,6 +691,7 @@ func _test_top_bar_war_after_declare() -> void:
 		_fail("war-bar: Declare button missing")
 		host.queue_free()
 		return
+	(load("res://scripts/ui/DeclareWarConfirm.gd") as GDScript).call("set_skip_confirm_for_tests", true)
 	btn.pressed.emit()
 	await process_frame
 	var lbl := bar.find_child("CampaignWarReadout", true, false) as Label
