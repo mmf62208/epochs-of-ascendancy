@@ -836,7 +836,7 @@ static func _gather_facts(player_tag: String) -> Dictionary:
 					facts["stability_declare_warn"] = true
 			else:
 				# The claim the player started (guide or inspector) outranks
-				# LandBattleAi.PREFERRED_FOES. suggest_player_target stays the
+				# LandBattleAi.preferred_foes. suggest_player_target stays the
 				# fallback when nothing is being justified and no claim just
 				# became a war. Read-only: WarStateDomain is not written here.
 				var focus: Dictionary = _sync_chip_war_focus(tag)
@@ -1279,7 +1279,7 @@ static func score_chip_target(player_tag: String, defender: String) -> float:
 		return 0.0
 	var prefs: Array = []
 	if typeof(LandBattleAi) != TYPE_NIL:
-		var raw: Variant = LandBattleAi.PREFERRED_FOES.get(player_tag.strip_edges().to_upper(), [])
+		var raw: Variant = LandBattleAi.preferred_foes(player_tag.strip_edges().to_upper())
 		if raw is Array:
 			prefs = raw
 	var i := 0
