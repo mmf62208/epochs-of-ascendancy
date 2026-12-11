@@ -64,14 +64,33 @@ static func default_nation() -> String:
 	return _default_nation
 
 
-## True when off. When on, true only if the dad nation list contains GER.
+## True when off. When on, true if any dad nation has a first-session guide spec.
 static func shows_tutorial() -> bool:
 	if not is_on():
 		return true
 	_ensure()
 	if not _ok:
 		return false
-	return _nations.has("GER")
+	return not guide_nations().is_empty()
+
+
+## Dad-list nations that have a guide spec. Empty when the switch is off or the file failed.
+static func guide_nations() -> Array[String]:
+	var out: Array[String] = []
+	if not is_on():
+		return out
+	_ensure()
+	if not _ok:
+		return out
+	var domain := load("res://scripts/core/TutorialGuideDomain.gd") as GDScript
+	if domain == null or not domain.has_method("has_guide_for"):
+		if _nations.has("GER"):
+			out.append("GER")
+		return out
+	for tag in _nations:
+		if bool(domain.call("has_guide_for", tag, true)):
+			out.append(tag)
+	return out
 
 
 ## False when the switch is off. Surfaces: systems, trade_market, more, signal_graph, debug, tutorial.

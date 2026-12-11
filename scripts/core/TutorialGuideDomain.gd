@@ -4,6 +4,7 @@ class_name TutorialGuideDomain
 extends RefCounted
 
 const SPEC_PATH := "res://data/tutorial/first_session_1936.json"
+const JAP_SPEC_PATH := "res://data/tutorial/first_session_1936_jap.json"
 const CFG_PATH := "user://first_session.cfg"
 const CFG_SECTION := "guide"
 const ENV_KEY := "EOA_TUTORIAL"
@@ -28,9 +29,29 @@ const QA_ENVS: PackedStringArray = [
 	"EOA_TEST_SAVE_LOAD",
 	"EOA_RUN_SIM_CYCLES",
 ]
+const KNOWN_ATOMS: PackedStringArray = [
+	"guide_active",
+	"day_advanced_then_paused",
+	"map_mode_changed",
+	"inspector_visible",
+	"own_unit_card_visible",
+	"not_at_war_with_target",
+	"no_player_justify",
+	"player_has_justify_any",
+	"already_at_war_or_justifying",
+	"player_justify_ready_for_target",
+	"at_war_with_target",
+	"player_unit_adjacent_enemy",
+	"battle_started_player",
+	"press_next",
+	"press_got_it",
+	"player_under_attack",
+]
 
 static var _spec_cache: Dictionary = {}
 static var _spec_loaded: bool = false
+static var _spec_by_path: Dictionary = {}
+static var _spec_fail: Dictionary = {}
 
 
 static func spec() -> Dictionary:
@@ -47,11 +68,39 @@ static func spec() -> Dictionary:
 	f.close()
 	if parsed is Dictionary:
 		_spec_cache = parsed
+		_spec_by_path[SPEC_PATH] = parsed
 	return _spec_cache
+
+
+static func spec_for(tag: String, dad_build: bool) -> Dictionary:
+	var t := str(tag).strip_edges().to_upper()
+	if t == "JAP" and dad_build:
+		return _load_spec_loud(JAP_SPEC_PATH)
+	return spec()
+
+
+static func has_guide_for(tag: String, dad_build: bool) -> bool:
+	var t := str(tag).strip_edges().to_upper()
+	if t.is_empty():
+		return false
+	var s := spec_for(t, dad_build)
+	if s.is_empty():
+		return false
+	var scenario: Variant = s.get("scenario", {})
+	if not (scenario is Dictionary):
+		return false
+	return str((scenario as Dictionary).get("player_tag", "")).strip_edges().to_upper() == t
 
 
 static func steps() -> Array:
 	var raw: Variant = spec().get("steps", [])
+	if raw is Array:
+		return raw
+	return []
+
+
+static func steps_for(tag: String, dad_build: bool) -> Array:
+	var raw: Variant = spec_for(tag, dad_build).get("steps", [])
 	if raw is Array:
 		return raw
 	return []
@@ -62,6 +111,45 @@ static func step_by_id(step_id: String) -> Dictionary:
 		if raw is Dictionary and str((raw as Dictionary).get("id", "")) == step_id:
 			return raw
 	return {}
+
+
+## Empty string when doc is valid. Otherwise the problem (with path prefix when given) and push_error.
+static func schema_error(doc: Variant, path: String = "") -> String:
+	var problem := _spec_schema_problem(doc)
+	if problem.is_empty():
+		return ""
+	var msg := problem if path.is_empty() else "%s: %s" % [path, problem]
+	push_error(msg)
+	return msg
+
+
+static func dad_autostart_progress(snapshot: Dictionary, progress: Dictionary) -> Dictionary:
+	var out := progress.duplicate(true)
+	if not bool(snapshot.get("dad_build", false)):
+		return out
+	var tag := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
+	if tag != "JAP":
+		return out
+	if not has_guide_for(tag, true):
+		return out
+	if bool(snapshot.get("loaded_save", false)):
+		return out
+	if bool(out.get("completed", false)):
+		return out
+	if bool(out.get("answered", false)):
+		return out
+	if env_tutorial() == 0:
+		return out
+	out["answered"] = true
+	out["enabled"] = true
+	return out
+
+
+static func reset_for_test() -> void:
+	_spec_cache = {}
+	_spec_loaded = false
+	_spec_by_path = {}
+	_spec_fail = {}
 
 
 static func empty_progress() -> Dictionary:
@@ -154,7 +242,19 @@ static func should_show_prompt(snapshot: Dictionary, progress: Dictionary) -> bo
 		return false
 	var tag := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
 	var year := int(snapshot.get("start_year", 0))
-	if tag != "GER" or year != 1936:
+	var dad := bool(snapshot.get("dad_build", false))
+	var spec := spec_for(tag, dad)
+	if spec.is_empty():
+		return false
+	var scenario: Dictionary = {}
+	var scenario_v: Variant = spec.get("scenario", {})
+	if scenario_v is Dictionary:
+		scenario = scenario_v
+	if bool(scenario.get("dad_build_only", false)):
+		return false
+	var spec_tag := str(scenario.get("player_tag", "")).strip_edges().to_upper()
+	var spec_year := int(scenario.get("start_year", 0))
+	if tag != spec_tag or year != spec_year:
 		return false
 	return true
 
@@ -169,6 +269,10 @@ static func should_auto_start(snapshot: Dictionary, progress: Dictionary) -> boo
 	if bool(snapshot.get("campaign_end_open", false)):
 		return false
 	if env_tutorial() == 0:
+		return false
+	var auto_tag := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
+	var auto_dad := bool(snapshot.get("dad_build", false))
+	if auto_dad and auto_tag == "JAP" and spec_for(auto_tag, true).is_empty():
 		return false
 	if env_tutorial() == 1:
 		return true
@@ -252,7 +356,13 @@ static func evaluate(snapshot: Dictionary, progress: Dictionary) -> Dictionary:
 		return hidden
 	if not bool(progress.get("enabled", false)) and env_tutorial() != 1:
 		return hidden
-	var rows: Array = steps()
+	var player := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
+	var dad := bool(snapshot.get("dad_build", false))
+	var spec := spec_for(player, dad)
+	var rows: Array = []
+	var raw_steps: Variant = spec.get("steps", [])
+	if raw_steps is Array:
+		rows = raw_steps
 	if rows.is_empty():
 		return hidden
 	var done: Array = _as_string_array(progress.get("done_steps", []))
@@ -275,16 +385,19 @@ static func evaluate(snapshot: Dictionary, progress: Dictionary) -> Dictionary:
 		if not complete.is_empty() and _pred(complete, snapshot, progress, done):
 			return _card_result(step, snapshot, "done", "", true)
 		var skip_if := str(step.get("skip_if", "")).strip_edges()
-		var player := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
 		var war_sid := sid == "justify" or sid == "justify_wait" or sid == "declare"
-		if war_sid and player != "GER":
+		if war_sid and not _spec_has_war_steps_for_player(spec, player):
 			return _auto_skip_result(step, snapshot, progress, done)
 		if not skip_if.is_empty() and _pred(skip_if, snapshot, progress, done):
 			return _auto_skip_result(step, snapshot, progress, done)
 		var trig_ok := trigger.is_empty() or _pred(trigger, snapshot, progress, done)
-		if not trig_ok:
-			if sid == "fight" and float(snapshot.get("minutes_since_begin", 0.0)) >= SAVE_FALLBACK_MINUTES:
+		# GER: skip fight to save only when the fight trigger is still false.
+		# JAP dad: fight's trigger is just step_done:declare, so also skip when
+		# the 15-minute save fallback is due (Skip step remains on the card).
+		if sid == "fight" and float(snapshot.get("minutes_since_begin", 0.0)) >= SAVE_FALLBACK_MINUTES:
+			if not trig_ok or (player == "JAP" and dad):
 				continue
+		if not trig_ok:
 			if sid == "fight" and done.has("march"):
 				return _card_result(step, snapshot, "waiting", FIGHT_WAIT_BODY, false)
 			if prev_done:
@@ -350,7 +463,10 @@ static func _card_result(
 		else:
 			body = str(step.get("body", ""))
 	if state != "done" and body_override.is_empty():
-		if sid == "declare":
+		var card_body := str(step.get("card_body", ""))
+		if not card_body.is_empty():
+			body = card_body
+		elif sid == "declare":
 			body = DECLARE_CARD_BODY
 		elif sid == "justify_wait":
 			body = JUSTIFY_WAIT_CARD_BODY
@@ -449,7 +565,10 @@ static func _auto_skip_result(
 	var ids: Array = [sid]
 	var at_war := bool(snapshot.get("at_war_any", false)) or bool(snapshot.get("at_war_with_target", false))
 	var player := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
-	if (at_war or player != "GER") and (sid == "justify" or sid == "justify_wait" or sid == "declare"):
+	var dad := bool(snapshot.get("dad_build", false))
+	var spec := spec_for(player, dad)
+	var war_sid := sid == "justify" or sid == "justify_wait" or sid == "declare"
+	if war_sid and (at_war or not _spec_has_war_steps_for_player(spec, player)):
 		ids = ["justify", "justify_wait", "declare"]
 	var enemy := str(snapshot.get("war_enemy_name", snapshot.get("target_name", DEFAULT_TARGET_NAME))).strip_edges()
 	if enemy.is_empty():
@@ -547,3 +666,197 @@ static func _as_string_array(raw: Variant) -> Array:
 		for s in raw:
 			out.append(str(s))
 	return out
+
+
+static func _load_spec_loud(path: String) -> Dictionary:
+	if _spec_fail.has(path):
+		return {}
+	if _spec_by_path.has(path):
+		var cached: Variant = _spec_by_path[path]
+		if cached is Dictionary:
+			return cached
+		return {}
+	if not FileAccess.file_exists(path):
+		_spec_fail[path] = _loud_fail(path, "file missing")
+		return {}
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		_spec_fail[path] = _loud_fail(path, "file unreadable")
+		return {}
+	var text := f.get_as_text()
+	f.close()
+	var parsed: Variant = JSON.parse_string(text)
+	if parsed == null:
+		_spec_fail[path] = _loud_fail(path, "invalid JSON")
+		return {}
+	var err := schema_error(parsed, path)
+	if not err.is_empty():
+		_spec_fail[path] = err
+		return {}
+	var doc: Dictionary = parsed
+	_spec_by_path[path] = doc
+	return doc
+
+
+static func _loud_fail(path: String, problem: String) -> String:
+	var msg := "%s: %s" % [path, problem]
+	push_error(msg)
+	return msg
+
+
+static func _spec_has_war_steps_for_player(spec: Dictionary, player: String) -> bool:
+	var scenario_v: Variant = spec.get("scenario", {})
+	var spec_player := ""
+	if scenario_v is Dictionary:
+		spec_player = str((scenario_v as Dictionary).get("player_tag", "")).strip_edges().to_upper()
+	if spec_player != player:
+		return false
+	var raw: Variant = spec.get("steps", [])
+	if not (raw is Array):
+		return false
+	for item in raw as Array:
+		if not (item is Dictionary):
+			continue
+		var sid := str((item as Dictionary).get("id", ""))
+		if sid == "justify" or sid == "justify_wait" or sid == "declare":
+			return true
+	return false
+
+
+static func _is_tag(raw: String) -> bool:
+	var t := raw.strip_edges().to_upper()
+	if t.length() != 3:
+		return false
+	for i in t.length():
+		var code := t.unicode_at(i)
+		if code < 65 or code > 90:
+			return false
+	return true
+
+
+static func _spec_schema_problem(doc: Variant) -> String:
+	if doc == null:
+		return "invalid JSON"
+	if not (doc is Dictionary):
+		return "root is not an object"
+	var d: Dictionary = doc
+	if not d.has("version"):
+		return "missing key 'version'"
+	if typeof(d.get("version")) != TYPE_INT and typeof(d.get("version")) != TYPE_FLOAT:
+		return "version is not a number"
+	if not d.has("scenario"):
+		return "missing key 'scenario'"
+	var scenario_v: Variant = d["scenario"]
+	if not (scenario_v is Dictionary):
+		return "scenario is not an object"
+	var scenario: Dictionary = scenario_v
+	if not scenario.has("player_tag"):
+		return "missing key 'player_tag'"
+	if typeof(scenario.get("player_tag")) != TYPE_STRING:
+		return "player_tag is not a string"
+	var player_tag := str(scenario.get("player_tag", "")).strip_edges().to_upper()
+	if not _is_tag(player_tag):
+		return "player_tag '%s' is not a tag" % str(scenario.get("player_tag", ""))
+	if not scenario.has("start_year"):
+		return "missing key 'start_year'"
+	var year_t: int = typeof(scenario.get("start_year"))
+	if year_t != TYPE_INT and year_t != TYPE_FLOAT:
+		return "start_year is not a number"
+	if not scenario.has("default_target_tag"):
+		return "missing key 'default_target_tag'"
+	if typeof(scenario.get("default_target_tag")) != TYPE_STRING:
+		return "default_target_tag is not a string"
+	var target_tag := str(scenario.get("default_target_tag", "")).strip_edges().to_upper()
+	if not _is_tag(target_tag):
+		return "default_target_tag '%s' is not a tag" % str(scenario.get("default_target_tag", ""))
+	if not d.has("steps"):
+		return "missing key 'steps'"
+	var steps_v: Variant = d["steps"]
+	if not (steps_v is Array):
+		return "steps is not an array"
+	var rows: Array = steps_v
+	if rows.is_empty():
+		return "steps is empty"
+	var seen: Array = []
+	for raw in rows:
+		if not (raw is Dictionary):
+			return "step is not an object"
+		var step: Dictionary = raw
+		if not step.has("id") or typeof(step.get("id")) != TYPE_STRING:
+			return "step id is not a string"
+		var sid := str(step.get("id", "")).strip_edges()
+		if sid.is_empty():
+			return "step id is empty"
+		if seen.has(sid):
+			return "duplicate step id '%s'" % sid
+		var pred_err := _step_predicate_error(step, seen)
+		if not pred_err.is_empty():
+			return pred_err
+		seen.append(sid)
+	return ""
+
+
+static func _step_predicate_error(step: Dictionary, earlier_ids: Array) -> String:
+	for key in ["trigger", "complete", "skip_if"]:
+		if not step.has(key):
+			continue
+		if typeof(step.get(key)) != TYPE_STRING:
+			return "step '%s' %s is not a string" % [str(step.get("id", "")), key]
+		var expr := str(step.get(key, "")).strip_edges()
+		if expr.is_empty():
+			continue
+		var atom_err := _expr_atom_error(expr, earlier_ids)
+		if not atom_err.is_empty():
+			return atom_err
+	var hint_v: Variant = step.get("p1_hint_under_attack", {})
+	if hint_v is Dictionary:
+		var when := str((hint_v as Dictionary).get("when", "")).strip_edges()
+		if not when.is_empty():
+			var hint_err := _expr_atom_error(when, earlier_ids)
+			if not hint_err.is_empty():
+				return hint_err
+	return ""
+
+
+static func _expr_atom_error(expr: String, earlier_ids: Array) -> String:
+	var e := expr.strip_edges()
+	if e.is_empty():
+		return ""
+	var or_parts := e.split(" OR ", false)
+	if or_parts.size() > 1:
+		for part in or_parts:
+			var err := _expr_atom_error(str(part), earlier_ids)
+			if not err.is_empty():
+				return err
+		return ""
+	var and_parts := e.split(" AND ", false)
+	if and_parts.size() > 1:
+		for part in and_parts:
+			var err := _expr_atom_error(str(part), earlier_ids)
+			if not err.is_empty():
+				return err
+		return ""
+	return _atom_schema_error(e, earlier_ids)
+
+
+static func _atom_schema_error(atom: String, earlier_ids: Array) -> String:
+	var a := atom.strip_edges()
+	if a.begins_with("NOT "):
+		return _atom_schema_error(a.substr(4).strip_edges(), earlier_ids)
+	if a.begins_with("step_done:"):
+		var sid := a.substr("step_done:".length()).strip_edges()
+		if sid.is_empty():
+			return "unknown predicate atom '%s'" % a
+		if not earlier_ids.has(sid):
+			return "trigger names step id '%s' that does not exist earlier" % sid
+		return ""
+	if a.begins_with("cue:"):
+		var cue := a.substr("cue:".length()).strip_edges()
+		if cue.is_empty():
+			return "unknown predicate atom '%s'" % a
+		return ""
+	if a.begins_with("minutes_since_begin>="):
+		return ""
+	if KNOWN_ATOMS.has(a):
+		return ""
+	return "unknown predicate atom '%s'" % a

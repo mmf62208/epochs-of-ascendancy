@@ -1,0 +1,216 @@
+{
+ "version": 1,
+ "scenario": {
+  "player_tag": "JAP",
+  "start_year": 1936,
+  "default_target_tag": "CHI",
+  "dad_build_only": true
+ },
+ "steps": [
+  {
+   "id": "welcome",
+   "n": 1,
+   "kind": "info",
+   "accent": "cyan",
+   "category": "Welcome",
+   "title": "You lead Japan, 1936",
+   "body": "This is Japan, your country. The game is paused. This short guide walks you through your first war, one step at a time. You can skip it any time.",
+   "keys": [],
+   "target": {
+    "kind": "map_province",
+    "pid_hint": "capital",
+    "label": "Tokyo"
+   },
+   "trigger": "guide_active",
+   "complete": "press_next",
+   "spotlight": true,
+   "p1_anchor": "top_right"
+  },
+  {
+   "id": "justify",
+   "n": 2,
+   "kind": "action",
+   "accent": "magenta",
+   "category": "War · 1 of 3",
+   "title": "Do this first: justify war on China",
+   "body": "Japan and $target_name are at peace, so you need a reason for war first. That takes 14 days, so start on day 1: press Justify war on $target_name in the province panel, or use Dipl at the top.",
+   "body_no_inspector": "Japan and $target_name are at peace. A reason for war takes 14 days, so start on day 1: click a Chinese province, then press Justify war on $target_name. Or use the Dipl button at the top.",
+   "keys": [
+    "Justify war on $target_name",
+    "Dipl"
+   ],
+   "status": "Waiting for you: start a justification",
+   "target": {
+    "kind": "node",
+    "path": "WorldMap/UI/InfoPanel/BtnDeclareWar",
+    "fallback": {
+     "kind": "map_nation",
+     "tag": "$target"
+    },
+    "alt": "TopInfoBar/ContentRow/CenterContainer/DiplomacyButton",
+    "p1_target_when": "inspector_on_target",
+    "p1_else": "TopInfoBar/ContentRow/CenterContainer/DiplomacyButton"
+   },
+   "trigger": "step_done:welcome AND not_at_war_with_target AND no_player_justify",
+   "complete": "player_has_justify_any",
+   "spotlight": true,
+   "skip_if": "already_at_war_or_justifying",
+   "p1_anchor": "right_of_target",
+   "p1_avoid": [
+    "InfoPanel"
+   ]
+  },
+  {
+   "id": "justify_wait",
+   "n": 3,
+   "kind": "wait",
+   "accent": "magenta",
+   "category": "War · 2 of 3",
+   "title": "Now let the 14 days pass",
+   "body": "It takes 14 days, which is why you start on day 1. Press Space to run the clock, and 1 to 4 for speed (3 is comfy). Space again pauses the count. The game stops itself when it's ready.",
+   "card_body": "It takes 14 days, which is why you start on day 1. Press Space to run the clock, and 1 to 4 for speed (3 is comfy). Space again pauses the count. The game stops itself when it's ready.",
+   "keys": [
+    "Space",
+    "1",
+    "2",
+    "3",
+    "4"
+   ],
+   "progress": {
+    "source": "player_justify_days_left",
+    "total_rule": "player_justify_days",
+    "label": "%d of %d days"
+   },
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar/ContentRow/LeftContainer/TimeSpeedContainer"
+   },
+   "trigger": "step_done:justify",
+   "complete": "player_justify_ready_for_target",
+   "on_complete": [
+    "clock_pause_once_public_api",
+    "sfx:justify_ready"
+   ],
+   "p1_anchor": "below_target"
+  },
+  {
+   "id": "declare",
+   "n": 4,
+   "kind": "action",
+   "accent": "magenta",
+   "category": "War · 3 of 3",
+   "title": "Your claim is ready",
+   "body": "The game paused on purpose: your reason for war is ready. Click a Chinese province, press Declare war on $target_name (or use Dipl), and confirm. Your troops don't move yet. Press Space to go on.",
+   "card_body": "The game paused on purpose: your reason for war is ready. Click a Chinese province, press Declare war on $target_name (or use Dipl), and confirm. Your troops don't move yet. Press Space to go on.",
+   "keys": [
+    "Declare war on $target_name",
+    "Dipl"
+   ],
+   "status": "Waiting for you: declare war",
+   "target": {
+    "kind": "node",
+    "path": "WorldMap/UI/InfoPanel/BtnDeclareWar",
+    "fallback": {
+     "kind": "map_nation",
+     "tag": "$target"
+    },
+    "alt": "DiplomacyView BtnJustifyWar (relabels to Declare)",
+    "p1_target_when": "inspector_on_target",
+    "p1_else": "TopInfoBar/ContentRow/CenterContainer/DiplomacyButton"
+   },
+   "trigger": "step_done:justify_wait",
+   "complete": "at_war_with_target",
+   "spotlight": true,
+   "done_title": "War declared on $target_name",
+   "done_body": "Good. Declaring war doesn't change the map by itself. Next you give your first attack order.",
+   "p1_anchor": "right_of_target",
+   "p1_avoid": [
+    "InfoPanel"
+   ]
+  },
+  {
+   "id": "fight",
+   "n": 5,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Battle",
+   "title": "Attack China",
+   "body": "Click a Chinese province on your border, like the one next to Sakju. Press the Attack button in the province panel, then Space to watch. If the game says you can't attack, press Skip step.",
+   "keys": [
+    "Attack",
+    "Space"
+   ],
+   "status": "Waiting for you: press Attack",
+   "target": {
+    "kind": "node",
+    "path": "WorldMap/UI/InfoPanel/BtnAttackProvince",
+    "fallback": {
+     "kind": "map_nation",
+     "tag": "$target"
+    },
+    "p1_target_when": "inspector_on_target",
+    "p1_else": "WorldMap/UI/InfoPanel/BtnAttackProvince"
+   },
+   "trigger": "step_done:declare",
+   "complete": "battle_started_player OR cue:order_attack",
+   "done_title": "Attack ordered",
+   "done_body": "Your division attacks at full strength (Press) unless you tell it otherwise. You can switch it to Hold or Withdraw on its unit card any time.",
+   "p1_done_hold_s": 3.0,
+   "p1_anchor": "right_of_target",
+   "p1_avoid": [
+    "UnitDetailPopup",
+    "OpenFightSheet",
+    "InfoPanel"
+   ],
+   "p1_hint_under_attack": {
+    "when": "player_under_attack AND NOT battle_started_player",
+    "status": "You're under attack; now start your own battle",
+    "accent_status": "warning",
+    "keeps_step_open": true
+   }
+  },
+  {
+   "id": "save",
+   "n": 6,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Save",
+   "title": "Save your game",
+   "body": "Press Ctrl+S to save now, so you can stop and come back later. Ctrl+L loads that save. Ctrl+Shift+S shows all your saves.",
+   "keys": [
+    "Ctrl+S",
+    "Ctrl+Shift+S",
+    "Ctrl+L"
+   ],
+   "status": "Waiting for you: save",
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar Menu button (Command Center)"
+   },
+   "trigger": "step_done:fight OR minutes_since_begin>=15",
+   "complete": "cue:save_ok",
+   "p1_anchor": "below_target"
+  },
+  {
+   "id": "ending",
+   "n": 7,
+   "kind": "final",
+   "accent": "cyan",
+   "category": "How it ends",
+   "title": "How the campaign ends",
+   "body": "If Japan surrenders, you lose. Defeat two major powers to win. Otherwise the game ends on 1 January 1949: the top industrial nation is Ascendant, and the rest are Eclipsed.",
+   "keys": [],
+   "show_dont_show_again": true,
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar/ContentRow/LeftContainer/DateTimeLabel"
+   },
+   "trigger": "step_done:save",
+   "complete": "press_got_it",
+   "on_complete": [
+    "guide_completed"
+   ],
+   "p1_anchor": "below_target"
+  }
+ ]
+}
