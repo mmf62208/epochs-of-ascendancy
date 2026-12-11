@@ -27,9 +27,14 @@
 class_name DebugOverlay
 extends Control
 
+const _DadBuild := preload("res://scripts/core/DadBuild.gd")
+
 ## Player builds keep MAP TOOLS closed. A release export is never a debug
 ## build, so the menu item and F10 stay hidden even if the setting is on.
+## The dad-build switch hides it too, including an editor run with the switch on.
 static func dev_menu_allowed_for(debug_build: bool, dev_menu: bool) -> bool:
+	if _DadBuild.is_on():
+		return false
 	return debug_build and dev_menu
 
 

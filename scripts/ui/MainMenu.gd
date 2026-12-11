@@ -10,19 +10,32 @@ const MENU_HEIGHT := 680.0
 const COMMAND_CENTER_LAYER := 130
 const LIVING_CC_NATIONS := ["GER", "ENG", "FRA", "JAP", "USA", "SOV", "ITA", "POL"]
 const LIVING_CC_ERAS := [1918, 1936, 2026]
+const _DadBuild := preload("res://scripts/core/DadBuild.gd")
 
 signal menu_closed
 
 
 ## Facts for the Command Center living campaign pick. Unknown tag/year → GER 1936.
 static func living_campaign_pick_facts(tag: String = "GER", year: int = 1936) -> Dictionary:
+	var nations: Array = LIVING_CC_NATIONS
+	var era_list: Array = LIVING_CC_ERAS
+	var fallback := "GER"
+	if _DadBuild.is_on():
+		nations = _DadBuild.title_nations(LIVING_CC_NATIONS)
+		era_list = _DadBuild.eras(LIVING_CC_ERAS)
+		fallback = _DadBuild.default_nation()
 	var t := tag.strip_edges().to_upper()
 	var defaulted := false
-	if t.is_empty() or not LIVING_CC_NATIONS.has(t):
-		t = "GER"
+	if t.is_empty() or not nations.has(t):
+		t = fallback
 		defaulted = true
 	var y := int(year)
-	if y != 1918 and y != 1936 and y != 2026:
+	var year_ok := false
+	for era_v in era_list:
+		if int(era_v) == y:
+			year_ok = true
+			break
+	if not year_ok:
 		y = 1936
 		defaulted = true
 	return {
@@ -30,8 +43,8 @@ static func living_campaign_pick_facts(tag: String = "GER", year: int = 1936) ->
 		"player_tag": t,
 		"year": y,
 		"era": y,
-		"nations": LIVING_CC_NATIONS.duplicate(),
-		"eras": LIVING_CC_ERAS.duplicate(),
+		"nations": nations.duplicate(),
+		"eras": era_list.duplicate(),
 		"default_ger": t == "GER",
 		"default_1936": y == 1936,
 		"defaulted": defaulted,
@@ -574,7 +587,8 @@ func _build_ui() -> void:
 	_add_action_button(left_inner, "Save Game (quicksave)", "save", not pause_menu)
 	_add_action_button(left_inner, "Save As…", "save_as", false)
 	_add_action_button(left_inner, "Refresh save list", "refresh", false)
-	_add_action_button(left_inner, "Trade Market", "trade_market", true)
+	if not _DadBuild.hide("trade_market"):
+		_add_action_button(left_inner, "Trade Market", "trade_market", true)
 	_add_action_button(left_inner, "Help / About", "help", false)
 	_add_tutorial_button(left_inner)
 
@@ -589,7 +603,11 @@ func _build_ui() -> void:
 	RetrowaveTheme.style_column_header(camp_hdr)
 	new_game.add_child(camp_hdr)
 	var camp_hint := Label.new()
-	camp_hint.text = "GER Maginot is the F5 default. Pick a nation and era."
+	camp_hint.name = "CampaignHint"
+	if _DadBuild.is_on():
+		camp_hint.text = "Play as Japan, 1 January 1936."
+	else:
+		camp_hint.text = "GER Maginot is the F5 default. Pick a nation and era."
 	camp_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	camp_hint.custom_minimum_size = Vector2(300, 0)
 	RetrowaveTheme.style_body_label(camp_hint)
@@ -600,8 +618,9 @@ func _build_ui() -> void:
 	var nation_row_b := HBoxContainer.new()
 	nation_row_b.add_theme_constant_override("separation", 4)
 	new_game.add_child(nation_row_b)
+	var nation_choices: Array = _DadBuild.title_nations(LIVING_CC_NATIONS)
 	var ni := 0
-	for tag in LIVING_CC_NATIONS:
+	for tag in nation_choices:
 		var nbtn := Button.new()
 		nbtn.text = str(tag)
 		nbtn.custom_minimum_size = Vector2(52, 32)
@@ -614,10 +633,13 @@ func _build_ui() -> void:
 			nation_row_b.add_child(nbtn)
 		_nation_btns[str(tag)] = nbtn
 		ni += 1
+	if nation_row_b.get_child_count() == 0:
+		nation_row_b.visible = false
 	var era_row := HBoxContainer.new()
 	era_row.add_theme_constant_override("separation", 4)
 	new_game.add_child(era_row)
-	for yr in LIVING_CC_ERAS:
+	var era_choices: Array = _DadBuild.eras(LIVING_CC_ERAS)
+	for yr in era_choices:
 		var ebtn := Button.new()
 		ebtn.text = str(int(yr))
 		ebtn.custom_minimum_size = Vector2(68, 32)
@@ -1119,6 +1141,8 @@ func _on_audio_mute_toggled(on: bool) -> void:
 
 
 func _add_tutorial_button(parent: VBoxContainer) -> void:
+	if _DadBuild.hide("tutorial"):
+		return
 	var btn := Button.new()
 	btn.name = "BtnTutorial"
 	btn.text = "?  Tutorial"
@@ -2134,10 +2158,32 @@ func _open_trade_market() -> void:
 	_force_close()
 
 
-func _show_help() -> void:
-	var dlg := AcceptDialog.new()
-	dlg.title = "Epochs of Ascendancy — First Session"
-	dlg.dialog_text = (
+func first_session_help_text() -> String:
+	if _DadBuild.is_on():
+		return (
+			"Epochs of Ascendancy — First Session\n\n"
+			+ "Command Center: Save / Load slots · pick Japan · 1936 · ESC resumes map\n"
+			+ "Title: Click Begin to start as Japan, 1 January 1936, or load a save.\n\n"
+			+ "— Session —\n"
+			+ "Ctrl+S — Quicksave\n"
+			+ "Ctrl+L — Quickload\n"
+			+ "Ctrl+Shift+S — Save browser\n"
+			+ "ESC — Dismiss overlays / Command Center\n\n"
+			+ "— War path —\n"
+			+ "B — Live border Fronts\n"
+			+ "Shift+I — WarLoop first-session path\n"
+			+ "I — EquipmentFlow glyphs\n"
+			+ "G — Supply corridor hub → front\n"
+			+ "Ctrl+click — Assault adjacent enemy\n\n"
+			+ "— Mapmodes —\n"
+			+ "F1–F4 political/strain/vitality/development\n"
+			+ "F5 supply · F6 loyalty · F7 infra · F8 weather\n"
+			+ "F9 resources · Shift+F9 states · Ctrl+F9 terrain\n\n"
+			+ "— Navigation —\n"
+			+ "Home Europe · Shift+Home world · End Asia · Shift+U unit counters\n\n"
+			+ "Default play as Japan, 1 January 1936."
+		)
+	return (
 		"Epochs of Ascendancy — First Session\n\n"
 		+ "Command Center: Save / Load slots · pick GER/ENG/FRA/JAP · 1918/1936/2026 · ESC resumes map\n"
 		+ "Title: pick scenario date, country, or load a save (map stays live underneath)\n\n"
@@ -2160,6 +2206,12 @@ func _show_help() -> void:
 		+ "Home Europe · Shift+Home world · End Asia · Shift+U unit counters\n\n"
 		+ "Default F5 play as GER 1936 (Europe Maginot theater). Env EOA_PLAYER_TAG / EOA_START_YEAR still override boot."
 	)
+
+
+func _show_help() -> void:
+	var dlg := AcceptDialog.new()
+	dlg.title = "Epochs of Ascendancy — First Session"
+	dlg.dialog_text = first_session_help_text()
 	dlg.confirmed.connect(dlg.queue_free)
 	add_child(dlg)
 	dlg.popup_centered(Vector2i(560, 420))

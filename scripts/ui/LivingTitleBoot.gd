@@ -7,6 +7,7 @@ extends CanvasLayer
 signal boot_closed(result: Dictionary)
 
 const _SystemToggles := preload("res://scripts/core/SystemTogglesDomain.gd")
+const _DadBuild := preload("res://scripts/core/DadBuild.gd")
 const LIVING_TITLE_NATIONS := ["GER", "ENG", "FRA", "JAP", "USA", "SOV", "ITA", "POL"]
 const LIVING_TITLE_ERAS := [1918, 1936, 2026]
 ## Above UILayer HUD (110) and toasts (90) so Begin is not covered; below Command Center (130).
@@ -22,7 +23,7 @@ const NATION_LABELS := {
 	"POL": "Poland",
 }
 
-var _tag := "GER"
+var _tag: String = _DadBuild.default_nation()
 var _year := 1936
 var _nation_btns: Dictionary = {}
 var _era_btns: Dictionary = {}
@@ -196,7 +197,8 @@ static func playable_tag_from_province(province_id: int) -> String:
 	var tag := str(p.get("owner_tag")).strip_edges().to_upper()
 	if tag.is_empty():
 		tag = str(p.get("controller_tag")).strip_edges().to_upper()
-	if tag.is_empty() or not LIVING_TITLE_NATIONS.has(tag):
+	var allowed: Array = _DadBuild.title_nations(LIVING_TITLE_NATIONS)
+	if tag.is_empty() or not allowed.has(tag):
 		return ""
 	return tag
 
@@ -314,7 +316,11 @@ func _build_ui() -> void:
 	col.add_child(title)
 
 	var sub := Label.new()
-	sub.text = "The world is live. Click a playable country on the map, pick a date, or load a save."
+	sub.name = "LivingTitleSubtitle"
+	if _DadBuild.is_on():
+		sub.text = "Click Begin to start as Japan, 1 January 1936, or load a save."
+	else:
+		sub.text = "The world is live. Click a playable country on the map, pick a date, or load a save."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.custom_minimum_size = Vector2(400, 0)
 	RetrowaveTheme.style_body_label(sub)
@@ -327,7 +333,8 @@ func _build_ui() -> void:
 	var era_row := HBoxContainer.new()
 	era_row.add_theme_constant_override("separation", 6)
 	col.add_child(era_row)
-	for yr in LIVING_TITLE_ERAS:
+	var era_choices: Array = _DadBuild.eras(LIVING_TITLE_ERAS)
+	for yr in era_choices:
 		var ebtn := Button.new()
 		ebtn.text = str(int(yr))
 		ebtn.custom_minimum_size = Vector2(88, 34)
@@ -347,8 +354,9 @@ func _build_ui() -> void:
 	var row_b := HBoxContainer.new()
 	row_b.add_theme_constant_override("separation", 4)
 	col.add_child(row_b)
+	var nation_choices: Array = _DadBuild.title_nations(LIVING_TITLE_NATIONS)
 	var i := 0
-	for tag in LIVING_TITLE_NATIONS:
+	for tag in nation_choices:
 		var nbtn := Button.new()
 		nbtn.text = str(tag)
 		nbtn.tooltip_text = str(NATION_LABELS.get(str(tag), tag))
@@ -362,6 +370,8 @@ func _build_ui() -> void:
 			row_b.add_child(nbtn)
 		_nation_btns[str(tag)] = nbtn
 		i += 1
+	if row_b.get_child_count() == 0:
+		row_b.visible = false
 
 	fill_system_toggles(col)
 
@@ -448,6 +458,8 @@ func _build_esc_chip(root: Control) -> void:
 ## One checkbox per registry row. A new JSON entry shows up here with no other UI edit.
 func fill_system_toggles(parent: Node) -> int:
 	_toggle_boxes = {}
+	if _DadBuild.hide("systems"):
+		return 0
 	var rows: Array = _SystemToggles.entries()
 	if rows.is_empty() or parent == null:
 		return 0
@@ -572,7 +584,7 @@ func select_from_province(province_id: int) -> Dictionary:
 	var tag := playable_tag_from_province(pid)
 	if tag.is_empty():
 		if _status != null:
-			_status.text = "Not a playable country — pick GER/ENG/FRA/JAP/USA/SOV/ITA/POL on the map."
+			_status.text = _not_playable_status()
 		return {"ok": false, "playable": false, "pid": pid, "reason": "not a playable country"}
 	_tag = tag
 	_refresh_choice_buttons()
@@ -583,13 +595,42 @@ func select_from_province(province_id: int) -> Dictionary:
 	return {"ok": true, "playable": true, "pid": pid, "player_tag": tag}
 
 
+func _not_playable_status() -> String:
+	if not _DadBuild.is_on():
+		return "Not a playable country — pick GER/ENG/FRA/JAP/USA/SOV/ITA/POL on the map."
+	var names := PackedStringArray()
+	var allowed: Array = _DadBuild.title_nations(LIVING_TITLE_NATIONS)
+	for tag_v in allowed:
+		var tag := str(tag_v)
+		names.append(str(NATION_LABELS.get(tag, tag)))
+	var listed := "Japan"
+	if names.size() > 0:
+		listed = "/".join(names)
+	return "Not a playable country — pick %s on the map." % listed
+
+
 func _on_tag(tag: String) -> void:
-	_tag = tag.strip_edges().to_upper()
+	var next := tag.strip_edges().to_upper()
+	if _DadBuild.is_on():
+		var allowed: Array = _DadBuild.title_nations(LIVING_TITLE_NATIONS)
+		if not allowed.has(next):
+			return
+	_tag = next
 	_refresh_choice_buttons()
 
 
 func _on_year(year: int) -> void:
-	_year = int(year)
+	var next := int(year)
+	if _DadBuild.is_on():
+		var allowed: Array = _DadBuild.eras(LIVING_TITLE_ERAS)
+		var year_ok := false
+		for era_v in allowed:
+			if int(era_v) == next:
+				year_ok = true
+				break
+		if not year_ok:
+			return
+	_year = next
 	_refresh_choice_buttons()
 
 
@@ -2089,6 +2130,8 @@ func _arm_begin_release_swallow(pending_press: bool = false, skip_held_check: bo
 
 
 func _add_tutorial_button(col: VBoxContainer) -> void:
+	if _DadBuild.hide("tutorial"):
+		return
 	var btn := Button.new()
 	btn.name = "BtnTutorial"
 	btn.text = "?  Tutorial"
