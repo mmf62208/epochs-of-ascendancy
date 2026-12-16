@@ -11,6 +11,8 @@ const COMMAND_CENTER_LAYER := 130
 const LIVING_CC_NATIONS := ["GER", "ENG", "FRA", "JAP", "USA", "SOV", "ITA", "POL"]
 const LIVING_CC_ERAS := [1918, 1936, 2026]
 const _DadBuild := preload("res://scripts/core/DadBuild.gd")
+const _FeedbackDomain := preload("res://scripts/core/FeedbackDomain.gd")
+const _FeedbackDialog := preload("res://scripts/ui/FeedbackDialog.gd")
 
 signal menu_closed
 
@@ -244,6 +246,8 @@ var _blocker: ColorRect
 var _delete_confirm: ConfirmationDialog
 var _pending_delete_slot := ""
 var _confirm_layer: Control = null
+var _feedback_dialog: Control = null
+var _feedback_card: Control = null
 var _rename_dialog: AcceptDialog
 var _rename_field: LineEdit
 var _pending_rename_slot := ""
@@ -268,6 +272,8 @@ func _ready() -> void:
 	set_process_input(true)
 	set_process_unhandled_input(true)
 	_note_music("menu")
+	_maybe_feedback_card()
+	_watch_feedback_menu()
 
 
 func _node_is_open_living_title(n: Node) -> bool:
@@ -374,6 +380,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if not _is_live_escape_event(event):
 		return
+	if _feedback_escape():
+		_mark_input_handled()
+		return
 	var title_up_now: bool = _living_title_is_up()
 	print(
 		"EOA_LIVE_ESC who=MainMenu._input process_mode=%s title_up=%s closing=%s tree=%s"
@@ -405,6 +414,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		_mark_input_handled()
 		return
 	if not _is_live_escape_event(event):
+		return
+	if _feedback_escape():
+		_mark_input_handled()
 		return
 	print(
 		"EOA_LIVE_ESC who=MainMenu._unhandled_input process_mode=%s title_up=%s"
@@ -590,6 +602,7 @@ func _build_ui() -> void:
 	if not _DadBuild.hide("trade_market"):
 		_add_action_button(left_inner, "Trade Market", "trade_market", true)
 	_add_action_button(left_inner, "Help / About", "help", false)
+	_add_feedback_menu_button(left_inner)
 	_add_tutorial_button(left_inner)
 
 	var new_game := VBoxContainer.new()
@@ -857,6 +870,7 @@ func _add_audio_settings(parent: VBoxContainer) -> void:
 	block.add_child(_audio_percent_slider("Music", "MusicVolume", _audio_music_percent(audio)))
 	_add_first_session_settings(block)
 	_add_autosave_settings(block)
+	_add_feedback_settings(block)
 
 
 func _connect_save_list_changed() -> void:
@@ -1157,6 +1171,215 @@ func _add_tutorial_button(parent: VBoxContainer) -> void:
 	parent.add_child(btn)
 
 
+func _add_feedback_menu_button(parent: VBoxContainer) -> void:
+	if not _DadBuild.is_on():
+		return
+	var state: Dictionary = _FeedbackDomain.button_state()
+	var text := str(state.get("text", _FeedbackDomain.BTN_SEND))
+	var enabled := bool(state.get("enabled", false))
+	_add_action_button(parent, text, "feedback", false)
+	var btn := parent.get_node_or_null("BtnSendFeedback") as Button
+	if btn != null:
+		btn.disabled = not enabled
+
+
+func _add_feedback_settings(parent: VBoxContainer) -> void:
+	if not _DadBuild.is_on():
+		return
+	var settings: Dictionary = _FeedbackDomain.load_settings()
+	var block := VBoxContainer.new()
+	block.name = "FeedbackOptInRow"
+	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	block.add_theme_constant_override("separation", 4)
+	parent.add_child(block)
+	var toggle := CheckButton.new()
+	toggle.name = "FeedbackOptIn"
+	toggle.text = _FeedbackDomain.OPT_LABEL
+	toggle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	toggle.focus_mode = Control.FOCUS_ALL
+	toggle.button_pressed = bool(settings.get("session_opt_in", false))
+	toggle.toggled.connect(_on_feedback_opt_toggled)
+	block.add_child(toggle)
+	var helper := Label.new()
+	helper.name = "FeedbackOptInHelper"
+	helper.text = _FeedbackDomain.OPT_HELPER
+	helper.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	helper.add_theme_font_size_override("font_size", 11)
+	helper.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
+	block.add_child(helper)
+
+
+func _on_feedback_opt_toggled(on: bool) -> void:
+	if not _DadBuild.is_on():
+		return
+	var settings: Dictionary = _FeedbackDomain.load_settings()
+	settings["session_opt_in"] = on
+	settings["answered"] = true
+	if on:
+		settings = _FeedbackDomain.ensure_client_id(settings)
+	_FeedbackDomain.save_settings(settings)
+	_apply_feedback_opt(on)
+	_dismiss_feedback_card()
+
+
+func _watch_feedback_menu() -> void:
+	if not _DadBuild.is_on():
+		return
+	var session := get_node_or_null("/root/FeedbackSession")
+	if session != null and session.has_method("watch_menu"):
+		session.call("watch_menu", self)
+
+
+func _maybe_feedback_card() -> void:
+	if not _DadBuild.is_on():
+		return
+	if _root == null or not is_instance_valid(_root):
+		return
+	var settings: Dictionary = _FeedbackDomain.load_settings()
+	if bool(settings.get("answered", false)):
+		return
+	var host := Control.new()
+	host.name = "HelpMikeCard"
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	host.mouse_filter = Control.MOUSE_FILTER_STOP
+	host.process_mode = Node.PROCESS_MODE_ALWAYS
+	host.z_index = 45
+	_root.add_child(host)
+	_feedback_card = host
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	host.add_child(dim)
+	var panel := PanelContainer.new()
+	panel.name = "HelpMikePanel"
+	panel.custom_minimum_size = Vector2(460, 280)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var style := StyleBoxFlat.new()
+	style.bg_color = RetrowaveTheme.BG_PANEL
+	style.border_color = RetrowaveTheme.CYAN
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	style.content_margin_left = 16
+	style.content_margin_right = 16
+	style.content_margin_top = 14
+	style.content_margin_bottom = 14
+	panel.add_theme_stylebox_override("panel", style)
+	host.add_child(panel)
+	var vp := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(960, 680)
+	panel.position = Vector2(maxf(8.0, (vp.x - 480.0) * 0.5), maxf(8.0, (vp.y - 320.0) * 0.5))
+	panel.size = Vector2(480, 320)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	panel.add_child(box)
+	var title := Label.new()
+	title.name = "HelpMikeTitle"
+	title.text = _FeedbackDomain.CARD_TITLE
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	RetrowaveTheme.style_title(title, RetrowaveTheme.CYAN)
+	box.add_child(title)
+	var body := Label.new()
+	body.name = "HelpMikeBody"
+	body.text = _FeedbackDomain.OPT_HELPER
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	RetrowaveTheme.style_body_label(body)
+	box.add_child(body)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	box.add_child(row)
+	var yes := Button.new()
+	yes.name = "BtnFeedbackYes"
+	yes.text = _FeedbackDomain.CARD_YES
+	yes.custom_minimum_size = Vector2(160, 36)
+	yes.focus_mode = Control.FOCUS_ALL
+	yes.process_mode = Node.PROCESS_MODE_ALWAYS
+	yes.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	yes.pressed.connect(_answer_feedback_card.bind(true))
+	RetrowaveTheme.style_secondary_button(yes)
+	row.add_child(yes)
+	var no := Button.new()
+	no.name = "BtnFeedbackNo"
+	no.text = _FeedbackDomain.CARD_NO
+	no.custom_minimum_size = Vector2(140, 36)
+	no.focus_mode = Control.FOCUS_ALL
+	no.process_mode = Node.PROCESS_MODE_ALWAYS
+	no.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	no.pressed.connect(_answer_feedback_card.bind(false))
+	RetrowaveTheme.style_primary_button(no)
+	row.add_child(no)
+	no.call_deferred("grab_focus")
+
+
+func _answer_feedback_card(yes: bool) -> void:
+	if not _DadBuild.is_on():
+		_dismiss_feedback_card()
+		return
+	var settings: Dictionary = _FeedbackDomain.load_settings()
+	settings["answered"] = true
+	settings["session_opt_in"] = yes
+	if yes:
+		settings = _FeedbackDomain.ensure_client_id(settings)
+	_FeedbackDomain.save_settings(settings)
+	var toggle := _find_feedback_toggle()
+	if toggle != null:
+		toggle.set_pressed_no_signal(yes)
+	_apply_feedback_opt(yes)
+	_dismiss_feedback_card()
+
+
+func _find_feedback_toggle() -> CheckButton:
+	if _root == null or not is_instance_valid(_root):
+		return null
+	var node := _root.find_child("FeedbackOptIn", true, false)
+	return node as CheckButton
+
+
+func _apply_feedback_opt(on: bool) -> void:
+	var session := get_node_or_null("/root/FeedbackSession")
+	if session != null and session.has_method("apply_opt_in"):
+		session.call("apply_opt_in", on)
+
+
+func _dismiss_feedback_card() -> void:
+	if _feedback_card != null and is_instance_valid(_feedback_card):
+		_feedback_card.queue_free()
+	_feedback_card = null
+
+
+func _feedback_dialog_open() -> bool:
+	return (
+		_feedback_dialog != null
+		and is_instance_valid(_feedback_dialog)
+		and not _feedback_dialog.is_queued_for_deletion()
+	)
+
+
+func _feedback_escape() -> bool:
+	if not _DadBuild.is_on():
+		return false
+	if _feedback_dialog_open():
+		_feedback_dialog.queue_free()
+		_feedback_dialog = null
+		return true
+	if _feedback_card != null and is_instance_valid(_feedback_card) and not _feedback_card.is_queued_for_deletion():
+		_answer_feedback_card(false)
+		return true
+	return false
+
+
+func _open_feedback_dialog() -> void:
+	if not _DadBuild.is_on():
+		return
+	if _feedback_dialog_open():
+		return
+	if _root == null or not is_instance_valid(_root):
+		return
+	var dlg: Control = _FeedbackDialog.new()
+	dlg.name = "FeedbackDialog"
+	_root.add_child(dlg)
+	_feedback_dialog = dlg
+
+
 func _add_first_session_settings(parent: VBoxContainer) -> void:
 	var hdr := Label.new()
 	hdr.name = "GameSettingsHeader"
@@ -1351,6 +1574,8 @@ func _add_action_button(parent: VBoxContainer, text: String, id: String, primary
 		btn.name = "RefreshSaveList"
 	elif id == "return_to_main":
 		btn.name = "BtnReturnToTitle"
+	elif id == "feedback":
+		btn.name = "BtnSendFeedback"
 	# Press, not release. GameActionsScroll used to eat the first click:
 	# deadzone 0 treated a 1px move as a drag, so `pressed` never fired
 	# until a second, still click. One emit on button-down.
@@ -1527,6 +1752,8 @@ func _on_action(id: String) -> void:
 			_open_trade_market()
 		"help":
 			_show_help()
+		"feedback":
+			_open_feedback_dialog()
 		"return_to_main":
 			_return_to_title()
 		"exit":

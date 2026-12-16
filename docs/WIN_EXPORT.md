@@ -123,3 +123,13 @@ Godot also warned that icon sizes 64 and 128 are missing. The ico still has the 
 A wine launch of `build/windows/EpochsOfAscendancy.exe` for up to 30 seconds is only a weak proxy. PASS means wine ran for 30 seconds, or reached a title-screen / `LivingTitleBoot` log line, without a crash, `SCRIPT ERROR`, segfault, unhandled exception, or fatal error. It does not mean the game boots on Windows. A real Windows boot waits for Mike or his dad on their own time. Do not ping them. If wine cannot start the exe, the result is INCONCLUSIVE, not a product FAIL. Do not install packages to make wine happier.
 
 A debug export is optional and is not required for the zip.
+
+## Feedback endpoint
+
+The dad build reads the feedback address at run time. It is not stored in tracked source.
+
+Lookup order, first hit wins: the `EOA_FEEDBACK_URL` environment variable, then `user://feedback_endpoint.cfg`, then `res://feedback_endpoint.cfg`. The file is a Godot ConfigFile. Section `[feedback]`, key `url`, and an optional `build_id`.
+
+`feedback_endpoint.cfg` is gitignored. Do not commit that file.
+
+The Windows preset `include_filter` already lists `*.cfg`, so a root `feedback_endpoint.cfg` that is present at export time is packed. DAD-BUILD-1's export script writes that file from `EOA_FEEDBACK_URL` and `EOA_BUILD_ID` just before `--export-release`. This slice does not edit that script.

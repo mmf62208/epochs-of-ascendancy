@@ -46,6 +46,7 @@ BattleManager="*res://scripts/combat/BattleManager.gd"
 DialogueManager="*uid://c3rodes2l3gxb"
 AudioManager="*res://scripts/autoload/AudioManager.gd"
 FirstSessionGuide="*res://scripts/ui/tutorial/FirstSessionGuide.gd"
+FeedbackSession="*res://scripts/autoload/FeedbackSession.gd"
 
 [display]
 

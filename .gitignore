@@ -4,6 +4,7 @@
 
 # Godot 4
 .godot/
+feedback_endpoint.cfg
 *.import
 # FAC-1a: facilities icons need committed imports so mipmaps stay ON.
 !assets/graphics/icons/facilities/*.import
