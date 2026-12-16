@@ -3,6 +3,7 @@ class_name TopInfoBar
 extends Control
 
 const _HudIcons = preload("res://scripts/ui/HudIconLibrary.gd")
+const _DadBuild := preload("res://scripts/core/DadBuild.gd")
 
 @export var player_country_tag: String = "USA"
 
@@ -483,6 +484,10 @@ func _apply_speed_layout(show_all: bool, compact: bool) -> void:
 
 
 func _ensure_nav_overflow_menu() -> void:
+	if _DadBuild.hide("more"):
+		if _nav_overflow != null and is_instance_valid(_nav_overflow):
+			_nav_overflow.visible = false
+		return
 	if _nav_overflow != null and is_instance_valid(_nav_overflow):
 		return
 	if _center_container == null:
@@ -521,9 +526,12 @@ func _on_nav_overflow_pressed(id: int) -> void:
 ## Secondary always in More ▾ so Pause/Menu never get crushed off-screen.
 func _apply_primary_nav_layout(compact: bool, narrow: bool) -> void:
 	if _nav_overflow:
-		_nav_overflow.visible = true
-		_nav_overflow.text = "More" if narrow else "More +"
-		_nav_overflow.custom_minimum_size = Vector2(52 if narrow else 64, 26 if compact else 28)
+		if _DadBuild.hide("more"):
+			_nav_overflow.visible = false
+		else:
+			_nav_overflow.visible = true
+			_nav_overflow.text = "More" if narrow else "More +"
+			_nav_overflow.custom_minimum_size = Vector2(52 if narrow else 64, 26 if compact else 28)
 	var pairs: Array[Array] = [
 		[production_button, "Production", "Prod", "production"],
 		[leaders_button, "Leaders", "Lead", "leaders"],
@@ -820,6 +828,8 @@ func _on_menu_item_pressed(id: int) -> void:
 			_on_map_pressed()
 
 func _toggle_signal_graph_safe() -> void:
+	if _DadBuild.hide("signal_graph"):
+		return
 	var script = load("res://scripts/debug/SignalGraphHarness.gd")
 	if script == null:
 		return
@@ -1204,6 +1214,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event.keycode == KEY_F11:
+		if _DadBuild.hide("signal_graph"):
+			get_viewport().set_input_as_handled()
+			return
 		var is_headless_ev4 := OS.get_environment("EOA_HEADLESS_EVIDENCE") == "1"
 		if not is_headless_ev4:
 			call_deferred("_deferred_signal_graph_toggle")
