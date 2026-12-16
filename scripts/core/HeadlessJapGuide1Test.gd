@@ -102,6 +102,10 @@ func _run() -> void:
 	_case_i()
 	await _case_j()
 	_case_k()
+	await _case_m()
+	await _case_l()
+	_case_n()
+	_case_o()
 	_finish(t0)
 
 
@@ -1573,3 +1577,414 @@ func _case_k() -> void:
 			str(_scan.get("path_chi", "")),
 		]
 	)
+
+
+const EMPTY_CAPTURE_INFO := "No defenders here. Use Open fight, then Start battle each day to capture."
+const SEARCH_PAUSE_HINT := "Click the map, then Space pauses"
+const CHN_EAST_SAKJU := 902505
+const CHN_EAST_HOP := 902521
+const CHN_SOUTH_TONGXIAO := 902633
+const CHN_SOUTH_FAR := 902646
+const SAKJU := 903951
+const GER_FRONT := 710173
+const FRA_FRONT := 710739
+const BERLIN := 710300
+const FIX2_GER_FID := "fix2_ger_sel"
+const FIX2_GER_NAME := "Fix2 Rhine Division"
+
+
+func _div_n(bm: Node, pid: int, tag: String) -> int:
+	if bm == null or not bm.has_method("get_divisions_at_province"):
+		return -1
+	var rows_v: Variant = bm.call("get_divisions_at_province", pid, tag)
+	if rows_v is Array:
+		return (rows_v as Array).size()
+	return -1
+
+
+func _borders_tag(mm: Node, pid: int, tag: String) -> bool:
+	if mm == null or pid <= 0:
+		return false
+	var nbs_v: Variant = mm.call("get_adjacent_provinces", pid, true)
+	if not (nbs_v is Array):
+		return false
+	for nb in nbs_v as Array:
+		var np: Object = mm.call("get_province", int(nb)) as Object
+		if np == null or bool(np.get("is_sea")):
+			continue
+		var own := str(np.get("owner_tag")).strip_edges().to_upper()
+		var ctrl := str(np.get("controller_tag")).strip_edges().to_upper()
+		if own == tag or ctrl == tag:
+			return true
+	return false
+
+
+func _adjacent_pid(mm: Node, pid: int, other: int) -> bool:
+	if mm == null or pid <= 0 or other <= 0:
+		return false
+	var nbs_v: Variant = mm.call("get_adjacent_provinces", pid, true)
+	if not (nbs_v is Array):
+		return false
+	for nb in nbs_v as Array:
+		if int(nb) == other:
+			return true
+	return false
+
+
+func _copy_board(mr: Node, mm: Node) -> void:
+	if mr == null or mm == null or not mm.has_method("get_all_provinces"):
+		return
+	var all: Dictionary = mm.call("get_all_provinces")
+	for key in all.keys():
+		mr.provinces[int(key)] = all[key]
+
+
+func _copy_pid(mr: Node, mm: Node, pid: int) -> void:
+	if mr == null or mm == null or pid <= 0:
+		return
+	var p: Object = mm.call("get_province", pid) as Object
+	if p != null:
+		mr.provinces[pid] = p
+
+
+func _make_attack_mr() -> Node:
+	var scr: Script = load("res://scripts/map/MapRenderer.gd") as Script
+	if scr == null:
+		return null
+	var mr: Node = scr.new() as Node
+	if mr == null:
+		return null
+	var ui := CanvasLayer.new()
+	ui.name = "UI"
+	mr.add_child(ui)
+	var cam := Camera2D.new()
+	cam.name = "MapCamera"
+	cam.enabled = true
+	mr.add_child(cam)
+	return mr
+
+
+func _free_sheet(mr: Node) -> void:
+	if mr == null:
+		return
+	var ui := mr.get_node_or_null("UI")
+	if ui == null:
+		return
+	var old := ui.get_node_or_null("OpenFightSheet")
+	if old != null:
+		ui.remove_child(old)
+		old.free()
+
+
+func _sheet_blob(mr: Node) -> String:
+	if mr == null:
+		return ""
+	var ui := mr.get_node_or_null("UI")
+	if ui == null:
+		return ""
+	var sheet := ui.get_node_or_null("OpenFightSheet")
+	if sheet == null:
+		return ""
+	return _node_text(sheet)
+
+
+func _blob_has_stale_front(blob: String) -> String:
+	var needles: PackedStringArray = PackedStringArray([
+		"710173", "710739", "Baden", "Bas-Rhin", "Germany", "France", " GER", "FRA",
+	])
+	for needle in needles:
+		if blob.find(needle) >= 0:
+			return needle
+	return ""
+
+
+func _toast_is_block(toast: String) -> bool:
+	if toast.is_empty():
+		return false
+	var heads: PackedStringArray = PackedStringArray([
+		"Out of supply",
+		"Not at war",
+		"No friendly",
+		"Staging",
+		"Not adjacent",
+		"Cannot attack",
+		"Retake",
+		"Target",
+		"No attacker",
+		"MapManager",
+	])
+	for head in heads:
+		if toast.begins_with(head) or toast.find(head) >= 0:
+			return true
+	return false
+
+
+func _register_fix2_ger(lm: Node) -> void:
+	var form_scr: GDScript = load("res://scripts/formations/Formation.gd") as GDScript
+	if form_scr == null or lm == null:
+		return
+	var fo: Object = form_scr.new()
+	if fo == null:
+		return
+	fo.set("formation_id", FIX2_GER_FID)
+	fo.set("name", FIX2_GER_NAME)
+	fo.set("country_tag", "GER")
+	fo.set("formation_type", "division")
+	fo.set("stationed_province_id", GER_FRONT)
+	fo.set("strength", 1.0)
+	fo.set("organization", 1.0)
+	if lm.has_method("register_formation"):
+		lm.call("register_formation", fo)
+
+
+func _case_m() -> void:
+	if not _world_booted:
+		_fail("case m world not booted")
+		return
+	_set_player("JAP")
+	var mm := root.get_node_or_null("/root/MapManager")
+	var mr := _make_attack_mr()
+	var search_scr: Script = load("res://scripts/ui/map/MapProvinceSearch.gd") as Script
+	if mm == null or mr == null or search_scr == null:
+		_fail("case m search harness missing")
+		if mr != null:
+			mr.free()
+		return
+	root.add_child(mr)
+	var search: Node = search_scr.new() as Node
+	if search == null:
+		_fail("case m search did not construct")
+		mr.queue_free()
+		return
+	root.add_child(search)
+	await process_frame
+	search.set("_map_renderer", mr)
+	_copy_board(mr, mm)
+	if search.has_method("rebuild_index"):
+		search.call("rebuild_index")
+	else:
+		search.call("_rebuild_index")
+	var south := int(search.call("resolve_search_query", "CHN South"))
+	var south_fold := int(search.call("resolve_search_query", "chn south"))
+	var east := int(search.call("resolve_search_query", "CHN East"))
+	var id_near := int(search.call("resolve_search_query", "902633"))
+	var id_hash := int(search.call("resolve_search_query", "#902633"))
+	var id_far := int(search.call("resolve_search_query", "902646"))
+	var berlin := int(search.call("resolve_search_query", "Berlin"))
+	print(
+		"JAP_GUIDE1_M resolve south=%d fold=%d east=%d id633=%d hash=%d id646=%d berlin=%d"
+		% [south, south_fold, east, id_near, id_hash, id_far, berlin]
+	)
+	var ok := true
+	if south == CHN_SOUTH_FAR or not _borders_tag(mm, south, "JAP") or _pname(mm, south) != "CHN South":
+		_fail("case m resolve CHN South=%d (%s) is not a Japanese-border CHN South" % [south, _pname(mm, south)])
+		ok = false
+	if south_fold != south:
+		_fail("case m chn south=%d want %d" % [south_fold, south])
+		ok = false
+	if east == CHN_SOUTH_FAR or not _adjacent_pid(mm, east, SAKJU) or _pname(mm, east) != "CHN East":
+		_fail("case m resolve CHN East=%d (%s) is not Sakju-adjacent" % [east, _pname(mm, east)])
+		ok = false
+	if id_near != CHN_SOUTH_TONGXIAO:
+		_fail("case m 902633 -> %d" % id_near)
+		ok = false
+	if id_hash != CHN_SOUTH_TONGXIAO:
+		_fail("case m #902633 -> %d" % id_hash)
+		ok = false
+	if id_far != CHN_SOUTH_FAR:
+		_fail("case m 902646 -> %d" % id_far)
+		ok = false
+	if berlin != BERLIN:
+		_fail("case m Berlin -> %d want %d" % [berlin, BERLIN])
+		ok = false
+	if search.has_method("ensure_chrome_visible"):
+		search.call("ensure_chrome_visible")
+	var line: LineEdit = search.call("get_search_line") as LineEdit
+	if line == null or line.tooltip_text != SEARCH_PAUSE_HINT:
+		_fail("case m search hint is '%s'" % ("" if line == null else line.tooltip_text))
+		ok = false
+	else:
+		var key := InputEventKey.new()
+		key.pressed = true
+		key.keycode = KEY_SPACE
+		key.unicode = 32
+		if str(search.call("_printable_char", key)) != " ":
+			_fail("case m space is not a typed character")
+			ok = false
+		line.grab_focus()
+		await process_frame
+	var submitted := int(search.call("submit_from_live_ui", "CHN South"))
+	print("JAP_GUIDE1_M submit south=%d" % submitted)
+	if submitted != south or not _borders_tag(mm, submitted, "JAP") or submitted == CHN_SOUTH_FAR:
+		_fail("case m submit CHN South=%d want border pid %d" % [submitted, south])
+		ok = false
+	if line != null and line.has_focus():
+		_fail("case m focus stayed in the search box after Enter/Go")
+		ok = false
+	if line != null and search.has_method("_on_result_row_pressed"):
+		line.grab_focus()
+		search.call("_on_result_row_pressed", south)
+		await process_frame
+		if line.has_focus():
+			_fail("case m focus stayed after a result-row pick")
+			ok = false
+	if ok:
+		_pass("case m CHN South=%d CHN East=%d; exact ids and Berlin hold; focus released" % [south, east])
+	search.queue_free()
+	mr.queue_free()
+	await process_frame
+
+
+func _case_l() -> void:
+	if not _world_booted:
+		_fail("case l world not booted")
+		return
+	var mm := root.get_node_or_null("/root/MapManager")
+	var bm := root.get_node_or_null("/root/BattleManager")
+	var lm := root.get_node_or_null("/root/LeaderManager")
+	var war := load("res://scripts/core/WarStateDomain.gd") as GDScript
+	if mm == null or bm == null or war == null:
+		_fail("case l harness missing")
+		return
+	war.call("reset_for_test")
+	war.call("clear_rule_overrides")
+	var declared_v: Variant = war.call("declare_war", "JAP", "CHI", "player")
+	var declared: Dictionary = declared_v if declared_v is Dictionary else {}
+	if not bool(declared.get("ok", false)):
+		_fail("case l declare JAP-CHI failed %s" % str(declared))
+	_set_player("JAP")
+	var mr := _make_attack_mr()
+	if mr == null:
+		_fail("case l renderer missing")
+		return
+	root.add_child(mr)
+	await process_frame
+	var ok := true
+	var targets: Array[int] = [CHN_EAST_SAKJU, CHN_EAST_HOP, CHN_SOUTH_TONGXIAO]
+	for pid in targets:
+		_copy_pid(mr, mm, pid)
+		mr.set("selected_formation_id", "")
+		mr.set("attack_staging_province_id", -1)
+		mr.set("debug_combat_attacker_province_id", -1)
+		mr.set("selected_province_id", pid)
+		mr.set("_last_inspector_toast", "")
+		_free_sheet(mr)
+		var g0 := _div_n(bm, GER_FRONT, "GER")
+		var f0 := _div_n(bm, FRA_FRONT, "FRA")
+		mr.call("_on_attack_province_pressed")
+		var g1 := _div_n(bm, GER_FRONT, "GER")
+		var f1 := _div_n(bm, FRA_FRONT, "FRA")
+		var toast := str(mr.get("_last_inspector_toast"))
+		var sheet := _sheet_blob(mr)
+		var blob := "%s | %s" % [toast, sheet]
+		print("JAP_GUIDE1_L pid=%d toast=%s sheet_len=%d ger %d->%d fra %d->%d" % [pid, toast, sheet.length(), g0, g1, f0, f1])
+		if g0 != g1 or f0 != f1:
+			_fail("case l pid %d fielded GER/FRA units %d->%d %d->%d" % [pid, g0, g1, f0, f1])
+			ok = false
+		var stale := _blob_has_stale_front(blob)
+		if not stale.is_empty():
+			_fail("case l pid %d stale battle (%s): %s" % [pid, stale, blob])
+			ok = false
+		var defs := _has_defender(bm, pid, _owner_of(mm, pid))
+		if not sheet.is_empty():
+			if not defs:
+				_fail("case l pid %d opened a sheet with no defenders: %s" % [pid, sheet])
+				ok = false
+			elif sheet.find(str(pid)) < 0 and sheet.find(_pname(mm, pid)) < 0:
+				_fail("case l pid %d sheet is not the selected target: %s" % [pid, sheet])
+				ok = false
+		elif toast != EMPTY_CAPTURE_INFO and not _toast_is_block(toast):
+			_fail("case l pid %d toast='%s'" % [pid, toast])
+			ok = false
+	_set_player("GER")
+	var ger_war_v: Variant = war.call("declare_war", "GER", "FRA", "player")
+	var ger_war: Dictionary = ger_war_v if ger_war_v is Dictionary else {}
+	if not bool(ger_war.get("ok", false)):
+		_fail("case l declare GER-FRA failed %s" % str(ger_war))
+		ok = false
+	_copy_pid(mr, mm, GER_FRONT)
+	_copy_pid(mr, mm, FRA_FRONT)
+	var nbs_v: Variant = mm.call("get_adjacent_provinces", GER_FRONT, true)
+	if nbs_v is Array:
+		for nb in nbs_v as Array:
+			_copy_pid(mr, mm, int(nb))
+	_register_fix2_ger(lm)
+	mr.set("selected_formation_id", FIX2_GER_FID)
+	mr.set("attack_staging_province_id", -1)
+	mr.set("selected_province_id", FRA_FRONT)
+	mr.set("_last_inspector_toast", "")
+	_free_sheet(mr)
+	mr.call("_on_attack_province_pressed")
+	var ger_toast := str(mr.get("_last_inspector_toast"))
+	var ger_sheet := _sheet_blob(mr)
+	var ger_fid := str(mr.get("selected_formation_id"))
+	var ger_from := int(mr.get("attack_staging_province_id"))
+	print("JAP_GUIDE1_L_GER fid=%s from=%d toast=%s sheet=%s" % [ger_fid, ger_from, ger_toast, ger_sheet])
+	if ger_sheet.find(FIX2_GER_NAME) < 0 or ger_fid != FIX2_GER_FID or ger_from != GER_FRONT:
+		_fail("case l GER control fid=%s from=%d sheet=%s toast=%s" % [ger_fid, ger_from, ger_sheet, ger_toast])
+		ok = false
+	if ok:
+		_pass("case l JAP attack stays on the selected province; GER control kept %s" % FIX2_GER_NAME)
+	mr.queue_free()
+	await process_frame
+
+
+func _case_n() -> void:
+	var src := FileAccess.get_file_as_string("res://scripts/map/MapRenderer.gd")
+	if src.find("static func open_fight_start_is_error") < 0:
+		_fail("case n open_fight_start_is_error missing")
+		return
+	var scr: Script = load("res://scripts/map/MapRenderer.gd") as Script
+	if scr == null:
+		_fail("case n MapRenderer did not load")
+		return
+	var siege: Dictionary = {"success": false, "message": "Siege day 1 of 3 on CHN South. Keep the unit in place."}
+	var counted: Dictionary = {"success": false, "message": "Siege day 2 of 3 (already counted today)"}
+	var empty: Dictionary = {"success": true, "instant": true, "message": "empty hex · no Hold/Withdraw"}
+	var supply: Dictionary = {"success": false, "reason": "out of supply"}
+	var not_war: Dictionary = {"success": false, "reason": "Not at war with China"}
+	if bool(scr.call("open_fight_start_is_error", siege)):
+		_fail("case n siege day is an error")
+	elif bool(scr.call("open_fight_start_is_error", counted)):
+		_fail("case n already-counted siege day is an error")
+	elif bool(scr.call("open_fight_start_is_error", empty)):
+		_fail("case n empty-hex capture line is an error")
+	elif not bool(scr.call("open_fight_start_is_error", supply)):
+		_fail("case n out of supply is not an error")
+	elif not bool(scr.call("open_fight_start_is_error", not_war)):
+		_fail("case n not at war is not an error")
+	else:
+		_pass("case n siege and empty-hex lines are info; supply and war stay errors")
+
+
+func _case_o() -> void:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(JAP_JSON))
+	if not (parsed is Dictionary):
+		_fail("case o JAP JSON did not parse")
+		return
+	var fight: Dictionary = {}
+	var steps_v: Variant = (parsed as Dictionary).get("steps", [])
+	if steps_v is Array:
+		for raw in steps_v as Array:
+			if raw is Dictionary and str((raw as Dictionary).get("id", "")) == "fight":
+				fight = raw
+	var title := str(fight.get("done_title", ""))
+	var body := str(fight.get("done_body", ""))
+	var low := body.to_lower()
+	if title != "Province taken":
+		_fail("case o done_title=%s" % title)
+		return
+	if body.find("Press") >= 0 or body.find("Hold") >= 0 or body.find("Withdraw") >= 0 or low.find("press") >= 0:
+		_fail("case o done_body still names Press/Hold/Withdraw: %s" % body)
+		return
+	if body.find("province") < 0:
+		_fail("case o done_body=%s" % body)
+		return
+	var search_scr: Script = load("res://scripts/ui/map/MapProvinceSearch.gd") as Script
+	var hint := ""
+	if search_scr != null:
+		hint = str(search_scr.get_script_constant_map().get("SEARCH_PAUSE_HINT", ""))
+	if hint != SEARCH_PAUSE_HINT:
+		_fail("case o search hint constant '%s'" % hint)
+		return
+	_pass("case o step 5 done card is the capture; search hint is set")

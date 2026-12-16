@@ -153,8 +153,8 @@
    },
    "trigger": "step_done:declare",
    "complete": "battle_started_player OR cue:order_attack OR captured_chinese_province",
-   "done_title": "Order sent",
-   "done_body": "Empty provinces need Start battle again each day. A battle starts at Press. Hold or Withdraw is on the unit card.",
+   "done_title": "Province taken",
+   "done_body": "You took the empty province.",
    "p1_done_hold_s": 3.0,
    "p1_anchor": "right_of_target",
    "p1_avoid": [

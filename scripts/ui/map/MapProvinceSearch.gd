@@ -8,6 +8,8 @@ const IX1_LEVERKUSEN_ID := 710418
 const LINE_NAME := "SearchLineEdit"
 const GO_NAME := "SearchGoButton"
 const SUBMIT_GUARD_MS := 180
+## Space in the box still types (province names have spaces). Pause is the map.
+const SEARCH_PAUSE_HINT := "Click the map, then Space pauses"
 ## Live Search must resolve Köln / Cologne / Koln / Koeln to the Rhineland hub.
 const SEARCH_ALIASES := {
 	"cologne": IX1_HUB_ID,
@@ -33,8 +35,10 @@ const SEARCH_ALIASES := {
 var _map_renderer: Node = null
 var _line: LineEdit = null
 var _go: Button = null
-var _names: Dictionary = {}  # lower / folded name -> pid
-var _folded_names: Dictionary = {}  # ascii-folded key -> pid
+var _names: Dictionary = {}  # lower / folded name -> first pid (index-built flag)
+var _folded_names: Dictionary = {}  # ascii-folded key -> first pid
+var _name_pids: Dictionary = {}  # key -> Array of every pid that uses that name
+var _known_pids: Dictionary = {}  # pid -> true, for exact-id lookup
 var _submit_guard_msec: int = 0
 var _last_live_submit_pid: int = -1
 ## Frame until which a deferred grab must not undo Esc or a map click.
@@ -296,6 +300,7 @@ func _ensure_live_controls() -> void:
 		_line.placeholder_text = "Search"
 	else:
 		_line.placeholder_text = "Search province..."
+	_line.tooltip_text = SEARCH_PAUSE_HINT
 	_style_search_line(_line)
 	if not _line.text_submitted.is_connected(_on_submit):
 		_line.text_submitted.connect(_on_submit)
@@ -450,6 +455,8 @@ func _on_go_gui_input(event: InputEvent) -> void:
 func _rebuild_index() -> void:
 	_names.clear()
 	_folded_names.clear()
+	_name_pids.clear()
+	_known_pids.clear()
 	var sl: Node = get_node_or_null("/root/ScenarioLoader")
 	var city_layer: Dictionary = {}
 	if sl != null:
@@ -506,12 +513,31 @@ func _index_name(raw: String, pid: int) -> void:
 	var key: String = raw.strip_edges().to_lower()
 	if key == "":
 		return
-	_names[key] = pid
+	_remember_name_pid(key, pid)
 	var folded: String = fold_search_key(key)
 	if folded != "":
+		_remember_name_pid(folded, pid)
+
+
+func _remember_name_pid(key: String, pid: int) -> void:
+	if key.is_empty() or pid < 0:
+		return
+	_known_pids[pid] = true
+	if not _names.has(key):
+		_names[key] = pid
+	var folded: String = fold_search_key(key)
+	if folded != "" and not _folded_names.has(folded):
 		_folded_names[folded] = pid
-		if folded != key:
-			_names[folded] = pid
+	var rows: Array = _pid_rows(_name_pids.get(key, []))
+	if not rows.has(pid):
+		rows.append(pid)
+	_name_pids[key] = rows
+
+
+func _pid_rows(raw: Variant) -> Array:
+	if raw is Array:
+		return (raw as Array).duplicate()
+	return []
 
 
 func _on_go_pressed() -> void:
@@ -712,42 +738,171 @@ func _resolve_search_pid(q: String) -> int:
 	if raw.is_empty():
 		return -1
 	var folded: String = fold_search_key(raw)
-	if raw.is_valid_int():
-		var as_pid: int = int(raw)
+	var id_text := raw
+	if id_text.begins_with("#"):
+		id_text = id_text.substr(1).strip_edges()
+	if id_text.is_valid_int():
+		var as_pid: int = int(id_text)
 		if as_pid == IX1_HUB_ID or as_pid == IX1_BONN_ID or as_pid == IX1_LEVERKUSEN_ID:
 			return as_pid
-		if _names.values().has(as_pid) or _folded_names.values().has(as_pid):
+		if _known_pids.has(as_pid):
 			return as_pid
+	var exact: Array = _search_exact_pids(raw, folded)
+	if not exact.is_empty():
+		return _best_search_pid(exact)
 	if SEARCH_ALIASES.has(raw):
 		return int(SEARCH_ALIASES[raw])
 	if SEARCH_ALIASES.has(folded):
 		return int(SEARCH_ALIASES[folded])
-	if _names.has(raw):
-		return int(_names[raw])
-	if _names.has(folded):
-		return int(_names[folded])
-	if _folded_names.has(folded):
-		return int(_folded_names[folded])
 	# Prefer exact capital / IX-1 aliases (Berlin / Paris / Köln / Cologne).
-	for alias_key in SEARCH_ALIASES.keys():
-		var ak: String = str(alias_key)
-		if (ak.begins_with(raw) or fold_search_key(ak).begins_with(folded)) and folded.length() >= 3:
-			return int(SEARCH_ALIASES[alias_key])
-	var prefix_pid: int = -1
-	for name_key in _names.keys():
+	if folded.length() >= 3:
+		for alias_key in SEARCH_ALIASES.keys():
+			var ak: String = str(alias_key)
+			if ak.begins_with(raw) or fold_search_key(ak).begins_with(folded):
+				return int(SEARCH_ALIASES[alias_key])
+	var prefix: Array = []
+	var substr: Array = []
+	for name_key in _name_pids.keys():
 		var nk: String = str(name_key)
 		var fk: String = fold_search_key(nk)
-		if nk.begins_with(raw) or fk.begins_with(folded):
-			return int(_names[name_key])
-		if prefix_pid < 0 and (raw in nk or folded in fk):
-			prefix_pid = int(_names[name_key])
-	if prefix_pid >= 0:
-		return prefix_pid
-	for fold_key in _folded_names.keys():
-		var fk2: String = str(fold_key)
-		if fk2.begins_with(folded) or folded in fk2:
-			return int(_folded_names[fold_key])
+		var is_prefix := nk.begins_with(raw) or (not folded.is_empty() and fk.begins_with(folded))
+		var is_sub := (raw in nk) or (not folded.is_empty() and folded in fk)
+		if not is_prefix and not is_sub:
+			continue
+		for pid_v in _pid_rows(_name_pids.get(name_key, [])):
+			var pid := int(pid_v)
+			if is_prefix:
+				if not prefix.has(pid):
+					prefix.append(pid)
+			elif not substr.has(pid):
+				substr.append(pid)
+	if not prefix.is_empty():
+		return _best_search_pid(prefix)
+	if not substr.is_empty():
+		return _best_search_pid(substr)
 	return -1
+
+
+func _search_exact_pids(raw: String, folded: String) -> Array:
+	var out: Array = []
+	for pid_v in _pid_rows(_name_pids.get(raw, [])):
+		var pid := int(pid_v)
+		if not out.has(pid):
+			out.append(pid)
+	if folded != raw:
+		for pid_v2 in _pid_rows(_name_pids.get(folded, [])):
+			var pid2 := int(pid_v2)
+			if not out.has(pid2):
+				out.append(pid2)
+	return out
+
+
+## Exact-name ties: next to the player, then a country at war or targeted,
+## then nearest the capital, then the lowest pid. A wide prefix skips the
+## map walk and keeps the lowest pid.
+func _best_search_pid(pids: Array) -> int:
+	if pids.is_empty():
+		return -1
+	if pids.size() == 1:
+		return int(pids[0])
+	if pids.size() > 48:
+		var low := int(pids[0])
+		for wide_v in pids:
+			var wide := int(wide_v)
+			if wide < low:
+				low = wide
+		return low
+	var player := _search_player_tag()
+	var cap := _search_capital_pid(player)
+	var best := int(pids[0])
+	for i in range(1, pids.size()):
+		var pid := int(pids[i])
+		if _search_pid_beats(pid, best, player, cap):
+			best = pid
+	return best
+
+
+func _search_pid_beats(pid: int, other: int, player: String, cap: int) -> bool:
+	var score := _search_relevance(pid, player)
+	var other_score := _search_relevance(other, player)
+	if score != other_score:
+		return score > other_score
+	var dist := _search_dist2(pid, cap)
+	var other_dist := _search_dist2(other, cap)
+	if not is_equal_approx(dist, other_dist):
+		return dist < other_dist
+	return pid < other
+
+
+func _search_player_tag() -> String:
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		return str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	return ""
+
+
+func _search_capital_pid(player: String) -> int:
+	if player.is_empty() or typeof(CapitulationDomain) == TYPE_NIL:
+		return -1
+	return int(CapitulationDomain.resolve_capital(player))
+
+
+func _search_relevance(pid: int, player: String) -> int:
+	var score := 0
+	if _search_borders_player(pid, player):
+		score += 1000000
+	if _search_owner_is_war_or_target(pid, player):
+		score += 10000
+	return score
+
+
+func _search_borders_player(pid: int, player: String) -> bool:
+	if player.is_empty() or pid <= 0 or typeof(MapManager) == TYPE_NIL:
+		return false
+	if not MapManager.has_method("get_adjacent_provinces") or not MapManager.has_method("get_province"):
+		return false
+	var nbs: Array = MapManager.get_adjacent_provinces(pid, true)
+	for nb in nbs:
+		var p: Province = MapManager.get_province(int(nb))
+		if p == null:
+			continue
+		var own := str(p.owner_tag).strip_edges().to_upper()
+		var ctrl := str(p.controller_tag).strip_edges().to_upper()
+		if own == player or ctrl == player:
+			return true
+	return false
+
+
+func _search_owner_is_war_or_target(pid: int, player: String) -> bool:
+	if player.is_empty() or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return false
+	var p: Province = MapManager.get_province(pid)
+	if p == null:
+		return false
+	var own := str(p.owner_tag).strip_edges().to_upper()
+	var ctrl := str(p.controller_tag).strip_edges().to_upper()
+	if typeof(WarStateDomain) == TYPE_NIL:
+		return false
+	if (not own.is_empty() and bool(WarStateDomain.is_at_war(player, own))) \
+			or (not ctrl.is_empty() and bool(WarStateDomain.is_at_war(player, ctrl))):
+		return true
+	if (not own.is_empty() and bool(WarStateDomain.player_has_justify(own))) \
+			or (not ctrl.is_empty() and bool(WarStateDomain.player_has_justify(ctrl))):
+		return true
+	var sug: Dictionary = WarStateDomain.suggest_player_target()
+	var stag := str(sug.get("tag", "")).strip_edges().to_upper()
+	if not stag.is_empty() and (stag == own or stag == ctrl):
+		return true
+	return false
+
+
+func _search_dist2(pid: int, cap: int) -> float:
+	if cap <= 0 or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province_centroid"):
+		return 0.0
+	var a := MapManager.get_province_centroid(pid)
+	var b := MapManager.get_province_centroid(cap)
+	if a == Vector2.ZERO or b == Vector2.ZERO:
+		return 0.0
+	return a.distance_squared_to(b)
 
 
 func _resolve_map_renderer() -> Node:
