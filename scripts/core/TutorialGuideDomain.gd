@@ -43,6 +43,7 @@ const KNOWN_ATOMS: PackedStringArray = [
 	"at_war_with_target",
 	"player_unit_adjacent_enemy",
 	"battle_started_player",
+	"captured_chinese_province",
 	"press_next",
 	"press_got_it",
 	"player_under_attack",
@@ -383,13 +384,13 @@ static func evaluate(snapshot: Dictionary, progress: Dictionary) -> Dictionary:
 		var trigger := str(step.get("trigger", "")).strip_edges()
 		var complete := str(step.get("complete", "")).strip_edges()
 		if not complete.is_empty() and _pred(complete, snapshot, progress, done):
-			return _card_result(step, snapshot, "done", "", true)
+			return _stamp_total(_card_result(step, snapshot, "done", "", true), rows)
 		var skip_if := str(step.get("skip_if", "")).strip_edges()
 		var war_sid := sid == "justify" or sid == "justify_wait" or sid == "declare"
 		if war_sid and not _spec_has_war_steps_for_player(spec, player):
-			return _auto_skip_result(step, snapshot, progress, done)
+			return _stamp_total(_auto_skip_result(step, snapshot, progress, done), rows)
 		if not skip_if.is_empty() and _pred(skip_if, snapshot, progress, done):
-			return _auto_skip_result(step, snapshot, progress, done)
+			return _stamp_total(_auto_skip_result(step, snapshot, progress, done), rows)
 		var trig_ok := trigger.is_empty() or _pred(trigger, snapshot, progress, done)
 		# GER: skip fight to save only when the fight trigger is still false.
 		# JAP dad: fight's trigger is just step_done:declare, so also skip when
@@ -399,15 +400,23 @@ static func evaluate(snapshot: Dictionary, progress: Dictionary) -> Dictionary:
 				continue
 		if not trig_ok:
 			if sid == "fight" and done.has("march"):
-				return _card_result(step, snapshot, "waiting", FIGHT_WAIT_BODY, false)
+				return _stamp_total(_card_result(step, snapshot, "waiting", FIGHT_WAIT_BODY, false), rows)
 			if prev_done:
-				return _card_result(step, snapshot, "waiting", "", false)
+				return _stamp_total(_card_result(step, snapshot, "waiting", "", false), rows)
 			continue
 		var state := "active"
 		if str(step.get("kind", "")) == "wait":
 			state = "waiting"
-		return _card_result(step, snapshot, state, "", false)
+		return _stamp_total(_card_result(step, snapshot, state, "", false), rows)
 	return hidden
+
+
+## GER stays on STEP_COUNT. A shorter spec (the JAP dad guide) stamps its own total.
+static func _stamp_total(result: Dictionary, rows: Array) -> Dictionary:
+	var n := rows.size()
+	if n > 0 and n != STEP_COUNT:
+		result["step_total"] = n
+	return result
 
 
 static func fill_copy(text: String, snapshot: Dictionary) -> String:
@@ -500,6 +509,17 @@ static func _card_result(
 				if str((hint as Dictionary).get("accent_status", "")) == "warning":
 					status_color = "#f2c94c"
 					status_bold = true
+	# JAP dad only. An empty-province siege needs Start battle again each day.
+	# The flag is read from battle state by the guide. This does not write the sim.
+	if (
+		state != "done"
+		and sid == "fight"
+		and status_color.is_empty()
+		and bool(snapshot.get("siege_daily_press", false))
+		and str(snapshot.get("player_tag", "")).strip_edges().to_upper() == "JAP"
+		and bool(snapshot.get("dad_build", false))
+	):
+		status = "Press Start battle again each day until you take it."
 	var keys: Array = []
 	var raw_keys: Variant = step.get("keys", [])
 	if raw_keys is Array:
@@ -650,6 +670,26 @@ static func _atom(atom: String, snapshot: Dictionary, _progress: Dictionary, don
 			return bool(snapshot.get("press_got_it", false))
 		_:
 			return bool(snapshot.get(a, false))
+
+
+## True when pid was in the step-5 Chinese snapshot and its owner is now the player.
+## Owner, not controller: a capture writes both, and the toast follows owner_tag.
+static func player_holds_snapshotted_province(
+	chinese_pids: Array,
+	pid: int,
+	owner_now: String,
+	player: String
+) -> bool:
+	if pid <= 0:
+		return false
+	var owner := owner_now.strip_edges().to_upper()
+	var who := player.strip_edges().to_upper()
+	if owner.is_empty() or who.is_empty() or owner != who:
+		return false
+	for raw in chinese_pids:
+		if int(raw) == pid:
+			return true
+	return false
 
 
 static func string_ids(raw: Variant) -> Array:

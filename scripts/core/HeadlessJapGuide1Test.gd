@@ -49,6 +49,7 @@ const PLAY_SIZE := Vector2i(1280, 800)
 var _failures: int = 0
 var _domain: GDScript = null
 var _world_booted: bool = false
+var _scan: Dictionary = {}
 
 
 func _init() -> void:
@@ -98,6 +99,9 @@ func _run() -> void:
 	_case_g()
 	await _case_fight_reality()
 	_case_h()
+	_case_i()
+	await _case_j()
+	_case_k()
 	_finish(t0)
 
 
@@ -309,7 +313,7 @@ func _case_b() -> void:
 			if str(row.get("body", "")).find("press Skip step") < 0:
 				_fail("case b fight body missing press Skip step")
 				return
-			if str(row.get("status", "")) != "Waiting for you: press Attack":
+			if str(row.get("status", "")) != "Waiting for you: press Start battle":
 				_fail("case b fight status=%s" % str(row.get("status", "")))
 				return
 	if ids != JAP_IDS:
@@ -789,6 +793,7 @@ func _case_fight_reality() -> void:
 	war.call("reset_for_test")
 	war.call("clear_rule_overrides")
 	war.call("set_rule_overrides", {"player_justify_days": 1})
+	_spawn_jap_1936_start()
 	var mm := root.get_node_or_null("/root/MapManager")
 	var tm := root.get_node_or_null("/root/TimeManager")
 	var pid := _border_to(mm, "JAP", "CHI")
@@ -827,40 +832,559 @@ func _case_fight_reality() -> void:
 	if declare != null:
 		declare.pressed.emit()
 		await process_frame
-	mr.call("_update_attack_button", prov)
-	var attack := panel.find_child("BtnAttackProvince", true, false) as Button
-	var attack_text := ""
-	var attack_disabled := true
-	if attack != null:
-		attack_text = attack.text.strip_edges()
-		attack_disabled = attack.disabled
-		attack.pressed.emit()
-		await process_frame
 	var bm := root.get_node_or_null("/root/BattleManager")
-	var can := {}
-	var opened := {}
-	if bm != null and bm.has_method("can_assault_province"):
-		can = bm.call("can_assault_province", "JAP", pid, -1)
-	if bm != null and bm.has_method("start_land_battle"):
-		opened = bm.call("start_land_battle", "JAP", pid, -1, "")
-	print("FIGHT_REALITY pid=%d name=%s attack_text=%s disabled=%s" % [
-		pid,
-		str(prov.get("name") if prov != null else ""),
-		attack_text,
-		str(attack_disabled),
-	])
-	print("FIGHT_REALITY can_assault ok=%s reason=%s" % [str(can.get("ok", false)), str(can.get("reason", ""))])
-	print("FIGHT_REALITY start_land_battle success=%s opened=%s reason=%s" % [
-		str(opened.get("success", opened.get("ok", false))),
-		str(opened.get("opened", false)),
-		str(opened.get("reason", "")),
-	])
+	_scan = _fight_scan(mm, bm, mr, panel, pid)
 	_pass("FIGHT_REALITY recorded Attack button + BattleManager return")
 	mr.queue_free()
 	panel.queue_free()
 	war.call("clear_rule_overrides")
 	war.call("reset_for_test")
 	await process_frame
+
+
+func _spawn_jap_1936_start() -> void:
+	var lm := root.get_node_or_null("/root/LeaderManager")
+	var mm := root.get_node_or_null("/root/MapManager")
+	if lm == null or mm == null:
+		print("FIGHT_SCAN spawn skipped: autoload missing")
+		return
+	var forms_v: Variant = lm.get("formations")
+	if forms_v is Dictionary:
+		(forms_v as Dictionary).clear()
+	if lm.has_method("set_player_country_tag"):
+		lm.call("set_player_country_tag", "JAP")
+	var spawner_scr: GDScript = load("res://scripts/formations/FormationSpawner.gd") as GDScript
+	if spawner_scr == null:
+		print("FIGHT_SCAN spawn skipped: FormationSpawner missing")
+		return
+	var owned_v: Variant = spawner_scr.call("collect_owned_land_ids", "JAP")
+	if not (owned_v is Array) or (owned_v as Array).is_empty():
+		print("FIGHT_SCAN spawn skipped: JAP owns no land")
+		return
+	var owned: Array = owned_v as Array
+	var borders: Array = _collect_border_ids(mm, "JAP", owned)
+	var keys: Array = [903995, 903986, 904007]
+	var spawner: Node = spawner_scr.new() as Node
+	if spawner == null:
+		print("FIGHT_SCAN spawn skipped: spawner did not construct")
+		return
+	spawner.call("spawn_test_formations_for_country", "JAP", 8, 903995, owned, keys, borders)
+	spawner.free()
+	var seed_line := "skipped"
+	if lm.has_method("seed_1936_start_garrisons"):
+		var seeded: Variant = lm.call("seed_1936_start_garrisons")
+		if seeded is Dictionary:
+			seed_line = "ok=%s placed=%s skipped=%s" % [
+				str((seeded as Dictionary).get("ok", false)),
+				str((seeded as Dictionary).get("placed", 0)),
+				str((seeded as Dictionary).get("skipped_occupied", 0)),
+			]
+		else:
+			seed_line = str(seeded)
+	print("FIGHT_SCAN spawn borders=%d garrison_seed=%s" % [borders.size(), seed_line])
+
+
+func _collect_border_ids(mm: Node, tag: String, owned: Array) -> Array:
+	var owned_set: Dictionary = {}
+	for raw in owned:
+		owned_set[int(raw)] = true
+	var out: Array = []
+	var seen: Dictionary = {}
+	if mm == null or not mm.has_method("get_adjacent_provinces"):
+		return out
+	for raw2 in owned:
+		var pid := int(raw2)
+		if pid <= 0 or seen.has(pid):
+			continue
+		var is_border := false
+		var nbs_v: Variant = mm.call("get_adjacent_provinces", pid, true)
+		if not (nbs_v is Array):
+			continue
+		for nb in nbs_v as Array:
+			var nid := int(nb)
+			if owned_set.has(nid):
+				continue
+			var np: Object = mm.call("get_province", nid) as Object
+			if np == null or bool(np.get("is_sea")):
+				continue
+			var ot := str(np.get("owner_tag")).strip_edges().to_upper()
+			if not ot.is_empty() and ot != tag:
+				is_border = true
+				break
+		if is_border:
+			seen[pid] = true
+			out.append(pid)
+	out.sort()
+	return out
+
+
+func _pname(mm: Node, pid: int) -> String:
+	if mm == null or pid <= 0:
+		return ""
+	var p: Object = mm.call("get_province", pid) as Object
+	if p == null:
+		return ""
+	return str(p.get("name"))
+
+
+func _owner_of(mm: Node, pid: int) -> String:
+	if mm == null or pid <= 0:
+		return ""
+	var p: Object = mm.call("get_province", pid) as Object
+	if p == null:
+		return ""
+	return str(p.get("owner_tag")).strip_edges().to_upper()
+
+
+func _jap_land_rows(lm: Node) -> Array:
+	var out: Array = []
+	if lm == null or not lm.has_method("get_formations_for_country"):
+		return out
+	var forms_v: Variant = lm.call("get_formations_for_country", "JAP")
+	if not (forms_v is Array):
+		return out
+	for raw in forms_v as Array:
+		var f: Object = raw as Object
+		if f == null:
+			continue
+		var ftype := str(f.get("formation_type"))
+		if ftype != "division" and ftype != "garrison":
+			continue
+		var g1936 := false
+		if f.has_meta("garrison_1936"):
+			g1936 = bool(f.get_meta("garrison_1936"))
+		var row: Dictionary = {
+			"fid": str(f.get("formation_id")),
+			"name": str(f.get("name")),
+			"type": ftype,
+			"pid": int(f.get("stationed_province_id")),
+			"g1936": g1936,
+			"real": ftype == "division" and not g1936,
+		}
+		out.append(row)
+	return out
+
+
+func _chi_border_pids(mm: Node) -> Array:
+	var out: Array = []
+	var seen: Dictionary = {}
+	if mm == null or not mm.has_method("get_provinces_by_owner"):
+		return out
+	var owned: Array = mm.call("get_provinces_by_owner", "JAP")
+	for pid_v in owned:
+		var pid := int(pid_v)
+		var self_p: Object = mm.call("get_province", pid) as Object
+		if self_p == null or bool(self_p.get("is_sea")):
+			continue
+		if str(self_p.get("owner_tag")).strip_edges().to_upper() != "JAP":
+			continue
+		var nbs_v: Variant = mm.call("get_adjacent_provinces", pid, true)
+		if not (nbs_v is Array):
+			continue
+		for nb in nbs_v as Array:
+			var nid := int(nb)
+			if seen.has(nid):
+				continue
+			var np: Object = mm.call("get_province", nid) as Object
+			if np == null or bool(np.get("is_sea")):
+				continue
+			var owner := str(np.get("owner_tag")).strip_edges().to_upper()
+			var ctrl := str(np.get("controller_tag")).strip_edges().to_upper()
+			if owner != "CHI" and ctrl != "CHI":
+				continue
+			seen[nid] = true
+			out.append(nid)
+	out.sort()
+	return out
+
+
+func _jap_adj(mm: Node, pid: int) -> Array:
+	var out: Array = []
+	if mm == null:
+		return out
+	var nbs_v: Variant = mm.call("get_adjacent_provinces", pid, true)
+	if not (nbs_v is Array):
+		return out
+	for nb in nbs_v as Array:
+		var nid := int(nb)
+		var np: Object = mm.call("get_province", nid) as Object
+		if np == null or bool(np.get("is_sea")):
+			continue
+		if str(np.get("owner_tag")).strip_edges().to_upper() != "JAP":
+			continue
+		out.append(nid)
+	out.sort()
+	return out
+
+
+func _supply_need(bm: Node) -> float:
+	if bm == null:
+		return 0.50
+	var scr: Script = bm.get_script()
+	if scr == null:
+		return 0.50
+	var cmap: Dictionary = scr.get_script_constant_map()
+	return float(cmap.get("LIGHT_CAPTURE_MIN_SUPPLY", 0.50))
+
+
+func _supply_of(bm: Node, pid: int) -> Dictionary:
+	if bm == null or pid <= 0 or not bm.has_method("_land_side_supply_state"):
+		return {"supply": -1.0, "kind": "missing", "pocket": false}
+	var row_v: Variant = bm.call("_land_side_supply_state", "JAP", pid)
+	if row_v is Dictionary:
+		return row_v as Dictionary
+	return {"supply": -1.0, "kind": "missing", "pocket": false}
+
+
+func _in_supply(row: Dictionary, need: float) -> bool:
+	if bool(row.get("pocket", false)):
+		return false
+	return float(row.get("supply", 0.0)) + 0.0001 >= need
+
+
+func _has_defender(bm: Node, pid: int, owner: String) -> bool:
+	if bm == null or not bm.has_method("get_divisions_at_province"):
+		return false
+	var tag := owner if not owner.is_empty() else "CHI"
+	var rows_v: Variant = bm.call("get_divisions_at_province", pid, tag)
+	if rows_v is Array and not (rows_v as Array).is_empty():
+		return true
+	if tag != "CHI":
+		var chi_v: Variant = bm.call("get_divisions_at_province", pid, "CHI")
+		if chi_v is Array and not (chi_v as Array).is_empty():
+			return true
+	return false
+
+
+func _attack_state(mr: Node, panel: Node, prov: Object, pid: int) -> Dictionary:
+	if mr == null or prov == null:
+		return {"enabled": false, "text": "", "tip": "missing"}
+	mr.set("selected_province_id", pid)
+	mr.call("_update_attack_button", prov)
+	var attack := panel.find_child("BtnAttackProvince", true, false) as Button
+	if attack == null:
+		return {"enabled": false, "text": "", "tip": "missing"}
+	var tip := attack.tooltip_text.replace("\n", " ").replace("\r", " ").strip_edges()
+	return {
+		"enabled": attack.visible and not attack.disabled,
+		"text": attack.text.strip_edges(),
+		"tip": tip,
+	}
+
+
+func _scan_marches(mm: Node, bm: Node, units: Array, candidates: Array, need: float) -> Dictionary:
+	var move_scr: GDScript = load("res://scripts/formations/FormationMovement.gd") as GDScript
+	var dests: Array = []
+	var dest_seen: Dictionary = {}
+	for cid_v in candidates:
+		for adj_v in _jap_adj(mm, int(cid_v)):
+			var dest0 := int(adj_v)
+			if dest_seen.has(dest0):
+				continue
+			dest_seen[dest0] = true
+			dests.append(dest0)
+	var path_ok := false
+	var path_unit := ""
+	var path_dest := ""
+	var path_chi := ""
+	var path_how := ""
+	for u_v in units:
+		if not (u_v is Dictionary):
+			continue
+		var u: Dictionary = u_v
+		var station := int(u.get("pid", -1))
+		var st_name := _pname(mm, station)
+		var st_sup: Dictionary = _supply_of(bm, station)
+		print(
+			"FIGHT_SCAN_UNIT fid=%s name=%s type=%s g1936=%s real=%s pid=%d pname=%s supply=%.2f kind=%s"
+			% [
+				str(u.get("fid", "")),
+				str(u.get("name", "")),
+				str(u.get("type", "")),
+				str(bool(u.get("g1936", false))),
+				str(bool(u.get("real", false))),
+				station,
+				st_name,
+				float(st_sup.get("supply", -1.0)),
+				str(st_sup.get("kind", "")),
+			]
+		)
+		if not bool(u.get("real", false)) or move_scr == null or bm == null:
+			continue
+		var fid := str(u.get("fid", ""))
+		var already := ""
+		for cid_v2 in candidates:
+			var cid := int(cid_v2)
+			if not _jap_adj(mm, cid).has(station):
+				continue
+			var gate_v: Variant = bm.call("light_capture_allowed", "JAP", station, cid, fid)
+			var gate: Dictionary = gate_v if gate_v is Dictionary else {}
+			var bit := "%d:%s:ok=%s:%s" % [
+				cid, _pname(mm, cid), str(bool(gate.get("ok", false))), str(gate.get("reason", "")),
+			]
+			already = bit if already.is_empty() else already + ";" + bit
+			if bool(gate.get("ok", false)) and not path_ok:
+				path_ok = true
+				path_unit = str(u.get("name", ""))
+				path_dest = st_name
+				path_chi = _pname(mm, cid)
+				path_how = "already"
+		var best_eta := 999999.0
+		var best := ""
+		for dest_v in dests:
+			var dest := int(dest_v)
+			if dest == station:
+				continue
+			var prev_v: Variant = move_scr.call("preview_own_land_march", fid, dest, "JAP")
+			var prev: Dictionary = prev_v if prev_v is Dictionary else {}
+			if not bool(prev.get("ok", false)):
+				continue
+			var dsup: Dictionary = _supply_of(bm, dest)
+			if not _in_supply(dsup, need):
+				continue
+			for cid_v3 in candidates:
+				var cid3 := int(cid_v3)
+				if not _jap_adj(mm, cid3).has(dest):
+					continue
+				var gate2_v: Variant = bm.call("light_capture_allowed", "JAP", dest, cid3, "")
+				var gate2: Dictionary = gate2_v if gate2_v is Dictionary else {}
+				if not bool(gate2.get("ok", false)):
+					continue
+				var eta := float(prev.get("eta_days", 999999.0))
+				if eta < best_eta:
+					best_eta = eta
+					best = "dest=%d:%s eta=%.1f hops=%s chi=%d:%s supply=%.2f" % [
+						dest,
+						_pname(mm, dest),
+						eta,
+						str(prev.get("hops", 0)),
+						cid3,
+						_pname(mm, cid3),
+						float(dsup.get("supply", -1.0)),
+					]
+					if not path_ok:
+						path_ok = true
+						path_unit = str(u.get("name", ""))
+						path_dest = _pname(mm, dest)
+						path_chi = _pname(mm, cid3)
+						path_how = "march"
+		print(
+			"FIGHT_SCAN_MARCH fid=%s name=%s from=%d:%s already=%s best=%s"
+			% [
+				fid,
+				str(u.get("name", "")),
+				station,
+				st_name,
+				already if not already.is_empty() else "none",
+				best if not best.is_empty() else "none",
+			]
+		)
+	return {
+		"path_ok": path_ok,
+		"path_unit": path_unit,
+		"path_dest": path_dest,
+		"path_chi": path_chi,
+		"path_how": path_how,
+	}
+
+
+func _fight_scan(mm: Node, bm: Node, mr: Node, panel: Node, focus_pid: int) -> Dictionary:
+	OS.set_environment("EOA_LIVE_F5_EQUIV", "1")
+	var tm := root.get_node_or_null("/root/TimeManager")
+	var light := false
+	if tm != null and tm.has_method("is_interactive_light_sim"):
+		light = bool(tm.call("is_interactive_light_sim"))
+	print("FIGHT_SCAN light_sim=%s" % str(light))
+	var lm := root.get_node_or_null("/root/LeaderManager")
+	var units: Array = _jap_land_rows(lm)
+	var candidates: Array = _chi_border_pids(mm)
+	var need := _supply_need(bm)
+	print("FIGHT_SCAN candidates=%d units=%d need=%.2f" % [candidates.size(), units.size(), need])
+	var march: Dictionary = _scan_marches(mm, bm, units, candidates, need)
+	var rows: Array = []
+	for cid_v in candidates:
+		var pid := int(cid_v)
+		var prov: Object = mm.call("get_province", pid) as Object
+		if prov == null:
+			continue
+		var owner := str(prov.get("owner_tag")).strip_edges().to_upper()
+		var ctrl := str(prov.get("controller_tag")).strip_edges().to_upper()
+		var defender := _has_defender(bm, pid, owner if not owner.is_empty() else ctrl)
+		var adj_bits := ""
+		var real_ready := false
+		for adj_v in _jap_adj(mm, pid):
+			var adj := int(adj_v)
+			var sup: Dictionary = _supply_of(bm, adj)
+			var here := ""
+			var any_real := false
+			for u_v in units:
+				if not (u_v is Dictionary):
+					continue
+				var u: Dictionary = u_v
+				if int(u.get("pid", -1)) != adj:
+					continue
+				if bool(u.get("real", false)):
+					any_real = true
+				var bit := "%s/%s/real=%s" % [
+					str(u.get("name", "")), str(u.get("type", "")), str(bool(u.get("real", false))),
+				]
+				here = bit if here.is_empty() else here + "," + bit
+			if here.is_empty():
+				here = "none"
+			var piece := "%d:%s:%s:sup=%.2f:need=%.2f:kind=%s" % [
+				adj, _pname(mm, adj), here, float(sup.get("supply", -1.0)), need, str(sup.get("kind", "")),
+			]
+			adj_bits = piece if adj_bits.is_empty() else adj_bits + ";" + piece
+			if any_real and _in_supply(sup, need):
+				real_ready = true
+		var atk: Dictionary = _attack_state(mr, panel, prov, pid)
+		var can: Dictionary = {}
+		if bm != null and bm.has_method("can_assault_province"):
+			var can_v: Variant = bm.call("can_assault_province", "JAP", pid, -1)
+			if can_v is Dictionary:
+				can = can_v
+		rows.append({
+			"pid": pid,
+			"name": str(prov.get("name")),
+			"owner": owner,
+			"ctrl": ctrl,
+			"defender": defender,
+			"adj": adj_bits,
+			"attack_enabled": bool(atk.get("enabled", false)),
+			"attack_text": str(atk.get("text", "")),
+			"attack_tip": str(atk.get("tip", "")),
+			"can_ok": bool(can.get("ok", false)),
+			"can_reason": str(can.get("reason", "")),
+			"real_ready": real_ready,
+		})
+	var order: Array = []
+	for r_v in rows:
+		if r_v is Dictionary and bool((r_v as Dictionary).get("defender", false)):
+			order.append(r_v)
+	for r_v2 in rows:
+		if r_v2 is Dictionary and not bool((r_v2 as Dictionary).get("defender", false)):
+			order.append(r_v2)
+	var started_by: Dictionary = {}
+	var stopped := false
+	var real_spot := "none"
+	var real_name := ""
+	for r_v3 in order:
+		if not (r_v3 is Dictionary):
+			continue
+		var r3: Dictionary = r_v3
+		var pid3 := int(r3.get("pid", -1))
+		var before := _owner_of(mm, pid3)
+		var opened: Dictionary = {}
+		if not stopped and bm != null and bm.has_method("start_land_battle"):
+			var open_v: Variant = bm.call("start_land_battle", "JAP", pid3, -1, "")
+			if open_v is Dictionary:
+				opened = open_v
+			if _owner_of(mm, pid3) != before:
+				stopped = true
+				opened["owner_flipped"] = true
+		else:
+			opened = {"success": false, "opened": false, "reason": "skipped after owner flip"}
+		started_by[pid3] = opened
+		if (
+			real_spot == "none"
+			and bool(r3.get("real_ready", false))
+			and bool(r3.get("attack_enabled", false))
+			and bool(opened.get("opened", false))
+		):
+			real_spot = str(pid3)
+			real_name = str(r3.get("name", ""))
+	var focus_opened: Dictionary = {}
+	var focus_can_ok := false
+	var focus_can_reason := ""
+	var focus_atk_text := ""
+	var focus_disabled := true
+	var focus_seen := false
+	for r_v4 in rows:
+		if not (r_v4 is Dictionary):
+			continue
+		var r4: Dictionary = r_v4
+		var pid4 := int(r4.get("pid", -1))
+		var opened4: Dictionary = {}
+		var got: Variant = started_by.get(pid4, {})
+		if got is Dictionary:
+			opened4 = got
+		var start_ok := bool(opened4.get("success", opened4.get("ok", false)))
+		var start_opened := bool(opened4.get("opened", false))
+		var start_reason := str(opened4.get("reason", opened4.get("message", "")))
+		start_reason = start_reason.replace("\n", " ").replace("\r", " ")
+		print(
+			"FIGHT_SCAN pid=%d name=%s owner=%s ctrl=%s defender=%s adj=%s attack_enabled=%s attack_text=%s attack_tip=%s can_assault=%s can_reason=%s start_ok=%s start_opened=%s start_reason=%s"
+			% [
+				pid4,
+				str(r4.get("name", "")),
+				str(r4.get("owner", "")),
+				str(r4.get("ctrl", "")),
+				str(bool(r4.get("defender", false))),
+				str(r4.get("adj", "")),
+				str(bool(r4.get("attack_enabled", false))),
+				str(r4.get("attack_text", "")),
+				str(r4.get("attack_tip", "")),
+				str(bool(r4.get("can_ok", false))),
+				str(r4.get("can_reason", "")),
+				str(start_ok),
+				str(start_opened),
+				start_reason,
+			]
+		)
+		if pid4 == focus_pid:
+			focus_seen = true
+			focus_opened = opened4
+			focus_can_ok = bool(r4.get("can_ok", false))
+			focus_can_reason = str(r4.get("can_reason", ""))
+			focus_atk_text = str(r4.get("attack_text", ""))
+			focus_disabled = not bool(r4.get("attack_enabled", false))
+	if not focus_seen and bm != null:
+		var focus_prov: Object = mm.call("get_province", focus_pid) as Object
+		if focus_prov != null:
+			var fatk: Dictionary = _attack_state(mr, panel, focus_prov, focus_pid)
+			focus_atk_text = str(fatk.get("text", ""))
+			focus_disabled = not bool(fatk.get("enabled", false))
+		if bm.has_method("can_assault_province"):
+			var fcan_v: Variant = bm.call("can_assault_province", "JAP", focus_pid, -1)
+			if fcan_v is Dictionary:
+				focus_can_ok = bool((fcan_v as Dictionary).get("ok", false))
+				focus_can_reason = str((fcan_v as Dictionary).get("reason", ""))
+		if bm.has_method("start_land_battle"):
+			var fopen_v: Variant = bm.call("start_land_battle", "JAP", focus_pid, -1, "")
+			if fopen_v is Dictionary:
+				focus_opened = fopen_v
+	print("FIGHT_SCAN_RESULT real_fight_spot=%s" % real_spot)
+	print(
+		"FIGHT_SCAN_PATH reachable=%s how=%s unit=%s dest=%s chi=%s"
+		% [
+			"yes" if bool(march.get("path_ok", false)) else "no",
+			str(march.get("path_how", "")),
+			str(march.get("path_unit", "")),
+			str(march.get("path_dest", "")),
+			str(march.get("path_chi", "")),
+		]
+	)
+	var focus_reason := str(focus_opened.get("reason", focus_opened.get("message", "")))
+	focus_reason = focus_reason.replace("\n", " ").replace("\r", " ")
+	print("FIGHT_REALITY pid=%d name=%s attack_text=%s disabled=%s" % [
+		focus_pid, _pname(mm, focus_pid), focus_atk_text, str(focus_disabled),
+	])
+	print("FIGHT_REALITY can_assault ok=%s reason=%s" % [str(focus_can_ok), focus_can_reason])
+	print("FIGHT_REALITY start_land_battle success=%s opened=%s reason=%s" % [
+		str(bool(focus_opened.get("success", focus_opened.get("ok", false)))),
+		str(bool(focus_opened.get("opened", false))),
+		focus_reason,
+	])
+	OS.set_environment("EOA_LIVE_F5_EQUIV", "")
+	return {
+		"real_fight_spot": real_spot,
+		"real_fight_name": real_name,
+		"path_ok": bool(march.get("path_ok", false)),
+		"path_unit": str(march.get("path_unit", "")),
+		"path_dest": str(march.get("path_dest", "")),
+		"path_chi": str(march.get("path_chi", "")),
+		"path_how": str(march.get("path_how", "")),
+	}
 
 
 func _case_h() -> void:
@@ -882,3 +1406,170 @@ func _case_h() -> void:
 		_fail("case h GER JSON md5 moved")
 		return
 	_pass("case h switch off: GER spec, FRA auto-skip, GER JSON md5")
+
+
+func _case_i() -> void:
+	OS.set_environment("EOA_TUTORIAL", "1")
+	if not _domain.has_method("player_holds_snapshotted_province"):
+		_fail("case i player_holds_snapshotted_province missing")
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	var chinese: Array = [902633, 902505]
+	var held: bool = bool(_domain.call("player_holds_snapshotted_province", chinese, 902633, "JAP", "JAP"))
+	var other: bool = bool(_domain.call("player_holds_snapshotted_province", chinese, 903995, "JAP", "JAP"))
+	var still: bool = bool(_domain.call("player_holds_snapshotted_province", chinese, 902633, "CHI", "JAP"))
+	if not held or other or still:
+		_fail("case i helper held=%s other=%s still_chi=%s" % [str(held), str(other), str(still)])
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	_pass("case i helper: only a snapshotted Chinese pid held by the player counts")
+	var done: Array = ["welcome", "justify", "justify_wait", "declare"]
+	var cap: Dictionary = _eval(_jap_snap({"captured_chinese_province": true}), _prog(done))
+	if str(cap.get("step_id", "")) != "fight" or str(cap.get("state", "")) != "done":
+		_fail("case i capture step=%s state=%s" % [str(cap.get("step_id", "")), str(cap.get("state", ""))])
+	else:
+		_pass("case i captured_chinese_province completes JAP fight")
+	var open_row: Dictionary = _eval(_jap_snap({"captured_chinese_province": false}), _prog(done))
+	if str(open_row.get("step_id", "")) != "fight" or str(open_row.get("state", "")) == "done":
+		_fail("case i no-capture step=%s state=%s" % [str(open_row.get("step_id", "")), str(open_row.get("state", ""))])
+	else:
+		_pass("case i fight stays open when no Chinese province was taken")
+	var ger_done: Array = ["welcome", "time", "map_modes", "inspector", "units", "justify", "justify_wait", "declare", "march"]
+	var ger_extra := {
+		"player_unit_adjacent_enemy": true,
+		"captured_chinese_province": true,
+		"battle_started_player": false,
+		"cue_order_attack": false,
+	}
+	var ger: Dictionary = _eval(_base_snap(ger_extra), _prog(ger_done))
+	var ger_dad: Dictionary = _eval(_base_snap(ger_extra).merged({"dad_build": true}, true), _prog(ger_done))
+	if str(ger.get("step_id", "")) != "fight" or str(ger.get("state", "")) == "done":
+		_fail("case i GER fight step=%s state=%s" % [str(ger.get("step_id", "")), str(ger.get("state", ""))])
+	elif str(ger_dad.get("step_id", "")) != "fight" or str(ger_dad.get("state", "")) == "done":
+		_fail("case i GER dad fight step=%s state=%s" % [str(ger_dad.get("step_id", "")), str(ger_dad.get("state", ""))])
+	else:
+		_pass("case i GER fight stays open when a Chinese province is captured")
+	var hint := "Press Start battle again each day until you take it."
+	var siege: Dictionary = _eval(_jap_snap({"siege_daily_press": true}), _prog(done))
+	if str(siege.get("step_id", "")) != "fight" or str(siege.get("state", "")) == "done":
+		_fail("case i siege hint closed the step step=%s state=%s" % [str(siege.get("step_id", "")), str(siege.get("state", ""))])
+	elif str(siege.get("status_text", "")) != hint:
+		_fail("case i siege hint=%s" % str(siege.get("status_text", "")))
+	else:
+		_pass("case i siege hint on an open JAP fight")
+	var ger_hint: Dictionary = _eval(_base_snap({
+		"player_unit_adjacent_enemy": true,
+		"siege_daily_press": true,
+		"dad_build": true,
+	}), _prog(ger_done))
+	if str(ger_hint.get("status_text", "")) == hint:
+		_fail("case i GER showed the JAP siege hint")
+	else:
+		_pass("case i GER status unchanged by the siege hint flag")
+	OS.set_environment("EOA_TUTORIAL", "")
+
+
+func _case_j() -> void:
+	OS.set_environment("EOA_TUTORIAL", "1")
+	var jap: Dictionary = _eval(_jap_snap({}), _prog([]))
+	if int(jap.get("step_total", 0)) != 7:
+		_fail("case j JAP step_total=%s" % str(jap.get("step_total", 0)))
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	var jn := int(jap.get("n", 0))
+	var jchip: Dictionary = await _chip_and_dots(jap)
+	if str(jchip.get("text", "")) != "STEP %d / 7" % jn:
+		_fail("case j JAP chip=%s" % str(jchip.get("text", "")))
+	elif int(jchip.get("dots", 0)) != 7:
+		_fail("case j JAP dots=%s" % str(jchip.get("dots", 0)))
+	else:
+		_pass("case j JAP chip STEP %d / 7 and 7 dots" % jn)
+	var ger: Dictionary = _eval(_base_snap({}), _prog([]))
+	if ger.has("step_total"):
+		_fail("case j GER model has step_total=%s" % str(ger.get("step_total", 0)))
+		OS.set_environment("EOA_TUTORIAL", "")
+		return
+	var gn := int(ger.get("n", 0))
+	var gchip: Dictionary = await _chip_and_dots(ger)
+	if str(gchip.get("text", "")) != "STEP %d / 12" % gn:
+		_fail("case j GER chip=%s" % str(gchip.get("text", "")))
+	elif int(gchip.get("dots", 0)) != 12:
+		_fail("case j GER dots=%s" % str(gchip.get("dots", 0)))
+	else:
+		_pass("case j GER chip STEP %d / 12 and 12 dots, no step_total override" % gn)
+	OS.set_environment("EOA_TUTORIAL", "")
+
+
+func _chip_and_dots(model: Dictionary) -> Dictionary:
+	var scr: GDScript = load("res://scripts/ui/tutorial/TutorialCard.gd") as GDScript
+	if scr == null:
+		return {"text": "", "dots": -1}
+	var card: Node = scr.new() as Node
+	if card == null:
+		return {"text": "", "dots": -1}
+	card.name = "JapGuideStepChip"
+	root.add_child(card)
+	await process_frame
+	card.call("present", model)
+	await process_frame
+	var chip: Label = card.get("_step_chip") as Label
+	var text := ""
+	if chip != null:
+		text = chip.text
+	var dots := 0
+	for node in card.find_children("*", "ColorRect", true, false):
+		if node.is_queued_for_deletion():
+			continue
+		var dot := node as ColorRect
+		if dot != null and dot.size_flags_horizontal == Control.SIZE_SHRINK_CENTER and dot.size_flags_vertical == Control.SIZE_SHRINK_CENTER:
+			dots += 1
+	card.queue_free()
+	await process_frame
+	return {"text": text, "dots": dots}
+
+
+func _case_k() -> void:
+	var spot := str(_scan.get("real_fight_spot", "none"))
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(JAP_JSON))
+	if not (parsed is Dictionary):
+		_fail("case k JAP JSON did not parse")
+		return
+	var fight: Dictionary = {}
+	var steps_v: Variant = (parsed as Dictionary).get("steps", [])
+	if steps_v is Array:
+		for raw in steps_v as Array:
+			if raw is Dictionary and str((raw as Dictionary).get("id", "")) == "fight":
+				fight = raw
+	var body := str(fight.get("body", ""))
+	var status := str(fight.get("status", ""))
+	if spot != "none":
+		var name := str(_scan.get("real_fight_name", ""))
+		if name.is_empty() or body.find(name) < 0 or body.find("Sakju") >= 0:
+			_fail("case k real-fight spot %s (%s) is not the step 5 example" % [spot, name])
+			return
+		_pass("case k real-fight spot %s %s is the step 5 example" % [spot, name])
+		return
+	if body.find("Sakju") >= 0:
+		_fail("case k step 5 still names Sakju")
+		return
+	if body.find("CHN South") < 0 or body.find("Open fight") < 0 or body.find("Start battle") < 0 or body.find("March") < 0:
+		_fail("case k step 5 does not name the empty-province goal")
+		return
+	if body.find("press Skip step") < 0:
+		_fail("case k step 5 lost press Skip step")
+		return
+	if status.find("Start battle") < 0:
+		_fail("case k status=%s" % status)
+		return
+	if not bool(_scan.get("path_ok", false)):
+		_fail("case k no real division can reach a Chinese border province and capture it")
+		return
+	_pass(
+		"case k empty capture: %s via %s to %s / %s"
+		% [
+			str(_scan.get("path_unit", "")),
+			str(_scan.get("path_how", "")),
+			str(_scan.get("path_dest", "")),
+			str(_scan.get("path_chi", "")),
+		]
+	)

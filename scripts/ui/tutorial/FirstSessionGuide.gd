@@ -46,6 +46,8 @@ var _boot_connected: Dictionary = {}
 var _pulse: float = 0.0
 var _active_step: String = ""
 var _highlight_rect: Rect2 = Rect2()
+var _fight_chinese_pids: Array = []
+var _fight_capture_armed: bool = false
 
 
 func _ready() -> void:
@@ -198,6 +200,7 @@ func _connect_signals() -> void:
 	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_signal("battle_started"):
 		if not BattleManager.battle_started.is_connected(_on_battle):
 			BattleManager.battle_started.connect(_on_battle)
+	_watch_owner_flips()
 
 
 func _on_node_added(n: Node) -> void:
@@ -269,6 +272,8 @@ func _reset_runtime_flags() -> void:
 	_step_log_copy = _log_copy()
 	_saw_day_unpaused = false
 	_active_step = ""
+	_fight_chinese_pids = []
+	_fight_capture_armed = false
 
 
 func _process(delta: float) -> void:
@@ -359,6 +364,9 @@ func _on_step_enter(sid: String) -> void:
 	if sid == "fight":
 		# A battle from before this step must not stick. Open battles are re-read each tick.
 		_under_attack = false
+		_arm_fight_capture_watch()
+	else:
+		_fight_capture_armed = false
 
 
 func _finish_flash() -> void:
@@ -635,7 +643,7 @@ func _card_model_unchanged(result: Dictionary) -> bool:
 	var prev: Dictionary = cur
 	for k in [
 		"step_id", "state", "title", "body", "status_text", "kind", "n",
-		"accent", "confirm_skip", "status_color", "status_bold",
+		"accent", "confirm_skip", "status_color", "status_bold", "step_total",
 	]:
 		if str(prev.get(k, "")) != str(result.get(k, "")):
 			return false
@@ -861,6 +869,8 @@ func _snapshot_now() -> Dictionary:
 		"cue_order_attack": log_new.has("order_attack"),
 		"cue_save_ok": log_new.has("save_ok"),
 		"battle_started_player": _battle_player,
+		"captured_chinese_province": _player_holds_chinese_snapshot(),
+		"siege_daily_press": _siege_daily_press(),
 		"player_under_attack": under,
 		"minutes_since_begin": minutes,
 		"press_next": _press_next,
@@ -868,6 +878,90 @@ func _snapshot_now() -> Dictionary:
 		"campaign_end_open": _end_screen_open(),
 		"dad_build": _dad_on(),
 	}
+
+
+func _watch_owner_flips() -> void:
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_signal("province_data_changed"):
+		return
+	if not MapManager.province_data_changed.is_connected(_on_province_data):
+		MapManager.province_data_changed.connect(_on_province_data)
+
+
+func _on_province_data(_pid: int, what: String) -> void:
+	if what != "owner" or not _fight_capture_armed or _flash_left > 0.0:
+		return
+	_eval_now()
+
+
+func _arm_fight_capture_watch() -> void:
+	_fight_chinese_pids = []
+	_fight_capture_armed = false
+	if _player_tag() != "JAP" or not _dad_on():
+		return
+	_fight_capture_armed = true
+	_fight_chinese_pids = _chinese_province_ids()
+	_watch_owner_flips()
+
+
+func _chinese_province_ids() -> Array:
+	var out: Array = []
+	var seen: Dictionary = {}
+	if typeof(MapManager) == TYPE_NIL:
+		return out
+	if MapManager.has_method("get_provinces_by_owner"):
+		for raw in MapManager.get_provinces_by_owner("CHI"):
+			var pid := int(raw)
+			if pid > 0 and not seen.has(pid):
+				seen[pid] = true
+				out.append(pid)
+	if MapManager.has_method("get_provinces_by_controller"):
+		for raw2 in MapManager.get_provinces_by_controller("CHI"):
+			var pid2 := int(raw2)
+			if pid2 > 0 and not seen.has(pid2):
+				seen[pid2] = true
+				out.append(pid2)
+	out.sort()
+	return out
+
+
+func _owner_tag_of(pid: int) -> String:
+	if pid <= 0 or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return ""
+	var prov: Variant = MapManager.call("get_province", pid)
+	if prov == null or not (prov is Object):
+		return ""
+	return str((prov as Object).get("owner_tag")).strip_edges().to_upper()
+
+
+func _player_holds_chinese_snapshot() -> bool:
+	if not _fight_capture_armed or _fight_chinese_pids.is_empty():
+		return false
+	var player := _player_tag()
+	for raw in _fight_chinese_pids:
+		var pid := int(raw)
+		if TutorialGuideDomain.player_holds_snapshotted_province(_fight_chinese_pids, pid, _owner_tag_of(pid), player):
+			return true
+	return false
+
+
+func _siege_daily_press() -> bool:
+	if _active_step != "fight" or _player_tag() != "JAP" or not _dad_on():
+		return false
+	if typeof(BattleManager) == TYPE_NIL:
+		return false
+	var raw: Variant = BattleManager.get("_empty_hex_siege")
+	if not (raw is Dictionary):
+		return false
+	var row_v: Variant = (raw as Dictionary).get(_player_tag(), {})
+	if not (row_v is Dictionary):
+		return false
+	var row: Dictionary = row_v
+	var to_id := int(row.get("to_id", -1))
+	var days := int(row.get("days", 0))
+	var need := int(row.get("need", 0))
+	if to_id <= 0 or need <= 0:
+		return false
+	return days < need
 
 
 func _player_tag() -> String:
