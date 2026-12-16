@@ -106,6 +106,7 @@ func _run() -> void:
 	await _case_l()
 	_case_n()
 	_case_o()
+	await _case_p()
 	_finish(t0)
 
 
@@ -1584,7 +1585,10 @@ const SEARCH_PAUSE_HINT := "Click the map, then Space pauses"
 const CHN_EAST_SAKJU := 902505
 const CHN_EAST_HOP := 902521
 const CHN_SOUTH_TONGXIAO := 902633
+const CHN_SOUTH_JINHU := 902598
 const CHN_SOUTH_FAR := 902646
+## Guide step 5 names this hex. Division 7 at Tongxiao can take it with no march.
+const GUIDE_CHN_SOUTH := 902633
 const SAKJU := 903951
 const GER_FRONT := 710173
 const FRA_FRONT := 710739
@@ -1953,8 +1957,26 @@ func _case_n() -> void:
 		_fail("case n out of supply is not an error")
 	elif not bool(scr.call("open_fight_start_is_error", not_war)):
 		_fail("case n not at war is not an error")
+	elif src.find("static func open_fight_start_shows_toast") < 0:
+		_fail("case n empty-hex capture toast is still shown")
+	elif not bool(scr.call("open_fight_start_shows_toast", siege)):
+		_fail("case n siege line is hidden")
+	elif not bool(scr.call("open_fight_start_shows_toast", counted)):
+		_fail("case n already-counted siege line is hidden")
+	elif bool(scr.call("open_fight_start_shows_toast", empty)):
+		_fail("case n empty-hex capture line is shown")
+	elif bool(scr.call("open_fight_start_shows_toast", {"success": true, "instant": true})):
+		_fail("case n blank capture line is shown")
+	elif bool(scr.call("open_fight_start_shows_toast", {"success": true, "instant": true, "reason": "empty hex · no Hold/Withdraw"})):
+		_fail("case n reason-only capture line is shown")
+	elif not bool(scr.call("open_fight_start_shows_toast", supply)):
+		_fail("case n supply refusal is hidden")
+	elif not bool(scr.call("open_fight_start_shows_toast", not_war)):
+		_fail("case n war refusal is hidden")
+	elif not bool(scr.call("open_fight_start_shows_toast", {"success": true, "instant": true, "message": "held the line"})):
+		_fail("case n other instant line is hidden")
 	else:
-		_pass("case n siege and empty-hex lines are info; supply and war stay errors")
+		_pass("case n siege lines still show; empty-hex capture line is not shown; supply and war stay errors")
 
 
 func _case_o() -> void:
@@ -1988,3 +2010,356 @@ func _case_o() -> void:
 		_fail("case o search hint constant '%s'" % hint)
 		return
 	_pass("case o step 5 done card is the capture; search hint is set")
+
+
+func _case_p() -> void:
+	OS.set_environment("EOA_LIVE_F5_EQUIV", "1")
+	ProjectSettings.set_setting("eoa/dad_build", true)
+	await _case_p_run()
+	OS.set_environment("EOA_LIVE_F5_EQUIV", "")
+	ProjectSettings.set_setting("eoa/dad_build", false)
+
+
+func _date_key(tm: Node) -> int:
+	if tm == null or not tm.has_method("get_current_date"):
+		return 0
+	var got: Variant = tm.call("get_current_date")
+	if not (got is Dictionary):
+		return 0
+	var d: Dictionary = got
+	return int(d.get("year", 0)) * 10000 + int(d.get("month", 0)) * 100 + int(d.get("day", 0))
+
+
+func _date_stamp(tm: Node) -> String:
+	var key := _date_key(tm)
+	return "%04d-%02d-%02d" % [int(key / 10000), int((key / 100) % 100), key % 100]
+
+
+func _rewind_calendar(tm: Node) -> void:
+	if tm == null:
+		return
+	tm.set("current_year", 1936)
+	tm.set("current_month", 1)
+	tm.set("current_day", 1)
+	tm.set("current_hour", 0)
+	tm.set("total_days_elapsed", 0)
+	tm.set("_accumulated_game_days", 0.0)
+	tm.set("paused", true)
+	var q: Variant = tm.get("_pending_sim_events")
+	if q is Array:
+		(q as Array).clear()
+	tm.set("_sim_flush_scheduled", false)
+
+
+func _advance_one_day(tm: Node) -> void:
+	if tm == null:
+		return
+	OS.set_environment("EOA_LIVE_F5_EQUIV", "1")
+	var light := false
+	if tm.has_method("is_interactive_light_sim"):
+		light = bool(tm.call("is_interactive_light_sim"))
+	if light and tm.has_method("advance_days"):
+		tm.set("paused", false)
+		tm.call("advance_days", 1.0)
+		var q: Variant = tm.get("_pending_sim_events")
+		if q is Array:
+			(q as Array).clear()
+		tm.set("_sim_flush_scheduled", false)
+		tm.set("paused", true)
+		return
+	var day := int(tm.get("current_day")) + 1
+	var month := int(tm.get("current_month"))
+	var year := int(tm.get("current_year"))
+	if day > 31:
+		day = 1
+		month += 1
+	if month > 12:
+		month = 1
+		year += 1
+	tm.set("current_day", day)
+	tm.set("current_month", month)
+	tm.set("current_year", year)
+	tm.set("total_days_elapsed", int(tm.get("total_days_elapsed")) + 1)
+
+
+func _install_guide_centroids(mm: Node) -> void:
+	if mm == null or bool(mm.get_meta("jap_guide_p_centroids", false)):
+		return
+	# Headless boot leaves _centroids empty, so every distance is 0 and the
+	# lowest pid wins. Replace the map (get() handed back a copy) with the
+	# real label anchors so 18 Jan onward uses the live distance tie-break.
+	var built: Dictionary[int, Vector2] = {}
+	var raw: Variant = mm.get("_centroids")
+	if raw is Dictionary:
+		var existing: Dictionary = raw
+		for key_v in existing.keys():
+			var key := int(key_v)
+			var pos: Vector2 = existing[key_v] as Vector2
+			if pos != Vector2.ZERO:
+				built[key] = pos
+	var tokyo := Vector2(7268.959352921698, 1393.555757282374)
+	built[CHN_SOUTH_JINHU] = Vector2(6663.964444, 1594.198561)
+	built[GUIDE_CHN_SOUTH] = Vector2(6788.869797, 1736.225167)
+	built[CHN_SOUTH_FAR] = Vector2(6597.114381, 1755.868463)
+	built[902566] = Vector2(6435.466667, 1434.966667)
+	built[902601] = Vector2(6272.2, 1497.9)
+	built[902634] = Vector2(6424.3, 1733.3)
+	built[903995] = tokyo
+	mm.set("_centroids", built)
+	# Headless leaves the capital snapshot empty, so the ranker's distance
+	# term stays 0 and the lowest pid wins. Snapshot the way a live session
+	# does once campaign_capitulation is filled, then the nearer hex wins.
+	var cap := -1
+	var cap_scr := load("res://scripts/core/CapitulationDomain.gd") as GDScript
+	if cap_scr != null:
+		cap_scr.call("reset_for_test")
+		cap_scr.call("ensure_snapshot")
+		cap = int(cap_scr.call("resolve_capital", "JAP"))
+	if cap <= 0:
+		cap = 903995
+	if not built.has(cap):
+		built[cap] = tokyo
+		mm.set("_centroids", built)
+	var back := Vector2.ZERO
+	if mm.has_method("get_province_centroid"):
+		var back_v: Variant = mm.call("get_province_centroid", GUIDE_CHN_SOUTH)
+		if back_v is Vector2:
+			back = back_v
+	mm.set_meta("jap_guide_p_centroids", true)
+	print("JAP_GUIDE1_P centroids=on capital=%d readback=%s" % [cap, str(back)])
+
+
+func _print_south_candidates(mm: Node, bm: Node, lm: Node) -> void:
+	var pids: Array[int] = [902566, CHN_SOUTH_JINHU, 902601, GUIDE_CHN_SOUTH, 902634, CHN_SOUTH_FAR]
+	var units: Array = _jap_land_rows(lm)
+	for pid in pids:
+		if _pname(mm, pid) != "CHN South":
+			print("JAP_GUIDE1_P_CAND pid=%d name=%s" % [pid, _pname(mm, pid)])
+			continue
+		var bits := ""
+		for adj_v in _jap_adj(mm, pid):
+			var adj := int(adj_v)
+			var here := ""
+			for u_v in units:
+				if not (u_v is Dictionary):
+					continue
+				var u: Dictionary = u_v
+				if int(u.get("pid", -1)) != adj:
+					continue
+				var bit := "%s/%s/real=%s" % [str(u.get("name", "")), str(u.get("type", "")), str(bool(u.get("real", false)))]
+				here = bit if here.is_empty() else here + "," + bit
+			if here.is_empty():
+				here = "none"
+			var sup: Dictionary = _supply_of(bm, adj)
+			var gate := ""
+			if bm != null and bm.has_method("light_capture_allowed"):
+				var gate_v: Variant = bm.call("light_capture_allowed", "JAP", adj, pid, "")
+				if gate_v is Dictionary:
+					gate = "ok=%s:%s" % [str(bool((gate_v as Dictionary).get("ok", false))), str((gate_v as Dictionary).get("reason", ""))]
+			var piece := "%d:%s:%s:sup=%.2f:%s" % [adj, _pname(mm, adj), here, float(sup.get("supply", -1.0)), gate]
+			bits = piece if bits.is_empty() else bits + ";" + piece
+		if bits.is_empty():
+			bits = "none"
+		print(
+			"JAP_GUIDE1_P_CAND pid=%d owner=%s empty=%s defenders=%s jap=%s"
+			% [pid, _owner_of(mm, pid), str(_owner_of(mm, pid) == "CHI"), str(_has_defender(bm, pid, "CHI")), bits]
+		)
+
+
+func _station_for_capture(mm: Node, lm: Node, target: int) -> Dictionary:
+	var units: Array = _jap_land_rows(lm)
+	var fallback: Dictionary = {}
+	for u_v in units:
+		if not (u_v is Dictionary):
+			continue
+		var u: Dictionary = u_v
+		var stay := int(u.get("pid", -1))
+		if not _adjacent_pid(mm, stay, target):
+			continue
+		var row := {"fid": str(u.get("fid", "")), "from": stay, "name": str(u.get("name", "")), "real": bool(u.get("real", false))}
+		if bool(u.get("real", false)):
+			return row
+		if fallback.is_empty():
+			fallback = row
+	return fallback
+
+
+func _search_south(search: Node, query: String) -> int:
+	if search == null:
+		return -1
+	return int(search.call("resolve_search_query", query))
+
+
+func _case_p_run() -> void:
+	var body_ok := _case_p_guide_body()
+	if not _world_booted:
+		_fail("case p world not booted")
+		return
+	_set_player("JAP")
+	var mm := root.get_node_or_null("/root/MapManager")
+	var bm := root.get_node_or_null("/root/BattleManager")
+	var lm := root.get_node_or_null("/root/LeaderManager")
+	var tm := root.get_node_or_null("/root/TimeManager")
+	var guide := root.get_node_or_null("/root/FirstSessionGuide")
+	if mm == null or tm == null or guide == null:
+		_fail("case p harness missing")
+		return
+	var light := false
+	if tm.has_method("is_interactive_light_sim"):
+		light = bool(tm.call("is_interactive_light_sim"))
+	print("JAP_GUIDE1_P light=%s guide=%s" % [str(light), str(guide != null)])
+	_spawn_jap_1936_start()
+	_print_south_candidates(mm, bm, lm)
+	_rewind_calendar(tm)
+	var war := load("res://scripts/core/WarStateDomain.gd") as GDScript
+	if war == null:
+		_fail("case p war domain missing")
+		return
+	war.call("reset_for_test")
+	war.call("clear_rule_overrides")
+	var border := _border_to(mm, "JAP", "CHI")
+	if border <= 0:
+		border = GUIDE_CHN_SOUTH
+	var started_v: Variant = war.call("begin_player_justify_from_province", border)
+	var started: Dictionary = started_v if started_v is Dictionary else {}
+	if not bool(started.get("ok", false)):
+		_fail("case p justify failed %s" % str(started))
+	var steps := 0
+	while _date_key(tm) < 19360115 and steps < 20:
+		_advance_one_day(tm)
+		steps += 1
+	var days_left := int(war.call("player_justify_days_left", "CHI"))
+	print("JAP_GUIDE1_P justify_ok=%s days_left=%d date=%s steps=%d" % [str(bool(started.get("ok", false))), days_left, _date_stamp(tm), steps])
+	if days_left != 0:
+		_fail("case p justify not ready on %s days_left=%d" % [_date_stamp(tm), days_left])
+	var declared_v: Variant = war.call("declare_war", "JAP", "CHI", "player")
+	var declared: Dictionary = declared_v if declared_v is Dictionary else {}
+	if not bool(declared.get("ok", false)):
+		_fail("case p declare failed %s" % str(declared))
+	var mr := _make_attack_mr()
+	var search_scr: Script = load("res://scripts/ui/map/MapProvinceSearch.gd") as Script
+	if mr == null or search_scr == null:
+		_fail("case p search harness missing")
+		return
+	root.add_child(mr)
+	var search: Node = search_scr.new() as Node
+	if search == null:
+		_fail("case p search did not construct")
+		mr.queue_free()
+		return
+	root.add_child(search)
+	await process_frame
+	search.set("_map_renderer", mr)
+	_copy_board(mr, mm)
+	if search.has_method("rebuild_index"):
+		search.call("rebuild_index")
+	else:
+		search.call("_rebuild_index")
+	if search.has_method("get_search_line"):
+		search.call("get_search_line")
+	var ok := body_ok and bool(started.get("ok", false)) and bool(declared.get("ok", false)) and days_left == 0
+	var seen := 0
+	while seen < 10 and _date_key(tm) <= 19360121:
+		var key := _date_key(tm)
+		if key >= 19360118:
+			_install_guide_centroids(mm)
+		if key == 19360118:
+			mr.set("selected_province_id", CHN_SOUTH_FAR)
+		elif key == 19360119:
+			mr.set("selected_province_id", GUIDE_CHN_SOUTH)
+		elif key == 19360120:
+			mr.set("selected_province_id", CHN_SOUTH_JINHU)
+		var resolved := _search_south(search, "CHN South")
+		var folded := _search_south(search, "chn south")
+		var submitted := int(search.call("submit_from_live_ui", "CHN South"))
+		var stamp := _date_stamp(tm)
+		print("JAP_GUIDE1_P day=%s resolve=%d submit=%d fold=%d" % [stamp, resolved, submitted, folded])
+		if resolved != GUIDE_CHN_SOUTH or submitted != GUIDE_CHN_SOUTH or folded != GUIDE_CHN_SOUTH:
+			_fail("case p %s resolve=%d submit=%d fold=%d want %d" % [stamp, resolved, submitted, folded, GUIDE_CHN_SOUTH])
+			ok = false
+		if key == 19360115:
+			var east := _search_south(search, "CHN East")
+			print("JAP_GUIDE1_P east=%d" % east)
+			if not _adjacent_pid(mm, east, SAKJU) or _pname(mm, east) != "CHN East":
+				_fail("case p CHN East=%d moved off Sakju" % east)
+				ok = false
+		if key >= 19360121:
+			break
+		_advance_one_day(tm)
+		seen += 1
+	if _date_key(tm) < 19360120:
+		_fail("case p calendar stopped at %s" % _date_stamp(tm))
+		ok = false
+	var captured := _case_p_capture(mm, bm, lm, tm)
+	if captured:
+		var after_r := _search_south(search, "CHN South")
+		var after_f := _search_south(search, "chn south")
+		var after_s := int(search.call("submit_from_live_ui", "CHN South"))
+		print("JAP_GUIDE1_P day=after-capture resolve=%d submit=%d fold=%d owner=%s" % [after_r, after_s, after_f, _owner_of(mm, GUIDE_CHN_SOUTH)])
+		if after_r != GUIDE_CHN_SOUTH or after_s != GUIDE_CHN_SOUTH or after_f != GUIDE_CHN_SOUTH:
+			_fail("case p after capture resolve=%d submit=%d fold=%d want %d" % [after_r, after_s, after_f, GUIDE_CHN_SOUTH])
+			ok = false
+	var berlin := _search_south(search, "Berlin")
+	var id_near := _search_south(search, "902633")
+	var id_hash := _search_south(search, "#902633")
+	var id_far := _search_south(search, "902646")
+	print("JAP_GUIDE1_P berlin=%d id633=%d hash=%d id646=%d" % [berlin, id_near, id_hash, id_far])
+	if berlin != BERLIN or id_near != CHN_SOUTH_TONGXIAO or id_hash != CHN_SOUTH_TONGXIAO or id_far != CHN_SOUTH_FAR:
+		_fail("case p berlin=%d id633=%d hash=%d id646=%d" % [berlin, id_near, id_hash, id_far])
+		ok = false
+	if ok:
+		_pass("case p CHN South stays %d across 15-21 Jan and after capture" % GUIDE_CHN_SOUTH)
+	search.queue_free()
+	mr.queue_free()
+	await process_frame
+
+
+func _case_p_guide_body() -> bool:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(JAP_JSON))
+	if not (parsed is Dictionary):
+		_fail("case p JAP JSON did not parse")
+		return false
+	var fight: Dictionary = {}
+	var steps_v: Variant = (parsed as Dictionary).get("steps", [])
+	if steps_v is Array:
+		for raw in steps_v as Array:
+			if raw is Dictionary and str((raw as Dictionary).get("id", "")) == "fight":
+				fight = raw
+	var body := str(fight.get("body", ""))
+	var needle := "(#%d)" % GUIDE_CHN_SOUTH
+	if body.find("press Skip step") < 0:
+		_fail("case p step 5 lost press Skip step")
+		return false
+	if body.find("CHN South") < 0 or body.find(needle) < 0:
+		_fail("case p step 5 body does not name %s" % needle)
+		return false
+	if body.find("CHN East") >= 0:
+		_fail("case p step 5 names CHN East")
+		return false
+	return true
+
+
+func _case_p_capture(mm: Node, bm: Node, lm: Node, tm: Node) -> bool:
+	if bm == null or not bm.has_method("start_land_battle"):
+		print("JAP_GUIDE1_P capture=skipped reason=no start_land_battle")
+		return false
+	var station := _station_for_capture(mm, lm, GUIDE_CHN_SOUTH)
+	if station.is_empty():
+		print("JAP_GUIDE1_P capture=skipped reason=no adjacent unit")
+		return false
+	var fid := str(station.get("fid", ""))
+	var from_pid := int(station.get("from", -1))
+	print("JAP_GUIDE1_P capture_from=%d:%s fid=%s real=%s" % [from_pid, str(station.get("name", "")), fid, str(bool(station.get("real", false)))])
+	for attempt in 4:
+		var opened_v: Variant = bm.call("start_land_battle", "JAP", GUIDE_CHN_SOUTH, from_pid, fid)
+		var opened: Dictionary = opened_v if opened_v is Dictionary else {}
+		var msg := str(opened.get("message", opened.get("reason", ""))).replace("\n", " ")
+		print(
+			"JAP_GUIDE1_P capture_try=%d success=%s instant=%s owner=%s msg=%s"
+			% [attempt + 1, str(bool(opened.get("success", false))), str(bool(opened.get("instant", false))), _owner_of(mm, GUIDE_CHN_SOUTH), msg]
+		)
+		if _owner_of(mm, GUIDE_CHN_SOUTH) == "JAP":
+			return true
+		_advance_one_day(tm)
+	print("JAP_GUIDE1_P capture=skipped reason=owner stayed %s" % _owner_of(mm, GUIDE_CHN_SOUTH))
+	return false

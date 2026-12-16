@@ -31,6 +31,12 @@ const SEARCH_ALIASES := {
 	"tokyo": 903995,
 	"london": 711414,
 }
+## Guide examples only. Folded query must match exactly. Live border / war /
+## distance tie-break must not move these as the session changes.
+## "chn east" is not here: the Japan guide does not name CHN East.
+const GUIDE_FIXED_NAMES: Dictionary = {
+	"chn south": 902633,
+}
 
 var _map_renderer: Node = null
 var _line: LineEdit = null
@@ -747,6 +753,9 @@ func _resolve_search_pid(q: String) -> int:
 			return as_pid
 		if _known_pids.has(as_pid):
 			return as_pid
+	var guided := _guide_fixed_pid(folded)
+	if guided > 0:
+		return guided
 	var exact: Array = _search_exact_pids(raw, folded)
 	if not exact.is_empty():
 		return _best_search_pid(exact)
@@ -781,6 +790,12 @@ func _resolve_search_pid(q: String) -> int:
 	if not substr.is_empty():
 		return _best_search_pid(substr)
 	return -1
+
+
+func _guide_fixed_pid(folded: String) -> int:
+	if folded.is_empty() or not GUIDE_FIXED_NAMES.has(folded):
+		return -1
+	return int(GUIDE_FIXED_NAMES[folded])
 
 
 func _search_exact_pids(raw: String, folded: String) -> Array:

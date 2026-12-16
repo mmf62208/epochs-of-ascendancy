@@ -25877,6 +25877,18 @@ static func open_fight_start_is_error(assault: Dictionary) -> bool:
 	return true
 
 
+## Capture day is the done card and the capture news. Do not also toast
+## "Start battle · empty hex · no Hold/Withdraw". Siege progress and refusals still toast.
+static func open_fight_start_shows_toast(assault: Dictionary) -> bool:
+	if bool(assault.get("success", false)) and bool(assault.get("instant", false)):
+		var msg := str(assault.get("message", "")).strip_edges()
+		if msg.is_empty():
+			msg = str(assault.get("reason", "")).strip_edges()
+		if msg.is_empty() or msg == "empty hex · no Hold/Withdraw":
+			return false
+	return true
+
+
 ## Empty province: capture is Open fight, then Start battle each day. Not a move-in.
 static func attack_empty_province_info() -> String:
 	return "No defenders here. Use Open fight, then Start battle each day to capture."
@@ -26523,7 +26535,8 @@ func _show_open_fight_sheet(
 					_show_unit_detail_popup(formation)
 				_show_inspector_toast("Open fight · battle opened · Press/Hold/Withdraw on the unit card", 4.0)
 			else:
-				_show_inspector_toast(open_fight_start_toast(assault), 3.2, open_fight_start_is_error(assault))
+				if open_fight_start_shows_toast(assault):
+					_show_inspector_toast(open_fight_start_toast(assault), 3.2, open_fight_start_is_error(assault))
 		)
 		vbox.add_child(start_btn)
 
