@@ -209,7 +209,7 @@ func _case_a() -> void:
 
 
 func _case_b() -> void:
-	if not _on() or str(_db.call("default_nation")) != "JAP" or bool(_db.call("shows_tutorial")):
+	if not _on() or str(_db.call("default_nation")) != "JAP" or not bool(_db.call("shows_tutorial")):
 		_fail("case b on=%s default=%s tutorial=%s" % [str(_on()), str(_db.call("default_nation")), str(_db.call("shows_tutorial"))])
 		return
 	var title := await _spawn_title()
@@ -228,12 +228,12 @@ func _case_b() -> void:
 		_fail("case b subtitle '%s'" % _label_text(title, "LivingTitleSubtitle"))
 	elif title.find_child("SystemTogglesHeader", true, false) != null or _toggle_count(title) != 0:
 		_fail("case b SYSTEMS still built")
-	elif title.find_child("BtnTutorial", true, false) != null or title.find_child("BtnTutorialSubline", true, false) != null:
-		_fail("case b tutorial still built")
+	elif title.find_child("BtnTutorial", true, false) == null or title.find_child("BtnTutorialSubline", true, false) == null:
+		_fail("case b tutorial missing")
 	elif _parent_count(title, "JAP") != 1 or _parent_count(title, "1936") != 1:
 		_fail("case b row layout jap=%d era=%d" % [_parent_count(title, "JAP"), _parent_count(title, "1936")])
 	else:
-		_pass("case b title is Japan 1936 only, no SYSTEMS, no tutorial")
+		_pass("case b title is Japan 1936 only, no SYSTEMS, tutorial present")
 	var ids := _owner_ids()
 	var jap := str(_title_scr.call("playable_tag_from_province", ids["jap"]))
 	var ger := str(_title_scr.call("playable_tag_from_province", ids["ger"]))
@@ -279,12 +279,12 @@ func _case_c() -> void:
 		_fail("case c CC eras %s" % _join(_button_texts(block, FULL_ERAS)))
 	elif _label_text(menu, "CampaignHint") != HINT_ON:
 		_fail("case c hint '%s'" % _label_text(menu, "CampaignHint"))
-	elif menu.find_child("BtnTutorial", true, false) != null:
-		_fail("case c tutorial button still present")
+	elif menu.find_child("BtnTutorial", true, false) == null:
+		_fail("case c tutorial button missing")
 	elif _button_with_text(menu, "Trade Market") != null:
 		_fail("case c Trade Market still present")
 	else:
-		_pass("case c Command Center is Japan 1936, no Trade Market, no tutorial")
+		_pass("case c Command Center is Japan 1936, no Trade Market, tutorial present")
 	var help := str(menu.call("first_session_help_text"))
 	if "GER/ENG/FRA" in help or "Japan" not in help or "1936" not in help:
 		_fail("case c help '%s'" % help)

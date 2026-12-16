@@ -68,7 +68,8 @@ func present(model: Dictionary) -> void:
 	var accent := _accent_color(str(model.get("accent", "cyan")))
 	_apply_frame(accent)
 	var n := int(model.get("n", 0))
-	_step_chip.text = "STEP %d / %d" % [n, TutorialGuideDomain.STEP_COUNT]
+	var total := _shown_step_total(model)
+	_step_chip.text = "STEP %d / %d" % [n, total]
 	_category.text = str(model.get("category", "")).to_upper()
 	_title.text = str(model.get("title", ""))
 	_body.text = str(model.get("body", ""))
@@ -80,7 +81,7 @@ func present(model: Dictionary) -> void:
 		status_col = Color(status_hex)
 	_status.add_theme_color_override("font_color", status_col)
 	_apply_status_weight(bool(model.get("status_bold", false)))
-	_fill_dots(n, accent)
+	_fill_dots(n, accent, total)
 	_fill_keys(model.get("keys", []), accent)
 	var prog: Variant = model.get("progress", {})
 	if prog is Dictionary and not (prog as Dictionary).is_empty():
@@ -367,10 +368,20 @@ func _arm_swallow() -> void:
 	_CloseReleaseSwallow.arm_from(self)
 
 
-func _fill_dots(n: int, accent: Color) -> void:
+func _shown_step_total(model: Dictionary) -> int:
+	var n := int(model.get("step_total", 0))
+	if n > 0:
+		return n
+	return TutorialGuideDomain.STEP_COUNT
+
+
+func _fill_dots(n: int, accent: Color, total: int) -> void:
 	for c in _dots.get_children():
 		c.queue_free()
-	for i in TutorialGuideDomain.STEP_COUNT:
+	var count := total
+	if count <= 0:
+		count = TutorialGuideDomain.STEP_COUNT
+	for i in count:
 		var d := ColorRect.new()
 		d.custom_minimum_size = Vector2(6, 6)
 		d.size = Vector2(6, 6)

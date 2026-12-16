@@ -2155,6 +2155,11 @@ func _add_tutorial_button(col: VBoxContainer) -> void:
 
 
 func start_tutorial_from_title() -> void:
+	if _DadBuild.is_on():
+		var domain := load("res://scripts/core/TutorialGuideDomain.gd") as GDScript
+		if domain != null and domain.has_method("has_guide_for") and bool(domain.call("has_guide_for", _tag, true)):
+			_on_begin_new()
+			return
 	var need_toast := _tag != "GER" or int(_year) != 1936
 	_tag = "GER"
 	_year = 1936
