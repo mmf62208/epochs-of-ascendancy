@@ -2190,7 +2190,8 @@ const _1936_NATION_COLORS: Dictionary = {
 	# YUG: warm tan/khaki (never navy — navy read as Adriatic “inland lake” on Croatia).
 	"HUN": "#436F4D", "ROM": "#002B7F", "YUG": "#C4A574", "TUR": "#E30A17",
 	"GRE": "#0D5EAF", "BUL": "#00966E", "DNK": "#C60C30", "SWE": "#1A8FD0",
-	"NOR": "#BA0C2F", "FIN": "#2B6CB0", "IRE": "#169B62", "CHI": "#DE2910",
+	# CHI INTERIM #FF00CC. Ink's palette was not on this machine. JAP stays #FF4500.
+	"NOR": "#BA0C2F", "FIN": "#2B6CB0", "IRE": "#169B62", "CHI": "#FF00CC",
 	"CAN": "#FF0000", "MEX": "#006847", "BRA": "#009C3B", "ARG": "#74ACDF",
 	"PER": "#239F40", "SIA": "#A51931", "AFG": "#6B5B4B", "SAU": "#006C35",
 	"YEM": "#CE1126", "ALB": "#E41E20", "CHL": "#0039A6", "COL": "#FCD116",
