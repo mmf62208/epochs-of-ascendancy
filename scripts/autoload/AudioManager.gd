@@ -590,7 +590,12 @@ func _remember(key: String) -> void:
 		_requests.pop_front()
 
 
+## Exported packs ship the imported stream and a .import/.remap, not the source
+## .ogg/.wav. ResourceLoader follows that remap. FileAccess still covers a raw
+## file that was never imported.
 func _res_exists(path: String) -> bool:
+	if ResourceLoader.exists(path):
+		return true
 	if FileAccess.file_exists(path):
 		return true
 	return FileAccess.file_exists(ProjectSettings.globalize_path(path))
