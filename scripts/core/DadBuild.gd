@@ -1,5 +1,5 @@
 # scripts/core/DadBuild.gd
-## One switch for the one-nation "dad build". Static only: no autoload, no scene tree.
+## One switch for the dad-build allow-list. Static only: no autoload, no scene tree.
 ## Default off. Callers that pass the full nation/era list get that same list back
 ## when the switch is off, so a normal build does not read this file.
 class_name DadBuild

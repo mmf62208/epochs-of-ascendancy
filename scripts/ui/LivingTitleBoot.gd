@@ -318,7 +318,7 @@ func _build_ui() -> void:
 	var sub := Label.new()
 	sub.name = "LivingTitleSubtitle"
 	if _DadBuild.is_on():
-		sub.text = "Click Begin to start as Japan, 1 January 1936, or load a save."
+		sub.text = "Click Begin to start as Italy, 1 January 1936, or pick Germany or Japan, or load a save."
 	else:
 		sub.text = "The world is live. Click a playable country on the map, pick a date, or load a save."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -603,10 +603,26 @@ func _not_playable_status() -> String:
 	for tag_v in allowed:
 		var tag := str(tag_v)
 		names.append(str(NATION_LABELS.get(tag, tag)))
-	var listed := "Japan"
-	if names.size() > 0:
-		listed = "/".join(names)
-	return "Not a playable country — pick %s on the map." % listed
+	return "Not a playable country — pick %s on the map." % _dad_country_list(names)
+
+
+## "Japan", "Germany or Japan", or "Germany, Japan, or Italy". Full-list order.
+static func _dad_country_list(names: PackedStringArray) -> String:
+	var n := names.size()
+	if n <= 0:
+		return "a listed country"
+	if n == 1:
+		return names[0]
+	if n == 2:
+		return "%s or %s" % [names[0], names[1]]
+	var head := ""
+	var i := 0
+	while i < n - 1:
+		if i > 0:
+			head += ", "
+		head += names[i]
+		i += 1
+	return "%s, or %s" % [head, names[n - 1]]
 
 
 func _on_tag(tag: String) -> void:
@@ -2160,6 +2176,12 @@ func start_tutorial_from_title() -> void:
 		if domain != null and domain.has_method("has_guide_for") and bool(domain.call("has_guide_for", _tag, true)):
 			_on_begin_new()
 			return
+		# Italy (and any later dad nation without a spec) must not fall through
+		# onto the Germany guide. The button stays; the guide does not start.
+		var place := str(NATION_LABELS.get(_tag, _tag))
+		if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
+			LeaderEventUI.show_toast("%s has no first-session guide." % place, 3.0)
+		return
 	var need_toast := _tag != "GER" or int(_year) != 1936
 	_tag = "GER"
 	_year = 1936
