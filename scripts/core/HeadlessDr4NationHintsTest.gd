@@ -62,6 +62,7 @@ func _run() -> void:
 	await _test_title()
 	if not _boot_world():
 		return
+	(load("res://scripts/ui/DeclareWarConfirm.gd") as GDScript).call("set_skip_confirm_for_tests", true)
 	await _test_diplomacy_defaults()
 	await _test_justify_ready_declare()
 	await _test_ready_notice_toast_coalesce()

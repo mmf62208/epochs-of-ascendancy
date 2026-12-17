@@ -4,12 +4,13 @@
 #
 # Usage (from repo root):
 #   tools/eoa_full_test_gates.sh
-#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout
+#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout, dr4 nation hints, dr4 focus tidy, dad build, jap guide
 #   tools/eoa_full_test_gates.sh --with-perf  # also map-tick perf sample
 #   tools/eoa_full_test_gates.sh --log DIR    # write logs under DIR (plus eoa-gates-step-timings.json)
 #
-# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (DR2-FU-10: cases a–f share one Godot process and free OrderCommandPanel between cases, so each case still opens a fresh panel; case g stays its own process for DesignManager cache invalidation with no panel; warm add_child budget is 620ms — typical 406–451 and loaded 510 pass, 1.5× typical high 676 fails; nothing moved out of --quick), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest, then HeadlessDr3SupplyReadoutTest.
+# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (DR2-FU-10: cases a–f share one Godot process and free OrderCommandPanel between cases, so each case still opens a fresh panel; case g stays its own process for DesignManager cache invalidation with no panel; warm add_child budget is 620ms — typical 406–451 and loaded 510 pass, 1.5× typical high 676 fails; nothing moved out of --quick), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest, then HeadlessDr3SupplyReadoutTest, then HeadlessDr4NationHintsTest, then HeadlessDr4FocusTidyTest, then HeadlessDadBuild1Test, then HeadlessJapGuide1Test.
 # DR2-FU-10 moved nothing out of --quick. test_eng_map_finish2.test_map_integrity_not_up still runs here; its invalid-polygon assert scans only the ids it checks (same predicate; full-board scan remains the default of count_invalid_polygons). The full gate (no --quick) still does not launch HeadlessOrdersPerf1Test or HeadlessGarrison1Test.
+# Full path (no --quick) runs full_board_invalid_polygons before Godot: count_invalid_polygons on the whole board (no only_ids), ceiling 58. That step is not in --quick. A higher count fails; a lower count warns and the step still passes.
 # Full path also runs launch_campaign_save1_identity (MW200 SaveStateHash identity + 60-day twin).
 # Full path calls tools/run_godot.sh, which exits 1 immediately if no binary
 # is found (fail-closed; it must not hang).
@@ -38,7 +39,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,16p' "$0"
+      sed -n '2,17p' "$0"
       exit 0
       ;;
     *)
@@ -291,6 +292,10 @@ if [[ "$QUICK" -eq 1 ]]; then
     log "FAIL headless_dr1_esc GODOT_BUSY"
     log "FAIL headless_dr1_title GODOT_BUSY"
     log "FAIL headless_dr2_attack_readout GODOT_BUSY"
+    log "FAIL headless_dr4_nation_hints GODOT_BUSY"
+    log "FAIL headless_dr4_focus_tidy GODOT_BUSY"
+    log "FAIL headless_dad_build1 GODOT_BUSY"
+    log "FAIL headless_jap_guide1 GODOT_BUSY"
     FAILED=1
   else
     run_step headless_garrison1 env \
@@ -784,6 +789,78 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_dr4_nation_hints bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessDr4NationHintsTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr4_nation_hints SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessDr4NationHintsTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr4_nation_hints missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
+    run_step headless_dr4_focus_tidy bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessDr4FocusTidyTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr4_focus_tidy SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessDr4FocusTidyTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_dr4_focus_tidy missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
+    run_step headless_dad_build1 bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessDadBuild1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_dad_build1 SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessDadBuild1Test: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_dad_build1 missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
+    run_step headless_jap_guide1 bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessJapGuide1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_jap_guide1 SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessJapGuide1Test: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_jap_guide1 missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
   fi
   if [[ "$FAILED" -eq 0 ]]; then
     log "ALL PASSED (quick)"
@@ -794,6 +871,14 @@ if [[ "$QUICK" -eq 1 ]]; then
   emit_timing_report
   exit 1
 fi
+
+# POLY-SCAN-NIGHTLY: full-board invalid-polygon ceiling. Not a --quick step.
+# unit_board_play_path still runs test_eng_map_finish2, which scans only the
+# ids that assert names. This step calls count_invalid_polygons with no
+# only_ids. Count above 58 fails. A drop prints a warning and still passes.
+run_step full_board_invalid_polygons \
+  "$PYTHON" -m unittest \
+    tools.map_generation.tests.test_full_board_invalid_polygons -v || fail
 
 # --- Godot headless (full) ---
 if [[ ! -x tools/run_godot.sh ]]; then
@@ -1211,6 +1296,82 @@ else
     fi
     if ! grep -q "RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL launch_cl1_siege_hold1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_declare_war_confirm1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . --resolution 1280x800 \
+      -s res://scripts/core/HeadlessDeclareWarConfirm1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_declare_war_confirm1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessDeclareWarConfirm1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_declare_war_confirm1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_designer_title1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . --resolution 1280x800 \
+      -s res://scripts/core/HeadlessDesignerTitle1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_designer_title1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessDesignerTitle1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_designer_title1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_dad_build1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessDadBuild1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_dad_build1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessDadBuild1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_dad_build1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_jap_guide1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessJapGuide1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_jap_guide1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessJapGuide1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_jap_guide1 missing RESULT=PASS"
       exit 1
     fi
     exit "$code"

@@ -25869,6 +25869,33 @@ static func open_fight_start_toast(assault: Dictionary) -> String:
 	return "Start battle · %s" % msg
 
 
+## Siege progress and the empty-hex capture line are info. A real refusal stays an error.
+static func open_fight_start_is_error(assault: Dictionary) -> bool:
+	var msg := open_fight_start_toast(assault)
+	if msg.begins_with("Siege "):
+		return false
+	if msg.find("empty hex") >= 0 or msg.find("no Hold/Withdraw") >= 0:
+		return false
+	return true
+
+
+## Capture day is the done card and the capture news. Do not also toast
+## "Start battle · empty hex · no Hold/Withdraw". Siege progress and refusals still toast.
+static func open_fight_start_shows_toast(assault: Dictionary) -> bool:
+	if bool(assault.get("success", false)) and bool(assault.get("instant", false)):
+		var msg := str(assault.get("message", "")).strip_edges()
+		if msg.is_empty():
+			msg = str(assault.get("reason", "")).strip_edges()
+		if msg.is_empty() or msg == "empty hex · no Hold/Withdraw":
+			return false
+	return true
+
+
+## Empty province: capture is Open fight, then Start battle each day. Not a move-in.
+static func attack_empty_province_info() -> String:
+	return "No defenders here. Use Open fight, then Start battle each day to capture."
+
+
 ## days_elapsed stays 0 until the next day tick. Do not invent a fought day.
 static func battle_day_label(days_elapsed: int, est_days: int) -> String:
 	if days_elapsed <= 0:
@@ -26106,7 +26133,9 @@ func _open_fight_from_formation_id(fid: String) -> void:
 		return
 	# Prefer the selected unit's current hex + an adjacent enemy so Play can
 	# Open fight → Start without Ctrl (xdotool Ctrl is intermittent).
-	# First-session fallback stays GER Maginot 710173 → FRA 710739.
+	# First-session fallback stays GER Maginot 710173 → FRA 710739, and only
+	# when the player is Germany. Attack / Ctrl+click does not use that
+	# fallback; it calls `_attack_route_selected_target`.
 	# COMBAT-1: `_adjacent_enemy_province_id` prefers a neighbor with
 	# defending units (Play soft: empty Haut-Rhin was first, instant capture).
 	# The province inspector does not use this fallback. It calls
@@ -26117,7 +26146,8 @@ func _open_fight_from_formation_id(fid: String) -> void:
 	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
 		_show_inspector_toast("Open fight · no army list", 3.0, true)
 		return
-	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("get_divisions_at_province"):
+	var ger_fallback := _player_tag() == "GER"
+	if ger_fallback and typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("get_divisions_at_province"):
 		if BattleManager.get_divisions_at_province(FRA_FRONT, "FRA").is_empty() \
 				and LeaderManager.has_method("field_designed_unit"):
 			LeaderManager.field_designed_unit("FRA", "infantry_1936", FRA_FRONT, "land")
@@ -26139,12 +26169,12 @@ func _open_fight_from_formation_id(fid: String) -> void:
 			# to Maginot (first-session empty-fid fallback stays below).
 			from_pid = here
 			enemy_pid = local_enemy
-		elif tag_here == "GER":
+		elif tag_here == "GER" and ger_fallback:
 			if "stationed_province_id" in fo:
 				fo.stationed_province_id = GER_FRONT
 			from_pid = GER_FRONT
 			enemy_pid = FRA_FRONT
-	if att_fid.is_empty() and LeaderManager.has_method("get_formations_for_country"):
+	if att_fid.is_empty() and ger_fallback and LeaderManager.has_method("get_formations_for_country"):
 		for f in LeaderManager.get_formations_for_country("GER"):
 			if f == null:
 				continue
@@ -26159,6 +26189,9 @@ func _open_fight_from_formation_id(fid: String) -> void:
 			enemy_pid = FRA_FRONT
 			break
 	if att_fid.is_empty() or fo == null:
+		if not ger_fallback:
+			_show_inspector_toast("Open fight · no unit selected", 3.2, false)
+			return
 		# Still open the Maginot sheet — Play: button was tooltip-only / no-op.
 		_show_open_fight_sheet("", null, GER_FRONT, FRA_FRONT, "GER")
 		return
@@ -26510,9 +26543,157 @@ func _show_open_fight_sheet(
 					_show_unit_detail_popup(formation)
 				_show_inspector_toast("Open fight · battle opened · Press/Hold/Withdraw on the unit card", 4.0)
 			else:
-				_show_inspector_toast(open_fight_start_toast(assault), 3.2, true)
+				if open_fight_start_shows_toast(assault):
+					_show_inspector_toast(open_fight_start_toast(assault), 3.2, open_fight_start_is_error(assault))
 		)
 		vbox.add_child(start_btn)
+
+
+func _attack_selected_is_player_land(player: String) -> bool:
+	var fid := selected_formation_id.strip_edges()
+	if fid.is_empty() or player.is_empty():
+		return false
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return false
+	var fo: Object = LeaderManager.get_formation(fid)
+	if fo == null or not ("country_tag" in fo):
+		return false
+	if str(fo.country_tag).strip_edges().to_upper() != player:
+		return false
+	var ft := str(fo.formation_type) if "formation_type" in fo else ""
+	return ft == Formation.TYPE_DIVISION or ft == Formation.TYPE_GARRISON
+
+
+func _attack_selected_adjacent_fid(player: String, target_pid: int) -> String:
+	if not _attack_selected_is_player_land(player):
+		return ""
+	var fo: Object = LeaderManager.get_formation(selected_formation_id)
+	if fo == null or not ("stationed_province_id" in fo):
+		return ""
+	var stay := int(fo.stationed_province_id)
+	if stay <= 0 or stay == target_pid:
+		return ""
+	if not _attack_pids_adjacent(stay, target_pid):
+		return ""
+	return selected_formation_id.strip_edges()
+
+
+func _attack_pids_adjacent(a: int, b: int) -> bool:
+	if a <= 0 or b <= 0 or typeof(MapManager) == TYPE_NIL:
+		return false
+	if not MapManager.has_method("get_adjacent_provinces"):
+		return false
+	var nbs: Array = MapManager.get_adjacent_provinces(a, true)
+	for nb in nbs:
+		if int(nb) == b:
+			return true
+	return false
+
+
+func _attack_defender_tag(target: Province) -> String:
+	var ctrl := ""
+	if target != null and "controller_tag" in target:
+		ctrl = str(target.controller_tag).strip_edges().to_upper()
+	if not ctrl.is_empty():
+		return ctrl
+	if target == null:
+		return ""
+	return str(target.owner_tag).strip_edges().to_upper()
+
+
+func _attack_target_has_defenders(target_pid: int, def_tag: String) -> bool:
+	if def_tag.is_empty() or typeof(BattleManager) == TYPE_NIL:
+		return false
+	if not BattleManager.has_method("get_divisions_at_province"):
+		return false
+	var divs: Array = BattleManager.get_divisions_at_province(target_pid, def_tag)
+	return not divs.is_empty()
+
+
+func _attack_block_line(reason: String, from_pid: int, gate: Dictionary) -> String:
+	var why := reason.strip_edges()
+	if why == "out of supply" or (why.is_empty() and from_pid > 0):
+		var supply := float(gate.get("supply", 0.0))
+		var kind := ""
+		if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("_land_side_supply_state"):
+			var row: Dictionary = BattleManager._land_side_supply_state(_player_tag(), from_pid)
+			kind = str(row.get("kind", ""))
+			supply = float(row.get("supply", supply))
+		var need := 0.50
+		if typeof(BattleManager) != TYPE_NIL:
+			need = float(BattleManager.LIGHT_CAPTURE_MIN_SUPPLY)
+		return open_fight_supply_line(_province_display_name(from_pid), supply, need, kind)
+	if why == "not adjacent":
+		return "Not adjacent to %s" % _province_display_name(from_pid)
+	if why == "staging not held":
+		return "Staging province not controlled by attacker"
+	if why == "formation not at staging":
+		return "No friendly division adjacent to target"
+	if why.is_empty():
+		return "No friendly division adjacent to target"
+	return why
+
+
+## Attack and Ctrl+click. The sheet is this player's unit against the selected
+## province. No defenders: info only, no sheet. A block stays that reason.
+## Never a Germany/France fallback from this path.
+func _attack_route_selected_target(p_tag: String, target_pid: int, target_province: Province) -> void:
+	var staging := attack_staging_province_id
+	if staging < 0:
+		staging = debug_combat_attacker_province_id
+	var can: Dictionary = {}
+	if BattleManager.has_method("can_assault_province"):
+		can = BattleManager.can_assault_province(p_tag, target_pid, staging)
+	var fid := ""
+	var from_pid := int(can.get("from_province_id", -1))
+	var selected_fid := _attack_selected_adjacent_fid(p_tag, target_pid)
+	if not selected_fid.is_empty():
+		fid = selected_fid
+		var sel: Object = LeaderManager.get_formation(fid)
+		if sel != null and "stationed_province_id" in sel:
+			from_pid = int(sel.stationed_province_id)
+	elif bool(can.get("ok", false)):
+		fid = str(can.get("formation_id", "")).strip_edges()
+		from_pid = int(can.get("from_province_id", from_pid))
+	if fid.is_empty() or from_pid <= 0:
+		var missing := str(can.get("reason", "")).strip_edges()
+		if missing.is_empty():
+			missing = "No friendly division adjacent to target"
+		_show_inspector_toast(missing, 3.2, true)
+		return
+	var fo: Object = LeaderManager.get_formation(fid) if LeaderManager.has_method("get_formation") else null
+	var unit_tag := ""
+	if fo != null and "country_tag" in fo:
+		unit_tag = str(fo.country_tag).strip_edges().to_upper()
+	if fo == null or unit_tag != p_tag:
+		var who := str(can.get("reason", "")).strip_edges()
+		if who.is_empty():
+			who = "No friendly division adjacent to target"
+		_show_inspector_toast(who, 3.2, true)
+		return
+	var def_tag := _attack_defender_tag(target_province)
+	if not _attack_target_has_defenders(target_pid, def_tag):
+		var gate: Dictionary = {"ok": false, "reason": "bad args"}
+		if BattleManager.has_method("light_capture_allowed"):
+			gate = BattleManager.light_capture_allowed(p_tag, from_pid, target_pid, fid)
+		if not bool(gate.get("ok", false)):
+			_show_inspector_toast(_attack_block_line(str(gate.get("reason", "")), from_pid, gate), 3.2, true)
+			return
+		_show_inspector_toast(attack_empty_province_info(), 4.0, false)
+		return
+	var can_here: Dictionary = can
+	if int(can.get("from_province_id", -1)) != from_pid or str(can.get("formation_id", "")) != fid:
+		if BattleManager.has_method("can_assault_province"):
+			can_here = BattleManager.can_assault_province(p_tag, target_pid, from_pid)
+	if not bool(can_here.get("ok", false)):
+		var blocked := str(can_here.get("reason", can.get("reason", ""))).strip_edges()
+		if blocked.is_empty():
+			blocked = "No friendly division adjacent to target"
+		_show_inspector_toast(blocked, 3.2, true)
+		return
+	selected_formation_id = fid
+	attack_staging_province_id = from_pid
+	_show_open_fight_sheet(fid, fo, from_pid, target_pid, p_tag)
 
 
 func _try_execute_province_attack(target_pid: int, target_province: Province) -> bool:
@@ -26522,8 +26703,13 @@ func _try_execute_province_attack(target_pid: int, target_province: Province) ->
 	if p_tag.is_empty():
 		_show_inspector_toast("Set player country (TopInfoBar) before attacking.", 3.0, true)
 		return true
-	# Play: Ctrl+click must open the Attacker/Defender sheet (not a toast / not a silent no-op).
-	_open_fight_from_formation_id(selected_formation_id)
+	# Germany with a real selected land unit keeps the existing Open fight path
+	# (including the Maginot sheet when that unit is the selection). Every other
+	# Attack / Ctrl+click uses the selected province and the player's unit.
+	if p_tag == "GER" and _attack_selected_is_player_land(p_tag):
+		_open_fight_from_formation_id(selected_formation_id)
+		return true
+	_attack_route_selected_target(p_tag, target_pid, target_province)
 	return true
 
 	var from_pid := attack_staging_province_id

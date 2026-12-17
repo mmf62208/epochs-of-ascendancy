@@ -1,0 +1,6 @@
+{
+  "_doc": "Dad build allow-list. Read only when the dad_build switch is on (export feature dad_build, ProjectSettings eoa/dad_build, or env EOA_DAD_BUILD=1). The switch stays out of project.godot so a normal build never reads this file. nations must be tags from LivingTitleBoot.LIVING_TITLE_NATIONS. eras must be a subset of 1918, 1936, 2026.",
+  "nations": ["JAP"],
+  "eras": [1936],
+  "default_nation": "JAP"
+}

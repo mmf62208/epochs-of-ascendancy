@@ -169,8 +169,8 @@ func _apply_screen_theme() -> void:
 				return
 			var pop = scr.new()
 			get_tree().root.add_child(pop)
-			var tag := "USA"
-			if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+			var tag := str(country_tag).strip_edges()
+			if tag.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
 				tag = str(LeaderManager.get_player_country_tag())
 			if pop.has_method("set_player_tag"):
 				pop.set_player_tag(tag)
@@ -187,8 +187,8 @@ func _apply_screen_theme() -> void:
 			space_btn.pressed.connect(func():
 				var pop := preload("res://scripts/ui/SpaceDesignPopup.gd").new()
 				get_tree().root.add_child(pop)
-				var tag2 := "USA"
-				if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+				var tag2 := str(country_tag).strip_edges()
+				if tag2.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
 					tag2 = str(LeaderManager.get_player_country_tag())
 				pop.set_player_tag(tag2)
 			)
@@ -483,7 +483,36 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 	details_btn.pressed.connect(_on_details_pressed.bind(summary))
 	hbox.add_child(details_btn)
 
+	var hint_text := _add_line_hint_text(summary)
+	if not hint_text.is_empty():
+		var hint := Label.new()
+		hint.name = "AddLineHint"
+		hint.text = hint_text
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hint.add_theme_font_size_override("font_size", 12)
+		hint.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
+		box.add_child(hint)
+		panel.custom_minimum_size = Vector2(0, ROW_HEIGHT + 18)
+
 	return panel
+
+
+func _add_line_hint_text(summary: Dictionary) -> String:
+	# Text cue only. No create_line / assign_line_to_factory (Q2).
+	var raw_status := str(summary.get("status", "")).strip_edges().to_lower()
+	var design := str(summary.get("current_design", "")).strip_edges()
+	var assigned := int(summary.get("assigned_lines", 0))
+	var max_lines := int(summary.get("max_lines", 1))
+	var is_idle := raw_status == "idle" or design.is_empty()
+	if is_idle:
+		return "Idle: nothing is being built here. Use Change design to start a line."
+	if assigned < max_lines:
+		var free_n := maxi(max_lines - assigned, 0)
+		if free_n == 1:
+			return "1 free line"
+		return "%d free lines" % free_n
+	return ""
 
 
 func _row_label(text: String, min_width: int) -> Label:

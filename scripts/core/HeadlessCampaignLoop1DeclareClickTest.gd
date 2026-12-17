@@ -181,6 +181,7 @@ func _run() -> void:
 		"POL": _owned_pids(mm, "POL"),
 	}
 	_capture_news_before_declare = _capture_news_entries().size()
+	(load("res://scripts/ui/DeclareWarConfirm.gd") as GDScript).call("set_skip_confirm_for_tests", true)
 	if not _click_control(pol_btn, true):
 		_fail("could not click POL Declare")
 		return
