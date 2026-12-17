@@ -22840,6 +22840,25 @@ func _apply_march_preview_result(result: Dictionary, province: Province) -> void
 			reason = "already here"
 		else:
 			reason = "no own-land path"
+	if reason == "not your unit":
+		var foreign_name := ""
+		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+			var formation = LeaderManager.get_formation(selected_formation_id)
+			if formation is Object and "country_tag" in formation:
+				var owner_tag := str(formation.country_tag).strip_edges()
+				if not owner_tag.is_empty() and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_country"):
+					var country = MapManager.get_country(owner_tag)
+					if country is Dictionary:
+						foreign_name = str(country.get("name", "")).strip_edges()
+					elif country is Object and "name" in country:
+						foreign_name = str(country.name).strip_edges()
+					if foreign_name.is_empty():
+						foreign_name = owner_tag
+		var chip_text := "Foreign unit · view only"
+		if not foreign_name.is_empty():
+			chip_text = "%s · Foreign unit · view only" % foreign_name
+		_set_march_preview_chip_text(chip_text)
+		return
 	_set_march_preview_chip_text("Can't march · %s" % reason)
 
 
