@@ -38,6 +38,13 @@ func _run() -> void:
 	await _case_enter_releases()
 	await _case_map_click_and_hotkey()
 	await _case_result_pick_releases()
+	await _case_space_idle()
+	await _case_space_after_submit()
+	await _case_space_after_esc()
+	await _case_space_after_map_click()
+	await _case_space_after_close()
+	await _case_space_stale_session()
+	await _case_space_while_typing()
 	_finish()
 
 
@@ -353,6 +360,211 @@ func _case_map_click_and_hotkey() -> void:
 		_fail("F2 did not run after the map click released focus (mode=%s)" % mode)
 		return
 	_pass("map click released focus and F2 worked")
+
+
+func _paused() -> bool:
+	return _bar != null and bool(_bar.get("is_paused"))
+
+
+func _space_down() -> InputEventKey:
+	var key := InputEventKey.new()
+	key.device = 0
+	key.keycode = KEY_SPACE
+	key.physical_keycode = KEY_SPACE
+	key.key_label = KEY_SPACE
+	key.pressed = true
+	key.echo = false
+	key.unicode = KEY_SPACE
+	return key
+
+
+## Search sees the key first, which is how a stale session eats Space before
+## the top bar. A previous push_input leaves the viewport handled flag set,
+## so the decision is the query text: an inserted Space means Search ate it.
+func _space_search_then_bar(line: LineEdit) -> void:
+	var search := _search()
+	var key := _space_down()
+	var before := line.text if line != null else ""
+	if search != null and search.has_method("_input"):
+		search.call("_input", key)
+	if line != null and line.text != before:
+		return
+	if _bar != null and _bar.has_method("_input"):
+		_bar.call("_input", key)
+
+
+func _expect_space_pauses(label: String) -> void:
+	_close_cc()
+	_hide_inspector()
+	await _frames(1)
+	var before := _paused()
+	await _tap_key(KEY_SPACE)
+	await _frames(2)
+	if _paused() == before:
+		_fail("%s: Space did not toggle pause (paused=%s)" % [label, str(before)])
+		return
+	_pass("%s: Space toggled pause" % label)
+
+
+func _case_space_idle() -> void:
+	print("SEARCH_FOCUS case=space_idle")
+	_close_cc()
+	_hide_inspector()
+	var vp := root.get_viewport()
+	if vp != null:
+		vp.gui_release_focus()
+	var search := _search()
+	if search != null and search.has_method("end_typing_session"):
+		search.call("end_typing_session")
+	await _frames(2)
+	await _expect_space_pauses("no field focused")
+
+
+func _case_space_after_submit() -> void:
+	print("SEARCH_FOCUS case=space_after_submit")
+	_close_cc()
+	_hide_inspector()
+	await _frames(1)
+	var line := await _focus_line_by_click()
+	if line == null:
+		return
+	await _type_ascii("paris")
+	var text_before := line.text
+	await _tap_key(KEY_ENTER)
+	await _frames(3)
+	if line.has_focus():
+		_fail("submit left the search line focused")
+		return
+	var before := _paused()
+	await _tap_key(KEY_SPACE)
+	await _frames(2)
+	if line.text != text_before:
+		_fail("Space after submit changed the query (%s -> %s)" % [text_before, line.text])
+		return
+	if _paused() == before:
+		_fail("Space after submit did not toggle pause")
+		return
+	_pass("Space after submit toggled pause and did not type")
+
+
+func _case_space_after_esc() -> void:
+	print("SEARCH_FOCUS case=space_after_esc")
+	_close_cc()
+	_hide_inspector()
+	await _frames(1)
+	var line := await _focus_line_by_click()
+	if line == null:
+		return
+	await _type_ascii("berlin")
+	await _tap_key(KEY_ESCAPE)
+	await _frames(2)
+	if line.has_focus() or not line.text.is_empty():
+		_fail("Esc did not close search before Space (focus=%s text=%s)" % [str(line.has_focus()), line.text])
+		return
+	await _expect_space_pauses("after Esc")
+
+
+func _case_space_after_map_click() -> void:
+	print("SEARCH_FOCUS case=space_after_map")
+	_close_cc()
+	_hide_inspector()
+	await _frames(1)
+	var line := await _focus_line_by_click()
+	if line == null:
+		return
+	await _type_ascii("rome")
+	var map_pt := Vector2(640, 560)
+	var bar_rect := _bar.get_global_rect() if _bar != null else Rect2()
+	if bar_rect.has_point(map_pt):
+		map_pt = Vector2(640, bar_rect.end.y + 80.0)
+	await _click(map_pt)
+	await _frames(2)
+	if line.has_focus():
+		_fail("map click left the search line focused")
+		return
+	await _expect_space_pauses("after map click")
+
+
+func _case_space_after_close() -> void:
+	print("SEARCH_FOCUS case=space_after_close")
+	_close_cc()
+	_hide_inspector()
+	await _frames(1)
+	var line := await _focus_line_by_click()
+	if line == null:
+		return
+	await _type_ascii("london")
+	var search := _search()
+	if search != null and search.has_method("dismiss_esc_layer"):
+		search.call("dismiss_esc_layer")
+	await _frames(2)
+	if line.has_focus():
+		_fail("closing search left the line focused")
+		return
+	await _expect_space_pauses("after closing search")
+
+
+func _case_space_stale_session() -> void:
+	print("SEARCH_FOCUS case=space_stale_session")
+	_close_cc()
+	_hide_inspector()
+	await _frames(1)
+	var line := await _focus_line_by_click()
+	if line == null:
+		return
+	line.text = "ber"
+	var search := _search()
+	if search == null:
+		_fail("search missing for stale session")
+		return
+	search.call("_release_line_focus")
+	await _frames(2)
+	if line.has_focus():
+		_fail("could not drop search focus for the stale session")
+		return
+	if search.has_method("typing_session_open") and not bool(search.call("typing_session_open")):
+		search.set("_typing_session", true)
+	var text_before := line.text
+	var before := _paused()
+	_space_search_then_bar(line)
+	await _frames(2)
+	print("SEARCH_FOCUS stale text=%s->%s paused=%s->%s session=%s" % [
+		text_before, line.text, str(before), str(_paused()),
+		str(search.call("typing_session_open")) if search.has_method("typing_session_open") else "?"
+	])
+	if line.text != text_before:
+		_fail("stale session typed Space into the box (%s -> %s)" % [text_before, line.text])
+		return
+	if _paused() == before:
+		_fail("stale session swallowed Space (pause stayed %s)" % str(before))
+		return
+	_pass("stale typing session did not swallow Space")
+
+
+func _case_space_while_typing() -> void:
+	print("SEARCH_FOCUS case=space_while_typing")
+	_close_cc()
+	_hide_inspector()
+	await _frames(1)
+	var line := await _focus_line_by_click()
+	if line == null:
+		return
+	line.text = ""
+	await _type_ascii("ber")
+	if not line.has_focus():
+		_fail("search line lost focus while typing")
+		return
+	var before := _paused()
+	await _tap_key(KEY_SPACE)
+	await _frames(2)
+	print("SEARCH_FOCUS typing text=%s paused=%s->%s focus=%s" % [line.text, str(before), str(_paused()), str(line.has_focus())])
+	if line.text != "ber ":
+		_fail("Space while typing did not insert a space (text=%s)" % line.text)
+		return
+	if _paused() != before:
+		_fail("Space while typing toggled pause")
+		return
+	_pass("Space while typing inserted a space and did not pause")
 
 
 func _case_result_pick_releases() -> void:
