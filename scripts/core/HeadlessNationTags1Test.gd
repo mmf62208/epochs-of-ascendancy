@@ -92,8 +92,8 @@ func _run() -> void:
 	var colors := {
 		"UKR": "#005BBB",
 		"MDA": "#003DA5",
-		"PRC": "#DE2910",
-		"MAN": "#FFDE00",
+		"PRC": "#A8323E",
+		"MAN": "#F6C3A5",
 	}
 	if catalog is Dictionary:
 		var rows: Array = (catalog as Dictionary).get("tags", [])

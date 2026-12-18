@@ -52,8 +52,8 @@ PIN_IDS = (902487, 902598, 710173, 710739, PRIOR_MAX_LAND_ID)
 TAGS: Dict[str, Dict[str, str]] = {
     "UKR": {"name": "Ukraine", "color": "#005BBB", "flag": "ukr.png"},
     "MDA": {"name": "Moldova", "color": "#003DA5", "flag": "mda.png"},
-    "PRC": {"name": "People's Republic of China", "color": "#DE2910", "flag": "prc.png"},
-    "MAN": {"name": "Manchukuo", "color": "#FFDE00", "flag": "man.png"},
+    "PRC": {"name": "People's Republic of China", "color": "#A8323E", "flag": "prc.png"},
+    "MAN": {"name": "Manchukuo", "color": "#F6C3A5", "flag": "man.png"},
 }
 
 
