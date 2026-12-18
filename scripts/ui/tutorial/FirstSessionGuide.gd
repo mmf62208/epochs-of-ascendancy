@@ -53,6 +53,7 @@ var _fight_capture_armed: bool = false
 var _briefing_active: bool = false
 var _briefing_panel: Node = null
 var _briefing_restore_unpause: bool = false
+var _production_opened: bool = false
 
 
 func _ready() -> void:
@@ -216,6 +217,9 @@ func _on_node_added(n: Node) -> void:
 		_hook_title(n)
 	elif nm == "WorldMap":
 		call_deferred("_eval_now")
+	elif nm == "ProductionAssignmentScreen":
+		_production_opened = true
+		call_deferred("_eval_now")
 
 
 func _hook_title(boot: Node) -> void:
@@ -284,6 +288,7 @@ func _reset_runtime_flags() -> void:
 	_active_step = ""
 	_fight_chinese_pids = []
 	_fight_capture_armed = false
+	_production_opened = false
 
 
 func _process(delta: float) -> void:
@@ -674,7 +679,7 @@ func _has_map_focus_target(result: Dictionary) -> bool:
 	var spec_t: Variant = result.get("target", {})
 	var t: Dictionary = spec_t if spec_t is Dictionary else {}
 	var kind := str(t.get("kind", ""))
-	if kind == "own_border_unit" or kind == "node_in_unit_card" or kind == "map_province":
+	if kind == "own_border_unit" or kind == "node_in_unit_card" or kind == "map_province" or kind == "own_unit_chip":
 		return true
 	var p1: Variant = result.get("p1_target", {})
 	if p1 is Dictionary and str((p1 as Dictionary).get("kind", "")) == "own_border_unit":
@@ -685,7 +690,8 @@ func _has_map_focus_target(result: Dictionary) -> bool:
 	]
 	for needle in [
 		"DiplomacyButton", "BtnDeclareWar", "BtnOpenFight", "BtnStartBattle",
-		"TimeSpeedContainer", "BtnMarchArm",
+		"TimeSpeedContainer", "BtnMarchArm", "ProductionButton", "MapModeToolbar",
+		"Menu button",
 	]:
 		if blob.find(needle) >= 0:
 			return true
@@ -867,6 +873,7 @@ func _snapshot_now() -> Dictionary:
 		"inspector_visible": _inspector_visible(),
 		"inspector_on_target": _inspector_on_tag(target),
 		"own_unit_card_visible": _own_unit_card_visible(),
+		"production_panel_visible": _production_panel_visible(),
 		"at_war_with_target": at_war_target,
 		"at_war_any": at_war_any,
 		"war_enemy_tag": enemy,
@@ -1057,6 +1064,13 @@ func _inspector_on_tag(tag: String) -> bool:
 	return str(p.get("owner_tag")).strip_edges().to_upper() == tag.to_upper()
 
 
+func _production_panel_visible() -> bool:
+	var screen := _find_named("ProductionAssignmentScreen")
+	if screen != null and _node_visible_in_tree(screen):
+		_production_opened = true
+	return _production_opened
+
+
 func _own_unit_card_visible() -> bool:
 	var pop := _find_named("UnitDetailPopup")
 	if pop != null and _node_visible_in_tree(pop) and not str(pop.name).ends_with("_dying"):
@@ -1194,6 +1208,18 @@ func _capital_centroid(player: String) -> Vector2:
 	if pid <= 0:
 		return Vector2.ZERO
 	return MapManager.get_province_centroid(pid)
+
+
+func _player_capital_pid(player: String) -> int:
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_country"):
+		return -1
+	var country: Variant = MapManager.get_country(player)
+	var pid := -1
+	if country is Object and "capital_province_id" in country:
+		pid = int(country.capital_province_id)
+	elif country is Dictionary:
+		pid = int((country as Dictionary).get("capital_province_id", -1))
+	return pid
 
 
 func _active_target_tag() -> String:
@@ -1521,6 +1547,10 @@ func _target_rect(result: Dictionary) -> Rect2:
 				return Rect2((node as CanvasItem).get_global_transform_with_canvas().origin, Vector2(48, 48))
 		"own_border_unit":
 			return _own_border_unit_rect()
+		"map_province":
+			return _map_province_target_rect(t)
+		"own_unit_chip":
+			return _own_unit_chip_rect()
 		_:
 			pass
 	if str(result.get("step_id", "")) == "justify":
@@ -1604,10 +1634,72 @@ func _province_screen_box(mr: Node, pid: int) -> Rect2:
 	return rect
 
 
+func _map_province_target_rect(t: Dictionary) -> Rect2:
+	var pid := -1
+	if str(t.get("pid_hint", "")) == "capital":
+		pid = _player_capital_pid(_player_tag())
+	if pid <= 0:
+		return Rect2()
+	var mr := _map_renderer()
+	if mr == null:
+		return Rect2()
+	return _province_screen_box(mr, pid)
+
+
+func _own_unit_chip_rect() -> Rect2:
+	var found := _nearest_own_unit(_player_tag())
+	var pid := int(found.get("pid", -1))
+	if pid <= 0:
+		return Rect2()
+	var mr := _map_renderer()
+	if mr == null:
+		return Rect2()
+	var fid := str(found.get("fid", ""))
+	if mr.has_method("mv1_formation_screen_pos") and not fid.is_empty():
+		var counter: Vector2 = mr.call("mv1_formation_screen_pos", fid)
+		if counter != Vector2.ZERO:
+			return Rect2(counter - Vector2(COUNTER_W, COUNTER_W) * 0.5, Vector2(COUNTER_W, COUNTER_W))
+	return _province_screen_box(mr, pid)
+
+
+func _nearest_own_unit(player: String) -> Dictionary:
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formations_for_country"):
+		return {}
+	var forms: Array = LeaderManager.get_formations_for_country(player)
+	var cap := _capital_centroid(player)
+	var have_cap := cap != Vector2.ZERO and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province_centroid")
+	var best_pid := -1
+	var best_fid := ""
+	var best_d := INF
+	for f in forms:
+		if f == null:
+			continue
+		var pid := int(f.get("stationed_province_id")) if "stationed_province_id" in f else -1
+		if pid <= 0:
+			continue
+		var fid := str(f.get("formation_id")) if "formation_id" in f else ""
+		if not have_cap:
+			return {"pid": pid, "fid": fid}
+		var c: Vector2 = MapManager.get_province_centroid(pid)
+		var d := c.distance_squared_to(cap)
+		if best_pid < 0 or d < best_d:
+			best_d = d
+			best_pid = pid
+			best_fid = fid
+	if best_pid <= 0:
+		return {}
+	return {"pid": best_pid, "fid": best_fid}
+
+
 func _node_from_path(path: String) -> Node:
 	var tree := get_tree()
 	if tree == null:
 		return null
+	# The save step names the Menu button in prose. The live control is MenuButton.
+	if path.find("Menu button") >= 0:
+		var menu := _find_named("MenuButton")
+		if menu != null:
+			return menu
 	var last := path.get_file()
 	if last.is_empty():
 		last = path

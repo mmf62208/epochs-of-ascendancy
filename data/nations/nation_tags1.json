@@ -18,13 +18,13 @@
     {
       "tag": "PRC",
       "name": "People's Republic of China",
-      "color": "#DE2910",
+      "color": "#A8323E",
       "flag": "prc.png"
     },
     {
       "tag": "MAN",
       "name": "Manchukuo",
-      "color": "#FFDE00",
+      "color": "#F6C3A5",
       "flag": "man.png"
     }
   ]

@@ -176,7 +176,7 @@
     {
       "tag": "SOV",
       "name": "Soviet Union",
-      "color": "#5C1A1A",
+      "color": "#8E2F5B",
       "capital_province_id": 903534,
       "major_power": true,
       "naval_power": false,
@@ -217,7 +217,7 @@
     {
       "tag": "ITA",
       "name": "Italy",
-      "color": "#008000",
+      "color": "#A3C644",
       "capital_province_id": 710963,
       "major_power": true,
       "naval_power": true,

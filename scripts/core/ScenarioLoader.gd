@@ -2188,9 +2188,9 @@ const _1936_NATION_COLORS: Dictionary = {
 	"SPA": "#C4A35A", "POR": "#2E8B57", "NLD": "#FF6600", "BEL": "#F5C400",
 	"LUX": "#00A0A0", "SWI": "#E8E8F0", "AUS": "#C8102E", "CZE": "#11457E",
 	# YUG: warm tan/khaki (never navy — navy read as Adriatic “inland lake” on Croatia).
-	"HUN": "#436F4D", "ROM": "#002B7F", "YUG": "#C4A574", "TUR": "#E30A17",
+	"HUN": "#436F4D", "ROM": "#002B7F", "YUG": "#C4A574", "TUR": "#3FA7A0",
 	"GRE": "#0D5EAF", "BUL": "#00966E", "DNK": "#C60C30", "SWE": "#1A8FD0",
-	"NOR": "#BA0C2F", "FIN": "#2B6CB0", "IRE": "#169B62", "CHI": "#DE2910",
+	"NOR": "#BA0C2F", "FIN": "#2B6CB0", "IRE": "#169B62", "CHI": "#E3B93C",
 	"CAN": "#FF0000", "MEX": "#006847", "BRA": "#009C3B", "ARG": "#74ACDF",
 	"PER": "#239F40", "SIA": "#A51931", "AFG": "#6B5B4B", "SAU": "#006C35",
 	"YEM": "#CE1126", "ALB": "#E41E20", "CHL": "#0039A6", "COL": "#FCD116",
@@ -2201,7 +2201,7 @@ const _1936_NATION_COLORS: Dictionary = {
 	"ELS": "#0F47AF", "PAN": "#005293", "LIB": "#002868", "BHU": "#FF4E12",
 	"NEP": "#DC143C", "MON": "#C4272F", "NZL": "#00247D", "MLT": "#CF142B",
 	"CYP": "#D47600", "LIE": "#5B2C6F",
-	"UKR": "#005BBB", "MDA": "#003DA5", "PRC": "#DE2910", "MAN": "#FFDE00",
+	"UKR": "#005BBB", "MDA": "#003DA5", "PRC": "#A8323E", "MAN": "#F6C3A5",
 }
 
 ## Curated 1936 capital province IDs (Europe NUTS / known hubs). Prefer over 0-pop first-seen.

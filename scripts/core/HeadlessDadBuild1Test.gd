@@ -362,7 +362,7 @@ func _case_e() -> void:
 	await _free_spawned()
 
 
-## Italy starts with no guide. Germany and Japan guides stay as they are.
+## Italy has a dad-build guide. Germany and Japan guides stay as they are.
 func _case_i() -> void:
 	var domain := load("res://scripts/core/TutorialGuideDomain.gd") as GDScript
 	if domain == null:
@@ -374,40 +374,52 @@ func _case_i() -> void:
 	var jap_spec := _as_dict(domain.call("spec_for", "JAP", true))
 	var ita_spec := _as_dict(domain.call("spec_for", "ITA", true))
 	var jap_off := _as_dict(domain.call("spec_for", "JAP", false))
+	var ita_off := _as_dict(domain.call("spec_for", "ITA", false))
 	var ger_steps := _steps_of(ger_spec)
 	var jap_steps := _steps_of(jap_spec)
 	var jap_off_steps := _steps_of(jap_off)
+	var ita_steps := _steps_of(ita_spec)
+	var ita_off_steps := _steps_of(ita_off)
 	var ger_tag := _spec_player(ger_spec)
 	var jap_tag := _spec_player(jap_spec)
+	var ita_tag := _spec_player(ita_spec)
+	var ita_off_tag := _spec_player(ita_off)
+	var schema := ""
+	if domain.has_method("schema_error"):
+		schema = str(domain.call("schema_error", ita_spec))
 	if ger_tag != "GER" or ger_steps.size() != 12:
 		_fail("case i GER dad spec tag=%s steps=%d" % [ger_tag, ger_steps.size()])
 	elif jap_tag != "JAP" or jap_steps.size() != 7:
 		_fail("case i JAP dad spec tag=%s steps=%d" % [jap_tag, jap_steps.size()])
-	elif not ita_spec.is_empty():
-		_fail("case i ITA dad spec is not empty")
-	elif jap_off_steps.size() != 12:
-		_fail("case i JAP switch-off spec steps=%d" % jap_off_steps.size())
-	elif not bool(domain.call("has_guide_for", "GER", true)) or not bool(domain.call("has_guide_for", "JAP", true)):
-		_fail("case i GER or JAP lost has_guide_for")
-	elif bool(domain.call("has_guide_for", "ITA", true)):
-		_fail("case i ITA has_guide_for is true")
+	elif jap_off_steps.size() != 12 or _spec_player(jap_off) != "GER":
+		_fail("case i JAP switch-off spec tag=%s steps=%d" % [_spec_player(jap_off), jap_off_steps.size()])
+	elif ita_spec.is_empty() or ita_tag != "ITA" or not schema.is_empty():
+		_fail("case i ITA dad spec tag=%s steps=%d schema=%s" % [ita_tag, ita_steps.size(), schema])
+	elif ita_off_tag != "GER" or ita_off_steps.size() != 12:
+		_fail("case i ITA switch-off spec tag=%s steps=%d" % [ita_off_tag, ita_off_steps.size()])
+	elif not bool(domain.call("has_guide_for", "GER", true)) or not bool(domain.call("has_guide_for", "JAP", true)) or not bool(domain.call("has_guide_for", "ITA", true)):
+		_fail("case i has_guide_for dad lost GER/JAP/ITA")
+	elif bool(domain.call("has_guide_for", "ITA", false)):
+		_fail("case i has_guide_for ITA is true with the switch off")
 	else:
-		_pass("case i GER and JAP specs unchanged; ITA dad spec is empty")
+		_pass("case i GER 12 and JAP 7 unchanged; ITA dad spec is valid")
 	var guides: Variant = _db.call("guide_nations")
-	if not _array_is(guides, PackedStringArray(["GER", "JAP"])):
+	if not _array_is(guides, PackedStringArray(["GER", "ITA", "JAP"])):
 		_fail("case i guide_nations %s" % str(guides))
 	else:
-		_pass("case i guide_nations is GER, JAP")
+		_pass("case i guide_nations is GER, ITA, JAP")
 	var fresh := _as_dict(domain.call("empty_progress"))
 	var jap_auto := _as_dict(domain.call("dad_autostart_progress", _guide_snap("JAP"), fresh))
 	var ita_auto := _as_dict(domain.call("dad_autostart_progress", _guide_snap("ITA"), fresh))
 	var ger_auto := _as_dict(domain.call("dad_autostart_progress", _guide_snap("GER"), fresh))
 	if not bool(jap_auto.get("answered", false)) or not bool(jap_auto.get("enabled", false)):
 		_fail("case i JAP autostart answered=%s enabled=%s" % [str(jap_auto.get("answered", false)), str(jap_auto.get("enabled", false))])
-	elif bool(ita_auto.get("enabled", false)) or bool(ger_auto.get("enabled", false)):
-		_fail("case i autostart leaked ita=%s ger=%s" % [str(ita_auto.get("enabled", false)), str(ger_auto.get("enabled", false))])
+	elif not bool(ita_auto.get("answered", false)) or not bool(ita_auto.get("enabled", false)):
+		_fail("case i ITA autostart answered=%s enabled=%s" % [str(ita_auto.get("answered", false)), str(ita_auto.get("enabled", false))])
+	elif bool(ger_auto.get("enabled", false)):
+		_fail("case i GER autostart leaked")
 	else:
-		_pass("case i JAP autostart still on; ITA and GER do not autostart")
+		_pass("case i ITA and JAP autostart; GER does not")
 	if bool(domain.call("should_show_prompt", _guide_snap("ITA"), fresh)):
 		_fail("case i ITA prompt is shown")
 	elif not bool(domain.call("should_show_prompt", _guide_snap("GER"), fresh)):
@@ -417,42 +429,41 @@ func _case_i() -> void:
 	var enabled: Dictionary = fresh.duplicate(true)
 	enabled["answered"] = true
 	enabled["enabled"] = true
-	var ita_card := _as_dict(domain.call("evaluate", _guide_snap("ITA"), enabled))
+	var ita_live := _guide_snap("ITA")
+	ita_live["guide_active"] = true
+	var ita_card := _as_dict(domain.call("evaluate", ita_live, enabled))
 	var ger_card := _as_dict(domain.call("evaluate", _guide_snap("GER"), enabled))
-	if bool(ita_card.get("visible", false)) or not str(ita_card.get("step_id", "")).is_empty() or not str(ita_card.get("title", "")).is_empty():
-		_fail("case i ITA card visible=%s step=%s title=%s" % [
-			str(ita_card.get("visible", false)), str(ita_card.get("step_id", "")), str(ita_card.get("title", ""))
-		])
+	if not bool(ita_card.get("visible", false)) or str(ita_card.get("step_id", "")) != "welcome":
+		_fail("case i ITA welcome visible=%s step=%s" % [str(ita_card.get("visible", false)), str(ita_card.get("step_id", ""))])
 	elif not bool(ger_card.get("visible", false)) or str(ger_card.get("step_id", "")) != "welcome":
 		_fail("case i GER card visible=%s step=%s" % [str(ger_card.get("visible", false)), str(ger_card.get("step_id", ""))])
+	elif not bool(domain.call("should_auto_start", _guide_snap("ITA"), enabled)):
+		_fail("case i ITA should_auto_start is false")
 	else:
-		_pass("case i ITA enabled guide stays hidden; GER welcome still shows")
+		_pass("case i ITA welcome shows; GER welcome still shows")
 	var title := await _spawn_title()
 	if title == null:
 		_fail("case i title did not spawn")
 		return
 	if str(title.get("_tag")) != "ITA":
 		_fail("case i title tag %s before tutorial" % str(title.get("_tag")))
-	title.call("start_tutorial_from_title")
-	await process_frame
-	if str(title.get("_tag")) != "ITA" or bool(title.get("_closed")):
-		_fail("case i tutorial press tag=%s closed=%s" % [str(title.get("_tag")), str(title.get("_closed"))])
+	var tutorial_btn := title.find_child("BtnTutorial", true, false) as BaseButton
+	if tutorial_btn == null:
+		_fail("case i BtnTutorial missing")
 	else:
-		_pass("case i tutorial press on Italy does not start the Germany guide")
-	var booted: Variant = _title_scr.call("apply_living_title_boot", "ITA", 1936, "")
-	if not (booted is Dictionary):
-		_fail("case i ITA Begin did not return a dictionary")
-	else:
-		var boot: Dictionary = booted
-		if str(boot.get("player_tag", "")) != "ITA" or not bool(boot.get("ok", false)):
-			_fail("case i ITA Begin tag=%s ok=%s" % [str(boot.get("player_tag", "")), str(boot.get("ok", false))])
+		tutorial_btn.pressed.emit()
+		if str(title.get("_tag")) != "ITA" or not bool(title.get("_closed")):
+			_fail("case i tutorial press tag=%s closed=%s" % [str(title.get("_tag")), str(title.get("_closed"))])
+		elif _tree_has_text("no first-session guide"):
+			_fail("case i tutorial press showed the no-guide placeholder")
 		else:
-			_pass("case i ITA Begin returns ITA with no error")
-	var after := _as_dict(domain.call("evaluate", _guide_snap("ITA"), enabled))
-	if bool(after.get("visible", false)):
-		_fail("case i ITA Begin showed a guide card step=%s" % str(after.get("step_id", "")))
-	else:
-		_pass("case i ITA Begin shows no guide")
+			_pass("case i Tutorial begins Italy and stays on Italy")
+		var guide := root.get_node_or_null("FirstSessionGuide") if root != null else null
+		var prog := _as_dict(guide.get("_progress") if guide != null else {})
+		if guide == null or not bool(prog.get("enabled", false)):
+			_fail("case i guide progress enabled=%s" % str(prog.get("enabled", false)))
+		else:
+			_pass("case i tutorial press enables the Italy guide")
 	await _free_spawned()
 
 
@@ -474,6 +485,23 @@ func _spec_player(spec: Dictionary) -> String:
 	if raw is Dictionary:
 		return str((raw as Dictionary).get("player_tag", ""))
 	return ""
+
+
+func _tree_has_text(needle: String) -> bool:
+	if root == null:
+		return false
+	return _node_has_text(root, needle)
+
+
+func _node_has_text(n: Node, needle: String) -> bool:
+	if n is Label and str((n as Label).text).find(needle) >= 0:
+		return true
+	if n is Button and str((n as Button).text).find(needle) >= 0:
+		return true
+	for child in n.get_children():
+		if child is Node and _node_has_text(child as Node, needle):
+			return true
+	return false
 
 
 func _guide_snap(tag: String) -> Dictionary:

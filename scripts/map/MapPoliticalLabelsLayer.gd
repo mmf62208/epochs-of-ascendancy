@@ -59,6 +59,7 @@ func rebuild_from_map_data(province_centroids: Dictionary, provinces: Dictionary
 	_build_region_labels(province_centroids)
 	_build_state_labels(province_centroids, provinces)
 	_built = true
+	_nation_layout_dirty = true
 	_camera_zoom = MapZoomLODScript.read_camera_zoom(get_viewport())
 	_apply_tier_visibility(_current_tier)
 
@@ -501,7 +502,6 @@ func _build_nation_labels(province_centroids: Dictionary, provinces: Dictionary)
 		entry["count"] = int(entry["count"]) + 1
 		entry["pop"] = int(entry["pop"]) + int(prov.population)
 
-	var nation_label_nodes: Array[Label] = []
 	# Prefer majors first so FRA/ENG/ITA/SOV win collision resolution over LUX-size tags.
 	var tags_sorted: Array = by_tag.keys()
 	tags_sorted.sort_custom(func(a, b):
@@ -540,8 +540,44 @@ func _build_nation_labels(province_centroids: Dictionary, provinces: Dictionary)
 		add_child(lbl)
 		_fit_and_center_label(lbl)
 		_nation_labels[tag] = lbl
-		nation_label_nodes.append(lbl)
-	_resolve_label_collisions(nation_label_nodes, 120.0)
+	_add_india_region_label(province_centroids)
+	# B4-min: rectangle collisions are resolved per zoom in _layout_nation_labels,
+	# after the zoom font is applied (the old build-time pass was undone by the
+	# next _fit_and_center_label, which recentres on label_anchor).
+
+
+## B4-min: "India" label over British India / the Raj. Nation labels are one per
+## owner tag and India is owned by ENG, so this is a display-only region label.
+## No ownership or tag changes (the RAJ tag is a later seed slice).
+## world_accurate province ids of mainland British India (1936); the Andaman and
+## Nicobar Islands and Lakshadweep are left out so the centre stays on the mainland.
+const _INDIA_REGION_PIDS: Array[int] = [
+	902131, 902660, 902663, 902669, 902670, 902674, 902675, 902676, 902692,
+	902697, 902700, 902719, 902727, 902730, 903574, 903575, 903576, 903577,
+	903579, 903582, 903586, 903592, 905757, 905758, 905761, 905762, 905771,
+]
+const INDIA_REGION_LABEL_KEY := "INDIA_REGION"
+
+
+func _add_india_region_label(province_centroids: Dictionary) -> void:
+	var sum := Vector2.ZERO
+	var count := 0
+	for pid in _INDIA_REGION_PIDS:
+		if not province_centroids.has(pid):
+			continue
+		sum += province_centroids[pid] as Vector2
+		count += 1
+	# Other map data dirs do not use these ids: add nothing there.
+	if count < 8:
+		return
+	var col := Color(0.85, 0.88, 0.95, 0.95)
+	if MapManager.has_method("get_country_color"):
+		col = MapManager.get_country_color("ENG")
+	var lbl := _make_label("India", sum / float(count), 24, col)
+	lbl.name = "NationLabel_%s" % INDIA_REGION_LABEL_KEY
+	add_child(lbl)
+	_fit_and_center_label(lbl)
+	_nation_labels[INDIA_REGION_LABEL_KEY] = lbl
 
 
 func _build_region_labels(province_centroids: Dictionary) -> void:
@@ -820,6 +856,136 @@ func _geo_grid_pick_state_rows(rows: Array, budget: int, cols: int = 6, row_n: i
 	return out
 
 
+## B4-min label layout (Ink section 8: rectangle overlap of the real label boxes).
+## Runs after the zoom font is applied. Each nation label starts from its home
+## anchor, overlapping boxes are pushed apart along the axis of least overlap
+## (larger labels move less), drift from home is capped in screen pixels, and a
+## lower-priority label that still overlaps a higher-priority one is hidden
+## (meta collision_hidden) until the zoom gives it room again.
+const NATION_LABEL_COLLIDE_PAD_PX := 4.0
+const NATION_LABEL_MAX_DRIFT_PX := 110.0
+const NATION_LABEL_LAYOUT_PASSES := 16
+var _nation_layout_dirty: bool = true
+var _nation_layout_zoom: float = -1.0
+
+
+func _nation_label_is_fixed(l: Label) -> bool:
+	return l.has_meta("force_visible") and bool(l.get_meta("force_visible"))
+
+
+func _nation_label_collision_hidden(l: Label) -> bool:
+	return l.has_meta("collision_hidden") and bool(l.get_meta("collision_hidden"))
+
+
+func _layout_nation_labels() -> void:
+	var z := maxf(_camera_zoom, 0.01)
+	if not _nation_layout_dirty and absf(z - _nation_layout_zoom) < 0.0001:
+		return
+	_nation_layout_dirty = false
+	_nation_layout_zoom = z
+	var labels: Array[Label] = []
+	for lbl in _nation_labels.values():
+		if not (lbl is Label) or not is_instance_valid(lbl):
+			continue
+		var l := lbl as Label
+		if not l.has_meta("label_home") and l.has_meta("label_anchor"):
+			l.set_meta("label_home", l.get_meta("label_anchor"))
+		if l.has_meta("label_home") and not _nation_label_is_fixed(l):
+			l.set_meta("label_anchor", l.get_meta("label_home"))
+		l.set_meta("collision_hidden", false)
+		var px := _nation_font_px_for_zoom(_nation_rank_px(l, MapZoomLODScript.nation_label_font_px(_current_tier)))
+		if px <= 0 and not _nation_label_is_fixed(l):
+			continue
+		if px > 0 and not _nation_label_is_fixed(l):
+			l.add_theme_font_size_override("font_size", px)
+		_fit_and_center_label(l)
+		labels.append(l)
+	if labels.size() < 2:
+		return
+	var pad := NATION_LABEL_COLLIDE_PAD_PX / z
+	var max_drift := NATION_LABEL_MAX_DRIFT_PX / z
+	for _pass in NATION_LABEL_LAYOUT_PASSES:
+		var moved := false
+		for i in range(labels.size()):
+			var la := labels[i]
+			for j in range(i + 1, labels.size()):
+				var lb := labels[j]
+				var fixed_a := _nation_label_is_fixed(la)
+				var fixed_b := _nation_label_is_fixed(lb)
+				if fixed_a and fixed_b:
+					continue
+				var ra := Rect2(la.position, la.size).grow(pad)
+				var rb := Rect2(lb.position, lb.size).grow(pad)
+				if not ra.intersects(rb):
+					continue
+				var ov := ra.intersection(rb)
+				var horiz := ov.size.x <= ov.size.y
+				var amount := (ov.size.x if horiz else ov.size.y) + 1.0 / z
+				var ca := la.position + la.size * 0.5
+				var cb := lb.position + lb.size * 0.5
+				var dir := signf((ca.x - cb.x) if horiz else (ca.y - cb.y))
+				if is_zero_approx(dir):
+					dir = 1.0
+				var wa := float(_nation_rank_px(la, 14))
+				var wb := float(_nation_rank_px(lb, 14))
+				var move_a := wb / (wa + wb)
+				var move_b := wa / (wa + wb)
+				if fixed_a:
+					move_a = 0.0
+					move_b = 1.0
+				elif fixed_b:
+					move_a = 1.0
+					move_b = 0.0
+				var push := (Vector2(dir, 0.0) if horiz else Vector2(0.0, dir)) * amount
+				la.position += push * move_a
+				lb.position -= push * move_b
+				moved = true
+		for l in labels:
+			if _nation_label_is_fixed(l) or not l.has_meta("label_home"):
+				continue
+			var home := l.get_meta("label_home") as Vector2
+			var off := l.position + l.size * 0.5 - home
+			var d := off.length()
+			if d > max_drift:
+				l.position = home + off * (max_drift / d) - l.size * 0.5
+		if not moved:
+			break
+	# Priority: larger rank first, then larger box. Hide the loser of a remaining overlap.
+	var order: Array[Label] = labels.duplicate()
+	order.sort_custom(func(a: Label, b: Label) -> bool:
+		var ra_px := _nation_rank_px(a, 14)
+		var rb_px := _nation_rank_px(b, 14)
+		if ra_px != rb_px:
+			return ra_px > rb_px
+		return a.size.x * a.size.y > b.size.x * b.size.y
+	)
+	var kept: Array[Label] = []
+	for l in order:
+		var clash := false
+		if not _nation_label_is_fixed(l):
+			var rl := Rect2(l.position, l.size)
+			for k in kept:
+				if rl.intersects(Rect2(k.position, k.size)):
+					clash = true
+					break
+		if clash:
+			l.set_meta("collision_hidden", true)
+			l.visible = false
+		else:
+			kept.append(l)
+			# A label panned out of view may have been hidden by an earlier cull;
+			# re-show it if the tier and zoom allow it.
+			if not l.visible and not _nation_label_is_fixed(l):
+				var show_n: bool = MapZoomLODScript.show_nation_labels(_current_tier) and _current_map_mode != "states"
+				if show_n and not _nation_labels_hidden_by_close_zoom() and _nation_label_in_view(l, false):
+					l.visible = true
+	# Remember the resolved centres so later refits (pan, tier) keep the layout.
+	for l in labels:
+		if _nation_label_is_fixed(l):
+			continue
+		l.set_meta("label_anchor", l.position + l.size * 0.5)
+
+
 func _resolve_label_collisions(labels: Array, min_sep: float) -> void:
 	if labels.size() < 2:
 		return
@@ -943,7 +1109,8 @@ func _apply_tier_visibility(tier: int) -> void:
 				or _viewport_rect.has_point(l.position)
 			)
 			var zoom_px: int = _nation_font_px_for_zoom(_nation_rank_px(l, nation_px))
-			l.visible = (show_n or force) and in_view and zoom_px > 0 and not _nation_labels_hidden_by_close_zoom()
+			l.visible = (show_n or force) and in_view and zoom_px > 0 and not _nation_labels_hidden_by_close_zoom() \
+				and (force or not _nation_label_collision_hidden(l))
 			if l.visible:
 				l.scale = Vector2.ONE
 				l.add_theme_font_size_override("font_size", zoom_px)
@@ -951,6 +1118,7 @@ func _apply_tier_visibility(tier: int) -> void:
 				l.set_meta("cached_font_px", zoom_px)
 				l.set_meta("cached_alpha", _nation_alpha_for_zoom())
 				_fit_and_center_label(l)
+	_layout_nation_labels()
 	for rid_var in _region_labels.keys():
 		var lbl_r: Variant = _region_labels[rid_var]
 		if lbl_r is Label:
@@ -1151,9 +1319,11 @@ func _apply_nation_close_zoom() -> void:
 		_apply_nation_fade_modulate(l, alpha)
 		l.set_meta("cached_font_px", px)
 		l.set_meta("cached_alpha", alpha)
-		l.visible = (show_n or force) and in_view and px > 0
+		l.visible = (show_n or force) and in_view and px > 0 \
+			and (force or not _nation_label_collision_hidden(l))
 		if l.visible:
 			_fit_and_center_label(l)
+	_layout_nation_labels()
 
 
 func _apply_nation_visibility_only() -> void:
@@ -1178,7 +1348,8 @@ func _apply_nation_visibility_only() -> void:
 			if px <= 0 and force:
 				px = maxi(12, int(round(18.0 / maxf(_camera_zoom, 0.20))))
 		var base_visible := (show_n or force) and px > 0 and (not hide or force)
-		var want := base_visible and _nation_label_in_view(l, force)
+		var want := base_visible and _nation_label_in_view(l, force) \
+			and (force or not _nation_label_collision_hidden(l))
 		var was := l.visible
 		var style_stale := cached_px != px or absf(cached_a - alpha) > 0.01
 		l.visible = want
