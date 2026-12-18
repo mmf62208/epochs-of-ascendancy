@@ -1859,7 +1859,9 @@ func _ensure_briefing_panel() -> void:
 
 func _on_briefing_closed() -> void:
 	_briefing_active = false
-	_gate_map_input(false)
+	# Same release guard as the prompt: if the closing click's left button is
+	# still down, keep the map deaf until it is up (_process releases it).
+	_release_map_after_prompt()
 	if _briefing_restore_unpause:
 		_restore_briefing_clock()
 	_handoff_after_briefing()

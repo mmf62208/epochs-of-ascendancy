@@ -47,6 +47,9 @@ func _run() -> void:
 	_test_seed_unchanged()
 	_test_sources()
 	_test_germany_guide()
+	await _test_fix1_close_click_guard()
+	_test_fix1_replay_clock_order()
+	_test_fix1_camera_after_close_lock()
 	var jap_v: Variant = _domain.call("load_doc", "JAP")
 	if jap_v is Dictionary:
 		var hold := _spawn(jap_v)
@@ -467,6 +470,224 @@ func _press(panel: Node, node_name: String) -> void:
 		_fail("missing button %s" % node_name)
 		return
 	btn.pressed.emit()
+
+
+# ---- Fix Round 1 (Play MIXED 4252305f) ----
+
+func _mouse(pressed: bool, pos: Vector2) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = pressed
+	ev.position = pos
+	ev.global_position = pos
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
+
+## Closing click on Next (last stop) / Skip: the button fires on button-down, so
+## the overlay must stay up as a blocker until the left button is released.
+func _test_fix1_close_click_guard() -> void:
+	var doc_v: Variant = _domain.call("load_doc", "ITA")
+	if typeof(doc_v) != TYPE_DICTIONARY:
+		_fail("fix1 doc")
+		return
+	var doc: Dictionary = doc_v
+	for which in ["skip", "finish"]:
+		var panel := _spawn(doc)
+		_closed_n = 0
+		if which == "finish":
+			_press(panel, "BtnBriefingNext")
+			_press(panel, "BtnBriefingNext")
+			_press(panel, "BtnBriefingNext")
+		var btn_name := "BtnBriefingSkip" if which == "skip" else "BtnBriefingNext"
+		var btn := panel.find_child(btn_name, true, false) as Button
+		var host := panel.find_child("BriefingHost", true, false) as Control
+		var ink := panel.find_child("BriefingInk", true, false) as Control
+		if btn == null or host == null or ink == null:
+			_fail("fix1 %s nodes missing" % which)
+			_free_panel(panel)
+			continue
+		var pos := btn.get_global_rect().get_center()
+		_mouse(true, pos)
+		var down := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		btn.pressed.emit()
+		var held := bool(panel.call("is_holding_close_release"))
+		var host_up := host.visible
+		var blocks := ink.mouse_filter == Control.MOUSE_FILTER_STOP and ink.is_visible_in_tree()
+		var closed_ok := _closed_n == 1 and not bool(panel.call("is_open"))
+		await process_frame
+		await process_frame
+		var still_up := host.visible and bool(panel.call("is_holding_close_release"))
+		_mouse(false, pos)
+		await process_frame
+		await process_frame
+		var released := not host.visible and not bool(panel.call("is_holding_close_release"))
+		if not down:
+			_fail("fix1 %s could not hold left button in headless" % which)
+		elif not (held and host_up and blocks and closed_ok and still_up):
+			_fail("fix1 %s closing click not guarded held=%s host=%s blocks=%s closed=%s still=%s" % [which, str(held), str(host_up), str(blocks), str(closed_ok), str(still_up)])
+		elif not released:
+			_fail("fix1 %s blocker stayed after release" % which)
+		elif _closed_n != 1:
+			_fail("fix1 %s closed emitted %d" % [which, _closed_n])
+		else:
+			_pass("fix1 %s click keeps blocker until release, closed once" % which)
+		_free_panel(panel)
+	# Enter / keyboard close hides at once (no button held).
+	var panel2 := _spawn(doc)
+	_closed_n = 0
+	panel2.call("handle_key", _key(KEY_ESCAPE))
+	_press(panel2, "BtnBriefingConfirmSkip")
+	var host2 := panel2.find_child("BriefingHost", true, false) as Control
+	if _closed_n == 1 and host2 != null and not host2.visible and not bool(panel2.call("is_holding_close_release")):
+		_pass("fix1 keyboard skip hides at once")
+	else:
+		_fail("fix1 keyboard skip hide")
+	_free_panel(panel2)
+	var guide := FileAccess.get_file_as_string("res://scripts/ui/tutorial/FirstSessionGuide.gd")
+	var at := guide.find("func _on_briefing_closed()")
+	var body := guide.substr(at, 400) if at >= 0 else ""
+	if body.find("_release_map_after_prompt()") >= 0 and body.find("_gate_map_input(false)") < 0:
+		_pass("fix1 guide keeps map gated until the closing button is up")
+	else:
+		_fail("fix1 guide un-gates the map on close without the release guard")
+
+
+## Replay from Settings must close the menu (which releases its overlay clock
+## lock and restores the pre-menu clock) before the guide reads the clock.
+func _test_fix1_replay_clock_order() -> void:
+	var menu := FileAccess.get_file_as_string("res://scripts/ui/MainMenu.gd")
+	var at := menu.find("func _on_replay_briefing()")
+	if at < 0:
+		_fail("fix1 replay handler missing")
+		return
+	var body := menu.substr(at, 700)
+	var nxt := body.find("\nfunc ", 5)
+	if nxt > 0:
+		body = body.substr(0, nxt)
+	var close_at := body.find("_force_close()")
+	var replay_at := body.find('call("replay_briefing")')
+	if close_at >= 0 and replay_at > close_at:
+		_pass("fix1 replay closes Settings before starting the briefing")
+	else:
+		_fail("fix1 replay starts while Settings still holds the clock lock")
+
+
+class _LockedMapStub extends Node2D:
+	var _close_camera_locked := true
+	var _close_camera_lock_pos := Vector2.ZERO
+	var _close_camera_lock_zoom := Vector2.ONE
+	var min_zoom := 0.06
+	var max_zoom := 8.0
+	var fit_calls := 0
+	var cam: Camera2D
+
+	func fit_camera_to_bounds(_b: Rect2, _c: Vector2, _f: float = -1.0) -> void:
+		fit_calls += 1
+		if _close_camera_locked:
+			return
+		cam.global_position = _c
+
+	## Mimic MapRenderer._reassert_locked_close_camera every frame.
+	func reassert() -> void:
+		if _close_camera_locked:
+			cam.global_position = _close_camera_lock_pos
+			cam.zoom = _close_camera_lock_zoom
+
+
+## After an inspector Close the map camera lock is set; briefing beats must
+## still pan, and the lock must hold the new pose rather than snap back.
+func _test_fix1_camera_after_close_lock() -> void:
+	var mm := root.get_node_or_null("MapManager")
+	var doc_v: Variant = _domain.call("load_doc", "ITA")
+	if mm == null or typeof(doc_v) != TYPE_DICTIONARY:
+		_fail("fix1 camera setup")
+		return
+	var beats: Array = (doc_v as Dictionary).get("beats", [])
+	var ids: Array = []
+	for b in beats:
+		var cam_d: Dictionary = (b as Dictionary).get("camera", {})
+		for r in cam_d.get("provinces", []):
+			ids.append(int((r as Dictionary).get("id", 0)))
+	if not _fix1_seed_centroids(mm):
+		_fail("fix1 camera fixture map")
+		return
+	var stub := _LockedMapStub.new()
+	stub.name = "MapRenderer"
+	stub.add_to_group("map_renderer")
+	root.add_child(stub)
+	var cam := Camera2D.new()
+	cam.name = "MapCamera"
+	stub.add_child(cam)
+	stub.cam = cam
+	cam.enabled = true
+	cam.make_current()
+	var lock_pos := Vector2(1234.0, 567.0)
+	cam.global_position = lock_pos
+	stub._close_camera_lock_pos = lock_pos
+	stub._close_camera_lock_zoom = cam.zoom
+	var panel := _spawn(doc_v as Dictionary)
+	var seen: Array[Vector2] = [cam.global_position]
+	for i in 3:
+		_press(panel, "BtnBriefingNext")
+		stub.reassert()
+		seen.append(cam.global_position)
+	var moved := 0
+	for i in range(1, seen.size()):
+		if seen[i].distance_to(seen[i - 1]) > 1.0:
+			moved += 1
+	var any_from_lock := false
+	for p in seen:
+		if p.distance_to(lock_pos) > 1.0:
+			any_from_lock = true
+	if not any_from_lock:
+		_fail("fix1 camera did not move under the Close lock (centroids loaded?) seen=%s" % str(seen))
+	elif moved < 3:
+		_fail("fix1 camera panned on %d of 3 beat changes under the Close lock seen=%s" % [moved, str(seen)])
+	elif not stub._close_camera_locked:
+		_fail("fix1 briefing cleared the Close lock")
+	else:
+		_pass("fix1 replay pans between beats while the inspector-Close lock is set (%d/3)" % moved)
+	_free_panel(panel)
+	stub.free()
+
+
+## Small fixture board with distinct centroids for the Italy camera provinces.
+func _fix1_seed_centroids(mm: Node) -> bool:
+	var prov_scr: Script = load("res://scripts/data/Province.gd") as Script
+	var adj_scr: Script = load("res://scripts/data/AdjacencySystem.gd") as Script
+	var map_scr: Script = load("res://scripts/data/MapScenarioData.gd") as Script
+	if prov_scr == null or adj_scr == null or map_scr == null or not mm.has_method("initialize_from_map_data"):
+		return false
+	var rows: Array = [
+		[710934, Vector2(4600, 1500)],
+		[710963, Vector2(4300, 1900)],
+		[904206, Vector2(4000, 2600)],
+		[901031, Vector2(5200, 3000)],
+		[905333, Vector2(5600, 3400)],
+		[904287, Vector2(5300, 3200)],
+		[904292, Vector2(5250, 3100)],
+	]
+	var provs: Dictionary = {}
+	var geometry: Dictionary = {}
+	for row in rows:
+		var pid := int(row[0])
+		var at: Vector2 = row[1]
+		var pr: Object = prov_scr.new()
+		pr.set("id", pid)
+		pr.set("owner_tag", "ITA")
+		pr.set("controller_tag", "ITA")
+		pr.set("name", "fix1_%d" % pid)
+		pr.set("terrain", "plains")
+		pr.set("is_sea", false)
+		pr.set("coordinates", at)
+		provs[pid] = pr
+		geometry[pid] = {"points": PackedVector2Array([
+			at + Vector2(-90, -90), at + Vector2(90, -90), at + Vector2(90, 90), at + Vector2(-90, 90)])}
+	var countries: Dictionary = {"ITA": {"tag": "ITA", "name": "Italy", "capital_province_id": 0}}
+	var map_data: Object = map_scr.new(provs, geometry, adj_scr.new(), countries)
+	mm.call("initialize_from_map_data", map_data)
+	return (mm.call("get_province_centroid", 710934) as Vector2) != Vector2.ZERO
 
 
 func _key(code: Key, ctrl: bool = false) -> InputEventKey:

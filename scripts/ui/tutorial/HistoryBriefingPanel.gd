@@ -34,6 +34,10 @@ var _now: Label
 var _note: Label
 var _confirm: Control
 var _auto_btn: CheckButton
+## Fix Round 1: a click that closes the briefing must not reach the map.
+## While the closing left button is still down, the full-rect ink blocker stays
+## up (invisible) and eats the release; it hides once the button is up.
+var _hide_after_release: bool = false
 
 
 class MapInk extends Control:
@@ -66,6 +70,11 @@ func open_document(doc: Dictionary) -> void:
 	_index = 0
 	_confirming = false
 	_closed_emitted = false
+	_hide_after_release = false
+	if _plate != null:
+		_plate.visible = true
+	if _ink != null:
+		_ink.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	_open = true
 	_auto = false
 	_auto_left = AUTO_S
@@ -116,6 +125,11 @@ func on_map_click() -> void:
 	if not _open or _confirming:
 		return
 	_advance()
+
+
+## True while the closed briefing still holds its blocker for the closing release.
+func is_holding_close_release() -> bool:
+	return _hide_after_release
 
 
 func paint_on(ink: Control) -> void:
@@ -293,6 +307,10 @@ func _make_button(node_name: String, text: String) -> Button:
 
 
 func _process(delta: float) -> void:
+	if _hide_after_release:
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_finish_close_hide()
+		return
 	if not _open or not _auto or _confirming:
 		return
 	_auto_left -= delta
@@ -371,11 +389,33 @@ func _close() -> void:
 	_auto = false
 	if _confirm != null:
 		_confirm.visible = false
-	if _host != null:
-		_host.visible = false
-	set_process(false)
+		_confirm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Next / Skip fire on button-down (ACTION_MODE_BUTTON_PRESS). If the
+	# overlay hid now, the matching release would land on the map and pick a
+	# province or unit. Keep the blocker up until that button is released.
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _host != null:
+		_hide_after_release = true
+		if _ink != null:
+			_ink.modulate = Color(1.0, 1.0, 1.0, 0.0)
+			_ink.mouse_filter = Control.MOUSE_FILTER_STOP
+		if _plate != null:
+			_plate.visible = false
+		set_process(true)
+	else:
+		_finish_close_hide()
 	set_process_input(false)
 	closed.emit()
+
+
+func _finish_close_hide() -> void:
+	_hide_after_release = false
+	if _host != null:
+		_host.visible = false
+	if _plate != null:
+		_plate.visible = true
+	if _ink != null:
+		_ink.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	set_process(false)
 
 
 func _show_beat(framed: bool) -> void:
@@ -490,7 +530,7 @@ func _use_dark() -> bool:
 
 func _frame_camera(beat: Dictionary) -> void:
 	var mr := _map_renderer()
-	if mr == null or not mr.has_method("fit_camera_to_bounds"):
+	if mr == null:
 		return
 	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province_centroid"):
 		return
@@ -515,14 +555,49 @@ func _frame_camera(beat: Dictionary) -> void:
 	var bounds := Rect2(min_p, max_p - min_p)
 	if bounds.size.x < 8.0 or bounds.size.y < 8.0:
 		bounds = bounds.grow(48.0)
-	mr.call("fit_camera_to_bounds", bounds, bounds.get_center(), 0.55)
 	var cam := _camera()
+	# MapRenderer.fit_camera_to_bounds returns early while the inspector-Close
+	# camera lock is set, so a replay after closing a province card changed the
+	# text but never panned. Use the public fit when it is free; otherwise frame
+	# the same way here and move the lock to the new pose so MapRenderer's
+	# per-frame reassert holds the briefing framing instead of snapping back.
+	var locked := "_close_camera_locked" in mr and bool(mr.get("_close_camera_locked"))
+	if not locked and mr.has_method("fit_camera_to_bounds"):
+		mr.call("fit_camera_to_bounds", bounds, bounds.get_center(), 0.55)
+	elif cam != null:
+		_fit_camera_direct(mr, cam, bounds, bounds.get_center(), 0.55)
+	else:
+		return
 	if cam == null or cam.zoom.y <= 0.001:
 		return
 	var vp_h := 720.0
 	if cam.get_viewport() != null:
 		vp_h = cam.get_viewport().get_visible_rect().size.y
 	cam.global_position.y += (vp_h * 0.18) / cam.zoom.y
+	if "_close_camera_locked" in mr and bool(mr.get("_close_camera_locked")):
+		mr.set("_close_camera_lock_pos", cam.global_position)
+		mr.set("_close_camera_lock_zoom", cam.zoom)
+
+
+## Same framing as MapRenderer.fit_camera_to_bounds (fill 0.55, clamped zoom).
+func _fit_camera_direct(mr: Node, cam: Camera2D, bounds: Rect2, center: Vector2, fill_ratio: float) -> void:
+	if bounds.size.x <= 0.0:
+		return
+	var min_z := float(mr.get("min_zoom")) if "min_zoom" in mr else 0.06
+	var max_z := float(mr.get("max_zoom")) if "max_zoom" in mr else 8.0
+	var vp := Vector2(1280.0, 720.0)
+	if cam.get_viewport() != null:
+		vp = cam.get_viewport().get_visible_rect().size
+	var z := min_z
+	if bounds.size.y > 0.0 and vp.x > 0.0:
+		z = clampf(minf(vp.x * fill_ratio / bounds.size.x, vp.y * fill_ratio / bounds.size.y), min_z, max_z)
+	cam.zoom = Vector2(z, z)
+	cam.global_position = center
+	if "_close_camera_locked" in mr:
+		# Re-base the Close lock on the briefing pose (after the caller's
+		# downward nudge the caller refreshes it again).
+		mr.set("_close_camera_lock_pos", cam.global_position)
+		mr.set("_close_camera_lock_zoom", cam.zoom)
 
 
 func _map_renderer() -> Node:

@@ -1388,9 +1388,13 @@ func _on_replay_briefing() -> void:
 	if _living_title_is_up():
 		return
 	var g := _guide_node()
-	if g != null and g.has_method("replay_briefing"):
-		g.call("replay_briefing")
+	# Fix Round 1: close Settings first. While it is open it holds the overlay
+	# clock lock, so the guide saw a paused clock and the lock release then
+	# restored the running clock under the replay. Closing first restores the
+	# real clock state, so the replay can pause it and hand it back on exit.
 	_force_close()
+	if g != null and is_instance_valid(g) and g.has_method("replay_briefing"):
+		g.call("replay_briefing")
 
 
 func _add_action_button(parent: VBoxContainer, text: String, id: String, primary: bool, danger: bool = false) -> void:
