@@ -57,6 +57,8 @@ func _run() -> void:
 	await _test_save_load(am)
 	await _test_clicks(am)
 	_test_missing_and_fallback(am)
+	_test_import_remap(am)
+	_test_catalog_resolves(am)
 
 
 func _finish() -> void:
@@ -578,25 +580,108 @@ func _test_missing_and_fallback(am: Node) -> void:
 	if int(am.call("warning_count", key)) != 1:
 		_fail("missing warning %s" % str(am.call("warning_count", key)))
 		return
-	var abs_path := ProjectSettings.globalize_path("res://audio/sfx/ui/ui_click.ogg")
+	_pass("missing key warns once")
+
+
+func _test_catalog_resolves(am: Node) -> void:
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(JSON_MANIFEST))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_fail("catalog json")
+		return
+	var keys_v: Variant = (parsed as Dictionary).get("keys", {})
+	if typeof(keys_v) != TYPE_DICTIONARY:
+		_fail("catalog keys")
+		return
+	var keys: Dictionary = keys_v as Dictionary
+	var n: int = 0
+	for key_v in keys.keys():
+		var key := str(key_v)
+		var raw: Variant = keys[key_v]
+		if typeof(raw) != TYPE_DICTIONARY:
+			_fail("catalog entry %s" % key)
+			return
+		var path := str((raw as Dictionary).get("path", ""))
+		if path.is_empty() or not ResourceLoader.exists(path):
+			_fail("catalog path missing %s %s" % [key, path])
+			return
+		if not bool(am.call("has_audio", key)):
+			_fail("has_audio false %s" % key)
+			return
+		var before := int(am.call("warning_count", key))
+		am.call("forget_cached_stream", key)
+		am.call("play", key)
+		if int(am.call("warning_count", key)) != before:
+			_fail("catalog warned %s count=%d" % [key, int(am.call("warning_count", key))])
+			return
+		n += 1
+	_pass("every catalog path exists and loads with no missing warning (%d)" % n)
+
+
+func _drop_resource_cache(res_path: String) -> void:
+	if not ResourceLoader.has_cached(res_path):
+		return
+	var cached: Resource = ResourceLoader.load(res_path, "", ResourceLoader.CACHE_MODE_REUSE)
+	if cached == null:
+		return
+	cached.take_over_path("")
+
+
+func _test_import_remap(am: Node) -> void:
+	var ogg := "res://audio/sfx/ui/ui_click.ogg"
+	var abs_path := ProjectSettings.globalize_path(ogg)
 	var bak := abs_path + ".audio2bak"
+	var import_abs := abs_path + ".import"
+	var import_bak := import_abs + ".audio2bak"
+	am.call("forget_cached_stream", "ui_click")
+	_drop_resource_cache(ogg)
 	var renamed := DirAccess.rename_absolute(abs_path, bak)
 	if renamed != OK:
 		_fail("could not hide ui_click.ogg (%d)" % renamed)
 		return
+	var file_gone := not FileAccess.file_exists(ogg)
+	var rl := ResourceLoader.exists(ogg)
 	am.call("forget_cached_stream", "ui_click")
 	var played := bool(am.call("play", "ui_click"))
 	var warns := int(am.call("warning_count", "ui_click"))
 	DirAccess.rename_absolute(bak, abs_path)
 	am.call("forget_cached_stream", "ui_click")
+	_drop_resource_cache(ogg)
+	print("HeadlessAudio2Test: remap-sim file_gone=%s ResourceLoader.exists=%s played=%s warns=%d" % [str(file_gone), str(rl), str(played), warns])
+	if not file_gone:
+		_fail("source file still visible after rename")
+		return
+	if not rl or not played or warns != 0:
+		_fail("source-hidden remap exists=%s played=%s warnings=%d" % [str(rl), str(played), warns])
+		return
+	_pass("source hidden, .import present: ResourceLoader.exists, no missing warning")
+	# Real miss: source and .import both gone. Wav fallback must still warn once.
+	am.call("forget_cached_stream", "ui_click")
+	_drop_resource_cache(ogg)
+	var hid_ogg := DirAccess.rename_absolute(abs_path, bak)
+	var hid_imp := DirAccess.rename_absolute(import_abs, import_bak)
+	if hid_ogg != OK or hid_imp != OK:
+		if hid_ogg == OK:
+			DirAccess.rename_absolute(bak, abs_path)
+		if hid_imp == OK:
+			DirAccess.rename_absolute(import_bak, import_abs)
+		_fail("could not hide ogg+import (%d/%d)" % [hid_ogg, hid_imp])
+		return
+	var rl_miss := ResourceLoader.exists(ogg)
+	var played_fb := bool(am.call("play", "ui_click"))
+	var warns_fb := int(am.call("warning_count", "ui_click"))
+	DirAccess.rename_absolute(bak, abs_path)
+	DirAccess.rename_absolute(import_bak, import_abs)
+	am.call("forget_cached_stream", "ui_click")
+	_drop_resource_cache(ogg)
 	am.call("play", "ui_click")
-	if not played or warns != 1:
-		_fail("wav fallback played=%s warnings=%d" % [str(played), warns])
+	print("HeadlessAudio2Test: real-miss ResourceLoader.exists=%s played=%s warns=%d" % [str(rl_miss), str(played_fb), warns_fb])
+	if rl_miss or not played_fb or warns_fb != 1:
+		_fail("wav fallback exists=%s played=%s warnings=%d" % [str(rl_miss), str(played_fb), warns_fb])
 		return
 	if int(am.call("warning_count", "ui_click")) != 1:
 		_fail("fallback warned again")
 		return
-	_pass("missing key warns once; ogg miss falls back to wav with one warning")
+	_pass("source and .import hidden: wav fallback, one missing warning")
 
 
 func _fn_body(src: String, name: String) -> String:
