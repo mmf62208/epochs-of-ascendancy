@@ -3,6 +3,8 @@
 extends Node
 
 const LAYER := 118
+const _HistoryBriefingDomain: GDScript = preload("res://scripts/core/HistoryBriefingDomain.gd")
+const _HistoryBriefingPanel: GDScript = preload("res://scripts/ui/tutorial/HistoryBriefingPanel.gd")
 const TICK_S := 0.25
 const FLASH_S := 0.6
 const TOP_CHROME := 56.0
@@ -48,6 +50,9 @@ var _active_step: String = ""
 var _highlight_rect: Rect2 = Rect2()
 var _fight_chinese_pids: Array = []
 var _fight_capture_armed: bool = false
+var _briefing_active: bool = false
+var _briefing_panel: Node = null
+var _briefing_restore_unpause: bool = false
 var _production_opened: bool = false
 
 
@@ -250,6 +255,9 @@ func _on_boot_closed(result: Dictionary) -> void:
 		_progress["reshow_welcome"] = true
 		_target_tag = _spec_default_target()
 	TutorialGuideDomain.save_cfg(_progress)
+	# M1-B2 history briefing. Additive. Runs before the tutorial prompt.
+	if _try_start_briefing_on_boot():
+		return
 	if TutorialGuideDomain.should_show_prompt(_snapshot_now(), _progress):
 		_show_prompt()
 		return
@@ -289,7 +297,7 @@ func _process(delta: float) -> void:
 	# the button is up so that release cannot still-click the map.
 	var prompt_up := _prompt != null and is_instance_valid(_prompt) and _prompt.is_visible_in_tree()
 	var card_owns := _card_owns_pointer()
-	if prompt_up or card_owns:
+	if prompt_up or card_owns or _briefing_active:
 		_gate_map_input(true)
 	else:
 		_release_map_after_prompt()
@@ -310,6 +318,8 @@ func _process(delta: float) -> void:
 
 
 func _eval_now() -> void:
+	if _briefing_active:
+		return
 	if _end_screen_open() or _title_is_open():
 		_hide_card()
 		if _title_is_open():
@@ -524,6 +534,8 @@ func _center_prompt() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _briefing_active:
+		return
 	if _prompt != null and _prompt.is_visible_in_tree():
 		if _is_prompt_wheel(event):
 			_mark_input_handled()
@@ -1774,3 +1786,128 @@ func _redraw_chrome() -> void:
 		_highlight.queue_redraw()
 	if _leader != null and _leader.visible:
 		_leader.queue_redraw()
+
+
+# M1-B2 history briefing. Additive. Local UI only; no sim writes.
+func _try_start_briefing_on_boot() -> bool:
+	if not bool(_HistoryBriefingDomain.call("should_show", _briefing_snapshot())):
+		return false
+	_start_briefing(false)
+	return _briefing_active
+
+
+func _briefing_snapshot() -> Dictionary:
+	var snap := _snapshot_now()
+	snap["show_on_new_campaigns"] = bool(_HistoryBriefingDomain.call("is_enabled"))
+	return snap
+
+
+func replay_briefing() -> void:
+	var year := 1936
+	if typeof(TimeManager) != TYPE_NIL and "scenario_start_year" in TimeManager:
+		year = int(TimeManager.scenario_start_year)
+	if year != 1936:
+		return
+	if str(_HistoryBriefingDomain.call("path_for", _player_tag())).is_empty():
+		return
+	_start_briefing(true)
+
+
+func set_briefing_enabled(on: bool) -> void:
+	_HistoryBriefingDomain.call("set_enabled", on)
+
+
+func is_briefing_enabled() -> bool:
+	return bool(_HistoryBriefingDomain.call("is_enabled"))
+
+
+func _start_briefing(restore_unpause: bool) -> void:
+	var doc_v: Variant = _HistoryBriefingDomain.call("load_doc", _player_tag())
+	if typeof(doc_v) != TYPE_DICTIONARY or (doc_v as Dictionary).is_empty():
+		return
+	var doc: Dictionary = doc_v
+	_hide_card()
+	_hide_prompt()
+	if _briefing_active:
+		_ensure_briefing_panel()
+		if _briefing_panel != null and _briefing_panel.has_method("open_document"):
+			_briefing_panel.call("open_document", doc)
+		_gate_map_input(true)
+		return
+	var was_paused := _clock_is_paused()
+	if not was_paused:
+		_pause_public_clock()
+	_briefing_restore_unpause = restore_unpause and not was_paused
+	_briefing_active = true
+	_ensure_briefing_panel()
+	if _briefing_panel != null and _briefing_panel.has_method("open_document"):
+		_briefing_panel.call("open_document", doc)
+	_gate_map_input(true)
+
+
+func _ensure_briefing_panel() -> void:
+	if _briefing_panel != null and is_instance_valid(_briefing_panel):
+		return
+	var panel: Node = _HistoryBriefingPanel.new()
+	panel.name = "HistoryBriefingPanel"
+	panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	if panel.has_signal("closed"):
+		panel.connect("closed", Callable(self, "_on_briefing_closed"))
+	add_child(panel)
+	_briefing_panel = panel
+
+
+func _on_briefing_closed() -> void:
+	_briefing_active = false
+	# Same release guard as the prompt: if the closing click's left button is
+	# still down, keep the map deaf until it is up (_process releases it).
+	_release_map_after_prompt()
+	if _briefing_restore_unpause:
+		_restore_briefing_clock()
+	_handoff_after_briefing()
+
+
+func _handoff_after_briefing() -> void:
+	var snap := _snapshot_now()
+	var tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
+	var has := TutorialGuideDomain.has_guide_for(tag, bool(snap.get("dad_build", false)))
+	if has and TutorialGuideDomain.should_show_prompt(snap, _progress):
+		_show_prompt()
+		return
+	if has and (TutorialGuideDomain.should_auto_start(snap, _progress) or _force_start):
+		_eval_now()
+		return
+	if _clock_is_paused():
+		_toast_paused_ready()
+
+
+func _toast_paused_ready() -> void:
+	if typeof(LeaderEventUI) == TYPE_NIL:
+		return
+	if LeaderEventUI.has_method("show_toast"):
+		LeaderEventUI.show_toast("The game is paused. Press Space when you are ready.")
+
+
+func _clock_is_paused() -> bool:
+	var clock := _clock()
+	if clock != null and "is_paused" in clock:
+		return bool(clock.get("is_paused"))
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("is_paused"):
+		return bool(TimeManager.is_paused())
+	return true
+
+
+func _pause_public_clock() -> void:
+	var clock := _clock()
+	if clock != null and clock.has_method("pause"):
+		clock.call("pause")
+
+
+func _restore_briefing_clock() -> void:
+	_briefing_restore_unpause = false
+	var clock := _clock()
+	if clock == null or not ("is_paused" in clock) or not bool(clock.get("is_paused")):
+		return
+	var btn: Button = clock.get("pause_button") as Button
+	if btn != null:
+		btn.pressed.emit()

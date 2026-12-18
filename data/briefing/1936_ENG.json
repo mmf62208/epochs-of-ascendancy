@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "scenario": {
+    "player_tag": "ENG",
+    "start_year": 1936,
+    "display_name": "Britain"
+  },
+  "map_note": "Some 1936 borders (Manchuria, Ethiopia, Istria and Fiume, Malta, Danzig) are being corrected.",
+  "beats": [
+    {
+      "id": "home_fleet",
+      "caption": "Britain accepted the Washington and London naval treaties to avoid a new building race. The Royal Navy is still the world’s largest, but it is now treaty-capped.",
+      "now": "You start as a naval power. Those badges are your first read of British strength.",
+      "map_note": false,
+      "camera": {
+        "provinces": [
+          {
+            "id": 711445,
+            "name": "Portsmouth"
+          },
+          {
+            "id": 950001,
+            "name": "English Channel Zone"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 711445,
+              "name": "Portsmouth"
+            }
+          ]
+        },
+        {
+          "kind": "badge",
+          "provinces": [
+            {
+              "id": 950001,
+              "name": "English Channel Zone"
+            }
+          ]
+        },
+        {
+          "kind": "fleet",
+          "if_present": true
+        }
+      ]
+    },
+    {
+      "id": "lanes",
+      "caption": "British forces and trade still run through Gibraltar, Suez, India, Singapore and Hong Kong. After 1931 the Dominions set more of their own policy, but the shipping lanes remain a British concern.",
+      "now": "Press G later to see how far supply has to run across those shipping lanes.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 711520,
+            "name": "Gibraltar"
+          },
+          {
+            "id": 903360,
+            "name": "South Sinai"
+          },
+          {
+            "id": 950021,
+            "name": "Suez Canal Zone"
+          },
+          {
+            "id": 902669,
+            "name": "Bombay"
+          },
+          {
+            "id": 904389,
+            "name": "Kota Tinggi"
+          },
+          {
+            "id": 905844,
+            "name": "Hong Kong"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 711520,
+              "name": "Gibraltar"
+            },
+            {
+              "id": 903360,
+              "name": "South Sinai"
+            },
+            {
+              "id": 903391,
+              "name": "Red Sea"
+            },
+            {
+              "id": 950021,
+              "name": "Suez Canal Zone"
+            },
+            {
+              "id": 902669,
+              "name": "Bombay"
+            },
+            {
+              "id": 904389,
+              "name": "Kota Tinggi"
+            },
+            {
+              "id": 905844,
+              "name": "Hong Kong"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "league_italy",
+      "caption": "In 1935 Italy invaded Ethiopia. British policy tried to back the League and keep peace with Italy, and satisfied neither.",
+      "now": "Italy is already at war; Britain is not. Diplomacy and the 14-day justification are how crises like this will arrive.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 904287,
+            "name": "Oromia"
+          },
+          {
+            "id": 710963,
+            "name": "Roma"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 904287,
+              "name": "Oromia"
+            },
+            {
+              "id": 904292,
+              "name": "Amhara"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "baldwin",
+      "caption": "The 1935 election returned Stanley Baldwin’s government. Rearmament has begun, especially in the air, but it is still catching up.",
+      "now": "The clock starts paused on 1 January 1936. Industry and stockpile are the tools of that catch-up.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 711414,
+            "name": "Camden and City of London"
+          },
+          {
+            "id": 711445,
+            "name": "Portsmouth"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 711414,
+              "name": "Camden and City of London"
+            }
+          ]
+        },
+        {
+          "kind": "glow",
+          "provinces": [
+            {
+              "id": 711445,
+              "name": "Portsmouth"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
