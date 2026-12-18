@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "scenario": {
+    "player_tag": "JAP",
+    "start_year": 1936,
+    "display_name": "Japan"
+  },
+  "map_note": "Some 1936 borders (Manchuria, Ethiopia, Istria and Fiume, Malta, Danzig) are being corrected.",
+  "beats": [
+    {
+      "id": "korea_taiwan",
+      "caption": "By 1936 Japan already rules Korea (1910) and Taiwan (1895).",
+      "now": "These provinces are already yours — overseas bases, not a future conquest.",
+      "map_note": false,
+      "camera": {
+        "provinces": [
+          {
+            "id": 903949,
+            "name": "Pyongyang"
+          },
+          {
+            "id": 903921,
+            "name": "Gyeongju-si"
+          },
+          {
+            "id": 903969,
+            "name": "Taoyuan"
+          },
+          {
+            "id": 903976,
+            "name": "Alishan"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "glow",
+          "provinces": [
+            {
+              "id": 903949,
+              "name": "Pyongyang"
+            },
+            {
+              "id": 903921,
+              "name": "Gyeongju-si"
+            },
+            {
+              "id": 903953,
+              "name": "Kaesong City"
+            },
+            {
+              "id": 903969,
+              "name": "Taoyuan"
+            },
+            {
+              "id": 903976,
+              "name": "Alishan"
+            },
+            {
+              "id": 903981,
+              "name": "Jinhu"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "manchuria",
+      "caption": "In 1931 the army seized Manchuria and set up a client state. Japan left the League in 1933 rather than reverse course.",
+      "now": "You start committed on the Asian mainland. The overlay marks the occupation; the board still shows Chinese ownership.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 906009,
+            "name": "Harbin"
+          },
+          {
+            "id": 906010,
+            "name": "Changchun"
+          },
+          {
+            "id": 906011,
+            "name": "Qiqihar"
+          },
+          {
+            "id": 906012,
+            "name": "Hailar"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "stripe",
+          "provinces": [
+            {
+              "id": 906009,
+              "name": "Harbin"
+            },
+            {
+              "id": 906010,
+              "name": "Changchun"
+            },
+            {
+              "id": 906011,
+              "name": "Qiqihar"
+            },
+            {
+              "id": 906012,
+              "name": "Hailar"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "treaty_fleet",
+      "caption": "The Washington (1922) and London (1930) treaties capped Japan’s navy below Britain and the United States. In January 1936 Japan is leaving that system.",
+      "now": "You are already a naval power. Those badges are your first read of the treaty-era fleet.",
+      "map_note": false,
+      "camera": {
+        "provinces": [
+          {
+            "id": 903995,
+            "name": "Tokyo"
+          },
+          {
+            "id": 903986,
+            "name": "Osaka Prefecture"
+          },
+          {
+            "id": 904011,
+            "name": "Hiroshima"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "badge",
+          "provinces": [
+            {
+              "id": 903995,
+              "name": "Tokyo"
+            },
+            {
+              "id": 903986,
+              "name": "Osaka Prefecture"
+            },
+            {
+              "id": 904011,
+              "name": "Hiroshima"
+            }
+          ]
+        },
+        {
+          "kind": "fleet",
+          "if_present": true
+        }
+      ]
+    },
+    {
+      "id": "army_navy",
+      "caption": "The army looks north and into China; the navy looks south and across the Pacific. Neither service accepts the other’s priority.",
+      "now": "Opening a front or selecting a fleet is choosing which of those arguments to back.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 903954,
+            "name": "Chongjin City"
+          },
+          {
+            "id": 903995,
+            "name": "Tokyo"
+          },
+          {
+            "id": 904002,
+            "name": "Nagasaki Prefecture"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 903954,
+              "name": "Chongjin City"
+            }
+          ]
+        },
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 904002,
+              "name": "Nagasaki Prefecture"
+            }
+          ]
+        },
+        {
+          "kind": "fleet",
+          "if_present": true
+        }
+      ]
+    }
+  ]
+}
