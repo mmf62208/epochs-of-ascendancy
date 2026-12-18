@@ -1656,6 +1656,17 @@ func _maybe_run_ai_land_battle_starts() -> void:
 				_playtest_ai_started_to_ids.append(int((row_v as Dictionary).get("to_id", -1)))
 
 
+func _maybe_continue_player_empty_hex_sieges() -> void:
+	if typeof(BattleManager) == TYPE_NIL:
+		return
+	if not BattleManager.has_method("continue_player_empty_hex_sieges"):
+		return
+	var day_i := 0
+	if has_method("get_total_days_elapsed"):
+		day_i = int(get_total_days_elapsed())
+	BattleManager.continue_player_empty_hex_sieges(day_i)
+
+
 func _tick_own_land_marches() -> void:
 	if typeof(FormationMovement) == TYPE_NIL:
 		return
@@ -1887,6 +1898,11 @@ func _profile_day_ai_steps() -> void:
 	if not smoke_advance_should_defer_combat():
 		_maybe_run_ai_land_battle_starts()
 	steps.append({"name": "ai_land", "ms": float(Time.get_ticks_usec() - t0) / 1000.0})
+	# FIRST-FIGHT-1: player empty-hex continue stays outside the AI deferral
+	# guard so a smoke-deferred day cannot skip the siege and reset it.
+	t0 = Time.get_ticks_usec()
+	_maybe_continue_player_empty_hex_sieges()
+	steps.append({"name": "player_siege", "ms": float(Time.get_ticks_usec() - t0) / 1000.0})
 	var total_ms := float(Time.get_ticks_usec() - t_all) / 1000.0
 	last_day_tick_profile["day_ai_ms"] = total_ms
 	last_day_tick_profile["day_ai_steps"] = steps
