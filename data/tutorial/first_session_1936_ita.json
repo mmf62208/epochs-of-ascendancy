@@ -1,0 +1,203 @@
+{
+ "version": 1,
+ "scenario": {
+  "player_tag": "ITA",
+  "start_year": 1936,
+  "default_target_tag": "FRA",
+  "dad_build_only": true
+ },
+ "steps": [
+  {
+   "id": "welcome",
+   "n": 1,
+   "kind": "info",
+   "accent": "cyan",
+   "category": "Welcome",
+   "title": "You lead Italy, 1936",
+   "body": "This is Italy, your country. Rome is your capital. The game is paused. This short guide shows the basics. You can skip it any time.",
+   "keys": [],
+   "target": {
+    "kind": "map_province",
+    "pid_hint": "capital",
+    "label": "Rome"
+   },
+   "trigger": "guide_active",
+   "complete": "press_next",
+   "spotlight": true,
+   "p1_anchor": "top_right"
+  },
+  {
+   "id": "time",
+   "n": 2,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Time",
+   "title": "Run the clock, then pause",
+   "body": "Press Space to start time. Keys 1 to 4 set the speed. Watch the date move, then press Space again to pause.",
+   "keys": [
+    "Space",
+    "1",
+    "2",
+    "3",
+    "4"
+   ],
+   "status": "Waiting for you: advance one day, then pause",
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar/ContentRow/LeftContainer/TimeSpeedContainer"
+   },
+   "trigger": "step_done:welcome",
+   "complete": "day_advanced_then_paused",
+   "p1_anchor": "below_target"
+  },
+  {
+   "id": "map_modes",
+   "n": 3,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Map modes",
+   "title": "Try the map modes",
+   "body": "Use the map modes toolbar. Try political, terrain, and supply. Any new view completes this step.",
+   "keys": [],
+   "status": "Waiting for you: switch map mode",
+   "target": {
+    "kind": "node",
+    "path": "WorldMap/UI/MapModeToolbar"
+   },
+   "trigger": "step_done:time",
+   "complete": "map_mode_changed",
+   "p1_anchor": "right_of_target"
+  },
+  {
+   "id": "inspector",
+   "n": 4,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Inspector",
+   "title": "Look at Rome",
+   "body": "Click Rome or any Italian province. The panel shows its owner, factories, and terrain.",
+   "keys": [
+    "Left-click"
+   ],
+   "status": "Waiting for you: click a province",
+   "target": {
+    "kind": "map_province",
+    "pid_hint": "capital",
+    "label": "Rome",
+    "then_node": "WorldMap/UI/InfoPanel"
+   },
+   "trigger": "step_done:map_modes",
+   "complete": "inspector_visible",
+   "p1_anchor": "top_right",
+   "p1_avoid": [
+    "InfoPanel"
+   ]
+  },
+  {
+   "id": "units",
+   "n": 5,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Your army",
+   "title": "Meet a division",
+   "body": "Click one of your Italian division counters. The card shows strength, organization, and March orders.",
+   "keys": [
+    "Left-click"
+   ],
+   "status": "Waiting for you: open a division card",
+   "target": {
+    "kind": "own_unit_chip",
+    "nearest_to": "player_capital"
+   },
+   "trigger": "step_done:inspector",
+   "complete": "own_unit_card_visible",
+   "p1_anchor": "top_right",
+   "p1_avoid": [
+    "InfoPanel",
+    "UnitDetailPopup"
+   ]
+  },
+  {
+   "id": "production",
+   "n": 6,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Production",
+   "title": "Check your factories",
+   "body": "Press Prod in the top bar. Italy starts with 45 factories. Look over your military production lines.",
+   "keys": [
+    "Prod"
+   ],
+   "status": "Waiting for you: open Production",
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar/ContentRow/CenterContainer/ProductionButton"
+   },
+   "trigger": "step_done:units",
+   "complete": "production_panel_visible",
+   "p1_anchor": "below_target"
+  },
+  {
+   "id": "save",
+   "n": 7,
+   "kind": "action",
+   "accent": "cyan",
+   "category": "Save",
+   "title": "Save your game",
+   "body": "Press Ctrl+S to save now, so you can stop and come back. Ctrl+Shift+S lists every save. Ctrl+L loads one.",
+   "keys": [
+    "Ctrl+S",
+    "Ctrl+Shift+S",
+    "Ctrl+L"
+   ],
+   "status": "Waiting for you: save",
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar Menu button (Command Center)"
+   },
+   "trigger": "step_done:production OR minutes_since_begin>=15",
+   "complete": "cue:save_ok",
+   "p1_anchor": "below_target"
+  },
+  {
+   "id": "war_optional",
+   "n": 8,
+   "kind": "info",
+   "accent": "cyan",
+   "category": "Later",
+   "title": "When you're ready for war",
+   "body": "This step is optional and does not start a war. Later, click a neighbor or press Dipl to justify a claim, then declare. After that, March and Open fight.",
+   "keys": [
+    "Dipl"
+   ],
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar/ContentRow/CenterContainer/DiplomacyButton"
+   },
+   "trigger": "step_done:save",
+   "complete": "press_next",
+   "p1_anchor": "below_target"
+  },
+  {
+   "id": "ending",
+   "n": 9,
+   "kind": "final",
+   "accent": "cyan",
+   "category": "How it ends",
+   "title": "How the campaign ends",
+   "body": "If Italy surrenders, you lose. Defeat two major powers to win. Otherwise the game ends on 1 January 1949: the top industrial nation is Ascendant, and the rest are Eclipsed.",
+   "keys": [],
+   "show_dont_show_again": true,
+   "target": {
+    "kind": "node",
+    "path": "TopInfoBar/ContentRow/LeftContainer/DateTimeLabel"
+   },
+   "trigger": "step_done:war_optional",
+   "complete": "press_got_it",
+   "on_complete": [
+    "guide_completed"
+   ],
+   "p1_anchor": "below_target"
+  }
+ ]
+}
