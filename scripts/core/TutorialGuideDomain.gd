@@ -77,6 +77,11 @@ static func spec_for(tag: String, dad_build: bool) -> Dictionary:
 	var t := str(tag).strip_edges().to_upper()
 	if t == "JAP" and dad_build:
 		return _load_spec_loud(JAP_SPEC_PATH)
+	# Dad build: Germany keeps its guide, Japan keeps its guide, anyone else
+	# (Italy until a later slice) has no spec. Switch off still returns the
+	# Germany spec for every tag, which has_guide_for then filters by player_tag.
+	if dad_build and t != "GER":
+		return {}
 	return spec()
 
 

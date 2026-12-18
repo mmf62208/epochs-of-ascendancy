@@ -1,6 +1,6 @@
 extends SceneTree
 
-## DAD-BUILD-1A. Switch off matches main. Switch on offers Japan 1936 only.
+## DAD-BUILD-1A. Switch off matches main. Switch on offers GER, JAP, ITA; default Italy.
 ## Loads DadBuild at runtime so a base without that file prints RESULT=FAIL
 ## (DadBuild.gd missing) instead of a parse error.
 ##
@@ -11,13 +11,14 @@ extends SceneTree
 const FULL_NATIONS: PackedStringArray = ["GER", "ENG", "FRA", "JAP", "USA", "SOV", "ITA", "POL"]
 const FULL_ERAS: PackedStringArray = ["1918", "1936", "2026"]
 const BEGIN_OFF := "Begin · Germany · 1936"
-const BEGIN_ON := "Begin · Japan · 1936"
+const BEGIN_ON := "Begin · Italy · 1936"
 const SUB_OFF := "The world is live. Click a playable country on the map, pick a date, or load a save."
-const SUB_ON := "Click Begin to start as Japan, 1 January 1936, or load a save."
+const SUB_ON := "Click Begin to start as Italy, 1 January 1936, or pick Germany or Japan, or load a save."
 const STATUS_OFF := "Not a playable country — pick GER/ENG/FRA/JAP/USA/SOV/ITA/POL on the map."
-const STATUS_ON := "Not a playable country — pick Japan on the map."
+const STATUS_ON := "Not a playable country — pick Germany, Japan, or Italy on the map."
 const HINT_OFF := "GER Maginot is the F5 default. Pick a nation and era."
-const HINT_ON := "Play as Japan, 1 January 1936."
+const HINT_ON := "Play as Italy, 1 January 1936. Germany, Japan, or Italy."
+const DAD_NATIONS: PackedStringArray = ["GER", "JAP", "ITA"]
 const DAD_PATH := "res://data/settings/dad_build.json"
 const BAR_SRC := "res://scripts/ui/TopInfoBar.gd"
 const PRIMARY: PackedStringArray = [
@@ -71,6 +72,7 @@ func _run() -> void:
 	await _case_c()
 	_case_d(true)
 	await _case_e()
+	await _case_i()
 	await _free_spawned()
 	_case_g()
 	_case_h()
@@ -209,19 +211,20 @@ func _case_a() -> void:
 
 
 func _case_b() -> void:
-	if not _on() or str(_db.call("default_nation")) != "JAP" or not bool(_db.call("shows_tutorial")):
+	if not _on() or str(_db.call("default_nation")) != "ITA" or not bool(_db.call("shows_tutorial")):
 		_fail("case b on=%s default=%s tutorial=%s" % [str(_on()), str(_db.call("default_nation")), str(_db.call("shows_tutorial"))])
-		return
 	var title := await _spawn_title()
 	if title == null:
 		_fail("case b title did not spawn")
 		return
 	var nations := _button_texts(title, FULL_NATIONS)
 	var eras := _button_texts(title, FULL_ERAS)
-	if not _pack_eq(nations, PackedStringArray(["JAP"])):
+	if not _pack_eq(nations, DAD_NATIONS):
 		_fail("case b title nations %s" % _join(nations))
 	elif not _pack_eq(eras, PackedStringArray(["1936"])):
 		_fail("case b title eras %s" % _join(eras))
+	elif str(title.get("_tag")) != "ITA":
+		_fail("case b preselected tag %s" % str(title.get("_tag")))
 	elif _begin_text(title) != BEGIN_ON:
 		_fail("case b begin '%s'" % _begin_text(title))
 	elif _label_text(title, "LivingTitleSubtitle") != SUB_ON:
@@ -230,33 +233,40 @@ func _case_b() -> void:
 		_fail("case b SYSTEMS still built")
 	elif title.find_child("BtnTutorial", true, false) == null or title.find_child("BtnTutorialSubline", true, false) == null:
 		_fail("case b tutorial missing")
-	elif _parent_count(title, "JAP") != 1 or _parent_count(title, "1936") != 1:
-		_fail("case b row layout jap=%d era=%d" % [_parent_count(title, "JAP"), _parent_count(title, "1936")])
+	elif _parent_count(title, "GER") != 3 or _parent_count(title, "1936") != 1:
+		_fail("case b row layout ger=%d era=%d" % [_parent_count(title, "GER"), _parent_count(title, "1936")])
 	else:
-		_pass("case b title is Japan 1936 only, no SYSTEMS, tutorial present")
+		_pass("case b title is GER, JAP, ITA, Italy preselected, 1936 only, no SYSTEMS, tutorial present")
 	var ids := _owner_ids()
 	var jap := str(_title_scr.call("playable_tag_from_province", ids["jap"]))
 	var ger := str(_title_scr.call("playable_tag_from_province", ids["ger"]))
-	if jap != "JAP" or ger != "":
-		_fail("case b province tags jap=%s ger=%s" % [jap, ger])
+	var ita := str(_title_scr.call("playable_tag_from_province", ids["ita"]))
+	var fra := str(_title_scr.call("playable_tag_from_province", ids["fra"]))
+	if jap != "JAP" or ger != "GER" or ita != "ITA" or fra != "":
+		_fail("case b province tags jap=%s ger=%s ita=%s fra=%s" % [jap, ger, ita, fra])
 	else:
-		_pass("case b Japanese province stays JAP, German province is not playable")
-	title.call("select_from_province", int(ids["ger"]))
+		_pass("case b GER, JAP and ITA provinces are playable; FRA is not")
+	title.call("select_from_province", int(ids["fra"]))
 	var status := _status_with(title, "Not a playable country")
-	if status != STATUS_ON or "GER" in status or "ENG" in status or "FRA" in status:
+	if status != STATUS_ON:
 		_fail("case b status '%s'" % status)
 	else:
-		_pass("case b status names only Japan")
-	var facts := _facts("GER")
+		_pass("case b status names Germany, Japan, or Italy")
+	var facts := _facts("XXX")
 	var got_nations: Variant = facts.get("nations", [])
-	if str(facts.get("player_tag", "")) != "JAP" or not bool(facts.get("defaulted", false)) or not _array_is(got_nations, PackedStringArray(["JAP"])):
-		_fail("case b facts GER -> tag=%s defaulted=%s nations=%s" % [
+	if str(facts.get("player_tag", "")) != "ITA" or not bool(facts.get("defaulted", false)) or not _array_is(got_nations, DAD_NATIONS):
+		_fail("case b facts XXX -> tag=%s defaulted=%s nations=%s" % [
 			str(facts.get("player_tag", "")), str(facts.get("defaulted", false)), str(got_nations)
 		])
 	elif not _array_is(facts.get("eras", []), PackedStringArray(["1936"])):
 		_fail("case b facts eras %s" % str(facts.get("eras", [])))
 	else:
-		_pass("case b living_campaign_pick_facts(GER) -> JAP defaulted")
+		_pass("case b living_campaign_pick_facts(XXX) -> ITA defaulted, nations GER JAP ITA")
+	var kept := _facts("GER")
+	if str(kept.get("player_tag", "")) != "GER" or bool(kept.get("defaulted", false)):
+		_fail("case b facts GER -> tag=%s defaulted=%s" % [str(kept.get("player_tag", "")), str(kept.get("defaulted", false))])
+	else:
+		_pass("case b living_campaign_pick_facts(GER) stays GER")
 	var blob: Variant = title.call("commit_setup_toggles")
 	if not (blob is Dictionary):
 		_fail("case b commit_setup_toggles did not return a dictionary")
@@ -273,7 +283,7 @@ func _case_c() -> void:
 	var block := menu.find_child("NewGameBlock", true, false)
 	if block == null or not (block as CanvasItem).visible:
 		_fail("case c NewGameBlock hidden")
-	elif not _pack_eq(_button_texts(block, FULL_NATIONS), PackedStringArray(["JAP"])):
+	elif not _pack_eq(_button_texts(block, FULL_NATIONS), DAD_NATIONS):
 		_fail("case c CC nations %s" % _join(_button_texts(block, FULL_NATIONS)))
 	elif not _pack_eq(_button_texts(block, FULL_ERAS), PackedStringArray(["1936"])):
 		_fail("case c CC eras %s" % _join(_button_texts(block, FULL_ERAS)))
@@ -284,12 +294,14 @@ func _case_c() -> void:
 	elif _button_with_text(menu, "Trade Market") != null:
 		_fail("case c Trade Market still present")
 	else:
-		_pass("case c Command Center is Japan 1936, no Trade Market, tutorial present")
+		_pass("case c Command Center is GER, JAP, ITA, Italy default, no Trade Market, tutorial present")
 	var help := str(menu.call("first_session_help_text"))
-	if "GER/ENG/FRA" in help or "Japan" not in help or "1936" not in help:
+	if "GER/ENG/FRA" in help or "Germany" not in help or "Japan" not in help or "Italy" not in help or "1936" not in help:
 		_fail("case c help '%s'" % help)
+	elif "pick Japan" in help or "start as Japan" in help or "play as Japan" in help:
+		_fail("case c help still Japan-only '%s'" % help)
 	else:
-		_pass("case c help text has no GER/ENG/FRA")
+		_pass("case c help names Germany, Japan, and Italy, default Italy")
 	await _free_spawned()
 
 
@@ -348,6 +360,136 @@ func _case_e() -> void:
 	else:
 		_pass("case e F11 does not create SignalGraphHarness")
 	await _free_spawned()
+
+
+## Italy starts with no guide. Germany and Japan guides stay as they are.
+func _case_i() -> void:
+	var domain := load("res://scripts/core/TutorialGuideDomain.gd") as GDScript
+	if domain == null:
+		_fail("case i TutorialGuideDomain missing")
+		return
+	if domain.has_method("reset_for_test"):
+		domain.call("reset_for_test")
+	var ger_spec := _as_dict(domain.call("spec_for", "GER", true))
+	var jap_spec := _as_dict(domain.call("spec_for", "JAP", true))
+	var ita_spec := _as_dict(domain.call("spec_for", "ITA", true))
+	var jap_off := _as_dict(domain.call("spec_for", "JAP", false))
+	var ger_steps := _steps_of(ger_spec)
+	var jap_steps := _steps_of(jap_spec)
+	var jap_off_steps := _steps_of(jap_off)
+	var ger_tag := _spec_player(ger_spec)
+	var jap_tag := _spec_player(jap_spec)
+	if ger_tag != "GER" or ger_steps.size() != 12:
+		_fail("case i GER dad spec tag=%s steps=%d" % [ger_tag, ger_steps.size()])
+	elif jap_tag != "JAP" or jap_steps.size() != 7:
+		_fail("case i JAP dad spec tag=%s steps=%d" % [jap_tag, jap_steps.size()])
+	elif not ita_spec.is_empty():
+		_fail("case i ITA dad spec is not empty")
+	elif jap_off_steps.size() != 12:
+		_fail("case i JAP switch-off spec steps=%d" % jap_off_steps.size())
+	elif not bool(domain.call("has_guide_for", "GER", true)) or not bool(domain.call("has_guide_for", "JAP", true)):
+		_fail("case i GER or JAP lost has_guide_for")
+	elif bool(domain.call("has_guide_for", "ITA", true)):
+		_fail("case i ITA has_guide_for is true")
+	else:
+		_pass("case i GER and JAP specs unchanged; ITA dad spec is empty")
+	var guides: Variant = _db.call("guide_nations")
+	if not _array_is(guides, PackedStringArray(["GER", "JAP"])):
+		_fail("case i guide_nations %s" % str(guides))
+	else:
+		_pass("case i guide_nations is GER, JAP")
+	var fresh := _as_dict(domain.call("empty_progress"))
+	var jap_auto := _as_dict(domain.call("dad_autostart_progress", _guide_snap("JAP"), fresh))
+	var ita_auto := _as_dict(domain.call("dad_autostart_progress", _guide_snap("ITA"), fresh))
+	var ger_auto := _as_dict(domain.call("dad_autostart_progress", _guide_snap("GER"), fresh))
+	if not bool(jap_auto.get("answered", false)) or not bool(jap_auto.get("enabled", false)):
+		_fail("case i JAP autostart answered=%s enabled=%s" % [str(jap_auto.get("answered", false)), str(jap_auto.get("enabled", false))])
+	elif bool(ita_auto.get("enabled", false)) or bool(ger_auto.get("enabled", false)):
+		_fail("case i autostart leaked ita=%s ger=%s" % [str(ita_auto.get("enabled", false)), str(ger_auto.get("enabled", false))])
+	else:
+		_pass("case i JAP autostart still on; ITA and GER do not autostart")
+	if bool(domain.call("should_show_prompt", _guide_snap("ITA"), fresh)):
+		_fail("case i ITA prompt is shown")
+	elif not bool(domain.call("should_show_prompt", _guide_snap("GER"), fresh)):
+		_fail("case i GER prompt missing")
+	else:
+		_pass("case i ITA has no prompt; GER prompt unchanged")
+	var enabled: Dictionary = fresh.duplicate(true)
+	enabled["answered"] = true
+	enabled["enabled"] = true
+	var ita_card := _as_dict(domain.call("evaluate", _guide_snap("ITA"), enabled))
+	var ger_card := _as_dict(domain.call("evaluate", _guide_snap("GER"), enabled))
+	if bool(ita_card.get("visible", false)) or not str(ita_card.get("step_id", "")).is_empty() or not str(ita_card.get("title", "")).is_empty():
+		_fail("case i ITA card visible=%s step=%s title=%s" % [
+			str(ita_card.get("visible", false)), str(ita_card.get("step_id", "")), str(ita_card.get("title", ""))
+		])
+	elif not bool(ger_card.get("visible", false)) or str(ger_card.get("step_id", "")) != "welcome":
+		_fail("case i GER card visible=%s step=%s" % [str(ger_card.get("visible", false)), str(ger_card.get("step_id", ""))])
+	else:
+		_pass("case i ITA enabled guide stays hidden; GER welcome still shows")
+	var title := await _spawn_title()
+	if title == null:
+		_fail("case i title did not spawn")
+		return
+	if str(title.get("_tag")) != "ITA":
+		_fail("case i title tag %s before tutorial" % str(title.get("_tag")))
+	title.call("start_tutorial_from_title")
+	await process_frame
+	if str(title.get("_tag")) != "ITA" or bool(title.get("_closed")):
+		_fail("case i tutorial press tag=%s closed=%s" % [str(title.get("_tag")), str(title.get("_closed"))])
+	else:
+		_pass("case i tutorial press on Italy does not start the Germany guide")
+	var booted: Variant = _title_scr.call("apply_living_title_boot", "ITA", 1936, "")
+	if not (booted is Dictionary):
+		_fail("case i ITA Begin did not return a dictionary")
+	else:
+		var boot: Dictionary = booted
+		if str(boot.get("player_tag", "")) != "ITA" or not bool(boot.get("ok", false)):
+			_fail("case i ITA Begin tag=%s ok=%s" % [str(boot.get("player_tag", "")), str(boot.get("ok", false))])
+		else:
+			_pass("case i ITA Begin returns ITA with no error")
+	var after := _as_dict(domain.call("evaluate", _guide_snap("ITA"), enabled))
+	if bool(after.get("visible", false)):
+		_fail("case i ITA Begin showed a guide card step=%s" % str(after.get("step_id", "")))
+	else:
+		_pass("case i ITA Begin shows no guide")
+	await _free_spawned()
+
+
+func _as_dict(raw: Variant) -> Dictionary:
+	if raw is Dictionary:
+		return raw
+	return {}
+
+
+func _steps_of(spec: Dictionary) -> Array:
+	var raw: Variant = spec.get("steps", [])
+	if raw is Array:
+		return raw as Array
+	return []
+
+
+func _spec_player(spec: Dictionary) -> String:
+	var raw: Variant = spec.get("scenario", {})
+	if raw is Dictionary:
+		return str((raw as Dictionary).get("player_tag", ""))
+	return ""
+
+
+func _guide_snap(tag: String) -> Dictionary:
+	return {
+		"player_tag": tag,
+		"start_year": 1936,
+		"dad_build": true,
+		"title_closed": true,
+		"title_open": false,
+		"world_map_present": true,
+		"loaded_save": false,
+		"campaign_end_open": false,
+		"headless": false,
+		"qa_run": false,
+		"has_saves": false,
+	}
 
 
 func _case_g() -> void:
@@ -492,15 +634,19 @@ func _free_spawned() -> void:
 
 func _owner_ids() -> Dictionary:
 	var mm := root.get_node_or_null("/root/MapManager")
-	var out := {"jap": 0, "ger": 0}
+	var out := {"jap": 0, "ger": 0, "ita": 0, "fra": 0}
 	if mm == null:
 		_fail("MapManager missing")
 		return out
 	_ensure_owner(mm, 910001, "JAP")
 	_ensure_owner(mm, 910002, "GER")
+	_ensure_owner(mm, 910003, "FRA")
+	_ensure_owner(mm, 910004, "ITA")
 	mm.call("_invalidate_owner_index")
 	out["jap"] = _first_owner(mm, "JAP")
 	out["ger"] = _first_owner(mm, "GER")
+	out["ita"] = _first_owner(mm, "ITA")
+	out["fra"] = _first_owner(mm, "FRA")
 	return out
 
 

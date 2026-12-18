@@ -605,7 +605,7 @@ func _build_ui() -> void:
 	var camp_hint := Label.new()
 	camp_hint.name = "CampaignHint"
 	if _DadBuild.is_on():
-		camp_hint.text = "Play as Japan, 1 January 1936."
+		camp_hint.text = "Play as Italy, 1 January 1936. Germany, Japan, or Italy."
 	else:
 		camp_hint.text = "GER Maginot is the F5 default. Pick a nation and era."
 	camp_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2162,8 +2162,8 @@ func first_session_help_text() -> String:
 	if _DadBuild.is_on():
 		return (
 			"Epochs of Ascendancy — First Session\n\n"
-			+ "Command Center: Save / Load slots · pick Japan · 1936 · ESC resumes map\n"
-			+ "Title: Click Begin to start as Japan, 1 January 1936, or load a save.\n\n"
+			+ "Command Center: Save / Load slots · pick Germany, Japan, or Italy · 1936 · ESC resumes map\n"
+			+ "Title: Click Begin to start as Italy, 1 January 1936, or load a save.\n\n"
 			+ "— Session —\n"
 			+ "Ctrl+S — Quicksave\n"
 			+ "Ctrl+L — Quickload\n"
@@ -2181,7 +2181,7 @@ func first_session_help_text() -> String:
 			+ "F9 resources · Shift+F9 states · Ctrl+F9 terrain\n\n"
 			+ "— Navigation —\n"
 			+ "Home Europe · Shift+Home world · End Asia · Shift+U unit counters\n\n"
-			+ "Default play as Japan, 1 January 1936."
+			+ "Default play as Italy, 1 January 1936."
 		)
 	return (
 		"Epochs of Ascendancy — First Session\n\n"

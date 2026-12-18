@@ -238,7 +238,9 @@ func _on_boot_closed(result: Dictionary) -> void:
 	_reset_runtime_flags()
 	var snap := _snapshot_now()
 	_progress = TutorialGuideDomain.dad_autostart_progress(snap, _progress)
-	if bool(snap.get("dad_build", false)) and bool(_progress.get("enabled", false)) and not bool(_progress.get("completed", false)):
+	var boot_tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
+	var boot_has_guide := TutorialGuideDomain.has_guide_for(boot_tag, true)
+	if bool(snap.get("dad_build", false)) and boot_has_guide and bool(_progress.get("enabled", false)) and not bool(_progress.get("completed", false)):
 		_progress["done_steps"] = []
 		_progress["skipped_steps"] = []
 		_progress["reshow_welcome"] = true
