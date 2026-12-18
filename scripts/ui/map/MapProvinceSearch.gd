@@ -578,6 +578,12 @@ func _consume_typing_session_key(key: InputEventKey) -> bool:
 		return false
 	if _line.has_focus():
 		return false
+	# Space pauses unless the caret is in the field. A stale session (the line
+	# already lost focus) must not insert that Space or mark it handled.
+	if key.keycode == KEY_SPACE or key.physical_keycode == KEY_SPACE:
+		_typing_session = false
+		_release_line_focus()
+		return false
 	var ch := _printable_char(key)
 	if ch == "":
 		return false
