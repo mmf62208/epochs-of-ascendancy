@@ -5,6 +5,9 @@ extends RefCounted
 
 const SPEC_PATH := "res://data/tutorial/first_session_1936.json"
 const JAP_SPEC_PATH := "res://data/tutorial/first_session_1936_jap.json"
+const ITA_SPEC_PATH := "res://data/tutorial/first_session_1936_ita.json"
+## Dad-build nations that open the guide on a fresh 1936 start. Germany still prompts.
+const DAD_AUTOSTART_TAGS: PackedStringArray = ["JAP", "ITA"]
 const CFG_PATH := "user://first_session.cfg"
 const CFG_SECTION := "guide"
 const ENV_KEY := "EOA_TUTORIAL"
@@ -35,6 +38,7 @@ const KNOWN_ATOMS: PackedStringArray = [
 	"map_mode_changed",
 	"inspector_visible",
 	"own_unit_card_visible",
+	"production_panel_visible",
 	"not_at_war_with_target",
 	"no_player_justify",
 	"player_has_justify_any",
@@ -77,9 +81,11 @@ static func spec_for(tag: String, dad_build: bool) -> Dictionary:
 	var t := str(tag).strip_edges().to_upper()
 	if t == "JAP" and dad_build:
 		return _load_spec_loud(JAP_SPEC_PATH)
-	# Dad build: Germany keeps its guide, Japan keeps its guide, anyone else
-	# (Italy until a later slice) has no spec. Switch off still returns the
-	# Germany spec for every tag, which has_guide_for then filters by player_tag.
+	if t == "ITA" and dad_build:
+		return _load_spec_loud(ITA_SPEC_PATH)
+	# Dad build: Germany, Italy, and Japan each keep their own spec. Anyone else
+	# has none. Switch off still returns the Germany spec for every tag, which
+	# has_guide_for then filters by player_tag.
 	if dad_build and t != "GER":
 		return {}
 	return spec()
@@ -134,7 +140,7 @@ static func dad_autostart_progress(snapshot: Dictionary, progress: Dictionary) -
 	if not bool(snapshot.get("dad_build", false)):
 		return out
 	var tag := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
-	if tag != "JAP":
+	if not DAD_AUTOSTART_TAGS.has(tag):
 		return out
 	if not has_guide_for(tag, true):
 		return out
@@ -278,7 +284,7 @@ static func should_auto_start(snapshot: Dictionary, progress: Dictionary) -> boo
 		return false
 	var auto_tag := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
 	var auto_dad := bool(snapshot.get("dad_build", false))
-	if auto_dad and auto_tag == "JAP" and spec_for(auto_tag, true).is_empty():
+	if auto_dad and DAD_AUTOSTART_TAGS.has(auto_tag) and spec_for(auto_tag, true).is_empty():
 		return false
 	if env_tutorial() == 1:
 		return true
@@ -403,6 +409,16 @@ static func evaluate(snapshot: Dictionary, progress: Dictionary) -> Dictionary:
 		if sid == "fight" and float(snapshot.get("minutes_since_begin", 0.0)) >= SAVE_FALLBACK_MINUTES:
 			if not trig_ok or (player == "JAP" and dad):
 				continue
+		# ITA dad: production is not a war gate. At 15 minutes the save trigger
+		# is already true, so do not leave the player stuck on production.
+		# Reaching this step means every earlier step is already done.
+		if (
+			sid == "production"
+			and player == "ITA"
+			and dad
+			and float(snapshot.get("minutes_since_begin", 0.0)) >= SAVE_FALLBACK_MINUTES
+		):
+			continue
 		if not trig_ok:
 			if sid == "fight" and done.has("march"):
 				return _stamp_total(_card_result(step, snapshot, "waiting", FIGHT_WAIT_BODY, false), rows)
@@ -653,6 +669,8 @@ static func _atom(atom: String, snapshot: Dictionary, _progress: Dictionary, don
 			return bool(snapshot.get("inspector_visible", false))
 		"own_unit_card_visible":
 			return bool(snapshot.get("own_unit_card_visible", false))
+		"production_panel_visible":
+			return bool(snapshot.get("production_panel_visible", false))
 		"not_at_war_with_target":
 			return not bool(snapshot.get("at_war_with_target", false)) and not bool(snapshot.get("at_war_any", false))
 		"no_player_justify":
