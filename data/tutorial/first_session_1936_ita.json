@@ -124,7 +124,7 @@
    "accent": "cyan",
    "category": "Production",
    "title": "Check your factories",
-   "body": "Press Prod in the top bar. Italy starts with 45 factories. Look over your military production lines.",
+   "body": "Press Prod in the top bar. Italy starts with 14 factories (12 standard, 2 shipyards). Look over your military production lines.",
    "keys": [
     "Prod"
    ],
