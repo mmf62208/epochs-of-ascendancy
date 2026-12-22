@@ -11,6 +11,7 @@ const COMMAND_CENTER_LAYER := 130
 const LIVING_CC_NATIONS := ["GER", "ENG", "FRA", "JAP", "USA", "SOV", "ITA", "POL"]
 const LIVING_CC_ERAS := [1918, 1936, 2026]
 const _DadBuild := preload("res://scripts/core/DadBuild.gd")
+const _HistoryBriefingDomain: GDScript = preload("res://scripts/core/HistoryBriefingDomain.gd")
 
 signal menu_closed
 
@@ -1212,6 +1213,35 @@ func _add_first_session_settings(parent: VBoxContainer) -> void:
 	RetrowaveTheme.style_secondary_button(restart)
 	_add_restart_tutorial_face(restart)
 	parent.add_child(restart)
+	# M1-B2 history briefing. Additive.
+	var brow := HBoxContainer.new()
+	brow.name = "HistoryBriefingRow"
+	brow.custom_minimum_size = Vector2(0, 32)
+	parent.add_child(brow)
+	var blab := Label.new()
+	blab.text = "Show history briefing on new campaigns"
+	blab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	blab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	RetrowaveTheme.style_body_label(blab)
+	brow.add_child(blab)
+	var btog := CheckButton.new()
+	btog.name = "HistoryBriefingToggle"
+	btog.focus_mode = Control.FOCUS_ALL
+	btog.button_pressed = _briefing_enabled()
+	btog.toggled.connect(_on_briefing_toggled)
+	brow.add_child(btog)
+	var breplay := Button.new()
+	breplay.name = "BtnReplayBriefing"
+	breplay.text = "Replay history briefing"
+	breplay.tooltip_text = "Play the 1936 history briefing again on this map. The clock pauses if it was running, then returns to how it was."
+	breplay.focus_mode = Control.FOCUS_ALL
+	breplay.process_mode = Node.PROCESS_MODE_ALWAYS
+	breplay.mouse_filter = Control.MOUSE_FILTER_STOP
+	breplay.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	breplay.custom_minimum_size = Vector2(0, 34)
+	breplay.pressed.connect(_on_replay_briefing)
+	RetrowaveTheme.style_secondary_button(breplay)
+	parent.add_child(breplay)
 
 
 func _add_restart_tutorial_face(restart: Button) -> void:
@@ -1337,6 +1367,34 @@ func _replay_tutorial(from_title: bool) -> void:
 		g.call("replay", from_title)
 	if not from_title:
 		_force_close()
+
+
+func _briefing_enabled() -> bool:
+	var g := _guide_node()
+	if g != null and g.has_method("is_briefing_enabled"):
+		return bool(g.call("is_briefing_enabled"))
+	return bool(_HistoryBriefingDomain.call("is_enabled"))
+
+
+func _on_briefing_toggled(on: bool) -> void:
+	var g := _guide_node()
+	if g != null and g.has_method("set_briefing_enabled"):
+		g.call("set_briefing_enabled", on)
+		return
+	_HistoryBriefingDomain.call("set_enabled", on)
+
+
+func _on_replay_briefing() -> void:
+	if _living_title_is_up():
+		return
+	var g := _guide_node()
+	# Fix Round 1: close Settings first. While it is open it holds the overlay
+	# clock lock, so the guide saw a paused clock and the lock release then
+	# restored the running clock under the replay. Closing first restores the
+	# real clock state, so the replay can pause it and hand it back on exit.
+	_force_close()
+	if g != null and is_instance_valid(g) and g.has_method("replay_briefing"):
+		g.call("replay_briefing")
 
 
 func _add_action_button(parent: VBoxContainer, text: String, id: String, primary: bool, danger: bool = false) -> void:

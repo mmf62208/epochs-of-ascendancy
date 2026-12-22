@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "scenario": {
+    "player_tag": "GER",
+    "start_year": 1936,
+    "display_name": "Germany"
+  },
+  "map_note": "Some 1936 borders (Manchuria, Ethiopia, Istria and Fiume, Malta, Danzig) are being corrected.",
+  "beats": [
+    {
+      "id": "nineteen_nineteen",
+      "caption": "The 1919 peace cut Germany’s borders and limited its army, navy and air force.",
+      "now": "The 1936 map still shows those borders. That is the board you are playing.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 710739,
+            "name": "Bas-Rhin"
+          },
+          {
+            "id": 711064,
+            "name": "Miasto Poznań"
+          },
+          {
+            "id": 711086,
+            "name": "Elbląski"
+          },
+          {
+            "id": 710300,
+            "name": "Berlin"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "shift",
+          "provinces": [
+            {
+              "id": 710739,
+              "name": "Bas-Rhin"
+            },
+            {
+              "id": 710740,
+              "name": "Haut-Rhin"
+            },
+            {
+              "id": 710747,
+              "name": "Moselle"
+            },
+            {
+              "id": 711064,
+              "name": "Miasto Poznań"
+            },
+            {
+              "id": 711090,
+              "name": "Gdański"
+            },
+            {
+              "id": 711086,
+              "name": "Elbląski"
+            },
+            {
+              "id": 711087,
+              "name": "Olsztyński"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "saar",
+      "caption": "In 1935 the Saar voted to return to Germany, after fifteen years under League administration.",
+      "now": "The Saar is already yours. Treaty lines on this map can still move.",
+      "map_note": false,
+      "camera": {
+        "provinces": [
+          {
+            "id": 710490,
+            "name": "Regionalverband Saarbrücken"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 710490,
+              "name": "Regionalverband Saarbrücken"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rearmament",
+      "caption": "From 1933 Adolf Hitler’s government left the League and began to overturn the 1919 limits. In 1935 Germany announced conscription and an air force, and agreed a fleet up to 35 percent of British tonnage.",
+      "now": "Rearmament is already under way. Watch stockpile and Fill% as you raise units.",
+      "map_note": false,
+      "camera": {
+        "provinces": [
+          {
+            "id": 710300,
+            "name": "Berlin"
+          },
+          {
+            "id": 710403,
+            "name": "Essen, Kreisfreie Stadt"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 710300,
+              "name": "Berlin"
+            }
+          ]
+        },
+        {
+          "kind": "glow",
+          "provinces": [
+            {
+              "id": 710403,
+              "name": "Essen, Kreisfreie Stadt"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rhineland",
+      "caption": "The Rhineland is German land, but the 1919 treaty still forbids German forces west of the Rhine. That ban has not yet been tested.",
+      "now": "This is the first crisis waiting in 1936. The provinces are yours; the restriction is political. Use Diplomacy and the paused clock.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 710417,
+            "name": "Köln, Kreisfreie Stadt"
+          },
+          {
+            "id": 710454,
+            "name": "Koblenz, Kreisfreie Stadt"
+          },
+          {
+            "id": 710465,
+            "name": "Trier, Kreisfreie Stadt"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "dashed",
+          "provinces": [
+            {
+              "id": 710417,
+              "name": "Köln, Kreisfreie Stadt"
+            },
+            {
+              "id": 710454,
+              "name": "Koblenz, Kreisfreie Stadt"
+            },
+            {
+              "id": 710465,
+              "name": "Trier, Kreisfreie Stadt"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

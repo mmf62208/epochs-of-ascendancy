@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "scenario": {
+    "player_tag": "ITA",
+    "start_year": 1936,
+    "display_name": "Italy"
+  },
+  "map_note": "Some 1936 borders (Manchuria, Ethiopia, Istria and Fiume, Malta, Danzig) are being corrected.",
+  "beats": [
+    {
+      "id": "adriatic",
+      "caption": "Italy ended the Great War on the winning side, but not with all the Adriatic territory it had been promised.",
+      "now": "Trieste is already yours. The eastern Adriatic is the neighbourhood your diplomacy will keep returning to.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 710934,
+            "name": "Trieste"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 710934,
+              "name": "Trieste"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rome",
+      "caption": "In 1922 Benito Mussolini’s government took office and dismantled parliamentary rule. By 1936 Italy is a one-party state under the king and the prime minister.",
+      "now": "This is the government you are playing. Stability and war support on the top bar are already set.",
+      "map_note": false,
+      "camera": {
+        "provinces": [
+          {
+            "id": 710963,
+            "name": "Roma"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 710963,
+              "name": "Roma"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "africa_bases",
+      "caption": "Italy already holds Libya, Eritrea and Somaliland, the bases from which the war in Ethiopia is being fought.",
+      "now": "These provinces are already yours. They are the African supply line you will check with G.",
+      "map_note": false,
+      "camera": {
+        "provinces": [
+          {
+            "id": 904206,
+            "name": "Benghazi"
+          },
+          {
+            "id": 901031,
+            "name": "Eritrea West"
+          },
+          {
+            "id": 905333,
+            "name": "Mudug"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "glow",
+          "provinces": [
+            {
+              "id": 904206,
+              "name": "Benghazi"
+            },
+            {
+              "id": 904202,
+              "name": "Mizdah"
+            },
+            {
+              "id": 901031,
+              "name": "Eritrea West"
+            },
+            {
+              "id": 901030,
+              "name": "Debubawi Keyih Bahri"
+            },
+            {
+              "id": 905333,
+              "name": "Mudug"
+            },
+            {
+              "id": 905340,
+              "name": "Bay"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ethiopia_war",
+      "caption": "In October 1935 Italy invaded Ethiopia. On 1 January 1936 the war is still going; the capital has not yet fallen.",
+      "now": "This is your live war on day one. Check African units and supply before you start the clock.",
+      "map_note": true,
+      "camera": {
+        "provinces": [
+          {
+            "id": 904287,
+            "name": "Oromia"
+          },
+          {
+            "id": 904292,
+            "name": "Amhara"
+          }
+        ]
+      },
+      "fx": [
+        {
+          "kind": "pin",
+          "provinces": [
+            {
+              "id": 904287,
+              "name": "Oromia"
+            },
+            {
+              "id": 904292,
+              "name": "Amhara"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
