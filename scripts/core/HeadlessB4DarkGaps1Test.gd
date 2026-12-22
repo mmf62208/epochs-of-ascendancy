@@ -221,6 +221,7 @@ const MODIFIED: Array[int] = [
 	905811,
 	905822,
 	906000,
+	906002,
 	906003,
 	906007,
 	906008,
@@ -255,6 +256,19 @@ const MUST_COVER: Array[Dictionary] = [
 	{"name": "arabia", "x": 5128.5, "y": 1486.5},
 	{"name": "sov_steppe", "x": 5334.5, "y": 1086.5},
 	{"name": "west_africa_3", "x": 4382.5, "y": 1928.5},
+]
+
+## Option 2: the 4 large holes that closing the outer rims enclosed on f60f4953.
+## china_mongolia / china_ussr / india interiors were in no land ring on f60f4953.
+## The 38E 45N interior already sits in the raw ring of self-crossing 906102, so
+## that probe requires the filled ring 906002 itself.
+const OPTION2_COVER: Array[Dictionary] = [
+	{"name": "china_mongolia", "x": 6439.5, "y": 1383.0},
+	{"name": "china_ussr", "x": 6022.0, "y": 1113.7},
+	{"name": "india", "x": 6003.8, "y": 1407.6},
+]
+const OPTION2_FILLED_BY: Array[Dictionary] = [
+	{"name": "sov_38e_45n", "x": 4952.2, "y": 1025.2, "pid": 906002},
 ]
 
 const MUST_MISS_LAND: Array[Dictionary] = [
@@ -344,6 +358,27 @@ func _run() -> void:
 			print("  cover %s pid=%d" % [str(spec["name"]), hit])
 	if covered == MUST_COVER.size():
 		_pass("covered %d/%d" % [covered, MUST_COVER.size()])
+	var covered2 := 0
+	for spec3 in OPTION2_COVER:
+		var hit3 := _land_hit(land, float(spec3["x"]), float(spec3["y"]))
+		if hit3 < 0:
+			_fail("uncovered option2 %s" % str(spec3["name"]))
+		else:
+			covered2 += 1
+			print("  cover option2 %s pid=%d" % [str(spec3["name"]), hit3])
+	for spec4 in OPTION2_FILLED_BY:
+		var pid4 := int(spec4["pid"])
+		var ok4 := false
+		if by_id.has(pid4):
+			ok4 = Geometry2D.is_point_in_polygon(Vector2(float(spec4["x"]), float(spec4["y"])), by_id[pid4])
+		if ok4:
+			covered2 += 1
+			print("  cover option2 %s pid=%d" % [str(spec4["name"]), pid4])
+		else:
+			_fail("option2 %s not in %d" % [str(spec4["name"]), pid4])
+	var option2_total := OPTION2_COVER.size() + OPTION2_FILLED_BY.size()
+	if covered2 == option2_total:
+		_pass("option2 covered %d/%d" % [covered2, option2_total])
 	var missed := 0
 	for spec2 in MUST_MISS_LAND:
 		var hit2 := _land_hit(land, float(spec2["x"]), float(spec2["y"]))
@@ -370,8 +405,8 @@ func _run() -> void:
 			tri_ok += 1
 	if tri_ok == MODIFIED.size():
 		_pass("triangulated %d modified rings" % tri_ok)
-	print("HeadlessB4DarkGaps1Test: provinces=%d modified=%d covered=%d/%d lakes=%d/%d" % [
-		provinces.size(), MODIFIED.size(), covered, MUST_COVER.size(), missed, MUST_MISS_LAND.size()
+	print("HeadlessB4DarkGaps1Test: provinces=%d modified=%d covered=%d/%d option2=%d/%d lakes=%d/%d" % [
+		provinces.size(), MODIFIED.size(), covered, MUST_COVER.size(), covered2, option2_total, missed, MUST_MISS_LAND.size()
 	])
 	var ok := _failures == 0
 	print("HeadlessB4DarkGaps1Test: RESULT=%s" % ("PASS" if ok else "FAIL"))
