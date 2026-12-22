@@ -1722,6 +1722,9 @@ func _update_highlight(result: Dictionary) -> void:
 func _draw_highlight() -> void:
 	if _highlight_rect.size.x < 4.0:
 		return
+	if _active_step == "save":
+		_draw_save_highlight()
+		return
 	var a := 0.45 + 0.55 * (0.5 + 0.5 * sin(_pulse * TAU))
 	var col := RetrowaveTheme.CYAN
 	if _card != null and str(_card._current.get("accent", "")) == "magenta":
@@ -1732,6 +1735,25 @@ func _draw_highlight() -> void:
 	var glow := col
 	glow.a = a * 0.35
 	_highlight.draw_rect(r.grow(8.0), glow, false, 8.0)
+
+
+# Save-step Menu highlight (Ink spec): high-contrast gold on a dark backing.
+# Draw order: fill tint, dark backing, outer glow, gold main ring on top.
+func _draw_save_highlight() -> void:
+	var t := 0.5 + 0.5 * sin(_pulse * TAU)
+	var gold := Color("#FFD24A")
+	var fill := gold
+	fill.a = 0.10 + 0.18 * t
+	_highlight.draw_rect(_highlight_rect, fill, true)
+	var backing := Color("#0B0F1A")
+	backing.a = 0.90
+	_highlight.draw_rect(_highlight_rect.grow(6.0), backing, false, 7.0)
+	var glow := gold
+	glow.a = 0.35 + 0.35 * t
+	_highlight.draw_rect(_highlight_rect.grow(11.0), glow, false, 3.0)
+	var ring := gold
+	ring.a = 0.80 + 0.20 * t
+	_highlight.draw_rect(_highlight_rect.grow(6.0), ring, false, 4.0)
 
 
 func _draw_leader() -> void:

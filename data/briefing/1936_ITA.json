@@ -59,8 +59,8 @@
     },
     {
       "id": "africa_bases",
-      "caption": "Italy already holds Libya, Eritrea and Somaliland, the bases from which the war in Ethiopia is being fought.",
-      "now": "These provinces are already yours. They are the African supply line you will check with G.",
+      "caption": "Italy already holds Libya, Eritrea and Somaliland, its colonies in Africa and the bases used for the invasion of Ethiopia in 1935.",
+      "now": "These provinces are already yours. Italy starts at peace, with no units stationed in Africa.",
       "map_note": false,
       "camera": {
         "provinces": [
@@ -112,8 +112,8 @@
     },
     {
       "id": "ethiopia_war",
-      "caption": "In October 1935 Italy invaded Ethiopia. On 1 January 1936 the war is still going; the capital has not yet fallen.",
-      "now": "This is your live war on day one. Check African units and supply before you start the clock.",
+      "caption": "In October 1935 Italy invaded Ethiopia. Historically the war was still being fought on 1 January 1936, but on this board Ethiopia is already under Italian control.",
+      "now": "These Ethiopian provinces are already Italian on the board. You start at peace, with no units in Africa.",
       "map_note": true,
       "camera": {
         "provinces": [
