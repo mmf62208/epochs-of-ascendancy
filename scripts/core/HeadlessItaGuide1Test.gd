@@ -397,6 +397,55 @@ func _case_highlights(guide: Node) -> void:
 	prod.queue_free()
 	modes.queue_free()
 	menu.queue_free()
+	await process_frame
+	await _case_live_menu_target(guide)
+
+
+# Fix Round 1 (PR #253): with the real TopInfoBar live, the save-step target must be the
+# narrow Menu button, not the full-width top bar.
+func _case_live_menu_target(guide: Node) -> void:
+	var packed: PackedScene = load("res://scenes/ui/TopInfoBar.tscn") as PackedScene
+	if packed == null:
+		_fail("TopInfoBar.tscn missing")
+		return
+	var bar := packed.instantiate() as Control
+	root.add_child(bar)
+	for _i in range(4):
+		await process_frame
+	var mb: Variant = bar.get("menu_button")
+	if not (mb is Control):
+		_fail("live TopInfoBar has no menu_button")
+		bar.queue_free()
+		return
+	var resolved: Node = guide.call("_node_from_path", "TopInfoBar Menu button (Command Center)")
+	var menu_model := {
+		"step_id": "save",
+		"target": {"kind": "node", "path": "TopInfoBar Menu button (Command Center)"},
+	}
+	var rect_v: Variant = guide.call("_target_rect", menu_model)
+	var rect: Rect2 = rect_v if rect_v is Rect2 else Rect2()
+	var mb_rect := (mb as Control).get_global_rect()
+	var bar_w := bar.get_global_rect().size.x
+	if resolved != mb:
+		_fail("save target resolved to %s, not the live Menu button" % (str(resolved.name) if resolved != null else "null"))
+	elif rect.size.x < 4.0 or rect.size.x > mb_rect.size.x + 1.0 or not rect.position.is_equal_approx(mb_rect.position) \
+			or (bar_w >= mb_rect.size.x * 4.0 and rect.size.x >= bar_w * 0.5):
+		_fail("save highlight rect width %.1f is not the Menu button (button %.1f, bar %.1f)" % [rect.size.x, mb_rect.size.x, bar_w])
+	else:
+		_pass("save step highlight targets the live Menu button (w=%.1f, bar w=%.1f)" % [rect.size.x, bar_w])
+	var frame_v: Variant = guide.call("_save_highlight_frame", Rect2(Vector2(1220, 2), Vector2(56, 28)))
+	if frame_v is Dictionary:
+		var vp := root.get_viewport().get_visible_rect()
+		var ring: Rect2 = (frame_v as Dictionary).get("ring", Rect2())
+		var glow: Rect2 = (frame_v as Dictionary).get("glow", Rect2())
+		var inside := ring.position.y - 3.5 >= vp.position.y and glow.position.y - 1.5 >= vp.position.y \
+			and ring.end.x + 3.5 <= vp.end.x and glow.end.x + 1.5 <= vp.end.x
+		if inside:
+			_pass("save gold ring/glow stay inside the viewport near the top/right edges")
+		else:
+			_fail("save gold ring/glow clip the viewport edge: ring=%s glow=%s vp=%s" % [ring, glow, vp])
+	bar.queue_free()
+	await process_frame
 
 
 func _case_production_latch(guide: Node) -> void:

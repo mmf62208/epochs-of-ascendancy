@@ -1691,15 +1691,37 @@ func _nearest_own_unit(player: String) -> Dictionary:
 	return {"pid": best_pid, "fid": best_fid}
 
 
+# Live top-bar Menu button (TopInfoBar.menu_button, created dynamically and unnamed).
+# Falls back to a MenuButton/Button labeled "Menu"/"M" inside TopInfoBar, then to a
+# node explicitly named MenuButton (headless fixtures). Returns null rather than the bar.
+func _save_menu_button() -> Node:
+	var bar := _find_named("TopInfoBar")
+	if bar != null:
+		if "menu_button" in bar:
+			var mb: Variant = bar.get("menu_button")
+			if mb is Control and is_instance_valid(mb) and (mb as Control).is_visible_in_tree():
+				return mb
+		for cls in ["MenuButton", "Button"]:
+			for child in bar.find_children("*", cls, true, false):
+				if child is Button and (child as Button).is_visible_in_tree():
+					var txt := (child as Button).text.strip_edges()
+					if txt == "Menu" or txt == "M":
+						return child
+	var named := _find_named("MenuButton")
+	if named != null and named != bar and str(named.name) != "TopInfoBar":
+		return named
+	return null
+
+
 func _node_from_path(path: String) -> Node:
 	var tree := get_tree()
 	if tree == null:
 		return null
-	# The save step names the Menu button in prose. The live control is MenuButton.
+	# The save step names the Menu button in prose. The live MenuButton is created in
+	# code by TopInfoBar and has an auto name, so resolve it from the bar itself.
+	# Never fall through to the "TopInfoBar" name token (that is the whole bar).
 	if path.find("Menu button") >= 0:
-		var menu := _find_named("MenuButton")
-		if menu != null:
-			return menu
+		return _save_menu_button()
 	var last := path.get_file()
 	if last.is_empty():
 		last = path
@@ -1747,13 +1769,53 @@ func _draw_save_highlight() -> void:
 	_highlight.draw_rect(_highlight_rect, fill, true)
 	var backing := Color("#0B0F1A")
 	backing.a = 0.90
-	_highlight.draw_rect(_highlight_rect.grow(6.0), backing, false, 7.0)
 	var glow := gold
 	glow.a = 0.35 + 0.35 * t
-	_highlight.draw_rect(_highlight_rect.grow(11.0), glow, false, 3.0)
 	var ring := gold
 	ring.a = 0.80 + 0.20 * t
-	_highlight.draw_rect(_highlight_rect.grow(6.0), ring, false, 4.0)
+	# Menu sits near the top/right viewport edges: keep every stroke fully on screen.
+	var frame := _save_highlight_frame(_highlight_rect)
+	var ring_rect: Rect2 = frame["ring"]
+	var glow_rect: Rect2 = frame["glow"]
+	_highlight.draw_rect(ring_rect, backing, false, 7.0)
+	_highlight.draw_rect(glow_rect, glow, false, 3.0)
+	_highlight.draw_rect(ring_rect, ring, false, 4.0)
+
+
+# Ring/backing rect (target grown 6) and outer glow rect (target grown 11), each edge
+# pushed inward so the stroke (half its width outside the rect) stays inside the viewport.
+# Unclipped sides keep Ink's exact offsets.
+func _save_highlight_frame(target: Rect2) -> Dictionary:
+	var vp := Rect2(Vector2.ZERO, Vector2(1280, 720))
+	if _highlight != null and _highlight.is_inside_tree():
+		vp = _highlight.get_viewport_rect()
+	var ring := target.grow(6.0)
+	var glow := target.grow(11.0)
+	# Outermost ink: backing grows 6 + half of 7px = 9.5; glow grows 11 + half of 3px = 12.5.
+	var ring_out := 3.5
+	var glow_out := 1.5
+	var margin := 1.0
+	var rl := vp.position.x + ring_out + margin
+	var rt := vp.position.y + ring_out + margin
+	var rr := vp.end.x - ring_out - margin
+	var rb := vp.end.y - ring_out - margin
+	ring = Rect2(
+		Vector2(maxf(ring.position.x, rl), maxf(ring.position.y, rt)),
+		Vector2.ZERO
+	)
+	var ring_end := Vector2(minf(target.end.x + 6.0, rr), minf(target.end.y + 6.0, rb))
+	ring.size = ring_end - ring.position
+	var gl := vp.position.x + glow_out + margin
+	var gt := vp.position.y + glow_out + margin
+	var gr := vp.end.x - glow_out - margin
+	var gb := vp.end.y - glow_out - margin
+	glow = Rect2(
+		Vector2(maxf(glow.position.x, gl), maxf(glow.position.y, gt)),
+		Vector2.ZERO
+	)
+	var glow_end := Vector2(minf(target.end.x + 11.0, gr), minf(target.end.y + 11.0, gb))
+	glow.size = glow_end - glow.position
+	return {"ring": ring, "glow": glow}
 
 
 func _draw_leader() -> void:
