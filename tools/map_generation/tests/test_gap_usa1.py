@@ -7,7 +7,8 @@ set. A province may lose more than AREA_LOSS_MAX of its a34d23a7 area
 only when this slice re-ringed it or notched it. No new enclosed hole
 over 250 px². Every UNKNOWN id has a reason. Every non-USA ring is
 byte-identical to a34d23a7, except later-slice owners listed in
-LATER_SLICE_EXEMPT_OWNERS (PER, applied after this base).
+LATER_SLICE_EXEMPT_OWNERS (PER, applied after this base) and the rings
+M1-B4-DARK-GAPS grew to fill enclosed dark gaps (B4_DARK_GAPS_FILL_IDS).
 
 Runtime tests read base ring md5s and areas only from the committed
 fixture tools/map_generation/tests/fixtures/gap_ring_base_hashes.json
@@ -48,6 +49,35 @@ LATER_SLICE_EXEMPT_OWNERS = ("PER",)
 FIXTURE_PATH = (
     Path(__file__).resolve().parent / "fixtures" / "gap_ring_base_hashes.json"
 )
+# M1-B4-DARK-GAPS (grok/m1-b4-dark-gaps) grew these 216 land rings on purpose to
+# fill enclosed dark gaps on world_accurate, after this slice's base a34d23a7.
+# Only points changed; ids, names, label anchors and meta are untouched. The
+# area and ring-identity checks below skip exactly these ids, so any other
+# non-USA ring change still fails.
+B4_DARK_GAPS_FILL_IDS = frozenset({
+    710845, 711149, 711150, 711160, 711162, 711252, 711253, 711333, 800075, 900229,
+    900235, 900260, 900265, 900328, 902105, 902106, 902108, 902118, 902660, 902663,
+    902676, 902719, 902885, 902889, 902890, 902901, 902921, 902936, 902966, 902979,
+    903088, 903089, 903104, 903107, 903113, 903122, 903123, 903132, 903134, 903138,
+    903155, 903166, 903190, 903245, 903255, 903361, 903415, 903417, 903433, 903491,
+    903492, 903494, 903500, 903577, 903579, 903582, 903627, 903633, 903634, 903641,
+    903687, 903690, 903691, 903700, 903708, 903722, 903751, 903763, 903770, 903792,
+    903803, 903817, 903820, 903821, 903824, 903825, 903868, 903869, 903870, 903871,
+    903876, 903877, 903882, 903883, 903885, 903886, 903887, 903892, 903898, 903901,
+    903913, 904069, 904070, 904073, 904075, 904078, 904079, 904083, 904102, 904104,
+    904106, 904108, 904111, 904112, 904124, 904127, 904130, 904173, 904205, 904206,
+    904224, 904230, 904237, 904261, 904287, 904288, 904290, 904292, 904315, 904323,
+    904430, 904460, 904461, 904728, 904748, 904762, 904764, 904768, 904769, 904770,
+    904813, 904852, 904857, 904862, 904883, 904924, 904928, 905044, 905046, 905048,
+    905079, 905083, 905085, 905111, 905115, 905163, 905164, 905167, 905172, 905241,
+    905246, 905247, 905253, 905263, 905268, 905270, 905276, 905306, 905310, 905311,
+    905319, 905349, 905351, 905352, 905456, 905457, 905472, 905489, 905491, 905495,
+    905505, 905507, 905509, 905527, 905534, 905537, 905541, 905545, 905554, 905569,
+    905581, 905582, 905585, 905587, 905596, 905598, 905599, 905609, 905610, 905618,
+    905620, 905629, 905635, 905650, 905657, 905660, 905665, 905666, 905672, 905808,
+    905810, 905811, 905822, 906000, 906002, 906003, 906007, 906008, 906100, 906101,
+    906106, 906107, 906108, 906109, 906110, 906117,
+})
 
 
 def _load():
@@ -108,7 +138,7 @@ class GapUsa1Test(unittest.TestCase):
         exempt = set(LATER_SLICE_EXEMPT_OWNERS)
         for g in geo["provinces"]:
             pid = int(g["id"])
-            if owners.get(str(pid)) in exempt:
+            if owners.get(str(pid)) in exempt or pid in B4_DARK_GAPS_FILL_IDS:
                 continue
             meta = g.get("meta") if isinstance(g.get("meta"), dict) else {}
             before = float(fixture[str(pid)]["area"])
@@ -137,6 +167,8 @@ class GapUsa1Test(unittest.TestCase):
         for g in geo["provinces"]:
             pid = int(g["id"])
             if owners.get(str(pid)) == OWNER or owners.get(str(pid)) in exempt:
+                continue
+            if pid in B4_DARK_GAPS_FILL_IDS:
                 continue
             self.assertEqual(_points_md5(g.get("points")), fixture[str(pid)]["md5"], pid)
 

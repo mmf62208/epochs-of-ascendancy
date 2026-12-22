@@ -8,6 +8,18 @@
 
 ## Recommended Testing Approach
 
+### 0-m1-b4. M1-B4 dark gaps on world_accurate
+
+`HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessB4DarkGaps1Test.gd
+```
+
+Evidence 2026-12-18: RESULT=PASS, 0 SCRIPT ERROR. `--quick` 38/38, 550.5s, 0 SCRIPT ERROR. Raster uncovered area on the same detector: 351,587 px² (dark>5 282, wet>5 26) on `ec65311a`, 51,416 px² (dark>5 267, wet>5 27) after the fill. Self-crossings 58 both sides, disjoint from the 215 edited ids. Seed `20fe9063de285f19d4f9b8a105abfd31` cold and warm. Identity `d22b87cf21fdf3b5bd54753a36a56b8c`. Twin end `7abd07c235dee2879c81109a4f996732`. Trace `5fda7a57792e20f0efb481861c21df5e`. Mutants marches `4a9c21e5c61e67c82953a0a3963a9a7e`, wars `43e140824e07950ae9e1a54f309c91dd`. CL1 soak 1452 lines tagged `HeadlessCampaignLoop1SoakTest`, RESULT=PASS, tagged md5 `f1dd6407a8c5a94b19791035d1239419`.
+
 ### 0-m1-b1. M1-B1 Italy 1936 first-session guide
 
 Dad-build Begin as Italy, and Tutorial from the title, loads `data/tutorial/first_session_1936_ita.json`. Nine build-up steps. `war_optional` is an info step that completes on Next. No step requires justify, declare, or capture. `HeadlessItaGuide1Test` walks every step, checks Rome `710963` is owned by ITA, and checks the Germany guide md5. It PASSes on this branch and FAILs on `f10cc6a6` when the spec is absent. Wired on `--quick` immediately after `headless_jap_guide1`.
