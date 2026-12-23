@@ -696,6 +696,179 @@ def post_round_overlap_cleanup(
                 rings[victim] = clean_rounded_ring(pick_best_polygon(trimmed), preserve_exact=True)
 
 
+
+def global_uncovered_land_fill(
+    ref_land: Dict[int, Polygon],
+    rings: Dict[int, List[List[float]]],
+    land_ids: List[int],
+    ne_polys: List[Polygon],
+    min_piece_area: float = 0.5,
+) -> Dict[str, object]:
+    """Stage 7: global uncovered-land fill.
+
+    The belt-limited hole fill (stages 2C/3B) left NE10m land that the input
+    board covered but the rebuilt board did not (Siberia/Krasnoyarsk,
+    Mongolia/north China, Libya, Mali/Sahara, India, Hunan/Hubei, offshore
+    Arctic islands, ...). Every such piece >= min_piece_area is split by the
+    input board's province coverage and given back to the input owner when it
+    touches that province's rebuilt ring; otherwise it goes to a rebuilt land
+    neighbour it touches. Pieces that touch no land (detached islands the input
+    board covered through coarse rings) are joined to the nearest land province
+    (preferring the input owner) by a hairline corridor so the single-ring
+    format is kept. Only provinces that receive land are rewritten.
+    """
+    from gap_ussr_west2_product import is_placeholder_ring
+
+    NE = unary_union(ne_polys)
+    P0 = {pid: make_valid(ref_land[pid]) for pid in land_ids}
+    P2 = {pid: make_valid(Polygon(rings[pid])) for pid in land_ids}
+    U0 = unary_union(list(P0.values()))
+    U2 = unary_union(list(P2.values()))
+    lost = NE.intersection(U0).difference(U2)
+    pieces = sorted(
+        [p for p in extract_polygons(lost) if p.area >= min_piece_area],
+        key=lambda p: -p.area,
+    )
+    lost_before = sum(p.area for p in pieces)
+
+    t0 = STRtree([P0[i] for i in land_ids])
+    claims: Dict[int, List[Polygon]] = defaultdict(list)
+    for pc in pieces:
+        rest = pc
+        owners = []
+        for j in t0.query(pc):
+            pid = land_ids[int(j)]
+            a = P0[pid].intersection(pc).area
+            if a > 0.02:
+                owners.append((a, pid))
+        owners.sort(key=lambda x: (-x[0], x[1]))
+        for _a, pid in owners:
+            if rest.area < 0.02:
+                break
+            for q in extract_polygons(P0[pid].intersection(rest)):
+                if q.area > 0.02:
+                    claims[pid].append(q)
+            rest = rest.difference(P0[pid])
+        for q in extract_polygons(rest):
+            if q.area > 0.5:
+                claims[-1].append(q)
+
+    adds: Dict[int, List[Polygon]] = defaultdict(list)
+    pending: List[Tuple[Polygon, Optional[int]]] = []
+    for pid, qs in claims.items():
+        if pid == -1:
+            pending += [(q, None) for q in qs]
+            continue
+        for q in qs:
+            if q.distance(P2[pid]) <= 0.1:
+                adds[pid].append(q)
+            else:
+                pending.append((q, pid))
+
+    for _it in range(8):
+        arr = [unary_union([P2[i]] + adds[i]) for i in land_ids]
+        tr = STRtree(arr)
+        nxt: List[Tuple[Polygon, Optional[int]]] = []
+        for q, orig in pending:
+            touch = [
+                land_ids[int(j)]
+                for j in tr.query(q.buffer(0.15))
+                if arr[int(j)].distance(q) <= 0.15
+            ]
+            if not touch:
+                nxt.append((q, orig))
+                continue
+            if orig in touch:
+                nid = orig
+            else:
+                nid = max(
+                    touch,
+                    key=lambda n: arr[land_ids.index(n)].buffer(0.3).intersection(q.buffer(0.3)).area,
+                )
+            adds[nid].append(q)
+        if len(nxt) == len(pending):
+            pending = nxt
+            break
+        pending = nxt
+
+    bridged = 0
+    for q, orig in sorted(pending, key=lambda x: -x[0].area):
+        cur = {i: unary_union([P2[i]] + adds[i]) for i in land_ids}
+        ds = sorted((cur[i].distance(q), i) for i in land_ids if cur[i].distance(q) < 500)
+        if not ds:
+            continue
+        d, nid = ds[0]
+        if orig is not None and cur[orig].distance(q) <= d * 1.5 + 1.0:
+            nid = orig
+        a, b = nearest_points(q, cur[nid])
+        corr = LineString([a, b]).buffer(0.03, cap_style=3)
+        adds[nid].append(unary_union([q, corr]))
+        bridged += 1
+
+    changed = sorted(adds)
+    allp: Dict[int, Polygon] = dict(P2)
+    for pid in changed:
+        g = make_valid(unary_union([P2[pid]] + [a.buffer(0.05, join_style=2) for a in adds[pid]]))
+        ps = extract_polygons(g)
+        if len(ps) > 1:
+            main = [p for p in ps if p.intersection(P2[pid]).area > 0.5 * min(p.area, P2[pid].area)]
+            g = unary_union(main) if main else max(ps, key=lambda p: p.area)
+            if g.geom_type != "Polygon":
+                g = max(extract_polygons(g), key=lambda p: p.area)
+        else:
+            g = ps[0]
+        allp[pid] = g
+
+    for _rnd in range(4):
+        arr = [allp[i] for i in land_ids]
+        tr = STRtree(arr)
+        bad = 0
+        for pid in changed:
+            pa = allp[pid]
+            for j in tr.query(pa):
+                nid = land_ids[int(j)]
+                if nid == pid:
+                    continue
+                pb = allp[nid]
+                if pa.intersects(pb) and pa.intersection(pb).area > 0.0005:
+                    bad += 1
+                    ps = extract_polygons(make_valid(pa.difference(pb.buffer(0.015))))
+                    if ps:
+                        best = max(ps, key=lambda p: p.intersection(P2[pid]).area)
+                        allp[pid] = best
+                        pa = best
+        if bad == 0:
+            break
+
+    for pid in changed:
+        p = eliminate_holes_with_slit(pick_best_polygon(make_valid(allp[pid])))
+        pts = round_ring(p.exterior.coords, decimals=2)
+        if not (len(pts) >= 3 and Polygon(pts).is_valid and Polygon(pts).area > 0.01):
+            pts = clean_rounded_ring(allp[pid], preserve_exact=True)
+        if is_placeholder_ring(pts) and not is_placeholder_ring(rings[pid]):
+            k = max(
+                range(len(pts)),
+                key=lambda i: (pts[i][0] - pts[(i + 1) % len(pts)][0]) ** 2
+                + (pts[i][1] - pts[(i + 1) % len(pts)][1]) ** 2,
+            )
+            a, b = pts[k], pts[(k + 1) % len(pts)]
+            mid = [round((a[0] + b[0]) / 2, 2), round((a[1] + b[1]) / 2, 2)]
+            cand = pts[: k + 1] + [mid] + pts[k + 1:]
+            if Polygon(cand).is_valid:
+                pts = cand
+        rings[pid] = pts
+    post_round_overlap_cleanup(rings, land_ids, STRAIT_PROTECTED_IDS, max_rounds=5)
+
+    U3 = unary_union([make_valid(Polygon(rings[pid])) for pid in land_ids])
+    lost_after = NE.intersection(U0).difference(U3)
+    return {
+        "lost_pieces": len(pieces),
+        "lost_area_before": round(lost_before, 1),
+        "lost_area_after": round(lost_after.area, 1),
+        "bridged_islands": bridged,
+        "receivers": len(changed),
+    }
+
 def run_rebuild(
     geom_in: Path = GEOM_PATH,
     geom_out: Path = GEOM_PATH,
@@ -728,6 +901,10 @@ def run_rebuild(
     anchors: Dict[int, Optional[Tuple[float, float]]] = {}
     sources: Dict[int, str] = {}
 
+    # Reference coverage of the input board (before any rebuild stage), used by
+    # the stage 7 global uncovered-land fill.
+    ref_land_polys: Dict[int, Polygon] = {}
+
     # Stage 1: Classify & repair all invalid polygons (land & sea)
     for p in provs:
         pid = int(p["id"])
@@ -751,6 +928,7 @@ def run_rebuild(
         else:
             land_ids.append(pid)
             land_polys[pid] = repair_geom(raw_poly, anchor=anchor_pt)
+            ref_land_polys[pid] = make_valid(raw_poly)
 
     print(f"[Track2] Stage 1 complete: {len(land_ids)} land, {len(sea_ids)} sea repaired.")
 
@@ -921,6 +1099,10 @@ def run_rebuild(
     if ov_pairs != 0:
         raise AssertionError(f"Expected 0 pairwise overlaps > 0.01 u2, got {ov_pairs} (area={ov_area:.4f})")
 
+    # Stage 7: global uncovered-land fill against the input board's coverage
+    fill_stats = global_uncovered_land_fill(ref_land_polys, rings, land_ids, ne_polys)
+    print(f"[Track2] Stage 7 global uncovered-land fill: {fill_stats}")
+
     # Stage 6: Update provinces payload & label anchors if needed
     updated_anchors = 0
     for p in provs:
@@ -948,6 +1130,7 @@ def run_rebuild(
         "bonifacio_world_px": round(bonifacio_w, 3),
         "dardanelles_world_px": round(dard_w, 3),
         "updated_anchors": updated_anchors,
+        "global_fill": fill_stats,
         "total_vertices": sum(len(p["points"]) for p in provs),
     }
 

@@ -291,5 +291,76 @@ class Track2IslandOnlyInflationTest(unittest.TestCase):
             self.assertEqual(pa.intersection(pc).area, 0.0)
             self.assertGreaterEqual(pa.distance(pc) * scale, lo)
 
+
+# Interior probe points (canvas x, y, gap area u^2) of the 32 NE10m land pieces
+# > 150 u^2 that the input board covered but the belt-limited Track 2 rebuild
+# left uncovered (Siberia/Krasnoyarsk, Mongolia/north China, Libya,
+# Mali/Sahara, India, Hunan/Hubei, Arctic islands, ...). The stage 7 global
+# uncovered-land fill must keep every one of them inside a land province.
+GLOBAL_FILL_GAP_PROBES = (
+    (6285.02, 287.45, 138038),
+    (6616.93, 993.69, 89284),
+    (4475.15, 1617.11, 23679),
+    (4013.52, 1999.75, 19040),
+    (5887.91, 1833.9, 11650),
+    (5689.21, 350.09, 10167),
+    (6600.51, 1594.2, 8340),
+    (4612.19, 1818.73, 7959),
+    (5309.69, 324.92, 5641),
+    (4434.49, 1828.57, 4227),
+    (4268.77, 1974.57, 2670),
+    (5714.73, 1805.38, 2551),
+    (4744.09, 1785.14, 2476),
+    (6784.66, 1631.03, 1110),
+    (5503.14, 394.39, 995),
+    (5213.96, 408.83, 747),
+    (6146.38, 1788.77, 650),
+    (5443.87, 380.71, 531),
+    (6574.64, 1594.5, 522),
+    (6207.21, 1788.1, 505),
+    (5094.06, 1788.11, 457),
+    (6541.47, 1790.12, 441),
+    (6656.23, 255.72, 366),
+    (3727.43, 1966.85, 363),
+    (6598.9, 653.5, 313),
+    (6330.85, 1789.55, 280),
+    (6048.21, 1598.84, 276),
+    (2908.19, 430.13, 276),
+    (6610.02, 269.49, 264),
+    (6399.79, 1782.1, 232),
+    (2461.06, 3869.76, 175),
+    (2858.15, 2358.47, 172),
+)
+
+
+class Track2GlobalUncoveredLandFillTest(unittest.TestCase):
+    """Regression guard: large NE10m land holes reopened by a rebuild stay closed."""
+
+    def test_large_uncovered_ne10m_land_gaps_are_filled(self) -> None:
+        from shapely import make_valid
+
+        geom = json.loads(GEOM_PATH.read_text(encoding="utf-8"))
+        base = {
+            int(p["id"]): p for p in json.loads(BASE_PATH.read_text(encoding="utf-8"))["provinces"]
+        }
+        land = []
+        for p in geom["provinces"]:
+            pid = int(p["id"])
+            b = base.get(pid, {})
+            is_sea = bool(
+                b.get("is_sea") or b.get("domain") == "sea" or b.get("terrain") == "ocean" or pid >= 950000
+            )
+            if not is_sea and len(p["points"]) >= 3:
+                land.append(make_valid(Polygon(p["points"])))
+        tree = STRtree(land)
+        self.assertEqual(len(GLOBAL_FILL_GAP_PROBES), 32)
+        missing = []
+        for x, y, area in GLOBAL_FILL_GAP_PROBES:
+            pt = Point(x, y)
+            if not any(land[int(j)].covers(pt) for j in tree.query(pt)):
+                missing.append((x, y, area))
+        self.assertEqual(missing, [], f"large NE10m land gaps uncovered again: {missing}")
+
+
 if __name__ == "__main__":
     unittest.main()

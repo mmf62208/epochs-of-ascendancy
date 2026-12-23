@@ -152,8 +152,8 @@ static func polygon_centroid(pts: PackedVector2Array) -> Vector2:
 ## deterministic geometry signature; no caller (MapRenderer.gd etc.) needs to change.
 const SMALL_TRUE_ISLAND_SIGNATURE_TOLERANCE: float = 0.2
 const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
-	Vector3(78.0, 4847.05, 1414.87),  # 710145 Cyprus
-	Vector3(20.0, 4381.43, 805.84),  # 710561 Byen København
+	Vector3(71.0, 4847.06, 1414.87),  # 710145 Cyprus
+	Vector3(18.0, 4381.44, 805.85),  # 710561 Byen København
 	Vector3(20.0, 4434.73, 821.26),  # 710564 Bornholm
 	Vector3(20.0, 4330.58, 815.80),  # 710567 Fyn
 	Vector3(20.0, 4618.31, 1377.36),  # 710583 Piraeus and Islands
@@ -177,7 +177,7 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(20.0, 3689.18, 1599.87),  # 710685 La Palma
 	Vector3(20.0, 3785.22, 1589.89),  # 710686 Lanzarote
 	Vector3(20.0, 3718.81, 1611.73),  # 710687 Tenerife
-	Vector3(39.0, 4548.99, 669.77),  # 710706 Åland
+	Vector3(63.0, 4549.32, 669.99),  # 710706 Åland
 	Vector3(20.0, 2694.46, 1967.18),  # 710803 Guadeloupe
 	Vector3(20.0, 2707.29, 2013.68),  # 710804 Martinique
 	Vector3(20.0, 5359.03, 3067.90),  # 710806 La Réunion
@@ -197,14 +197,14 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(34.0, 2604.66, 1908.62),  # 800696 Puerto Rico East
 	Vector3(36.0, 3728.16, 2118.74),  # 901949 Bolama
 	Vector3(19.0, 4293.31, 2342.33),  # 902122 Equatorial Guinea North
-	Vector3(51.0, 4865.53, 1405.64),  # 902130 Northern Cyprus
+	Vector3(60.0, 4865.59, 1405.60),  # 902130 Northern Cyprus
 	Vector3(36.0, 2525.97, 2085.87),  # 902301 Curaçao
 	Vector3(25.0, 2503.39, 2076.46),  # 902302 Aruba
 	Vector3(36.0, 2814.09, 1061.99),  # 902388 Miquelon-Langlade
 	Vector3(36.0, 696.07, 2965.65),  # 902395 Windward Islands
 	Vector3(36.0, 932.30, 2733.10),  # 902396 Marquesas Islands
 	Vector3(32.0, 515.09, 2390.66),  # 902397 Kiribati
-	Vector3(11.0, 2700.82, 2138.65),  # 902398 Trinidad and Tobago South
+	Vector3(18.0, 2700.83, 2138.64),  # 902398 Trinidad and Tobago South
 	Vector3(31.0, 2716.59, 2113.00),  # 902405 Eastern Tobago
 	Vector3(8.0, 2699.50, 1987.50),  # 902406 Saint Andrew
 	Vector3(25.0, 2621.97, 1922.61),  # 902407 Saint Croix
@@ -212,7 +212,7 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(57.0, 2246.80, 1876.09),  # 902422 Cayman Islands
 	Vector3(53.0, 5767.95, 4009.23),  # 902423 Heard Island and McDonald Islands
 	Vector3(20.0, 5273.12, 3812.06),  # 902425 Archipel des Crozet
-	Vector3(21.0, 5407.13, 3038.61),  # 902426 Mauritius North
+	Vector3(29.0, 5407.13, 3038.60),  # 902426 Mauritius North
 	Vector3(24.0, 5404.34, 3045.03),  # 902428 Mauritius South
 	Vector3(12.0, 5092.87, 2799.21),  # 902434 Comoros
 	Vector3(36.0, 4246.65, 2438.92),  # 902437 São Tomé
@@ -221,7 +221,7 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(46.0, 4047.10, 995.14),  # 902447 Jersey
 	Vector3(62.0, 3992.35, 847.60),  # 902448 Isle of Man
 	Vector3(36.0, 4541.18, 671.87),  # 902449 Eckerö
-	Vector3(36.0, 4548.13, 673.58),  # 902450 Jomala
+	Vector3(53.0, 4548.62, 673.77),  # 902450 Jomala
 	Vector3(23.0, 4553.69, 676.40),  # 902451 Lemland
 	Vector3(36.0, 3940.39, 612.28),  # 902452 Eysturoyar
 	Vector3(16.0, 6455.15, 2406.10),  # 902453 South West
