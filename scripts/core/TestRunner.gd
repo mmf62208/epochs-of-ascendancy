@@ -918,6 +918,9 @@ func _on_living_title_boot_closed(result: Dictionary) -> void:
 	if not has_meta("eoa_first_session_toast"):
 		set_meta("eoa_first_session_toast", true)
 		_toast_first_session_onboarding()
+	var od_scr: GDScript = load("res://scripts/ui/OpeningDecisionsPanel.gd") as GDScript
+	if od_scr != null and od_scr.has_method("maybe_present_after_title"):
+		od_scr.call("maybe_present_after_title", self, result)
 	# Play ae78507: hatch PASS, 4x/day undelivered — same computerUse hole.
 	# Smoke-only past-+6 via TopInfoBar 4x owner + advance_real_time.
 	if _smoke_advance_past_plus6_wanted():

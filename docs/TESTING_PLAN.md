@@ -8,6 +8,19 @@
 
 ## Recommended Testing Approach
 
+### 0-4b. Track 4B Day-1 opening postures (ITA / GER / JAP)
+
+`HeadlessOpeningDecisions4bTest` loads `data/decisions/opening_1936.json`, checks three choices per major (industry / military / diplomacy) with real NMM / pillar / equipment / relations effects, one-time apply + save round-trip without double-apply, no GER mutation when ITA picks, headless/AI `should_show=false`, panel Decide Later input release + reopen chip, and `data/tutorial/first_session_1936.json` md5 `1435ed36498cb4fb41dcca67043e124a`. Pure `test_opening_decisions_product` validates the JSON. Wired on `--quick` after `headless_history_briefing1`.
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_opening_decisions_product -v
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessOpeningDecisions4bTest.gd
+```
+
+Seed impact: **none**. Opening apply is player-only and never runs on `HeadlessPerf4LiveMultiAiDayTest` / year multi-AI. Pin `20fe9063de285f19d4f9b8a105abfd31` stays.
+
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

@@ -4,7 +4,7 @@
 #
 # Usage (from repo root):
 #   tools/eoa_full_test_gates.sh
-#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout, dr4 nation hints, dr4 focus tidy, dad build, jap guide, ita guide, history briefing, b4 dark gaps
+#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout, dr4 nation hints, dr4 focus tidy, dad build, jap guide, ita guide, history briefing, opening decisions 4b, b4 dark gaps
 #   tools/eoa_full_test_gates.sh --with-perf  # also map-tick perf sample
 #   tools/eoa_full_test_gates.sh --log DIR    # write logs under DIR (plus eoa-gates-step-timings.json)
 #
@@ -233,6 +233,7 @@ run_step unit_board_play_path \
     tools.map_generation.tests.test_map_resources_mapmode_product \
     tools.map_generation.tests.test_fac1a_airfield_icons \
     tools.map_generation.tests.test_startup_parity_inventory \
+    tools.map_generation.tests.test_opening_decisions_product \
     -v || fail
 
 run_step unit_save_path \
@@ -298,6 +299,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     log "FAIL headless_jap_guide1 GODOT_BUSY"
     log "FAIL headless_ita_guide1 GODOT_BUSY"
     log "FAIL headless_history_briefing1 GODOT_BUSY"
+    log "FAIL headless_opening_decisions4b GODOT_BUSY"
     log "FAIL headless_b4_dark_gaps1 GODOT_BUSY"
     FAILED=1
   else
@@ -900,6 +902,24 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_opening_decisions4b bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessOpeningDecisions4bTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_opening_decisions4b SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessOpeningDecisions4bTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_opening_decisions4b missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
     run_step headless_b4_dark_gaps1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
@@ -1466,6 +1486,24 @@ else
     fi
     if ! grep -q "HeadlessHistoryBriefing1Test: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_history_briefing1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+  run_step headless_opening_decisions4b bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessOpeningDecisions4bTest.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_opening_decisions4b SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessOpeningDecisions4bTest: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_opening_decisions4b missing RESULT=PASS"
       exit 1
     fi
     exit "$code"
