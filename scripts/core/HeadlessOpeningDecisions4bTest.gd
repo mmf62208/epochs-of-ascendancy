@@ -33,8 +33,8 @@ func _pass(msg: String) -> void:
 func _run() -> void:
 	_domain = load(DOMAIN_SRC) as GDScript
 	_panel_script = load(PANEL_SRC) as GDScript
-	if _domain == null or _panel_script == null:
-		_fail("domain or panel script missing")
+	if _domain == null or _panel_script == null or not _panel_script.can_instantiate():
+		_fail("domain or panel script missing/uninstantiable")
 		_finish()
 		return
 	_domain.call("reset_for_test")
@@ -44,6 +44,9 @@ func _run() -> void:
 	_test_apply_once_and_persist()
 	_test_ai_untouched()
 	await _test_panel_input()
+	await _test_ita_auto_present()
+	_test_tooltip_placement()
+	await _test_confirm_toast()
 	_domain.call("reset_for_test")
 	_finish()
 
@@ -308,6 +311,9 @@ func _on_applied(_tag: String, _cid: String) -> void:
 
 
 func _spawn(tag: String) -> Node:
+	if _panel_script == null or not _panel_script.can_instantiate():
+		_fail("panel script cannot instantiate")
+		return null
 	var panel: Node = _panel_script.new()
 	panel.name = "OpeningDecisionsHost"
 	root.add_child(panel)
@@ -356,6 +362,9 @@ func _test_panel_input() -> void:
 	_closed_n = 0
 	_applied_n = 0
 	var panel := _spawn("GER")
+	if panel == null:
+		_fail("GER panel spawn failed")
+		return
 	if not bool(panel.call("is_open")):
 		_fail("panel did not open")
 	var later := panel.find_child("BtnOpeningLater", true, false) as Button
@@ -369,7 +378,10 @@ func _test_panel_input() -> void:
 	var n_btns := 0
 	for tag_choice in ["ger_four_year_plan", "ger_wehrmacht_ready", "ger_anticomintern"]:
 		var b := panel.find_child("BtnOpeningChoice_%s" % tag_choice, true, false) as Button
-		if b == null or b.tooltip_text.strip_edges().is_empty():
+		var tip := ""
+		if b != null:
+			tip = str(b.get_meta("eoa_opening_tooltip", "")).strip_edges()
+		if b == null or tip.is_empty():
 			_fail("missing choice button/tooltip %s" % tag_choice)
 		else:
 			n_btns += 1
@@ -418,6 +430,9 @@ func _test_panel_input() -> void:
 	_closed_n = 0
 	_applied_n = 0
 	panel = _spawn("ITA")
+	if panel == null:
+		_fail("ITA panel spawn failed")
+		return
 	_press(panel, "BtnOpeningChoice_ita_autarky_iri")
 	if _applied_n != 1 or not bool(_domain.call("has_applied", "ITA")):
 		_fail("ITA pick did not apply")
@@ -425,6 +440,167 @@ func _test_panel_input() -> void:
 		_fail("ITA pick did not apply factory_output")
 	else:
 		_pass("ITA pick applies factory_output once")
+	_free_panel(panel)
+	await process_frame
+	_domain.call("reset_for_test")
+
+
+func _chip_up(panel: Node) -> bool:
+	var chip := panel.find_child("BtnOpeningChip", true, false) as Button
+	return chip != null and chip.visible
+
+
+func _spawn_waiting(_tag: String) -> Node:
+	if _panel_script == null or not _panel_script.can_instantiate():
+		_fail("panel script cannot instantiate")
+		return null
+	var panel: Node = _panel_script.new()
+	panel.name = "OpeningDecisionsHost"
+	root.add_child(panel)
+	if panel.has_signal("closed"):
+		panel.connect("closed", Callable(self, "_on_closed"))
+	if panel.has_signal("choice_applied"):
+		panel.connect("choice_applied", Callable(self, "_on_applied"))
+	return panel
+
+
+func _emit_dimmer(dimmer: ColorRect, pressed: bool, pos: Vector2) -> void:
+	if dimmer == null:
+		return
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = pressed
+	ev.position = pos
+	ev.global_position = pos
+	dimmer.gui_input.emit(ev)
+
+
+func _test_ita_auto_present() -> void:
+	_domain.call("reset_for_test")
+	var ger := _spawn_waiting("GER")
+	if ger == null:
+		_fail("GER waiting spawn failed")
+		return
+	ger.call("set_test_overlay_open", false)
+	ger.call("present_when_ready", "GER")
+	await process_frame
+	await process_frame
+	await process_frame
+	if not bool(ger.call("is_open")) or _chip_up(ger):
+		_fail("GER did not auto-present the card without briefing")
+	else:
+		_pass("GER auto-presents when no briefing overlay")
+	_free_panel(ger)
+	await process_frame
+	var panel := _spawn_waiting("ITA")
+	if panel == null:
+		_fail("ITA waiting spawn failed")
+		return
+	panel.call("set_test_overlay_open", true)
+	panel.call("present_when_ready", "ITA")
+	await process_frame
+	await process_frame
+	await process_frame
+	if bool(panel.call("is_open")):
+		_fail("ITA presented over a live briefing overlay")
+	elif not bool(panel.call("is_waiting_to_present")):
+		_fail("ITA did not wait for briefing")
+	elif _chip_up(panel):
+		_fail("ITA collapsed to Decide-Later chip while briefing was up")
+	else:
+		_pass("ITA waits on briefing instead of collapsing to chip")
+	_mouse(true, Vector2(12, 12))
+	var dimmer := panel.find_child("OpeningDimmer", true, false) as ColorRect
+	_emit_dimmer(dimmer, true, Vector2(12, 12))
+	if bool(panel.call("is_open")) or _chip_up(panel):
+		_fail("ITA dimmer click-through during wait opened or chipped")
+	else:
+		_pass("ITA wait ignores dimmer click-through")
+	_mouse(false, Vector2(12, 12))
+	panel.call("set_test_overlay_open", false)
+	await process_frame
+	await process_frame
+	if not bool(panel.call("is_open")):
+		_fail("ITA did not auto-present after briefing closed")
+	elif _chip_up(panel):
+		_fail("ITA still on Decide-Later chip after briefing closed")
+	else:
+		_pass("ITA auto-presents the card after briefing")
+	_mouse(true, Vector2(16, 16))
+	_emit_dimmer(dimmer, true, Vector2(16, 16))
+	_emit_dimmer(dimmer, false, Vector2(16, 16))
+	_mouse(false, Vector2(16, 16))
+	if not bool(panel.call("is_open")) or _chip_up(panel):
+		_fail("ITA dimmer leftover press dismissed the card")
+	else:
+		_pass("ITA open-frame dimmer leftover does not dismiss")
+	panel.call("skip_open_grace_for_test")
+	_emit_dimmer(dimmer, true, Vector2(20, 20))
+	_emit_dimmer(dimmer, false, Vector2(20, 20))
+	if bool(panel.call("is_open")):
+		_fail("fresh dimmer press+release after grace did not dismiss")
+	elif not _chip_up(panel):
+		_fail("fresh dimmer dismiss missing chip")
+	else:
+		_pass("fresh dimmer press+release after grace is Decide Later")
+	_free_panel(panel)
+	await process_frame
+	_domain.call("reset_for_test")
+
+
+func _test_tooltip_placement() -> void:
+	if _panel_script == null or not _panel_script.can_instantiate():
+		_fail("panel script cannot instantiate for tooltip")
+		return
+	var dummy: Node = _panel_script.new()
+	dummy.name = "OpeningDecisionsHostTip"
+	root.add_child(dummy)
+	var vp := Rect2(0, 0, 1280, 800)
+	var anc := Rect2(420, 240, 400, 40)
+	var placed: Rect2 = dummy.call("tooltip_placement", anc, Vector2(280, 72), vp)
+	if placed.position.x < 0.5 and placed.position.y < 0.5:
+		_fail("tooltip pinned at (0, 0): %s" % str(placed))
+	elif placed.position.y < 64.0:
+		_fail("tooltip covers top bar y=%s" % str(placed.position.y))
+	elif placed.position.x < 0.0 or placed.end.x > 1280.0 or placed.end.y > 800.0:
+		_fail("tooltip outside 1280x800: %s" % str(placed))
+	elif placed.position.distance_to(anc.position) > 420.0:
+		_fail("tooltip far from choice %s vs %s" % [str(placed), str(anc)])
+	else:
+		_pass("tooltip anchored near choice inside 1280x800")
+	var corner: Rect2 = dummy.call("tooltip_placement", Rect2(1180, 740, 80, 32), Vector2(300, 80), vp)
+	if corner.position.x < 0.5 and corner.position.y < 0.5:
+		_fail("corner tooltip at (0, 0)")
+	elif corner.position.y < 64.0 or corner.end.x > 1280.0 or corner.end.y > 800.0:
+		_fail("corner tooltip not clamped %s" % str(corner))
+	else:
+		_pass("corner tooltip clamped inside 1280x800 below top bar")
+	dummy.queue_free()
+
+
+func _test_confirm_toast() -> void:
+	_domain.call("reset_for_test")
+	_applied_n = 0
+	var panel := _spawn("JAP")
+	if panel == null:
+		_fail("JAP panel spawn failed")
+		return
+	_press(panel, "BtnOpeningChoice_jap_zaibatsu_drive")
+	await process_frame
+	var toast := panel.find_child("OpeningConfirmToast", true, false) as Control
+	var body := panel.find_child("OpeningConfirmToastLabel", true, false) as Label
+	if toast == null or not bool(panel.call("toast_is_visible")):
+		_fail("confirm toast missing after apply")
+	elif toast.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		_fail("confirm toast mouse_filter=%s" % str(toast.mouse_filter))
+	elif int(panel.call("toast_mouse_filter")) != Control.MOUSE_FILTER_IGNORE:
+		_fail("toast_mouse_filter not IGNORE")
+	elif body == null or not body.text.contains("Zaibatsu"):
+		_fail("toast missing posture title: %s" % (body.text if body != null else ""))
+	elif not str(panel.call("toast_text")).contains("Factory output"):
+		_fail("toast missing effect line: %s" % str(panel.call("toast_text")))
+	else:
+		_pass("confirm toast shows title + effect and IGNORE")
 	_free_panel(panel)
 	await process_frame
 	_domain.call("reset_for_test")

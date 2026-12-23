@@ -3,6 +3,11 @@
 ## Name does not end in Screen/Popup/View so MapViewInput never treats it as a
 ## sticky map-nav modal after close. Layer 119 while open (above the first-session
 ## guide); chip drops to 116.
+##
+## ITA 1936 history briefing (layer 117) used to sit under this card. A leftover
+## Begin / briefing-dismiss press hit the dimmer and collapsed ITA to the
+## Decide-Later chip. present_when_ready waits out that overlay, and the dimmer
+## needs a fresh press+release after an open-frame grace window.
 class_name OpeningDecisionsPanel
 extends CanvasLayer
 
@@ -16,11 +21,25 @@ const LAYER_OPEN := 119
 const LAYER_CHIP := 116
 const CARD_WIDTH := 520.0
 const CINZEL_PATH := "res://assets/fonts/Cinzel-VariableFont_wght.ttf"
+const OPEN_GRACE_MSEC := 400
+const TOP_BAR_CLEAR := 64.0
+const TOAST_SEC := 3.5
+const TOAST_FADE_SEC := 0.45
+const VIEW_W := 1280.0
+const VIEW_H := 800.0
+
 
 var _tag: String = ""
 var _open: bool = false
 var _closed_emitted: bool = false
 var _hide_after_release: bool = false
+var _waiting_present: bool = false
+var _pending_tag: String = ""
+var _defer_frames: int = 0
+var _opened_msec: int = 0
+var _dimmer_press_armed: bool = false
+var _block_dimmer_until_mouse_up: bool = false
+var _toast_left: float = 0.0
 var _host: Control
 var _dimmer: ColorRect
 var _card: PanelContainer
@@ -28,6 +47,10 @@ var _chip: Button
 var _title: Label
 var _sub: Label
 var _choices_box: VBoxContainer
+var _tip: PanelContainer
+var _tip_label: Label
+var _toast: PanelContainer
+var _toast_label: Label
 
 
 static func maybe_present_after_title(scene: Node, result: Dictionary) -> Node:
@@ -53,7 +76,7 @@ static func maybe_present_after_title(scene: Node, result: Dictionary) -> Node:
 	var existing: Node = scene.get_node_or_null(HOST_NAME)
 	if _Domain.should_show(snap):
 		var panel := _ensure_panel(scene, existing)
-		panel.call("present", tag)
+		panel.call("present_when_ready", tag)
 		return panel
 	if _Domain.should_show_chip(snap):
 		var chip_panel := _ensure_panel(scene, existing)
@@ -86,6 +109,10 @@ func is_open() -> bool:
 	return _open
 
 
+func is_waiting_to_present() -> bool:
+	return _waiting_present
+
+
 func is_holding_close_release() -> bool:
 	return _hide_after_release
 
@@ -94,14 +121,69 @@ func player_tag() -> String:
 	return _tag
 
 
+func set_test_overlay_open(on: bool) -> void:
+	set_meta("eoa_test_overlay_open", on)
+
+
+func skip_open_grace_for_test() -> void:
+	_opened_msec = Time.get_ticks_msec() - OPEN_GRACE_MSEC - 1
+	_block_dimmer_until_mouse_up = false
+	_dimmer_press_armed = false
+
+
+func toast_is_visible() -> bool:
+	return _toast != null and _toast.visible and _toast_left > 0.0
+
+
+func toast_mouse_filter() -> int:
+	if _toast == null:
+		return Control.MOUSE_FILTER_IGNORE
+	return _toast.mouse_filter
+
+
+func toast_text() -> String:
+	if _toast_label == null:
+		return ""
+	return _toast_label.text
+
+
+func tip_is_visible() -> bool:
+	return _tip != null and _tip.visible
+
+
+func present_when_ready(tag: String) -> void:
+	_build()
+	_pending_tag = tag.strip_edges().to_upper()
+	_waiting_present = true
+	# FirstSessionGuide starts the ITA/GER/JAP history briefing on the same
+	# boot_closed signal, often AFTER this panel is armed. Wait two process
+	# frames so that overlay is visible before we decide to pop the card.
+	_defer_frames = 2
+	_open = false
+	_closed_emitted = false
+	if _chip != null:
+		_chip.visible = false
+		_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _host != null:
+		_host.visible = false
+		_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_process(true)
+
+
 func present(tag: String) -> void:
+	_waiting_present = false
+	_pending_tag = ""
 	_build()
 	_tag = tag.strip_edges().to_upper()
 	_closed_emitted = false
 	_hide_after_release = false
 	_open = true
+	_opened_msec = Time.get_ticks_msec()
+	_dimmer_press_armed = false
+	_block_dimmer_until_mouse_up = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	layer = LAYER_OPEN
 	_fill_card()
+	_hide_tip()
 	if _host != null:
 		_host.visible = true
 		_host.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -119,6 +201,8 @@ func present(tag: String) -> void:
 
 
 func show_chip_only(tag: String) -> void:
+	_waiting_present = false
+	_pending_tag = ""
 	_build()
 	_tag = tag.strip_edges().to_upper()
 	_open = false
@@ -127,7 +211,7 @@ func show_chip_only(tag: String) -> void:
 	_release_overlay(false)
 	_show_chip()
 	set_process_input(false)
-	set_process(false)
+	set_process(_toast_left > 0.0)
 
 
 func handle_key(event: InputEvent) -> bool:
@@ -149,6 +233,56 @@ func handle_key(event: InputEvent) -> bool:
 		_decide_later()
 		return true
 	return false
+
+
+func intro_overlay_open() -> bool:
+	if has_meta("eoa_test_overlay_open"):
+		return bool(get_meta("eoa_test_overlay_open"))
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var bp := tree.root.find_child("HistoryBriefingPanel", true, false)
+	if bp != null and is_instance_valid(bp):
+		if bp.has_method("is_open") and bool(bp.call("is_open")):
+			return true
+		if bp.has_method("is_holding_close_release") and bool(bp.call("is_holding_close_release")):
+			return true
+	# FirstSessionGuide sets _briefing_active before the panel is always findable.
+	var guide := tree.root.get_node_or_null("FirstSessionGuide")
+	if guide != null and is_instance_valid(guide) and bool(guide.get("_briefing_active")):
+		return true
+	return false
+
+
+func tooltip_placement(anchor: Rect2, tip_size: Vector2, viewport: Rect2 = Rect2()) -> Rect2:
+	var vp := viewport
+	if vp.size.x < 1.0 or vp.size.y < 1.0:
+		vp = Rect2(0.0, 0.0, VIEW_W, VIEW_H)
+	var sz := Vector2(maxf(tip_size.x, 48.0), maxf(tip_size.y, 24.0))
+	var placed := RetrowaveTheme.clamp_tooltip_rect(sz, vp, anchor)
+	if placed.position.x < 0.5 and placed.position.y < 0.5 and (anchor.position.x > 1.0 or anchor.position.y > 1.0):
+		placed.position = Vector2(anchor.position.x, anchor.position.y + maxf(anchor.size.y, 1.0) + 4.0)
+	if placed.position.y < TOP_BAR_CLEAR:
+		var below := anchor.position.y + maxf(anchor.size.y, 1.0) + 4.0
+		if below + placed.size.y <= vp.position.y + vp.size.y:
+			placed.position.y = maxf(below, TOP_BAR_CLEAR)
+		else:
+			placed.position.y = TOP_BAR_CLEAR
+	var max_x := vp.position.x + vp.size.x - placed.size.x - 4.0
+	var max_y := vp.position.y + vp.size.y - placed.size.y - 4.0
+	placed.position.x = clampf(placed.position.x, vp.position.x + 4.0, maxf(max_x, vp.position.x + 4.0))
+	placed.position.y = clampf(placed.position.y, TOP_BAR_CLEAR, maxf(max_y, TOP_BAR_CLEAR))
+	return placed
+
+
+func show_choice_tooltip_for_test(choice_id: String) -> Rect2:
+	var btn := find_child("BtnOpeningChoice_%s" % choice_id, true, false) as Control
+	if btn == null:
+		return Rect2()
+	_show_tip_for(btn, str(btn.get_meta("eoa_opening_tooltip", "")))
+	if _tip == null or not _tip.visible:
+		return Rect2()
+	return _tip.get_global_rect()
 
 
 func _build() -> void:
@@ -225,6 +359,57 @@ func _build() -> void:
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_primary_button(_chip)
 	add_child(_chip)
+	_tip = PanelContainer.new()
+	_tip.name = "OpeningChoiceTip"
+	_tip.visible = false
+	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip.z_index = 20
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_detail_panel_flat(_tip)
+	_tip_label = Label.new()
+	_tip_label.name = "OpeningChoiceTipLabel"
+	_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tip_label.custom_minimum_size = Vector2(280.0, 0)
+	_tip_label.add_theme_font_size_override("font_size", 13)
+	_tip_label.add_theme_color_override("font_color", RetrowaveTheme.TEXT_PRIMARY if typeof(RetrowaveTheme) != TYPE_NIL else Color("#eef2ff"))
+	var tip_pad := MarginContainer.new()
+	tip_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tip_pad.add_theme_constant_override("margin_left", 10)
+	tip_pad.add_theme_constant_override("margin_right", 10)
+	tip_pad.add_theme_constant_override("margin_top", 8)
+	tip_pad.add_theme_constant_override("margin_bottom", 8)
+	tip_pad.add_child(_tip_label)
+	_tip.add_child(tip_pad)
+	add_child(_tip)
+	_toast = PanelContainer.new()
+	_toast.name = "OpeningConfirmToast"
+	_toast.visible = false
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.process_mode = Node.PROCESS_MODE_ALWAYS
+	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast.offset_left = -260.0
+	_toast.offset_right = 260.0
+	_toast.offset_top = TOP_BAR_CLEAR + 8.0
+	_toast.offset_bottom = TOP_BAR_CLEAR + 72.0
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_info_panel_flat(_toast)
+	_toast_label = Label.new()
+	_toast_label.name = "OpeningConfirmToastLabel"
+	_toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_label.add_theme_font_size_override("font_size", 14)
+	_toast_label.add_theme_color_override("font_color", RetrowaveTheme.CYAN if typeof(RetrowaveTheme) != TYPE_NIL else Color("#33e6ff"))
+	var toast_pad := MarginContainer.new()
+	toast_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_pad.add_theme_constant_override("margin_left", 14)
+	toast_pad.add_theme_constant_override("margin_right", 14)
+	toast_pad.add_theme_constant_override("margin_top", 10)
+	toast_pad.add_theme_constant_override("margin_bottom", 10)
+	toast_pad.add_child(_toast_label)
+	_toast.add_child(toast_pad)
+	add_child(_toast)
 	_host.visible = false
 
 
@@ -300,15 +485,76 @@ func _make_choice_row(choice: Dictionary, index: int) -> Control:
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_primary_button(btn)
 	var tooltip := _Domain.build_tooltip(choice)
-	btn.tooltip_text = tooltip
+	btn.set_meta("eoa_opening_tooltip", tooltip)
+	wrap.set_meta("eoa_opening_tooltip", tooltip)
 	var cid := str(choice.get("id", ""))
 	btn.pressed.connect(func() -> void: _pick(cid))
+	btn.mouse_entered.connect(func() -> void: _show_tip_for(btn, tooltip))
+	btn.mouse_exited.connect(_hide_tip)
+	wrap.mouse_entered.connect(func() -> void: _show_tip_for(wrap, tooltip))
+	wrap.mouse_exited.connect(_hide_tip)
 	col.add_child(btn)
 	var body := _make_label("OpeningChoiceBody_%s" % cid, 12, RetrowaveTheme.TEXT_PRIMARY if typeof(RetrowaveTheme) != TYPE_NIL else Color("#eef2ff"))
 	body.text = str(choice.get("summary", ""))
-	body.tooltip_text = tooltip
 	col.add_child(body)
 	return wrap
+
+
+func _show_tip_for(anchor_ctl: Control, text: String) -> void:
+	if _tip == null or _tip_label == null or not _open:
+		return
+	var body := text.strip_edges()
+	if body.is_empty():
+		_hide_tip()
+		return
+	_tip_label.text = body
+	_tip.visible = true
+	_tip.reset_size()
+	var sz := _tip.get_combined_minimum_size()
+	if sz.x < 48.0:
+		sz.x = 280.0
+	if sz.y < 24.0:
+		sz.y = 48.0
+	var vp := Rect2(0.0, 0.0, VIEW_W, VIEW_H)
+	var tree_vp := get_viewport()
+	if tree_vp != null:
+		var vis := tree_vp.get_visible_rect()
+		if vis.size.x >= 1.0 and vis.size.y >= 1.0:
+			vp = vis
+	var anc := Rect2(Vector2(120.0, 180.0), Vector2(400.0, 36.0))
+	if anchor_ctl != null and is_instance_valid(anchor_ctl):
+		anc = anchor_ctl.get_global_rect()
+	# CanvasLayer engine PopupTooltips report (0,0). If the button rect is
+	# still origin, fall back to the cursor so the custom tip never pins there.
+	if anc.position.x < 0.5 and anc.position.y < 0.5:
+		var mouse := Vector2.ZERO
+		if tree_vp != null:
+			mouse = tree_vp.get_mouse_position()
+		if mouse.x > 1.0 or mouse.y > TOP_BAR_CLEAR:
+			anc = Rect2(mouse + Vector2(12.0, 16.0), Vector2(24.0, 24.0))
+		else:
+			anc = Rect2(Vector2(120.0, 180.0), Vector2(400.0, 36.0))
+	var placed := tooltip_placement(anc, sz, vp)
+	_tip.global_position = placed.position
+	_tip.size = placed.size
+	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _hide_tip() -> void:
+	if _tip != null:
+		_tip.visible = false
+
+
+func _show_confirm_toast(choice: Dictionary) -> void:
+	if _toast == null or _toast_label == null:
+		return
+	_toast_label.text = _Domain.confirm_line(choice)
+	_toast.visible = true
+	_toast.modulate = Color(1, 1, 1, 1)
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_left = TOAST_SEC
+	set_process(true)
 
 
 func _input(event: InputEvent) -> void:
@@ -319,11 +565,40 @@ func _input(event: InputEvent) -> void:
 		vp.set_input_as_handled()
 
 
-func _process(_delta: float) -> void:
-	if not _hide_after_release:
-		return
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+func _process(delta: float) -> void:
+	if _waiting_present:
+		_try_flush_pending()
+	if _block_dimmer_until_mouse_up and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_block_dimmer_until_mouse_up = false
+		_dimmer_press_armed = false
+		_opened_msec = Time.get_ticks_msec()
+	if _hide_after_release and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_finish_close_hide()
+	if _toast_left > 0.0:
+		_toast_left -= delta
+		if _toast != null:
+			if _toast_left <= 0.0:
+				_toast.visible = false
+				_toast_left = 0.0
+			elif _toast_left < TOAST_FADE_SEC:
+				var a := clampf(_toast_left / TOAST_FADE_SEC, 0.0, 1.0)
+				_toast.modulate = Color(1, 1, 1, a)
+	if not _open and not _waiting_present and not _hide_after_release and _toast_left <= 0.0:
+		set_process(false)
+
+
+func _try_flush_pending() -> void:
+	if not _waiting_present:
+		return
+	if _defer_frames > 0:
+		_defer_frames -= 1
+		return
+	if intro_overlay_open():
+		return
+	var tag := _pending_tag
+	_waiting_present = false
+	_pending_tag = ""
+	present(tag)
 
 
 func _on_dimmer_gui(event: InputEvent) -> void:
@@ -332,18 +607,30 @@ func _on_dimmer_gui(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton):
 		return
 	var mb := event as InputEventMouseButton
-	if mb.button_index != MOUSE_BUTTON_LEFT or not mb.pressed:
+	if mb.button_index != MOUSE_BUTTON_LEFT:
 		return
+	if _block_dimmer_until_mouse_up:
+		return
+	if Time.get_ticks_msec() - _opened_msec < OPEN_GRACE_MSEC:
+		return
+	if mb.pressed:
+		_dimmer_press_armed = true
+		return
+	if not _dimmer_press_armed:
+		return
+	_dimmer_press_armed = false
 	_decide_later()
 
 
 func _pick(choice_id: String) -> void:
 	if not _open:
 		return
+	var choice := _Domain.choice_by_id(_tag, choice_id)
 	var result: Dictionary = _Domain.apply_choice(_tag, choice_id)
 	if not bool(result.get("ok", false)):
 		return
 	choice_applied.emit(_tag, choice_id)
+	_show_confirm_toast(choice)
 	_close(false)
 
 
@@ -365,7 +652,10 @@ func _close(keep_chip: bool) -> void:
 		return
 	_closed_emitted = true
 	_open = false
+	_waiting_present = false
+	_dimmer_press_armed = false
 	set_process_input(false)
+	_hide_tip()
 	_CloseReleaseSwallow.arm_from(self)
 	_release_focus()
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _host != null:
@@ -388,7 +678,8 @@ func _finish_close_hide() -> void:
 	if has_meta("eoa_opening_keep_chip"):
 		remove_meta("eoa_opening_keep_chip")
 	_release_overlay(keep)
-	set_process(false)
+	if _toast_left <= 0.0:
+		set_process(false)
 
 
 func _release_overlay(keep_chip: bool) -> void:

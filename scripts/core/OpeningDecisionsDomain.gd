@@ -467,6 +467,22 @@ static func build_tooltip(choice: Dictionary) -> String:
 	return "\n".join(_required_tooltip_fragments(choice))
 
 
+static func confirm_line(choice: Dictionary) -> String:
+	var title := str(choice.get("title", "")).strip_edges()
+	var tip := build_tooltip(choice)
+	var first := ""
+	for line in tip.split("\n"):
+		var bit := str(line).strip_edges().trim_prefix("•").strip_edges()
+		if not bit.is_empty():
+			first = bit
+			break
+	if title.is_empty():
+		return first
+	if first.is_empty():
+		return title
+	return "%s — %s" % [title, first]
+
+
 static func _required_tooltip_fragments(choice: Dictionary) -> PackedStringArray:
 	var lines: PackedStringArray = []
 	var months := duration_months()
