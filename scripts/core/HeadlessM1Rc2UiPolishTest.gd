@@ -159,8 +159,14 @@ func _test_starting_pools() -> void:
 		_fail("SOV 1936 infantry pool still Kar98k")
 	elif StartingDesignPools.infantry("JAP", 1936) == "infantry_k98_bolt_action":
 		_fail("JAP 1936 infantry pool still Kar98k")
+	elif StartingDesignPools.infantry("USA", 1936) != "infantry_m1903_springfield":
+		_fail("USA 1936 infantry pool is %s (expected Springfield)" % StartingDesignPools.infantry("USA", 1936))
+	elif StartingDesignPools.infantry("USA", 1936) == "infantry_m1_garand":
+		_fail("USA 1936 infantry pool still M1 Garand")
+	elif StartingDesignPools.infantry("USA", 1942) != "infantry_m1_garand":
+		_fail("USA 1942 infantry should restore M1 Garand")
 	else:
-		_pass("ITA/ENG/FRA/SOV/JAP 1936 infantry pools are national, not Kar98k")
+		_pass("ITA/ENG/FRA/SOV/JAP/USA 1936 infantry pools are national (USA Springfield; Garand 1942)")
 	if StartingDesignPools.armor("USA", 1936) == "m4_sherman_medium_tank":
 		_fail("USA 1936 armor pool still Sherman")
 	elif StartingDesignPools.armor("USA", 1936) != "usa_armor_1936":

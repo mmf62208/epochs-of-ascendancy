@@ -19,6 +19,18 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
 
 ## Recommended Testing Approach
 
+### 0-4a. Default 1936 factory queues + free factories (TRACK 4A)
+
+`data/production/starting_queues_1936.json` + `StartingQueues1936.gd` assign nation/era-appropriate Day-1 lines and leave ~30% of military factories free. Canonical rifles (PR #261 IDs): Carcano / Kar98k / Arisaka Type 38 / Lee-Enfield / MAS-36 / Springfield / Mosin / wz.98. USA 1936 is Springfield — Garand is barred from Day-1 queues. `oob_*` bootstrap is gated by `#261` `StartingDesignPools` nation/era **and** `boot_design_allowed` (rejects ITA Kar98k, USA/ENG Sherman, GER Panzer III J, FRA SOMUA, SOV T-34, USA Garand).
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_starting_queues_1936 -v
+tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessStartingQueues1936Test.gd
+md5sum data/tutorial/first_session_1936.json   # expect 1435ed36498cb4fb41dcca67043e124a
+```
+
+**Seed:** Day-1 factory allocations feed production ticks. Flag pin `20fe9063de285f19d4f9b8a105abfd31` for re-verify on `cachyos-miniH1` after `#261` merges.
+
 ### 0-4b. Track 4B Day-1 opening postures (ITA / GER / JAP)
 
 `HeadlessOpeningDecisions4bTest` loads `data/decisions/opening_1936.json`, checks three choices per major (industry / military / diplomacy) with real NMM / pillar / equipment / relations effects, one-time apply + save round-trip without double-apply, no GER mutation when ITA picks, headless/AI `should_show=false`, panel Decide Later input release + reopen chip, ITA auto-present waiting on briefing (no Decide-Later chip), dimmer click-through grace, tooltip placement near the choice inside 1280×800 (not `(0,0)`), apply confirmation toast `MOUSE_FILTER_IGNORE`, **1280×800 ITA/GER guide overlap** (guide hidden or zero intersection while the opening card is up on auto-present and chip-reopen; guide can display after Decide Later / apply), and `data/tutorial/first_session_1936.json` md5 `1435ed36498cb4fb41dcca67043e124a`. Pure `test_opening_decisions_product` validates the JSON. Wired on `--quick` after `headless_history_briefing1`.
@@ -62,6 +74,7 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
 ```
 
 Godot 4.7 live check: ITA 1936 → skip briefing → Command Center → Return to Title → Begin as ITA again → WASD, wheel, and a Rome click must work. Select a unit, wait through a 7-day autosave (or pause), Esc and Units-off must clear the card.
+
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

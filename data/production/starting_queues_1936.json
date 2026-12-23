@@ -1,0 +1,127 @@
+{
+  "id": "starting_queues_1936",
+  "year": 1936,
+  "description": "Default 1936 factory queues: nation- and era-appropriate designs, with a reserved pool of free (unassigned) military/naval factories on Day 1.",
+  "target_free_fraction": 0.30,
+  "min_free_military": 2,
+  "min_free_naval_slots": 1,
+  "banned_designs": [
+    "tiger_i_heavy_tank",
+    "panzer_iii_j_medium",
+    "m4_sherman_medium_tank",
+    "m4a3e8_sherman_medium",
+    "p51d_mustang",
+    "b17g_fortress",
+    "spitfire_mk9_fighter",
+    "fletcher_class_destroyer",
+    "yamato_battleship",
+    "a6m_zero_fighter",
+    "bf109g_fighter",
+    "bismarck_battleship",
+    "t34_medium_tank",
+    "somua_s35_medium",
+    "m3_stuart_light_tank",
+    "infantry_m16a1",
+    "infantry_stg44_assault_rifle",
+    "king_george_v_class_bb",
+    "infantry_m1_garand"
+  ],
+  "banned_unlock_years_from": 1937,
+  "countries": {
+    "GER": {
+      "infantry_design": "infantry_k98_bolt_action",
+      "military": [
+        "infantry_k98_bolt_action",
+        "ger_armor_1936",
+        "ger_fighter_1936"
+      ],
+      "naval": [
+        "z_class_destroyer_1936",
+        "type_viia_uboat_1936"
+      ]
+    },
+    "ITA": {
+      "infantry_design": "infantry_carcano_m91",
+      "military": [
+        "infantry_carcano_m91",
+        "cv33_tankette",
+        "ita_fighter_1936"
+      ],
+      "naval": [
+        "navigatori_destroyer_1936",
+        "vittorio_veneto_bb_1936"
+      ]
+    },
+    "JAP": {
+      "infantry_design": "infantry_arisaka_type38",
+      "military": [
+        "infantry_arisaka_type38",
+        "jap_armor_1936",
+        "jap_fighter_1936"
+      ],
+      "naval": [
+        "fubuki_class_1936",
+        "mogami_class_1936"
+      ]
+    },
+    "ENG": {
+      "infantry_design": "infantry_lee_enfield",
+      "military": [
+        "infantry_lee_enfield",
+        "eng_armor_1936",
+        "eng_fighter_1936"
+      ],
+      "naval": [
+        "tribal_class_1936",
+        "queen_elizabeth_bb_1936"
+      ]
+    },
+    "FRA": {
+      "infantry_design": "infantry_mas36",
+      "military": [
+        "infantry_mas36",
+        "fra_armor_1936",
+        "fra_fighter_1936"
+      ],
+      "naval": [
+        "le_fantasque_1936",
+        "dunkerque_class_1936"
+      ]
+    },
+    "USA": {
+      "infantry_design": "infantry_m1903_springfield",
+      "military": [
+        "infantry_m1903_springfield",
+        "usa_armor_1936",
+        "usa_fighter_1936"
+      ],
+      "naval": [
+        "fletcher_precursor_1936",
+        "northampton_class_1936"
+      ]
+    },
+    "SOV": {
+      "infantry_design": "infantry_mosin_nagant",
+      "military": [
+        "infantry_mosin_nagant",
+        "sov_armor_1936",
+        "sov_fighter_1936"
+      ],
+      "naval": [
+        "shchuka_sub_1936",
+        "kirov_class_1936"
+      ]
+    },
+    "POL": {
+      "infantry_design": "infantry_wz98_mauser",
+      "military": [
+        "infantry_wz98_mauser",
+        "pol_armor_1936",
+        "pol_fighter_1936"
+      ],
+      "naval": [
+        "grom_class_1936"
+      ]
+    }
+  }
+}
