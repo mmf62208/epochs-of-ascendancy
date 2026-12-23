@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **M1 RC v2 HUD** | Draft HOLD PR **#260** live-smoke r3: `MarchSelectHint` stacked below Map: Political; cyan strip + NEXT below that; Airfield Build keeps `special_site_id` so Queued vs Busy is correct; SettingsPin 8px left pad. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited. |
 | **Human** | Not required for units. When you do open the map: Maginot chips sit on the hex (centroid), player is GER. M6 20d/60d still open. |
 | **Machine** | `--quick` **PASS** + `HeadlessWorldAccurateUnitOrderLoopTest` **RESULT=PASS** (organize/train/priority included). Soft 30fps still FAIL honest. |
 | **Track 4C 4-core walkthrough** | Draft **HOLD** `cursor/hands-on-4core-walkthrough-a179`. Compact Option 1 first-turn walkthrough (unit / factory / tech / agent / unpause+save) + loading-screen welcome guard. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. Guard `HeadlessFirstSessionWalkthrough4cTest` on `--quick`. `MapRenderer.gd` unedited. Seed `20fe9063`. |

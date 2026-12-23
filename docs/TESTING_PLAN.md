@@ -23,6 +23,20 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
 
 Ship (`cachyos-miniH1`): same command, then `tools/eoa_full_test_gates.sh --quick`. Stay DRAFT / HOLD.
 
+### 0-m1-rc2-hud. Notification log, AI toast filter, Province Info construction
+
+`HeadlessNotificationLog1Test` covers toast filter (drop routine AI infra/doctrine/tech, keep player + war/diplomacy), doubled 12s default, manual-dismiss, news_history still recording filtered items, Menu Notification Log API, Settings inject, and a **real Pause/Settings `MainMenu` at 1280×800** so SETTINGS/Mute stay on-screen while NOTIFICATIONS / Toast duration / manual-dismiss sit inside `SettingsPinScroll` with an 8px left pad. `HeadlessProvinceConstruction1Test` covers Province Info construction rows (infra/airfield/factory/port), coastal port without an existing port, Queued vs Busy (including a **real Airfield Build click** then re-render), scrollbar consume of the native `VScrollBar` + last-row pad, and a **1280×800 bounding-rect** assert that `MarchSelectHint`, the cyan `FirstSessionTipStrip`, and NEXT do not overlap `Map: Political` or each other. Wired on `--quick` after `headless_b4_dark_gaps1`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessNotificationLog1Test.gd
+
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessProvinceConstruction1Test.gd
+```
+
 ### 0-p0-rtt-input. P0 Return-to-Title and unit-selection input lockup
 
 M1 RC v2 playtest: after Italy 1936 → Return to Title → Begin as ITA again, WASD / wheel zoom / map clicks were dead. During play around the March 1 autosave, unit selection could stick so neither Esc nor the Units toggle cleared it.
@@ -39,7 +53,6 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
 ```
 
 Godot 4.7 live check: ITA 1936 → skip briefing → Command Center → Return to Title → Begin as ITA again → WASD, wheel, and a Rome click must work. Select a unit, wait through a 7-day autosave (or pause), Esc and Units-off must clear the card.
-
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

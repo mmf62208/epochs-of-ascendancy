@@ -57,7 +57,9 @@ class ProvincialProject:
 	func get_current_work_per_day() -> float:
 		var total := work_per_day_base
 		for key in modifiers:
-			total += float(modifiers[key])
+			var v: Variant = modifiers[key]
+			if v is float or v is int:
+				total += float(v)
 		return maxf(0.05, total)
 
 	func get_progress_percent() -> float:
@@ -456,7 +458,16 @@ func _calculate_base_work_rate(province: Province, axis: String, country_tag: St
 
 
 func _refresh_project_modifiers(proj: ProvincialProject, province: Province) -> void:
+	# Identity keys must survive the daily modifier rebuild. Clearing
+	# special_site_id made every construction row show Busy (none Queued).
+	var keep: Dictionary = {}
+	for k in ["special_site_id", "special_site", "upgrade_target_id", "site_instance"]:
+		if proj.modifiers.has(k):
+			keep[k] = proj.modifiers[k]
 	proj.modifiers.clear()
+	for k_any in keep.keys():
+		var k := str(k_any)
+		proj.modifiers[k] = keep[k]
 
 	# Engineer bonus (reuse the excellent existing detection)
 	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_engineer_brigades_in_province"):
@@ -927,10 +938,14 @@ func get_project_status(province_id: int) -> Dictionary:
 	var p: Province = null
 	if typeof(MapManager) != TYPE_NIL:
 		p = MapManager.get_province(province_id)
+	var mods: Dictionary = proj.modifiers.duplicate()
+	var site_id := str(mods.get("special_site_id", mods.get("special_site", mods.get("upgrade_target_id", ""))))
 
 	return {
 		"active": true,
 		"axis": proj.axis,
+		"kind": proj.axis,
+		"type": proj.axis,
 		"progress": proj.progress,
 		"eta_days": proj.get_eta_days(),
 		"days_remaining": proj.days_remaining,
@@ -939,7 +954,11 @@ func get_project_status(province_id: int) -> Dictionary:
 		"starting_level": proj.starting_level,
 		"owner": proj.owner_tag,
 		"is_sabotaged": proj.modifiers.has("sabotage") and float(proj.modifiers["sabotage"]) < -0.1,
-		"modifiers": proj.modifiers.duplicate(),
+		"modifiers": mods,
+		"special_site_id": site_id,
+		"site_id": site_id,
+		"building": site_id,
+		"project_id": proj.get_id(),
 		"current_infra": p.infrastructure if p else 0,
 		"current_dev": p.development_level if p else 0,
 		"build_road_spine": proj.build_road_spine,
