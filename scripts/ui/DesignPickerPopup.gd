@@ -1232,8 +1232,11 @@ func _on_design_activated(index: int) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE and _is_searching():
-			search_edit.text = ""
+		if event.keycode == KEY_ESCAPE:
+			if _is_searching():
+				search_edit.text = ""
+			else:
+				_on_cancel_pressed()
 			get_viewport().set_input_as_handled()
 
 
@@ -1393,10 +1396,13 @@ func _on_confirm_pressed() -> void:
 	var warning: RetoolingWarningPopup = warning_scene.instantiate() as RetoolingWarningPopup
 	if warning == null:
 		return
+	for c in get_tree().root.get_children():
+		if c is RetoolingWarningPopup and is_instance_valid(c):
+			(c as Window).hide()
+			c.call_deferred("queue_free")
 	warning.factory_id = factory_id
 	warning.new_design = selected_design
 	get_tree().root.add_child(warning)
-	warning.popup_centered()
 	hide()
 	call_deferred("queue_free")
 

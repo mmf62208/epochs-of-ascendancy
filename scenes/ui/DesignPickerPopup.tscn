@@ -6,8 +6,8 @@
 transparent_bg = true
 title = "Select Production Design"
 initial_position = 1
-size = Vector2i(520, 600)
-wrap_controls = true
+size = Vector2i(760, 560)
+wrap_controls = false
 unresizable = false
 script = ExtResource("1_picker")
 

@@ -488,7 +488,6 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 	change_btn.text = "Change design"
 	change_btn.custom_minimum_size = Vector2(118, 30)
 	change_btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	change_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	change_btn.tooltip_text = "Pick a new design for this factory line."
 	RetrowaveTheme.style_primary_button(change_btn)
 	change_btn.pressed.connect(_on_change_pressed.bind(summary))
@@ -690,6 +689,12 @@ func _on_details_pressed(summary: Dictionary) -> void:
 
 
 func _on_change_pressed(summary: Dictionary) -> void:
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		for c in tree.root.get_children():
+			if (c is DesignPickerPopup or c is RetoolingWarningPopup) and is_instance_valid(c):
+				(c as Window).hide()
+				c.call_deferred("queue_free")
 	var picker_scene: PackedScene = load("res://scenes/ui/DesignPickerPopup.tscn")
 	if picker_scene == null:
 		push_warning("DesignPickerPopup.tscn not found")
@@ -702,7 +707,6 @@ func _on_change_pressed(summary: Dictionary) -> void:
 	picker.factory_id = int(summary.get("factory_id", 0))
 	picker.country_tag = country_tag
 	get_tree().root.add_child(picker)
-	picker.popup_centered()
 
 
 

@@ -1957,7 +1957,10 @@ func _handoff_after_briefing() -> void:
 	var snap := _snapshot_now()
 	var tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
 	var has := TutorialGuideDomain.has_guide_for(tag, bool(snap.get("dad_build", false)))
-	# Dedupe P1 #13: Italy already received its 1936 opening briefing; do not stack a second opening popup immediately after closing it.
+	# Dedupe P1 #13: Italy already received its 1936 opening briefing; if the guide auto-starts, go straight to it with no redundant pause notice.
+	if has and (TutorialGuideDomain.should_auto_start(snap, _progress) or _force_start):
+		_eval_now()
+		return
 	if tag == "ITA" and not _force_start:
 		if _clock_is_paused():
 			_toast_paused_ready()
@@ -1965,14 +1968,20 @@ func _handoff_after_briefing() -> void:
 	if has and TutorialGuideDomain.should_show_prompt(snap, _progress):
 		_show_prompt()
 		return
-	if has and (TutorialGuideDomain.should_auto_start(snap, _progress) or _force_start):
-		_eval_now()
-		return
 	if _clock_is_paused():
 		_toast_paused_ready()
 
 
 func _toast_paused_ready() -> void:
+	if _briefing_active or _force_start:
+		return
+	if _card != null and is_instance_valid(_card) and _card.visible:
+		return
+	if _prompt != null and is_instance_valid(_prompt) and _prompt.visible:
+		return
+	var snap := _snapshot_now()
+	if TutorialGuideDomain.should_auto_start(snap, _progress) or TutorialGuideDomain.should_show_prompt(snap, _progress):
+		return
 	if typeof(LeaderEventUI) == TYPE_NIL:
 		return
 	if LeaderEventUI.has_method("show_toast"):

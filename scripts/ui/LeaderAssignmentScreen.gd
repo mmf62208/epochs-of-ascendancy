@@ -355,9 +355,9 @@ func _on_national_spirits_pressed() -> void:
 		return
 	screen.country_tag = country_tag
 	screen.name = "NationalSpiritsScreen"
-	screen.z_index = 55
 	host.add_child(screen)
-	screen.move_to_front()
+	screen.bring_to_front()
+	screen.z_index = maxi(screen.z_index, z_index + 5)
 
 
 func _setup_pending_replacements_badge() -> void:
@@ -718,10 +718,32 @@ func _populate_unassigned_formations() -> void:
 	for child in formations_content.get_children():
 		child.queue_free()
 
-	var available_formations: Array[Dictionary] = LeaderManager.get_available_formations(country_tag)
+	var raw_formations: Array[Dictionary] = LeaderManager.get_available_formations(country_tag)
+	var ltype := _selected_leader_type_for(_selected_leader_id)
+	var is_admiral := ltype in ["admiral", "naval", "fleet_admiral", "grand_admiral"]
+	var is_air := ltype in ["air_marshal", "air", "air_general"]
+	var is_land := ltype in ["general", "field_marshal", "army", "land"]
+	var available_formations: Array[Dictionary] = []
+	for f in raw_formations:
+		var f_naval := _is_naval_formation_dict(f)
+		var f_air := _is_air_formation_dict(f)
+		if is_admiral and not f_naval:
+			continue
+		if is_air and not f_air:
+			continue
+		if is_land and (f_naval or f_air):
+			continue
+		available_formations.append(f)
 	if available_formations.is_empty():
 		var note := Label.new()
-		note.text = "No formations without a leader."
+		if is_admiral:
+			note.text = "No unassigned naval fleets."
+		elif is_air:
+			note.text = "No unassigned air wings."
+		elif is_land:
+			note.text = "No unassigned land formations."
+		else:
+			note.text = "No formations without a leader."
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		RetrowaveTheme.style_body_label(note)
 		formations_content.add_child(note)
@@ -861,11 +883,43 @@ func _on_leader_name_pressed(summary: Dictionary) -> void:
 	_open_leader_detail_screen(summary)
 
 
+func _selected_leader_type_for(leader_id: String) -> String:
+	if leader_id.is_empty() or typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_leader"):
+		return ""
+	var ldr: Leader = LeaderManager.get_leader(leader_id)
+	if ldr == null:
+		return ""
+	return str(ldr.leader_type).strip_edges().to_lower()
+
+
+func _is_naval_formation_dict(formation: Dictionary) -> bool:
+	var ftype := str(formation.get("type", "")).strip_edges().to_lower()
+	var cat := str(formation.get("category", "")).strip_edges().to_lower()
+	var domain := str(formation.get("domain", "")).strip_edges().to_lower()
+	return (
+		ftype in ["fleet", "task_force", "naval", "navy", "flotilla", "submarine_flotilla", "carrier_group"]
+		or cat.contains("naval") or cat.contains("fleet") or cat.contains("ship") or cat.contains("submarine")
+		or domain == "naval"
+	)
+
+
+func _is_air_formation_dict(formation: Dictionary) -> bool:
+	var ftype := str(formation.get("type", "")).strip_edges().to_lower()
+	var cat := str(formation.get("category", "")).strip_edges().to_lower()
+	var domain := str(formation.get("domain", "")).strip_edges().to_lower()
+	return (
+		ftype in ["air_wing", "wing", "squadron", "air_group", "air"]
+		or cat.contains("air") or cat.contains("fighter") or cat.contains("bomber")
+		or domain == "air"
+	)
+
+
 func _open_leader_detail_screen(summary: Dictionary) -> void:
 	var leader_id := str(summary.get("leader_id", ""))
 	if leader_id.is_empty():
 		return
 	_selected_leader_id = leader_id
+	_populate_unassigned_formations()
 	var tree := get_tree()
 	if tree != null and tree.root != null:
 		LeaderDetailScreen.open(tree.root, leader_id)

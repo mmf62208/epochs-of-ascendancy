@@ -41,7 +41,7 @@ const _CloseReleaseSwallow := preload("res://scripts/ui/CloseReleaseSwallow.gd")
 	$MarginContainer/VBoxContainer/MainArea/IntelColumn/IntelReportsList/IntelReportsContent
 )
 @onready var national_effects_list: VBoxContainer = (
-	$MarginContainer/VBoxContainer/MainArea/IntelColumn/NationalEffectsList
+	$MarginContainer/VBoxContainer/MainArea/IntelColumn/NationalEffectsScroll/NationalEffectsList
 )
 @onready var recent_operations_content: VBoxContainer = (
 	$MarginContainer/VBoxContainer/MainArea/IntelColumn/RecentOperationsList/RecentOperationsContent
@@ -162,7 +162,8 @@ func _apply_content_margins() -> void:
 	var margin := get_node_or_null("MarginContainer") as MarginContainer
 	if margin == null:
 		return
-	margin.offset_top = TITLE_BAR_HEIGHT
+	margin.offset_top = maxf(TITLE_BAR_HEIGHT, 48.0) + 6.0
+	margin.grow_vertical = Control.GROW_DIRECTION_END
 	margin.clip_contents = true
 	margin.mouse_filter = Control.MOUSE_FILTER_STOP
 	margin.add_theme_constant_override("margin_left", 26)
@@ -771,7 +772,7 @@ func _update_intel_column_titles() -> void:
 		var n := current_data.intel_reports.size() if current_data else 0
 		intel_title.text = "Intel Reports (%d)" % n if n > 0 else "Intel Reports"
 	if effects_title != null:
-		var e := current_data.national_effects.size() if current_data else 0
+		var e := _visible_national_effects().size()
 		effects_title.text = "National Effects (%d)" % e if e > 0 else "National Effects"
 	if ops_title != null:
 		var o := current_data.recent_operations.size() if current_data else 0
@@ -840,16 +841,8 @@ func _populate_national_effects() -> void:
 	if current_data == null:
 		return
 
-	var visible_effects: Array = []
-	for eff_v in current_data.national_effects:
-		if typeof(eff_v) != TYPE_DICTIONARY:
-			continue
-		var eff_d := eff_v as Dictionary
-		var ename := str(eff_d.get("name", "")).to_lower()
-		var edetail := str(eff_d.get("source_detail", "")).to_lower()
-		if ename.contains("test agent boost") or edetail.contains("mission test"):
-			continue
-		visible_effects.append(eff_d)
+	var visible_effects := _visible_national_effects()
+	_update_intel_column_titles()
 
 	if visible_effects.is_empty():
 		var empty := Label.new()
@@ -873,6 +866,31 @@ func _on_open_national_spirits_pressed() -> void:
 	_open_national_spirits_screen()
 
 
+func _is_dev_test_effect(eff_d: Dictionary) -> bool:
+	var blob := (
+		str(eff_d.get("source_label", "")) + " "
+		+ str(eff_d.get("name", "")) + " "
+		+ str(eff_d.get("source_detail", "")) + " "
+		+ str(eff_d.get("tooltip_text", "")) + " "
+		+ str(eff_d.get("id", ""))
+	).to_lower()
+	return blob.contains("test agent boost") or blob.contains("mission test")
+
+
+func _visible_national_effects() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if current_data == null:
+		return out
+	for eff_v in current_data.national_effects:
+		if typeof(eff_v) != TYPE_DICTIONARY:
+			continue
+		var eff_d := eff_v as Dictionary
+		if _is_dev_test_effect(eff_d):
+			continue
+		out.append(eff_d)
+	return out
+
+
 func _open_national_spirits_screen() -> void:
 	var host: Node = get_parent() if get_parent() != null else get_tree().root
 	var existing := host.get_node_or_null("NationalSpiritsScreen")
@@ -890,9 +908,9 @@ func _open_national_spirits_screen() -> void:
 		return
 	screen.country_tag = country_tag
 	screen.name = "NationalSpiritsScreen"
-	screen.z_index = 55
 	host.add_child(screen)
-	screen.move_to_front()
+	screen.bring_to_front()
+	screen.z_index = maxi(screen.z_index, z_index + 5)
 
 
 func _populate_recent_operations() -> void:

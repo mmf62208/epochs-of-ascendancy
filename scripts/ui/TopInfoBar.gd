@@ -2175,6 +2175,11 @@ func _close_overlay_screens() -> void:
 	_close_screen("NationalSpiritsScreen")
 	_close_screen("TechnologyScreen")
 	_close_screen("OrderCommandPanel")
+	_close_screen("DiplomacyView")
+	_close_screen("DesignPickerPopup")
+	_close_screen("RetoolingWarningPopup")
+	_close_screen("FormationPickerPopup")
+	_close_screen("LeaderPickerPopup")
 
 
 func _on_orders_pressed() -> void:
@@ -2580,7 +2585,13 @@ func _retire_named_screen(existing: Node) -> void:
 
 
 func _close_screen(screen_name: String) -> void:
-	_retire_named_screen(_find_named_screen(screen_name))
+	var guard := 0
+	while guard < 8:
+		var n := _find_named_screen(screen_name)
+		if n == null:
+			break
+		_retire_named_screen(n)
+		guard += 1
 
 
 func _toggle_root_popup(scene_name: String, scene_path: String, configure: Callable = Callable()) -> void:
@@ -2606,8 +2617,9 @@ func _toggle_root_popup(scene_name: String, scene_path: String, configure: Calla
 func _toggle_screen(screen_name: String, scene_path: String, configure: Callable) -> void:
 	var existing := _find_named_screen(screen_name)
 	if existing != null:
-		_retire_named_screen(existing)
+		_close_screen(screen_name)
 		return
+	_close_overlay_screens()
 
 	var packed: PackedScene = load(scene_path)
 	if packed == null:

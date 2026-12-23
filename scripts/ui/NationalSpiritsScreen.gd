@@ -314,6 +314,9 @@ func _filtered_temporary_rows() -> Array[Dictionary]:
 		if typeof(effect) != TYPE_DICTIONARY:
 			continue
 		var row := effect as Dictionary
+		var blob := (str(row.get("source_label", "")) + " " + str(row.get("name", "")) + " " + str(row.get("tooltip_text", ""))).to_lower()
+		if blob.contains("test agent boost") or blob.contains("mission test"):
+			continue
 		if not _passes_view_filter(row):
 			continue
 		if not _matches_search(row, search, true):

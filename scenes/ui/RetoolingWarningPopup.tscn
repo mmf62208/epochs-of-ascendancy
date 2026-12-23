@@ -6,8 +6,9 @@
 transparent_bg = true
 title = "Retooling Warning"
 initial_position = 1
-size = Vector2i(480, 420)
-wrap_controls = true
+size = Vector2i(520, 400)
+wrap_controls = false
+unresizable = false
 script = ExtResource("1_warning")
 
 [node name="Background" type="ColorRect" parent="."]
@@ -41,9 +42,9 @@ text = "RETOOLING WARNING"
 [node name="WarningLabel" type="RichTextLabel" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
 size_flags_vertical = 3
-custom_minimum_size = Vector2(0, 220)
+custom_minimum_size = Vector2(0, 180)
 bbcode_enabled = true
-fit_content = true
+fit_content = false
 scroll_active = true
 text = "Loading..."
 
