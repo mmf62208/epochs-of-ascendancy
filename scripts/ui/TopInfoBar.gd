@@ -140,6 +140,11 @@ func _ready() -> void:
 	if typeof(TimeManager) != TYPE_NIL and not TimeManager.game_month_advanced.is_connected(_update_direction):
 		TimeManager.game_month_advanced.connect(func(_y, _m): _update_direction())
 
+	if typeof(SaveLoadManager) != TYPE_NIL and SaveLoadManager.has_signal("load_completed"):
+		if not SaveLoadManager.load_completed.is_connected(_on_save_load_completed):
+			SaveLoadManager.load_completed.connect(_on_save_load_completed)
+	_sync_player_tag_from_leader_manager()
+
 	# Wall-clock tick (not Timer + Engine.time_scale). Engine.time_scale=0 freezes Timers and
 	# double-scales day advance when both Engine and TimeManager scale are applied.
 	_last_sim_tick_msec = Time.get_ticks_msec()
@@ -2170,6 +2175,11 @@ func _close_overlay_screens() -> void:
 	_close_screen("NationalSpiritsScreen")
 	_close_screen("TechnologyScreen")
 	_close_screen("OrderCommandPanel")
+	_close_screen("DiplomacyView")
+	_close_screen("DesignPickerPopup")
+	_close_screen("RetoolingWarningPopup")
+	_close_screen("FormationPickerPopup")
+	_close_screen("LeaderPickerPopup")
 
 
 func _on_orders_pressed() -> void:
@@ -2361,7 +2371,50 @@ func set_living_era(year: int) -> Dictionary:
 	return {"ok": false, "year": year}
 
 
+func _sync_player_tag_from_leader_manager() -> String:
+	if typeof(LeaderManager) != TYPE_NIL:
+		var live_tag := str(LeaderManager.player_country_tag).strip_edges().to_upper()
+		if not live_tag.is_empty():
+			player_country_tag = live_tag
+	return player_country_tag
+
+
+func _on_save_load_completed(_slot_name: String) -> void:
+	_sync_player_tag_from_leader_manager()
+	_sync_pause_from_time_manager()
+	_update_speed_buttons()
+	_update_date_time()
+	_update_resources()
+	_update_direction()
+	for sname in [
+		"ProductionAssignmentScreen",
+		"LeaderAssignmentScreen",
+		"TechnologyScreen",
+		"AgentAssignmentScreen",
+		"NationalSpiritsScreen",
+		"OrderCommandPanel",
+	]:
+		var node := _find_named_screen(sname)
+		if _screen_node_is_live(node):
+			if "country_tag" in node:
+				node.set("country_tag", player_country_tag)
+			if node.has_method("refresh_screen"):
+				node.call_deferred("refresh_screen")
+			elif node.has_method("refresh"):
+				node.call_deferred("refresh")
+	if get_tree() != null and get_tree().root != null:
+		var dip := get_tree().root.get_node_or_null("DiplomacyView")
+		if _screen_node_is_live(dip):
+			if "_player_country" in dip:
+				dip.set("_player_country", player_country_tag)
+			if dip.has_method("refresh"):
+				dip.call_deferred("refresh")
+			elif dip.has_method("_refresh_all"):
+				dip.call_deferred("_refresh_all")
+
+
 func _on_production_pressed() -> void:
+	_sync_player_tag_from_leader_manager()
 	# Multi-window: do not close other overlays; re-click toggles this screen only.
 	_toggle_screen(
 		"ProductionAssignmentScreen",
@@ -2374,6 +2427,7 @@ func _on_production_pressed() -> void:
 
 
 func _on_leaders_pressed() -> void:
+	_sync_player_tag_from_leader_manager()
 	_toggle_screen(
 		"LeaderAssignmentScreen",
 		"res://scenes/ui/LeaderAssignmentScreen.tscn",
@@ -2387,6 +2441,7 @@ func _on_leaders_pressed() -> void:
 
 
 func _on_technology_pressed() -> void:
+	_sync_player_tag_from_leader_manager()
 	_toggle_screen(
 		"TechnologyScreen",
 		"res://scenes/ui/TechnologyScreen.tscn",
@@ -2399,6 +2454,7 @@ func _on_technology_pressed() -> void:
 
 
 func _on_diplomacy_pressed() -> void:
+	_sync_player_tag_from_leader_manager()
 	_close_overlay_screens()
 	_toggle_root_popup(
 		"DiplomacyView",
@@ -2410,6 +2466,7 @@ func _on_diplomacy_pressed() -> void:
 
 
 func _on_agents_pressed() -> void:
+	_sync_player_tag_from_leader_manager()
 	_toggle_screen(
 		"AgentAssignmentScreen",
 		"res://scenes/ui/AgentAssignmentScreen.tscn",
@@ -2528,7 +2585,13 @@ func _retire_named_screen(existing: Node) -> void:
 
 
 func _close_screen(screen_name: String) -> void:
-	_retire_named_screen(_find_named_screen(screen_name))
+	var guard := 0
+	while guard < 8:
+		var n := _find_named_screen(screen_name)
+		if n == null:
+			break
+		_retire_named_screen(n)
+		guard += 1
 
 
 func _toggle_root_popup(scene_name: String, scene_path: String, configure: Callable = Callable()) -> void:
@@ -2554,8 +2617,9 @@ func _toggle_root_popup(scene_name: String, scene_path: String, configure: Calla
 func _toggle_screen(screen_name: String, scene_path: String, configure: Callable) -> void:
 	var existing := _find_named_screen(screen_name)
 	if existing != null:
-		_retire_named_screen(existing)
+		_close_screen(screen_name)
 		return
+	_close_overlay_screens()
 
 	var packed: PackedScene = load(scene_path)
 	if packed == null:

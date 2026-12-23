@@ -392,14 +392,16 @@ static func _on_tooltip_node_added(node: Node) -> void:
 
 
 static func _deferred_dress_tooltip(node: Node) -> void:
-	if not is_instance_valid(node):
+	if not is_instance_valid(node) or not node.is_inside_tree():
 		return
 	dress_tooltip_popup(node)
 	if not (node is PopupPanel):
 		return
 	var pop := node as PopupPanel
+	if not pop.is_inside_tree():
+		return
 	_connect_tooltip_placement(pop)
-	if pop.visible:
+	if pop.visible and pop.get_viewport() != null:
 		pop.reset_size()
 		place_tooltip_popup(pop)
 
@@ -673,3 +675,72 @@ static func refresh_open_tooltip_text(tree: SceneTree, text: String) -> void:
 			chip_lab.text = hotkey
 	pop.reset_size()
 	place_tooltip_popup(pop)
+
+
+## Clamp a standalone Window popup to 78-84% of the main game window, disable
+## wrap_controls (prevents vertical dark-panel blowups), and center it cleanly.
+static func configure_modal_window(
+	win: Window,
+	width_frac: float = 0.80,
+	height_frac: float = 0.80,
+	min_w: int = 640,
+	min_h: int = 480
+) -> Vector2i:
+	if win == null or not is_instance_valid(win):
+		return Vector2i(min_w, min_h)
+	win.wrap_controls = false
+	win.unresizable = false
+	var host_size := Vector2i(1280, 800)
+	if DisplayServer.get_name() != "headless":
+		var ds_sz := DisplayServer.window_get_size(0)
+		if ds_sz.x >= 320 and ds_sz.y >= 240:
+			host_size = ds_sz
+	elif win.get_tree() != null and win.get_tree().root != null:
+		var root_sz := win.get_tree().root.size
+		if root_sz.x >= 320 and root_sz.y >= 240:
+			host_size = root_sz
+	var max_w := maxi(320, host_size.x - 48)
+	var max_h := maxi(240, host_size.y - 48)
+	var target_w := clampi(int(round(float(host_size.x) * clampf(width_frac, 0.55, 0.88))), mini(min_w, max_w), max_w)
+	var target_h := clampi(int(round(float(host_size.y) * clampf(height_frac, 0.55, 0.88))), mini(min_h, max_h), max_h)
+	win.min_size = Vector2i(mini(min_w, max_w), mini(min_h, max_h))
+	win.max_size = Vector2i(max_w, max_h)
+	win.size = Vector2i(target_w, target_h)
+	return win.size
+
+
+## Attach a dimmed main-viewport MOUSE_FILTER_STOP scrim while a Window modal is open
+## so map hover / province tooltips do not bleed through behind it.
+static func attach_modal_scrim(win: Window) -> void:
+	if win == null or not is_instance_valid(win):
+		return
+	var tree := win.get_tree()
+	if tree == null or tree.root == null:
+		return
+	if win.has_meta("eoa_modal_scrim"):
+		var existing: Variant = win.get_meta("eoa_modal_scrim")
+		if existing is CanvasLayer and is_instance_valid(existing):
+			(existing as CanvasLayer).visible = win.visible
+			return
+	var layer := CanvasLayer.new()
+	layer.name = "EoaModalScrim_%d" % win.get_instance_id()
+	layer.layer = 98
+	layer.visible = win.visible
+	var rect := ColorRect.new()
+	rect.name = "ScrimRect"
+	rect.color = Color(0.02, 0.03, 0.06, 0.54)
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	layer.add_child(rect)
+	tree.root.add_child(layer)
+	win.set_meta("eoa_modal_scrim", layer)
+	var sync_cb := func() -> void:
+		if is_instance_valid(layer):
+			layer.visible = is_instance_valid(win) and win.visible
+	var cleanup_cb := func() -> void:
+		if is_instance_valid(layer):
+			layer.queue_free()
+	if not win.visibility_changed.is_connected(sync_cb):
+		win.visibility_changed.connect(sync_cb)
+	if not win.tree_exiting.is_connected(cleanup_cb):
+		win.tree_exiting.connect(cleanup_cb)

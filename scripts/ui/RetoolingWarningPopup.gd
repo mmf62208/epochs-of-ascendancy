@@ -14,17 +14,28 @@ extends Window
 func _ready() -> void:
 	title = "Retooling Warning"
 	close_requested.connect(_on_cancel_pressed)
+	var modal_sz := RetrowaveTheme.configure_modal_window(self, 0.48, 0.56, 480, 380)
 
 	RetrowaveTheme.style_popup_root(self)
 	RetrowaveTheme.style_title(title_label, RetrowaveTheme.WARNING)
 	RetrowaveTheme.style_rich_text(warning_label)
 	RetrowaveTheme.style_danger_button(confirm_button)
 	RetrowaveTheme.style_secondary_button(cancel_button)
+	cancel_button.text = "Cancel (Esc)"
 
 	title_label.text = "RETOOLING WARNING"
 	_update_warning_text()
 	confirm_button.pressed.connect(_on_confirm_pressed)
 	cancel_button.pressed.connect(_on_cancel_pressed)
+	popup_centered(modal_sz)
+	RetrowaveTheme.attach_modal_scrim(self)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if (event as InputEventKey).keycode == KEY_ESCAPE:
+			_on_cancel_pressed()
+			get_viewport().set_input_as_handled()
 
 
 func _update_warning_text() -> void:
@@ -64,7 +75,7 @@ func _update_warning_text() -> void:
 	text += "[color=#9aa8c7]Proceed with retooling?[/color]"
 
 	warning_label.text = text
-	warning_label.fit_content = true
+	warning_label.fit_content = false
 
 
 func _on_confirm_pressed() -> void:

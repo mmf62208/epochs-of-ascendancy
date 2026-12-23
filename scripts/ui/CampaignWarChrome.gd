@@ -380,15 +380,36 @@ static func _on_justify_ready_loaded(_slot: String) -> void:
 	_suppress_currently_ready()
 
 
+static var _last_goal_chip_sig: String = ""
+
+
+static func _goal_chip_day_sig() -> String:
+	var ptag := ""
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		var lm := tree.root.get_node_or_null("LeaderManager")
+		if lm != null and lm.has_method("get_player_country_tag"):
+			ptag = str(lm.call("get_player_country_tag")).strip_edges().to_upper()
+	var ready_n := _ready_fired.size()
+	var rec: Dictionary = PlayNextHook.recommend(ptag)
+	var rec_key := "%s|%s|%s" % [str(rec.get("action", "")), str(rec.get("label", "")), str(rec.get("to_id", -1))]
+	return "%s|%d|%s" % [ptag, ready_n, rec_key]
+
+
 static func _on_ready_day(_year: int, _month: int, _day: int) -> void:
+	var posted_new := false
 	for tag_v in _ready_defenders_readonly():
 		var tag := str(tag_v)
 		if _ready_fired.has(tag):
 			continue
 		_ready_fired[tag] = true
 		_post_ready_notice(tag)
+		posted_new = true
 	if typeof(PlayNextHook) != TYPE_NIL:
-		PlayNextHook.refresh_goal_chip()
+		var sig := _goal_chip_day_sig()
+		if posted_new or sig != _last_goal_chip_sig:
+			_last_goal_chip_sig = sig
+			PlayNextHook.refresh_goal_chip()
 
 
 static func _suppress_currently_ready() -> void:

@@ -2143,6 +2143,22 @@ func _apply_save_data(data: Dictionary) -> void:
 		if RelationsManager.has_method("apply_save_data"):
 			RelationsManager.apply_save_data(data["relations"])
 
+	# Restore active player nation from save metadata (fixes GER -> ITA drift on load).
+	var meta_v: Variant = data.get("metadata", {})
+	var restored_player_tag := ""
+	if meta_v is Dictionary:
+		restored_player_tag = str((meta_v as Dictionary).get("player_tag", "")).strip_edges().to_upper()
+	if restored_player_tag.is_empty() and typeof(LeaderManager) != TYPE_NIL:
+		restored_player_tag = str(LeaderManager.player_country_tag).strip_edges().to_upper()
+	if not restored_player_tag.is_empty():
+		if typeof(LeaderManager) != TYPE_NIL:
+			if LeaderManager.has_method("set_player_country_tag"):
+				LeaderManager.set_player_country_tag(restored_player_tag)
+			else:
+				LeaderManager.player_country_tag = restored_player_tag
+		if typeof(SupplyManager) != TYPE_NIL and "player_tag" in SupplyManager:
+			SupplyManager.player_tag = restored_player_tag
+
 	# Leader / agent / modifier years are not their own calendar. The next
 	# year boundary increments them, so a load must leave them on the restored clock.
 	_sync_sim_years_from_clock()

@@ -194,8 +194,7 @@ func _apply_screen_theme() -> void:
 			)
 			RetrowaveTheme.style_secondary_button(space_btn)
 			filter_bar.add_child(space_btn)
-	## Pack E — OOB 60/100d honesty board (real GameData APIs only)
-	_ensure_oob_honesty_board($MarginContainer/VBoxContainer)
+	# Dev OOB honesty banner stripped from player Production screen (M1 RC2 PR-A #19).
 	RetrowaveTheme.style_filter_option(status_filter)
 	RetrowaveTheme.style_filter_option(type_filter)
 	RetrowaveTheme.style_detail_panel_flat(detail_panel)
@@ -319,8 +318,26 @@ func _setup_filters() -> void:
 	type_filter.add_item("general_factory")
 
 
+func _is_design_picker_open() -> bool:
+	if get_tree() == null or get_tree().root == null:
+		return false
+	for c in get_tree().root.get_children():
+		if c is DesignPickerPopup and is_instance_valid(c) and (c as Window).visible:
+			return true
+	for c2 in get_children():
+		if c2 is DesignPickerPopup and is_instance_valid(c2) and (c2 as Window).visible:
+			return true
+	return false
+
+
 func _on_day_advanced(_report: Dictionary) -> void:
-	refresh_screen()
+	if not is_inside_tree() or not visible:
+		return
+	if _is_design_picker_open():
+		return
+	# Update summary bar in place without destroying factory row buttons while player clicks "Change design".
+	current_data = ProductionManager.get_production_screen_data(country_tag, false)
+	_update_summary_bar()
 
 
 func refresh_screen() -> void:
@@ -431,12 +448,12 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 		design_text = "(idle)"
 	else:
 		design_text = _format_design_label(design_text)
-	var prov := str(summary.get("province_id", "?"))
+	var prov_label := _province_display_name(summary.get("province_id", "?"))
 	var ftype := str(summary.get("factory_type", "factory")).replace("_", " ")
 	var status := str(summary.get("status", "")).replace("_", " ")
 
 	var title := Label.new()
-	title.text = "Prov %s  ·  %s" % [prov, design_text]
+	title.text = "%s  ·  %s" % [prov_label, design_text]
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_detail_label(title)
@@ -469,7 +486,8 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 
 	var change_btn := Button.new()
 	change_btn.text = "Change design"
-	change_btn.custom_minimum_size = Vector2(110, 28)
+	change_btn.custom_minimum_size = Vector2(118, 30)
+	change_btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	change_btn.tooltip_text = "Pick a new design for this factory line."
 	RetrowaveTheme.style_primary_button(change_btn)
 	change_btn.pressed.connect(_on_change_pressed.bind(summary))
@@ -671,6 +689,12 @@ func _on_details_pressed(summary: Dictionary) -> void:
 
 
 func _on_change_pressed(summary: Dictionary) -> void:
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		for c in tree.root.get_children():
+			if (c is DesignPickerPopup or c is RetoolingWarningPopup) and is_instance_valid(c):
+				(c as Window).hide()
+				c.call_deferred("queue_free")
 	var picker_scene: PackedScene = load("res://scenes/ui/DesignPickerPopup.tscn")
 	if picker_scene == null:
 		push_warning("DesignPickerPopup.tscn not found")
@@ -683,7 +707,6 @@ func _on_change_pressed(summary: Dictionary) -> void:
 	picker.factory_id = int(summary.get("factory_id", 0))
 	picker.country_tag = country_tag
 	get_tree().root.add_child(picker)
-	picker.popup_centered()
 
 
 
@@ -702,3 +725,32 @@ func _toast_layer(msg: String):
 
 func _on_filter_changed(_value: Variant = null) -> void:
 	_apply_filters()
+
+
+func _province_display_name(pid_v: Variant) -> String:
+	var pid := int(pid_v) if str(pid_v).is_valid_int() else -1
+	if pid > 0:
+		if typeof(MapManager) != TYPE_NIL:
+			if MapManager.has_method("get_province"):
+				var p: Variant = MapManager.get_province(pid)
+				if p != null and "name" in p:
+					var pname := str(p.get("name")).strip_edges()
+					if not pname.is_empty():
+						return pname
+			elif MapManager.has_method("get_province_name"):
+				var pn2 := str(MapManager.get_province_name(pid)).strip_edges()
+				if not pn2.is_empty():
+					return pn2
+		if typeof(GameData) != TYPE_NIL and "provinces" in GameData:
+			var provs_v: Variant = GameData.get("provinces")
+			if provs_v is Dictionary and (provs_v as Dictionary).has(pid):
+				var p2: Variant = (provs_v as Dictionary)[pid]
+				if p2 is Dictionary:
+					var pn3 := str((p2 as Dictionary).get("name", "")).strip_edges()
+					if not pn3.is_empty():
+						return pn3
+				elif p2 != null and "name" in p2:
+					var pn4 := str(p2.get("name")).strip_edges()
+					if not pn4.is_empty():
+						return pn4
+	return "Prov %s" % str(pid_v)

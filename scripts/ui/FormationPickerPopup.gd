@@ -46,8 +46,14 @@ func _ready() -> void:
 func _present_popup() -> void:
 	if not is_inside_tree():
 		return
-	popup_centered()
+	var sz := RetrowaveTheme.configure_modal_window(self, 0.78, 0.78, 640, 480)
+	if formation_list != null:
+		formation_list.add_theme_font_size_override("font_size", 14)
+	if cancel_button != null:
+		cancel_button.text = "Close (Esc)"
+	popup_centered(sz)
 	visible = true
+	RetrowaveTheme.attach_modal_scrim(self)
 
 
 func _update_title() -> void:
@@ -59,8 +65,34 @@ func _update_title() -> void:
 		title = "Assign %s" % leader_name
 
 
+func _is_naval_formation(formation: Dictionary) -> bool:
+	var ftype := str(formation.get("type", "")).strip_edges().to_lower()
+	var cat := str(formation.get("category", "")).strip_edges().to_lower()
+	var domain := str(formation.get("domain", "")).strip_edges().to_lower()
+	return (
+		ftype in ["fleet", "task_force", "naval", "navy", "flotilla", "submarine_flotilla", "carrier_group"]
+		or cat.contains("naval") or cat.contains("fleet") or cat.contains("ship") or cat.contains("submarine")
+		or domain == "naval"
+	)
+
+
 func _load_available_formations() -> void:
-	available_formations = LeaderManager.get_available_formations(country_tag)
+	var raw_formations: Array[Dictionary] = LeaderManager.get_available_formations(country_tag)
+	var leader_type := ""
+	if not leader_id.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_leader"):
+		var ldr: Leader = LeaderManager.get_leader(leader_id)
+		if ldr != null:
+			leader_type = str(ldr.leader_type).strip_edges().to_lower()
+	var is_admiral := leader_type in ["admiral", "naval", "fleet_admiral", "grand_admiral"]
+	var is_land_cmd := leader_type in ["general", "field_marshal", "army", "land"]
+	available_formations = []
+	for f in raw_formations:
+		var naval := _is_naval_formation(f)
+		if is_admiral and not naval:
+			continue
+		if is_land_cmd and naval:
+			continue
+		available_formations.append(f)
 	filtered_formations = available_formations.duplicate()
 	selected_formation_id = ""
 	assign_button.disabled = true
@@ -134,3 +166,9 @@ func _on_assign_pressed() -> void:
 func _on_cancel_pressed() -> void:
 	hide()
 	call_deferred("queue_free")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_on_cancel_pressed()

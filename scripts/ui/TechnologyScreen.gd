@@ -72,6 +72,8 @@ var _selected_tech_id: String = ""
 var _domain_filter_id: String = "all"
 var _view_mode: String = "list"
 var _era_filter_key: String = "all"
+var _pending_select_tech_id: String = ""
+var _select_refresh_queued: bool = false
 var _domain_filter_ready: bool = false
 var _domain_counts_cache: Dictionary = {}
 var _view_mode_ready: bool = false
@@ -390,8 +392,7 @@ func _on_reset_view_pressed() -> void:
 
 
 func _on_graph_node_selected(tech_id: String) -> void:
-	_selected_tech_id = tech_id
-	refresh_screen()
+	_queue_row_select(tech_id)
 
 
 func _on_open_agents_pressed() -> void:
@@ -692,7 +693,7 @@ func _populate_research_list() -> void:
 		parent.remove_child(research_list)
 	for child in research_list.get_children():
 		research_list.remove_child(child)
-		child.free()
+		child.queue_free()
 	if list_scroll != null and list_scroll.visible:
 		if current_data.research_entries.is_empty():
 			var empty := Label.new()
@@ -909,10 +910,10 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 		box.add_child(bar)
 
 	var meta := Label.new()
-	var meta_text := "%s · tier %d · %s" % [
-		entry.get("epoch", ""),
+	var meta_text := "%s · Tier %d · %s" % [
+		_format_tech_label(str(entry.get("epoch", ""))),
 		int(entry.get("tier", 0)),
-		entry.get("domain", ""),
+		_format_tech_label(str(entry.get("domain", ""))),
 	]
 	if status == "in_progress":
 		var pct := int(round(float(entry.get("progress_pct", 0.0)) * 100.0))
@@ -931,12 +932,85 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 
 
 func _on_row_gui_input(event: InputEvent, tech_id: String, panel: PanelContainer) -> void:
+	if not is_instance_valid(self) or not is_instance_valid(panel):
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			_selected_tech_id = tech_id
-			refresh_screen()
 			panel.accept_event()
+			_queue_row_select(tech_id)
+
+
+func _queue_row_select(tech_id: String) -> void:
+	_pending_select_tech_id = tech_id
+	if _select_refresh_queued:
+		return
+	_select_refresh_queued = true
+	call_deferred("_flush_deferred_row_select")
+
+
+func _flush_deferred_row_select() -> void:
+	_select_refresh_queued = false
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
+	if not _pending_select_tech_id.is_empty():
+		_selected_tech_id = _pending_select_tech_id
+		_pending_select_tech_id = ""
+	refresh_screen()
+
+
+static func _format_tech_label(raw: String) -> String:
+	var s := raw.strip_edges()
+	if s.is_empty():
+		return ""
+	# If this looks like a known tech node id, resolve its display name first.
+	if typeof(TechnologyManager) != TYPE_NIL:
+		var nodes_v: Variant = TechnologyManager.get("technologies")
+		if nodes_v is Dictionary and (nodes_v as Dictionary).has(s):
+			var node_v: Variant = (nodes_v as Dictionary)[s]
+			if node_v is Dictionary:
+				var dn := str((node_v as Dictionary).get("name", "")).strip_edges()
+				if not dn.is_empty():
+					return dn
+			elif node_v != null and "name" in node_v:
+				var dn2 := str(node_v.get("name")).strip_edges()
+				if not dn2.is_empty():
+					return dn2
+	# Format compound separator lines like "air_equipment · pre_war"
+	if s.contains(" · "):
+		var segs := s.split(" · ")
+		var out_segs: PackedStringArray = []
+		for seg in segs:
+			out_segs.append(_format_tech_label(str(seg)))
+		return " · ".join(out_segs)
+	# Format colon-prefixed lines like "Unlocks design: usa_fighter_1918"
+	var colon_idx := s.find(":")
+	if colon_idx > 0 and colon_idx < s.length() - 1:
+		var lhs := s.substr(0, colon_idx).strip_edges()
+		var rhs := s.substr(colon_idx + 1).strip_edges()
+		if rhs.contains("_") and not rhs.contains(" "):
+			return "%s: %s" % [lhs, _format_tech_label(rhs)]
+	if not s.contains("_"):
+		return s
+	var acronyms := {"usa": "USA", "uk": "UK", "eng": "ENG", "ger": "GER", "ita": "ITA", "jap": "JAP", "sov": "SOV", "fra": "FRA", "aa": "AA", "at": "AT", "cas": "CAS", "hq": "HQ", "ic": "IC", "rp": "RP", "oob": "OOB", "ww1": "WW1", "ww2": "WW2"}
+	var tokens := s.split("_", false)
+	var words: PackedStringArray = []
+	var trailing_year := ""
+	if tokens.size() >= 2 and tokens[tokens.size() - 1].is_valid_int() and tokens[tokens.size() - 1].length() == 4:
+		trailing_year = tokens[tokens.size() - 1]
+		tokens = tokens.slice(0, tokens.size() - 1)
+	for tok in tokens:
+		var low := str(tok).to_lower()
+		if acronyms.has(low):
+			words.append(str(acronyms[low]))
+		elif low == "pre" and tokens.size() == 2 and str(tokens[1]).to_lower() == "war":
+			return "Pre-War"
+		else:
+			words.append(low.capitalize())
+	var joined := " ".join(words)
+	if not trailing_year.is_empty():
+		return "%s (%s)" % [joined, trailing_year]
+	return joined
 
 
 func _relayout_inspector_wrap() -> void:
@@ -988,7 +1062,7 @@ func _update_inspector() -> void:
 		inspector_benefit.text = benefit
 
 	var lines: PackedStringArray = []
-	lines.append("Domain: %s · %s" % [info.get("domain", ""), info.get("epoch", "")])
+	lines.append("Domain: %s · %s" % [_format_tech_label(str(info.get("domain", ""))), _format_tech_label(str(info.get("epoch", "")))])
 	lines.append("Era: %s · Cost: %d days" % [info.get("era_range", ""), int(info.get("cost_days", 0))])
 	var status := str(info.get("status", ""))
 	if status == "in_progress":
@@ -1027,13 +1101,16 @@ func _update_inspector() -> void:
 
 	var prereqs: Array = info.get("prerequisite_lines", []) as Array
 	if not prereqs.is_empty():
-		lines.append("Prerequisites: " + ", ".join(prereqs))
+		var fmt_prereqs: PackedStringArray = []
+		for pr in prereqs:
+			fmt_prereqs.append(_format_tech_label(str(pr)))
+		lines.append("Prerequisites: " + ", ".join(fmt_prereqs))
 
 	var unlocks: Array = info.get("unlock_lines", []) as Array
 	if not unlocks.is_empty():
 		lines.append("Unlocks:")
 		for line in unlocks:
-			lines.append("  • " + str(line))
+			lines.append("  • " + _format_tech_label(str(line)))
 
 	var agent_lines: Array = info.get("agent_lines", []) as Array
 	if not agent_lines.is_empty():

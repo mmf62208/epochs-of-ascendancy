@@ -66,8 +66,14 @@ func _update_title() -> void:
 func _present_popup() -> void:
 	if not is_inside_tree():
 		return
-	popup_centered()
+	var sz := RetrowaveTheme.configure_modal_window(self, 0.78, 0.78, 640, 480)
+	if leader_list != null:
+		leader_list.add_theme_font_size_override("font_size", 14)
+	if cancel_button != null:
+		cancel_button.text = "Close (Esc)"
+	popup_centered(sz)
 	visible = true
+	RetrowaveTheme.attach_modal_scrim(self)
 
 
 static func open_picker(configure: Callable) -> LeaderPickerPopup:
@@ -263,3 +269,9 @@ func _refresh_leader_screen() -> void:
 func _on_cancel_pressed() -> void:
 	hide()
 	call_deferred("queue_free")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_on_cancel_pressed()

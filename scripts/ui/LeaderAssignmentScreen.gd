@@ -339,7 +339,10 @@ func _setup_national_spirits_button() -> void:
 
 
 func _on_national_spirits_pressed() -> void:
-	var existing := get_tree().root.get_node_or_null("NationalSpiritsScreen")
+	var host: Node = get_parent() if get_parent() != null else get_tree().root
+	var existing := host.get_node_or_null("NationalSpiritsScreen")
+	if existing == null:
+		existing = get_tree().root.get_node_or_null("NationalSpiritsScreen")
 	if existing != null:
 		existing.queue_free()
 		return
@@ -352,7 +355,9 @@ func _on_national_spirits_pressed() -> void:
 		return
 	screen.country_tag = country_tag
 	screen.name = "NationalSpiritsScreen"
-	get_tree().root.add_child(screen)
+	host.add_child(screen)
+	screen.bring_to_front()
+	screen.z_index = maxi(screen.z_index, z_index + 5)
 
 
 func _setup_pending_replacements_badge() -> void:
@@ -475,6 +480,10 @@ func _populate_national_positions() -> void:
 
 	for entry in NATIONAL_POSITIONS:
 		var position_key: String = str(entry.get("key", ""))
+		if position_key == LeaderManager.POSITION_CHIEF_OF_SPACE_FORCE and not _is_space_era_reached(country_tag):
+			continue
+		if position_key == LeaderManager.POSITION_CHIEF_OF_NAVY and not _country_has_port_or_coast(country_tag):
+			continue
 		var display_name: String = str(entry.get("label", position_key))
 		var leader: Leader = LeaderManager.get_country_position_leader(country_tag, position_key)
 		var card: Control = _create_national_position_card(display_name, position_key, leader)
@@ -709,10 +718,32 @@ func _populate_unassigned_formations() -> void:
 	for child in formations_content.get_children():
 		child.queue_free()
 
-	var available_formations: Array[Dictionary] = LeaderManager.get_available_formations(country_tag)
+	var raw_formations: Array[Dictionary] = LeaderManager.get_available_formations(country_tag)
+	var ltype := _selected_leader_type_for(_selected_leader_id)
+	var is_admiral := ltype in ["admiral", "naval", "fleet_admiral", "grand_admiral"]
+	var is_air := ltype in ["air_marshal", "air", "air_general"]
+	var is_land := ltype in ["general", "field_marshal", "army", "land"]
+	var available_formations: Array[Dictionary] = []
+	for f in raw_formations:
+		var f_naval := _is_naval_formation_dict(f)
+		var f_air := _is_air_formation_dict(f)
+		if is_admiral and not f_naval:
+			continue
+		if is_air and not f_air:
+			continue
+		if is_land and (f_naval or f_air):
+			continue
+		available_formations.append(f)
 	if available_formations.is_empty():
 		var note := Label.new()
-		note.text = "No formations without a leader."
+		if is_admiral:
+			note.text = "No unassigned naval fleets."
+		elif is_air:
+			note.text = "No unassigned air wings."
+		elif is_land:
+			note.text = "No unassigned land formations."
+		else:
+			note.text = "No formations without a leader."
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		RetrowaveTheme.style_body_label(note)
 		formations_content.add_child(note)
@@ -852,11 +883,43 @@ func _on_leader_name_pressed(summary: Dictionary) -> void:
 	_open_leader_detail_screen(summary)
 
 
+func _selected_leader_type_for(leader_id: String) -> String:
+	if leader_id.is_empty() or typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_leader"):
+		return ""
+	var ldr: Leader = LeaderManager.get_leader(leader_id)
+	if ldr == null:
+		return ""
+	return str(ldr.leader_type).strip_edges().to_lower()
+
+
+func _is_naval_formation_dict(formation: Dictionary) -> bool:
+	var ftype := str(formation.get("type", "")).strip_edges().to_lower()
+	var cat := str(formation.get("category", "")).strip_edges().to_lower()
+	var domain := str(formation.get("domain", "")).strip_edges().to_lower()
+	return (
+		ftype in ["fleet", "task_force", "naval", "navy", "flotilla", "submarine_flotilla", "carrier_group"]
+		or cat.contains("naval") or cat.contains("fleet") or cat.contains("ship") or cat.contains("submarine")
+		or domain == "naval"
+	)
+
+
+func _is_air_formation_dict(formation: Dictionary) -> bool:
+	var ftype := str(formation.get("type", "")).strip_edges().to_lower()
+	var cat := str(formation.get("category", "")).strip_edges().to_lower()
+	var domain := str(formation.get("domain", "")).strip_edges().to_lower()
+	return (
+		ftype in ["air_wing", "wing", "squadron", "air_group", "air"]
+		or cat.contains("air") or cat.contains("fighter") or cat.contains("bomber")
+		or domain == "air"
+	)
+
+
 func _open_leader_detail_screen(summary: Dictionary) -> void:
 	var leader_id := str(summary.get("leader_id", ""))
 	if leader_id.is_empty():
 		return
 	_selected_leader_id = leader_id
+	_populate_unassigned_formations()
 	var tree := get_tree()
 	if tree != null and tree.root != null:
 		LeaderDetailScreen.open(tree.root, leader_id)
@@ -954,13 +1017,31 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 
 		if bool(row.get("can_level_up", false)):
 			var cost := int(row.get("level_up_cost", 0))
+			var lvl_hbox := HBoxContainer.new()
+			lvl_hbox.add_theme_constant_override("separation", 10)
 			var level_btn := Button.new()
 			level_btn.text = "Level Up (%d XP)" % cost
 			RetrowaveTheme.style_primary_button(level_btn)
 			level_btn.disabled = leader_xp < cost
 			var trait_id: String = str(row.get("id", ""))
 			level_btn.pressed.connect(_on_level_trait_pressed.bind(trait_id))
-			trait_row.add_child(level_btn)
+			lvl_hbox.add_child(level_btn)
+			var xp_lbl := Label.new()
+			var need := maxi(cost - leader_xp, 0)
+			if need > 0:
+				xp_lbl.text = "XP: %d / %d (need %d more)" % [leader_xp, cost, need]
+			else:
+				xp_lbl.text = "XP: %d / %d — Ready" % [leader_xp, cost]
+			RetrowaveTheme.style_body_label(xp_lbl)
+			xp_lbl.add_theme_color_override("font_color", RetrowaveTheme.SUCCESS if need == 0 else RetrowaveTheme.TEXT_DIM)
+			lvl_hbox.add_child(xp_lbl)
+			trait_row.add_child(lvl_hbox)
+		elif level >= max_level:
+			var cap_lbl := Label.new()
+			cap_lbl.text = "MAX LEVEL (%d/%d)  ·  Leader XP: %d" % [level, max_level, leader_xp]
+			RetrowaveTheme.style_body_label(cap_lbl)
+			cap_lbl.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
+			trait_row.add_child(cap_lbl)
 
 		_detail_traits_box.add_child(trait_row)
 
@@ -1005,3 +1086,44 @@ func _position_display_name(position_key: String) -> String:
 		if str(entry.get("key", "")) == position_key:
 			return str(entry.get("label", position_key))
 	return position_key
+
+
+func _is_space_era_reached(tag: String) -> bool:
+	var yr := 1936
+	if typeof(TimeManager) != TYPE_NIL:
+		yr = int(TimeManager.current_year)
+	if yr >= 1957:
+		return true
+	if typeof(SpaceLayerManager) != TYPE_NIL and SpaceLayerManager.has_method("is_space_unlocked"):
+		if bool(SpaceLayerManager.is_space_unlocked(tag)):
+			return true
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("has_completed_tech"):
+		for tid in ["rocketry_1955", "orbital_rocketry", "space_program", "satellite_launch"]:
+			if bool(TechnologyManager.has_completed_tech(tag, tid)):
+				return true
+	return false
+
+
+func _country_has_port_or_coast(tag: String) -> bool:
+	var clean_tag := tag.strip_edges().to_upper()
+	if clean_tag.is_empty():
+		return true
+	if typeof(MapManager) != TYPE_NIL and "provinces" in MapManager:
+		var provs_v: Variant = MapManager.get("provinces")
+		if provs_v is Dictionary and not (provs_v as Dictionary).is_empty():
+			var found_any_owned := false
+			for p in (provs_v as Dictionary).values():
+				if p == null:
+					continue
+				var owner_s := str(p.get("owner_tag") if "owner_tag" in p else "").strip_edges().to_upper()
+				if owner_s != clean_tag:
+					continue
+				found_any_owned = true
+				var is_coastal := bool(p.get("is_coastal")) if "is_coastal" in p else false
+				var port_lvl := int(p.get("naval_base_level")) if "naval_base_level" in p else 0
+				var has_port := bool(p.get("has_port")) if "has_port" in p else false
+				if is_coastal or port_lvl > 0 or has_port:
+					return true
+			if found_any_owned:
+				return false
+	return true
