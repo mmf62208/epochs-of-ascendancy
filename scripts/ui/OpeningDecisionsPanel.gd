@@ -151,6 +151,16 @@ func tip_is_visible() -> bool:
 	return _tip != null and _tip.visible
 
 
+func modal_global_rect() -> Rect2:
+	if not _open:
+		return Rect2()
+	if _card != null and is_instance_valid(_card) and _card.visible:
+		return _card.get_global_rect()
+	if _host != null and is_instance_valid(_host) and _host.visible:
+		return _host.get_global_rect()
+	return Rect2()
+
+
 func present_when_ready(tag: String) -> void:
 	_build()
 	_pending_tag = tag.strip_edges().to_upper()
@@ -198,6 +208,7 @@ func present(tag: String) -> void:
 		_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_process_input(true)
 	set_process(true)
+	_notify_first_session_guide()
 
 
 func show_chip_only(tag: String) -> void:
@@ -670,6 +681,7 @@ func _close(keep_chip: bool) -> void:
 	else:
 		_release_overlay(keep_chip)
 	closed.emit()
+	_notify_first_session_guide()
 
 
 func _finish_close_hide() -> void:
@@ -678,6 +690,7 @@ func _finish_close_hide() -> void:
 	if has_meta("eoa_opening_keep_chip"):
 		remove_meta("eoa_opening_keep_chip")
 	_release_overlay(keep)
+	_notify_first_session_guide()
 	if _toast_left <= 0.0:
 		set_process(false)
 
@@ -707,6 +720,15 @@ func _show_chip() -> void:
 	_chip.visible = true
 	_chip.mouse_filter = Control.MOUSE_FILTER_STOP
 	_chip.text = "Opening"
+
+
+func _notify_first_session_guide() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var guide := tree.root.get_node_or_null("FirstSessionGuide")
+	if guide != null and is_instance_valid(guide) and guide.has_method("refresh_after_blocking_modal"):
+		guide.call("refresh_after_blocking_modal")
 
 
 func _release_focus() -> void:

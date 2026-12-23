@@ -47,6 +47,7 @@ func _run() -> void:
 	await _test_ita_auto_present()
 	_test_tooltip_placement()
 	await _test_confirm_toast()
+	await _test_guide_overlap_1280()
 	_domain.call("reset_for_test")
 	_finish()
 
@@ -604,3 +605,101 @@ func _test_confirm_toast() -> void:
 	_free_panel(panel)
 	await process_frame
 	_domain.call("reset_for_test")
+
+
+func _guide() -> Node:
+	return root.get_node_or_null("FirstSessionGuide")
+
+
+func _assert_no_guide_overlap(panel: Node, tag: String, phase: String) -> void:
+	var guide := _guide()
+	if guide == null:
+		_fail("%s %s: FirstSessionGuide missing" % [tag, phase])
+		return
+	if not bool(panel.call("is_open")):
+		_fail("%s %s: opening modal not open" % [tag, phase])
+		return
+	if not bool(guide.call("guide_card_visible")):
+		_pass("%s %s: guide hidden while opening is up" % [tag, phase])
+		return
+	var modal_v: Variant = panel.call("modal_global_rect")
+	var grect_v: Variant = guide.call("guide_card_global_rect")
+	var modal: Rect2 = modal_v if modal_v is Rect2 else Rect2()
+	var grect: Rect2 = grect_v if grect_v is Rect2 else Rect2()
+	if modal.size.x < 1.0 or modal.size.y < 1.0:
+		_fail("%s %s: modal rect empty %s" % [tag, phase, str(modal)])
+		return
+	if modal.intersects(grect):
+		_fail("%s %s: overlap modal=%s guide=%s" % [tag, phase, str(modal), str(grect)])
+	else:
+		_pass("%s %s: zero intersection at 1280x800" % [tag, phase])
+
+
+func _test_guide_overlap_1280() -> void:
+	DisplayServer.window_set_size(Vector2i(1280, 800))
+	if root is Window:
+		(root as Window).size = Vector2i(1280, 800)
+	var guide := _guide()
+	if guide == null or not guide.has_method("show_guide_card_for_test"):
+		_fail("FirstSessionGuide autoload missing show_guide_card_for_test")
+		return
+	for tag in ["ITA", "GER"]:
+		_domain.call("reset_for_test")
+		var title := "WELCOME — YOU LEAD %s 1936" % tag
+		guide.call("show_guide_card_for_test", title)
+		await process_frame
+		if not bool(guide.call("guide_card_visible")):
+			_fail("%s test guide card did not show before opening" % tag)
+			continue
+		var panel := _spawn(tag)
+		if panel == null:
+			_fail("%s overlap spawn failed" % tag)
+			continue
+		await process_frame
+		await process_frame
+		_assert_no_guide_overlap(panel, tag, "auto-present")
+		var later := panel.find_child("BtnOpeningLater", true, false) as Button
+		if later == null:
+			_fail("%s missing Decide Later" % tag)
+			_free_panel(panel)
+			await process_frame
+			continue
+		later.pressed.emit()
+		await process_frame
+		await process_frame
+		if bool(panel.call("is_open")):
+			_fail("%s Decide Later did not close the modal" % tag)
+		guide.call("show_guide_card_for_test", title)
+		await process_frame
+		if bool(panel.call("is_open")):
+			_fail("%s still open after Decide Later" % tag)
+		elif not bool(guide.call("guide_card_visible")):
+			_fail("%s guide cannot display after Decide Later" % tag)
+		else:
+			_pass("%s guide displays after Decide Later" % tag)
+		var chip := panel.find_child("BtnOpeningChip", true, false) as Button
+		if chip == null or not chip.visible:
+			_fail("%s Opening chip missing after Decide Later" % tag)
+			_free_panel(panel)
+			await process_frame
+			continue
+		chip.pressed.emit()
+		await process_frame
+		await process_frame
+		_assert_no_guide_overlap(panel, tag, "chip-reopen")
+		var apply_id := "ita_autarky_iri" if tag == "ITA" else "ger_four_year_plan"
+		_press(panel, "BtnOpeningChoice_%s" % apply_id)
+		await process_frame
+		await process_frame
+		if bool(panel.call("is_open")):
+			_fail("%s still open after apply" % tag)
+		guide.call("show_guide_card_for_test", title)
+		await process_frame
+		if not bool(guide.call("guide_card_visible")):
+			_fail("%s guide cannot display after apply" % tag)
+		else:
+			_pass("%s guide displays after apply" % tag)
+		_free_panel(panel)
+		await process_frame
+	_domain.call("reset_for_test")
+

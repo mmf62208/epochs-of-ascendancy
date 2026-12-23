@@ -339,6 +339,9 @@ func _eval_now() -> void:
 			_hide_prompt()
 			_dismiss_briefing_for_session_reset()
 		return
+	if _opening_posture_open():
+		_hide_card()
+		return
 	if _briefing_is_holding_map():
 		return
 	var snap := _snapshot_now()
@@ -1320,6 +1323,54 @@ func _end_screen_open() -> bool:
 					continue
 				return true
 	return false
+
+
+## Track 4B: hide the top-right guide while the Day-1 opening card is up
+## (1280×800 overlap). Restore via refresh_after_blocking_modal on close.
+func _opening_posture_open() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for n in tree.get_nodes_in_group("opening_decisions_panel"):
+		if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+			continue
+		if str(n.name).ends_with("_dying"):
+			continue
+		if n.has_method("is_open") and bool(n.call("is_open")):
+			return true
+		if n.has_method("is_holding_close_release") and bool(n.call("is_holding_close_release")):
+			return true
+	return false
+
+
+func refresh_after_blocking_modal() -> void:
+	_eval_now()
+
+
+func guide_card_visible() -> bool:
+	return _card != null and is_instance_valid(_card) and _card.visible and _card.is_visible_in_tree()
+
+
+func guide_card_global_rect() -> Rect2:
+	if not guide_card_visible():
+		return Rect2()
+	return _card.get_global_rect()
+
+
+func show_guide_card_for_test(title: String) -> void:
+	if _card == null:
+		return
+	var model := {
+		"visible": true,
+		"step_id": "welcome",
+		"title": title,
+		"body": "This is your country. The game is paused.",
+		"state": "active",
+		"p1_anchor": "top_right",
+	}
+	_present_card(model)
+	_place_card(model)
+	_card.visible = true
 
 
 func _title_is_open() -> bool:
