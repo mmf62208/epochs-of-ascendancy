@@ -148,5 +148,148 @@ class Track2Ne10mPlanarTest(unittest.TestCase):
             )
 
 
+
+MCC_PATH = ROOT / "scripts" / "map" / "MapCanvasConfig.gd"
+EUROPE_FRA_ITA_IDS = {
+    710790, 710793, 710794, 710795, 710796, 710797,
+    710859, 710864, 710867, 710868, 710869,
+}
+
+
+def _mcc_island_signatures():
+    """Parse the small-true-island signature table straight from MapCanvasConfig.gd."""
+    import re
+
+    src = MCC_PATH.read_text(encoding="utf-8")
+    blk = src.split("const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [", 1)[1].split("]", 1)[0]
+    sigs = [tuple(float(v) for v in m) for m in re.findall(r"Vector3\(([-\d.]+), ([-\d.]+), ([-\d.]+)\)", blk)]
+    tol = float(re.search(r"SMALL_TRUE_ISLAND_SIGNATURE_TOLERANCE: float = ([\d.]+)", src).group(1))
+    gate = "if not is_small_true_island(pts):" in src
+    return sigs, tol, gate
+
+
+def _metrics(pts):
+    n = len(pts)
+    ext = max(max(p[0] for p in pts) - min(p[0] for p in pts), max(p[1] for p in pts) - min(p[1] for p in pts))
+    a = cx = cy = 0.0
+    for i in range(n):
+        j = (i + 1) % n
+        cr = pts[i][0] * pts[j][1] - pts[j][0] * pts[i][1]
+        a += cr
+        cx += (pts[i][0] + pts[j][0]) * cr
+        cy += (pts[i][1] + pts[j][1]) * cr
+    area = abs(a) * 0.5
+    c = (sum(p[0] for p in pts) / n, sum(p[1] for p in pts) / n) if abs(a) < 1e-9 else (cx / (3.0 * a), cy / (3.0 * a))
+    return n, ext, area, c
+
+
+class Track2IslandOnlyInflationTest(unittest.TestCase):
+    """Mirror of MapCanvasConfig.island_inflation_factor() scoped to small true islands."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.geom = {
+            int(p["id"]): p["points"]
+            for p in json.loads(GEOM_PATH.read_text(encoding="utf-8"))["provinces"]
+        }
+        cls.base = {
+            int(p["id"]): p for p in json.loads(BASE_PATH.read_text(encoding="utf-8"))["provinces"]
+        }
+        cls.own = json.loads((BOARD / "province_ownership_1936.json").read_text(encoding="utf-8"))["owners"]
+        cls.sigs, cls.tol, cls.gate = _mcc_island_signatures()
+
+    def is_small_island(self, pts) -> bool:
+        n, _, _, c = _metrics(pts)
+        return any(s[0] == n and abs(c[0] - s[1]) <= self.tol and abs(c[1] - s[2]) <= self.tol for s in self.sigs)
+
+    def factor(self, pts) -> float:
+        if len(pts) < 3 or not self.is_small_island(pts):
+            return 1.0
+        _, ext, area, _ = _metrics(pts)
+        if ext <= 22.0 or area <= 90.0:
+            return 1.55
+        if ext <= 45.0 or area <= 280.0:
+            return 1.4
+        return 1.0
+
+    def rendered(self, pid) -> Polygon:
+        pts = self.geom[pid]
+        f = self.factor(pts)
+        if f <= 1.001:
+            return Polygon(pts)
+        _, _, _, c = _metrics(pts)
+        return Polygon([[c[0] + (x - c[0]) * f, c[1] + (y - c[1]) * f] for x, y in pts])
+
+    def test_signature_table_parsed_and_gated(self) -> None:
+        self.assertTrue(self.gate, "island_inflation_factor() must early-out for non-islands")
+        self.assertGreaterEqual(len(self.sigs), 140)
+        matched = [pid for pid, pts in self.geom.items() if self.is_small_island(pts)]
+        self.assertEqual(len(matched), len(self.sigs), "every signature must match exactly one province")
+        for pid in matched:
+            self.assertEqual(self.base[pid].get("domain"), "land")
+
+    def test_small_true_islands_keep_inflation(self) -> None:
+        for pid, want in [
+            (710993, 1.55),  # Malta
+            (710994, 1.55),  # Gozo
+            (710145, 1.4),   # Cyprus
+            (902130, 1.4),   # Northern Cyprus
+            (710668, 1.4),   # Mallorca
+            (710669, 1.55),  # Menorca
+            (710667, 1.55),  # Eivissa y Formentera
+            (710687, 1.55),  # Tenerife
+            (710683, 1.55),  # Gran Canaria
+            (710588, 1.55),  # Cyclades
+            (710587, 1.55),  # Dodecanese
+        ]:
+            self.assertAlmostEqual(self.factor(self.geom[pid]), want, places=3, msg=f"{pid}")
+
+    def test_large_islands_and_continental_provinces_not_inflated(self) -> None:
+        for pid in [
+            710910, 710908,  # Sicily (Messina, Trapani)
+            710917,          # Sardinia (Sassari)
+            710801, 710802,  # Corsica
+            710589, 710592,  # Crete
+            710907,          # Reggio di Calabria (mainland)
+            711255, 711259,  # Dardanelles (mainland)
+            710796, 710793, 710797, 710859, 710864, 710867,  # FRA-ITA Alpine border
+        ]:
+            self.assertEqual(self.factor(self.geom[pid]), 1.0, f"{pid} {self.base[pid].get('name')}")
+
+    def test_zero_render_time_fra_ita_overlaps(self) -> None:
+        land = [pid for pid in self.geom if self.base.get(pid, {}).get("domain") == "land"]
+        rendered = {pid: self.rendered(pid) for pid in land}
+        ids = sorted(rendered)
+        tree = STRtree([rendered[pid] for pid in ids])
+        fra_ita = []
+        non_island_pairs = []
+        for i, pid in enumerate(ids):
+            for j in tree.query(rendered[pid]):
+                j = int(j)
+                if j <= i:
+                    continue
+                q = ids[j]
+                if not rendered[pid].intersects(rendered[q]):
+                    continue
+                a = rendered[pid].intersection(rendered[q]).area
+                if a <= 0.01:
+                    continue
+                if {self.own.get(str(pid)), self.own.get(str(q))} == {"FRA", "ITA"}:
+                    fra_ita.append((pid, q, round(a, 2)))
+                if not (self.is_small_island(self.geom[pid]) or self.is_small_island(self.geom[q])):
+                    non_island_pairs.append((pid, q, round(a, 2)))
+        self.assertEqual(fra_ita, [], f"render-time FRA-ITA overlaps: {fra_ita}")
+        self.assertEqual(non_island_pairs, [], f"render-time overlaps outside small islands: {non_island_pairs[:10]}")
+
+    def test_straits_open_under_island_only_inflation(self) -> None:
+        for a, c, scale, lo in [
+            (710907, 710910, 1.0, 3.5),
+            (710801, 710917, THEATER_SCALE, 5.5),
+            (711255, 711259, THEATER_SCALE, 5.0),
+        ]:
+            pa, pc = self.rendered(a), self.rendered(c)
+            self.assertEqual(pa.intersection(pc).area, 0.0)
+            self.assertGreaterEqual(pa.distance(pc) * scale, lo)
+
 if __name__ == "__main__":
     unittest.main()

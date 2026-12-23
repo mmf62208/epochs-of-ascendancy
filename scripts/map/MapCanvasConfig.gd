@@ -142,8 +142,187 @@ static func polygon_centroid(pts: PackedVector2Array) -> Vector2:
 	return Vector2(cx / (6.0 * area), cy / (6.0 * area))
 
 
+## Track 2 (OP-approved): island inflation applies to SMALL TRUE ISLANDS only.
+## Each entry is [vertex_count, centroid_x, centroid_y] of a world_accurate land province that
+## sits on a Natural Earth 10m island landmass of <= 520 canvas u^2 (Malta, Gozo, Balearics,
+## Canaries, Greek islands, Cyprus [explicit, landmass 615], Caribbean, Pacific atolls, ...).
+## Large islands (Sicily, Sardinia, Corsica, Crete, Britain, Ireland, Japan, ...), river islands
+## (Montreal, Laval) and every continental province are excluded and render at 1.0.
+## island_inflation_factor() only receives points, so islands are recognised by this
+## deterministic geometry signature; no caller (MapRenderer.gd etc.) needs to change.
+const SMALL_TRUE_ISLAND_SIGNATURE_TOLERANCE: float = 0.2
+const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
+	Vector3(78.0, 4847.05, 1414.87),  # 710145 Cyprus
+	Vector3(20.0, 4381.43, 805.84),  # 710561 Byen København
+	Vector3(20.0, 4434.73, 821.26),  # 710564 Bornholm
+	Vector3(20.0, 4330.58, 815.80),  # 710567 Fyn
+	Vector3(20.0, 4618.31, 1377.36),  # 710583 Piraeus and Islands
+	Vector3(20.0, 4692.73, 1291.00),  # 710584 Lesbos and Lemnos
+	Vector3(20.0, 4705.30, 1333.69),  # 710585 Ikaria and Samos
+	Vector3(20.0, 4687.50, 1313.99),  # 710586 Chios
+	Vector3(20.0, 4731.53, 1379.35),  # 710587 Dodecanese
+	Vector3(20.0, 4675.25, 1353.50),  # 710588 Cyclades
+	Vector3(20.0, 4567.95, 1331.83),  # 710614 Zakynthos
+	Vector3(20.0, 4546.49, 1277.17),  # 710615 Corfu
+	Vector3(20.0, 4563.61, 1319.14),  # 710616 Ithaca and Cephalonia
+	Vector3(20.0, 4565.52, 1304.75),  # 710617 Lefkada
+	Vector3(20.0, 4636.55, 1310.25),  # 710622 Euboea
+	Vector3(20.0, 4127.63, 1296.74),  # 710667 Eivissa y Formentera
+	Vector3(28.0, 4162.91, 1278.14),  # 710668 Mallorca
+	Vector3(20.0, 4188.15, 1267.88),  # 710669 Menorca
+	Vector3(20.0, 3685.78, 1627.77),  # 710681 El Hierro
+	Vector3(20.0, 3776.34, 1608.14),  # 710682 Fuerteventura
+	Vector3(20.0, 3740.71, 1621.84),  # 710683 Gran Canaria
+	Vector3(20.0, 3703.46, 1616.83),  # 710684 La Gomera
+	Vector3(20.0, 3689.18, 1599.87),  # 710685 La Palma
+	Vector3(20.0, 3785.22, 1589.89),  # 710686 Lanzarote
+	Vector3(20.0, 3718.81, 1611.73),  # 710687 Tenerife
+	Vector3(39.0, 4548.99, 669.77),  # 710706 Åland
+	Vector3(20.0, 2694.46, 1967.18),  # 710803 Guadeloupe
+	Vector3(20.0, 2707.29, 2013.68),  # 710804 Martinique
+	Vector3(20.0, 5359.03, 3067.90),  # 710806 La Réunion
+	Vector3(20.0, 5122.81, 2822.99),  # 710807 Mayotte
+	Vector3(20.0, 4423.77, 1387.93),  # 710993 Malta
+	Vector3(20.0, 4419.53, 1383.22),  # 710994 Gozo and Comino/Għawdex u Kemmuna
+	Vector3(20.0, 3904.33, 353.15),  # 711046 Jan Mayen
+	Vector3(20.0, 3515.76, 1331.79),  # 711144 Região Autónoma dos Açores
+	Vector3(20.0, 3708.61, 1480.46),  # 711145 Região Autónoma da Madeira
+	Vector3(20.0, 4517.15, 751.18),  # 711222 Gotlands län
+	Vector3(20.0, 4065.83, 952.42),  # 711447 Isle of Wight
+	Vector3(20.0, 3995.96, 875.51),  # 711468 Isle of Anglesey
+	Vector3(20.0, 3943.64, 732.72),  # 711484 Na h-Eileanan Siar (Western Isles)
+	Vector3(22.0, 4024.31, 707.00),  # 711485 Orkney Islands
+	Vector3(20.0, 4067.19, 665.71),  # 711486 Shetland Islands
+	Vector3(6.0, 2566.10, 1908.60),  # 800625 Puerto Rico West
+	Vector3(34.0, 2604.66, 1908.62),  # 800696 Puerto Rico East
+	Vector3(36.0, 3728.16, 2118.74),  # 901949 Bolama
+	Vector3(19.0, 4293.31, 2342.33),  # 902122 Equatorial Guinea North
+	Vector3(51.0, 4865.53, 1405.64),  # 902130 Northern Cyprus
+	Vector3(36.0, 2525.97, 2085.87),  # 902301 Curaçao
+	Vector3(25.0, 2503.39, 2076.46),  # 902302 Aruba
+	Vector3(36.0, 2814.09, 1061.99),  # 902388 Miquelon-Langlade
+	Vector3(36.0, 696.07, 2965.65),  # 902395 Windward Islands
+	Vector3(36.0, 932.30, 2733.10),  # 902396 Marquesas Islands
+	Vector3(32.0, 515.09, 2390.66),  # 902397 Kiribati
+	Vector3(11.0, 2700.82, 2138.65),  # 902398 Trinidad and Tobago South
+	Vector3(31.0, 2716.59, 2113.00),  # 902405 Eastern Tobago
+	Vector3(8.0, 2699.50, 1987.50),  # 902406 Saint Andrew
+	Vector3(25.0, 2621.97, 1922.61),  # 902407 Saint Croix
+	Vector3(76.0, 2582.89, 1908.37),  # 902408 Puerto Rico
+	Vector3(57.0, 2246.80, 1876.09),  # 902422 Cayman Islands
+	Vector3(53.0, 5767.95, 4009.23),  # 902423 Heard Island and McDonald Islands
+	Vector3(20.0, 5273.12, 3812.06),  # 902425 Archipel des Crozet
+	Vector3(21.0, 5407.13, 3038.61),  # 902426 Mauritius North
+	Vector3(24.0, 5404.34, 3045.03),  # 902428 Mauritius South
+	Vector3(12.0, 5092.87, 2799.21),  # 902434 Comoros
+	Vector3(36.0, 4246.65, 2438.92),  # 902437 São Tomé
+	Vector3(19.0, 3561.11, 1990.11),  # 902438 Cape Verde South
+	Vector3(21.0, 3546.19, 1949.73),  # 902442 Cape Verde North
+	Vector3(46.0, 4047.10, 995.14),  # 902447 Jersey
+	Vector3(62.0, 3992.35, 847.60),  # 902448 Isle of Man
+	Vector3(36.0, 4541.18, 671.87),  # 902449 Eckerö
+	Vector3(36.0, 4548.13, 673.58),  # 902450 Jomala
+	Vector3(23.0, 4553.69, 676.40),  # 902451 Lemland
+	Vector3(36.0, 3940.39, 612.28),  # 902452 Eysturoyar
+	Vector3(16.0, 6455.15, 2406.10),  # 902453 South West
+	Vector3(19.0, 172.76, 2847.07),  # 902458 Samoa West
+	Vector3(26.0, 191.69, 2857.15),  # 902462 Atua
+	Vector3(16.0, 185.94, 2855.42),  # 902463 Samoa East
+	Vector3(18.0, 7870.96, 2761.39),  # 902467 Temotu
+	Vector3(12.0, 7695.74, 2242.40),  # 902474 Pohnpei
+	Vector3(277.0, 3260.84, 4046.91),  # 902475 South Georgia and the South Sandwich Islands
+	Vector3(16.0, 109.45, 3068.79),  # 902477 Tongatapu
+	Vector3(11.0, 7934.60, 2982.76),  # 902478 Vanuatu South
+	Vector3(35.0, 230.50, 3006.41),  # 902484 Niue
+	Vector3(26.0, 7389.44, 2048.86),  # 902485 Guam
+	Vector3(11.0, 6206.99, 2076.42),  # 902716 Andaman and Nicobar Islands
+	Vector3(24.0, 6229.90, 2238.10),  # 902718 Nicobars
+	Vector3(26.0, 5734.89, 2116.58),  # 902746 Lakshadweep
+	Vector3(30.0, 6310.60, 2406.59),  # 902787 Nias Utara
+	Vector3(24.0, 6933.52, 2689.18),  # 902791 Alor
+	Vector3(34.0, 6934.16, 2498.75),  # 902798 Pulau Taliabu
+	Vector3(52.0, 6553.83, 2531.00),  # 902807 Belitung Timur
+	Vector3(46.0, 7189.56, 2474.20),  # 902814 Biak Numfor
+	Vector3(26.0, 6472.55, 2414.31),  # 902816 Bintan
+	Vector3(52.0, 6978.79, 2542.54),  # 902822 Buru
+	Vector3(62.0, 6974.70, 2550.34),  # 902823 Buru Selatan
+	Vector3(48.0, 6892.32, 2601.71),  # 902824 Buton
+	Vector3(18.0, 6881.48, 2601.04),  # 902825 Buton Tengah
+	Vector3(42.0, 6894.30, 2583.52),  # 902826 Buton Utara
+	Vector3(52.0, 6997.90, 2462.62),  # 902834 Halmahera Selatan
+	Vector3(34.0, 6437.09, 2415.50),  # 902841 Kepulauan Meranti
+	Vector3(12.0, 6501.77, 2359.14),  # 902844 Kepulauan Anambas
+	Vector3(44.0, 7150.29, 2639.02),  # 902845 Kepulauan Aru
+	Vector3(56.0, 6346.46, 2485.64),  # 902846 Kepulauan Mentawai
+	Vector3(20.0, 6952.11, 2340.56),  # 902847 Kepulauan Sangihe
+	Vector3(30.0, 6980.20, 2319.20),  # 902848 Kepulauan Talaud
+	Vector3(16.0, 7012.86, 2553.68),  # 902852 Kota Ambon
+	Vector3(14.0, 7123.83, 2606.26),  # 902863 Maluku Tenggara
+	Vector3(38.0, 6476.98, 2450.27),  # 902865 Lingga
+	Vector3(56.0, 6969.30, 2674.38),  # 902869 Maluku Barat Daya
+	Vector3(62.0, 7085.39, 2668.67),  # 902871 Maluku Tenggara Barat
+	Vector3(46.0, 6557.43, 2329.96),  # 902874 Natuna
+	Vector3(38.0, 7018.23, 2377.03),  # 902877 Pulau Morotai
+	Vector3(18.0, 6868.42, 2755.29),  # 902879 Sabu Raijua
+	Vector3(46.0, 6720.17, 2648.79),  # 902883 Sumenep
+	Vector3(114.0, 2656.20, 1078.44),  # 903016 Prince Edward Island / Île-du
+	Vector3(70.0, 6499.02, 2754.12),  # 903137 Christmas Island
+	Vector3(36.0, 1607.34, 3244.17),  # 903789 Easter Island Province
+	Vector3(33.0, 6972.67, 1334.84),  # 903942 Ganghwa-gun
+	Vector3(28.0, 6974.45, 1460.19),  # 903943 Jeju-si
+	Vector3(44.0, 6932.20, 1327.07),  # 903944 Ongjin-gun
+	Vector3(19.0, 7072.84, 1340.58),  # 903946 Ulleung-gun
+	Vector3(55.0, 6789.04, 1724.79),  # 903981 Jinhu
+	Vector3(62.0, 7006.79, 1664.73),  # 904030 Okinawa Prefecture
+	Vector3(18.0, 79.13, 3742.00),  # 904041 Chatham Islands Territory
+	Vector3(77.0, 6521.18, 2188.91),  # 904617 Con Dao
+	Vector3(49.0, 6643.81, 1963.58),  # 904626 Hoang Sa
+	Vector3(26.0, 6461.74, 2142.68),  # 904631 Phu Quoc
+	Vector3(39.0, 6674.39, 2203.03),  # 904632 Truong Sa
+	Vector3(18.0, 6540.44, 1821.68),  # 904633 Van Don
+	Vector3(144.0, 6872.48, 2251.76),  # 904642 Basilan
+	Vector3(67.0, 6867.61, 1833.62),  # 904644 Batanes
+	Vector3(16.0, 6927.93, 2103.75),  # 904647 Biliran
+	Vector3(52.0, 6921.45, 2154.96),  # 904648 Bohol
+	Vector3(10.0, 6933.10, 2175.17),  # 904654 Camiguin
+	Vector3(28.0, 6922.23, 2039.32),  # 904656 Catanduanes
+	Vector3(78.0, 6910.35, 2141.40),  # 904658 Cebu
+	Vector3(37.0, 6871.08, 2249.48),  # 904659 City of Isabela
+	Vector3(20.0, 6953.37, 2145.97),  # 904667 Dinagat Islands
+	Vector3(22.0, 6885.36, 2133.67),  # 904669 Guimaras
+	Vector3(76.0, 6934.23, 2122.11),  # 904680 Leyte
+	Vector3(20.0, 6870.54, 2050.58),  # 904682 Marinduque
+	Vector3(66.0, 6907.52, 2086.48),  # 904683 Masbate
+	Vector3(26.0, 6872.12, 2080.06),  # 904703 Romblon
+	Vector3(14.0, 6907.64, 2174.69),  # 904706 Siquijor
+	Vector3(40.0, 6940.42, 2141.08),  # 904709 Southern Leyte
+	Vector3(20.0, 6851.63, 2269.01),  # 904711 Sulu
+	Vector3(30.0, 6827.08, 2292.25),  # 904715 Tawi-Tawi
+	Vector3(37.0, 5323.82, 2077.29),  # 905086 Hadibu
+	Vector3(46.0, 23.41, 2952.98),  # 905790 Lau
+	Vector3(6.0, 2739.21, 2059.29),  # 905845 Barbados
+	Vector3(6.0, 2707.58, 2032.47),  # 905846 Saint Lucia
+	Vector3(6.0, 2702.35, 2057.52),  # 905847 Saint Vincent
+	Vector3(6.0, 2690.52, 2090.22),  # 905848 Grenada
+]
+
+
+static func is_small_true_island(pts: PackedVector2Array) -> bool:
+	if pts.size() < 3:
+		return false
+	var n := float(pts.size())
+	var c := polygon_centroid(pts)
+	var tol := SMALL_TRUE_ISLAND_SIGNATURE_TOLERANCE
+	for sig in SMALL_TRUE_ISLAND_SIGNATURES:
+		if sig.x == n and absf(c.x - sig.y) <= tol and absf(c.y - sig.z) <= tol:
+			return true
+	return false
+
 static func island_inflation_factor(pts: PackedVector2Array) -> float:
 	if pts.size() < 3:
+		return 1.0
+	# Track 2: only small true islands get the readability inflation.
+	if not is_small_true_island(pts):
 		return 1.0
 	var ext := polygon_max_extent(pts)
 	var area := polygon_area(pts)
