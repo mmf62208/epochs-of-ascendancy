@@ -17866,6 +17866,7 @@ func fit_camera_to_bounds(bounds: Rect2, center: Vector2, fill_ratio: float = -1
 	cam.zoom = Vector2(z, z)
 	cam.global_position = _apply_camera_bounds(center)
 	_sync_camera_controller_wrap()
+	_sync_unit_counter_paint(z)
 
 
 func fit_camera_to_fill_viewport(center: Vector2 = Vector2.INF, fill_ratio: float = -1.0) -> void:
@@ -18317,7 +18318,7 @@ func _humanize_commander_id(raw_id: String) -> String:
 
 
 func _resolve_italy_opening_frame() -> Dictionary:
-	## Mainland Italy (Alps) through Sicily, Malta & Sardinia centered on Roma (~41.8N, 12.6E).
+	## Mainland Italy (Alps) through Sicily, Malta & Sardinia centered around ~41.8N, 12.6E.
 	var roma := _centroid_for_pid(710963)
 	var min_p := Vector2(INF, INF)
 	var max_p := Vector2(-INF, -INF)
@@ -18336,7 +18337,7 @@ func _resolve_italy_opening_frame() -> Dictionary:
 		var c := _centroid_for_pid(pid)
 		if c == Vector2.ZERO:
 			continue
-		if roma != Vector2.ZERO and c.distance_to(roma) > 360.0:
+		if roma != Vector2.ZERO and c.distance_to(roma) > 420.0:
 			continue
 		n += 1
 		min_p.x = minf(min_p.x, c.x)
@@ -18346,10 +18347,10 @@ func _resolve_italy_opening_frame() -> Dictionary:
 	if n < 2:
 		return {}
 	var bounds := Rect2(min_p, max_p - min_p)
-	var pad_x := maxf(bounds.size.x * 0.15, 18.0)
-	var pad_y := maxf(bounds.size.y * 0.15, 18.0)
+	var pad_x := maxf(bounds.size.x * 0.10, 18.0)
+	var pad_y := maxf(bounds.size.y * 0.08, 18.0)
 	bounds = bounds.grow_individual(pad_x, pad_y, pad_x, pad_y)
-	return {"bounds": bounds, "center": roma if roma != Vector2.ZERO else bounds.get_center()}
+	return {"bounds": bounds, "center": bounds.get_center()}
 
 
 func center_europe_in_world_view() -> void:
@@ -18373,12 +18374,12 @@ func center_europe_in_world_view() -> void:
 				var ibounds: Rect2 = ita_frame["bounds"] as Rect2
 				var icenter: Vector2 = ita_frame["center"] as Vector2
 				var vp_h := get_viewport().get_visible_rect().size.y if get_viewport() != null else 720.0
-				var usable_h := maxf(240.0, vp_h - 88.0 - 150.0)
-				var fill_r := clampf((usable_h * 0.85) / maxf(vp_h, 1.0), 0.48, 0.75)
+				var usable_h := maxf(240.0, vp_h - 96.0 - 140.0)
+				var fill_r := clampf((usable_h * 0.92) / maxf(vp_h, 1.0), 0.52, 0.78)
 				fit_camera_to_bounds(ibounds, icenter, fill_r)
-				if cam.zoom.x > 1.85:
-					cam.zoom = Vector2(1.85, 1.85)
-				var band_mid := (88.0 + (vp_h - 150.0)) * 0.5
+				if cam.zoom.x > 1.25:
+					cam.zoom = Vector2(1.25, 1.25)
+				var band_mid := (96.0 + (vp_h - 140.0)) * 0.5
 				var offset_px := (vp_h * 0.5) - band_mid
 				cam.global_position.y += offset_px / maxf(cam.zoom.y, 0.04)
 			else:
@@ -31815,12 +31816,15 @@ func _apply_unit_lod_to_icon(icon: Node2D, z: float, selected_own: bool, is_flee
 		if letter.visible and not full:
 			var raw := str(letter.get("text")) if "text" in letter else "I"
 			letter.set("text", MapZoomLODScript.unit_lod_mid_letter(raw))
+			letter.position = Vector2(-15, -10)
+		else:
+			letter.position = Vector2(-20, -8)
 	var des_name := ""
 	if designation != null and "text" in designation:
 		des_name = str(designation.get("text"))
 	if designation != null:
-		# Omit long unit names from map chips unless selected.
-		designation.visible = selected_own and not des_name.is_empty()
+		# Suppress default "Division N" and unselected unit names on map chips.
+		designation.visible = selected_own and not des_name.is_empty() and not MapZoomLODScript.is_default_unit_name(des_name)
 	if str_num != null:
 		str_num.visible = full
 	if leader != null:
@@ -31878,10 +31882,46 @@ func _apply_unit_lod_plate(plate: Polygon2D, pol: Dictionary, icon: Node2D) -> v
 			Vector2(-hw, -hh), Vector2(hw, -hh), Vector2(hw, hh), Vector2(-hw, hh), Vector2(-hw, -hh),
 		])
 	else:
-		if plate.has_meta("eoa_plate_full_poly"):
-			plate.polygon = plate.get_meta("eoa_plate_full_poly")
-		if plate.has_meta("eoa_plate_full_color"):
-			plate.color = plate.get_meta("eoa_plate_full_color")
+		var is_mid := str(pol.get("band", "full")) == "mid"
+		var frame_line: Line2D = null
+		var frame_root := icon.get_node_or_null("NationFrame") as Node2D
+		if frame_root != null:
+			frame_line = frame_root.get_node_or_null("Frame") as Line2D
+		if is_mid:
+			# Snug 32x20 mid-zoom chip bounds around GlyphPill + TypeLetter (no oversized box).
+			plate.polygon = PackedVector2Array([
+				Vector2(-16, -12), Vector2(16, -12), Vector2(16, 8), Vector2(-16, 8),
+			])
+			var base_c: Color = plate.get_meta("eoa_plate_full_color") as Color if plate.has_meta("eoa_plate_full_color") else plate.color
+			plate.color = Color(base_c.r, base_c.g, base_c.b, 0.94)
+			if frame_line != null:
+				frame_line.points = PackedVector2Array([
+					Vector2(-16, -12), Vector2(16, -12), Vector2(16, 8), Vector2(-16, 8), Vector2(-16, -12),
+				])
+		else:
+			if plate.has_meta("eoa_plate_full_poly"):
+				plate.polygon = plate.get_meta("eoa_plate_full_poly")
+			if plate.has_meta("eoa_plate_full_color"):
+				plate.color = plate.get_meta("eoa_plate_full_color")
+			if frame_line != null:
+				frame_line.points = PackedVector2Array([
+					Vector2(-22, -15), Vector2(22, -15), Vector2(22, 15), Vector2(-22, 15), Vector2(-22, -15),
+				])
+		# Keep NationFrame relation color in sync after nation switch on Begin (e.g. GER -> ITA).
+		if frame_line != null and not _icon_is_selected_own(icon):
+			var fo_sync: Object = _formation_from_demo_icon(icon)
+			var ftag_sync := str(fo_sync.country_tag) if (fo_sync != null and "country_tag" in fo_sync) else ""
+			if not ftag_sync.is_empty():
+				match _unit_relation_kind(ftag_sync):
+					"player":
+						frame_line.width = 2.0
+						frame_line.default_color = Color(0.961, 0.824, 0.420, 1.0)
+					"hostile":
+						frame_line.width = 2.0
+						frame_line.default_color = Color(0.910, 0.282, 0.333, 1.0)
+					_:
+						frame_line.width = 1.0
+						frame_line.default_color = Color(0.165, 0.192, 0.239, 0.95)
 		plate.visible = not bool(pol.get("fleet_anchor", false))
 		var stroke_off := icon.get_node_or_null("OwnerStroke") as Line2D
 		if stroke_off != null:
@@ -32332,6 +32372,7 @@ func _attach_unit_counter_chrome(counter: Node2D, ff: Object, nation_col: Color)
 	desig.set("font_color", Color(0.96, 0.97, 0.92, 1.0))
 	desig.position = Vector2(-20, 10)
 	desig.z_index = 3
+	desig.visible = false
 	counter.add_child(desig)
 	if ff != null and "formation_id" in ff:
 		counter.set_meta("formation_id", str(ff.formation_id))

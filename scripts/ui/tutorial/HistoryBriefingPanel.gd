@@ -536,12 +536,18 @@ func _is_italy_briefing() -> bool:
 
 
 func _italy_homeland_bounds() -> Dictionary:
-	## Frame mainland Italy (Alps) through Sicily, Malta & Sardinia centered near Roma (~41.8N, 12.6E).
+	## Frame mainland Italy (Alps) through Sicily, Malta & Sardinia centered around ~41.8N, 12.6E.
 	var min_p := Vector2(INF, INF)
 	var max_p := Vector2(-INF, -INF)
 	var n := 0
 	var roma := MapManager.get_province_centroid(710963)
-	var provs: Variant = MapManager.get("provinces") if "provinces" in MapManager else null
+	var provs: Variant = null
+	if MapManager.has_method("get_all_provinces"):
+		provs = MapManager.call("get_all_provinces")
+	elif "_provinces" in MapManager:
+		provs = MapManager.get("_provinces")
+	elif "provinces" in MapManager:
+		provs = MapManager.get("provinces")
 	if provs is Dictionary:
 		for pid_v in (provs as Dictionary).keys():
 			var pid := int(pid_v)
@@ -557,8 +563,8 @@ func _italy_homeland_bounds() -> Dictionary:
 			var c: Vector2 = MapManager.get_province_centroid(pid)
 			if c == Vector2.ZERO:
 				continue
-			# Restrict to Italian peninsula + Sicily/Sardinia/Malta around Roma.
-			if roma != Vector2.ZERO and c.distance_to(roma) > 360.0:
+			# Restrict to Italian peninsula + Sicily/Sardinia/Malta (excludes Libya).
+			if roma != Vector2.ZERO and c.distance_to(roma) > 420.0:
 				continue
 			n += 1
 			min_p.x = minf(min_p.x, c.x)
@@ -568,10 +574,10 @@ func _italy_homeland_bounds() -> Dictionary:
 	if n < 2:
 		return {}
 	var bounds := Rect2(min_p, max_p - min_p)
-	var pad_y := maxf(bounds.size.y * 0.15, 18.0)
-	var pad_x := maxf(bounds.size.x * 0.15, 18.0)
+	var pad_y := maxf(bounds.size.y * 0.08, 18.0)
+	var pad_x := maxf(bounds.size.x * 0.10, 18.0)
 	bounds = bounds.grow_individual(pad_x, pad_y, pad_x, pad_y)
-	var center := roma if roma != Vector2.ZERO else bounds.get_center()
+	var center := bounds.get_center()
 	return {"bounds": bounds, "center": center}
 
 
@@ -617,8 +623,8 @@ func _frame_camera(beat: Dictionary) -> void:
 	var fill_ratio := 0.55
 	if use_ita_wide and cam != null and cam.get_viewport() != null:
 		var vp_h_wide := cam.get_viewport().get_visible_rect().size.y
-		var usable_h := maxf(240.0, vp_h_wide - 88.0 - 150.0)
-		fill_ratio = clampf((usable_h * 0.85) / maxf(vp_h_wide, 1.0), 0.45, 0.72)
+		var usable_h := maxf(240.0, vp_h_wide - 96.0 - 140.0)
+		fill_ratio = clampf((usable_h * 0.92) / maxf(vp_h_wide, 1.0), 0.52, 0.78)
 	# MapRenderer.fit_camera_to_bounds returns early while the inspector-Close
 	# camera lock is set, so a replay after closing a province card changed the
 	# text but never panned. Use the public fit when it is free; otherwise frame
@@ -633,15 +639,16 @@ func _frame_camera(beat: Dictionary) -> void:
 		return
 	if cam == null or cam.zoom.y <= 0.001:
 		return
-	# Cap Italy briefing stops at zoom <= 1.85 so peninsula + theater stay readable.
-	if is_ita and cam.zoom.x > 1.85:
-		cam.zoom = Vector2(1.85, 1.85)
+	# Cap Italy wide opening at zoom <= 1.25 (other ITA briefing stops <= 1.85).
+	var ita_z_cap := 1.25 if use_ita_wide else 1.85
+	if is_ita and cam.zoom.x > ita_z_cap:
+		cam.zoom = Vector2(ita_z_cap, ita_z_cap)
 	var vp_h := 720.0
 	if cam.get_viewport() != null:
 		vp_h = cam.get_viewport().get_visible_rect().size.y
 	if use_ita_wide:
-		# Center vertically in usable band [88, vp_h - 150] (shift down by ~31 px in screen space).
-		var band_mid := (88.0 + (vp_h - 150.0)) * 0.5
+		# Center vertically in usable band [96, vp_h - 140] so Alps -> Sicily + Malta fit cleanly.
+		var band_mid := (96.0 + (vp_h - 140.0)) * 0.5
 		var offset_px := (vp_h * 0.5) - band_mid
 		cam.global_position.y += offset_px / cam.zoom.y
 	else:
@@ -649,6 +656,8 @@ func _frame_camera(beat: Dictionary) -> void:
 	if "_close_camera_locked" in mr and bool(mr.get("_close_camera_locked")):
 		mr.set("_close_camera_lock_pos", cam.global_position)
 		mr.set("_close_camera_lock_zoom", cam.zoom)
+	if mr.has_method("_sync_unit_counter_paint"):
+		mr.call("_sync_unit_counter_paint", cam.zoom.x)
 
 
 ## Same framing as MapRenderer.fit_camera_to_bounds (fill 0.55, clamped zoom).

@@ -2451,5 +2451,8 @@ func _center_on_player(tag: String) -> void:
 		var cap := int(loader.call("_get_capital_province_id_for_tag", t))
 		if cap > 0:
 			pid = cap
+	if t == "ITA" and mr.has_method("center_europe_in_world_view"):
+		mr.call("center_europe_in_world_view")
+		return
 	if pid > 0:
 		mr.call("_center_camera_on_province", pid, "soft")
