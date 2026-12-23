@@ -1,0 +1,74 @@
+# scripts/ui/ProvinceHudMount.gd
+## Attaches construction controls + scrollbar guard onto InfoPanel without
+## editing MapRenderer.gd.
+class_name ProvinceHudMount
+extends Node
+
+const CONSTRUCTION_NAME := "ProvinceConstruction"
+const GUARD_NAME := "ProvinceInfoScrollGuardView"
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var tree := get_tree()
+	if tree != null and not tree.node_added.is_connected(_on_node_added):
+		tree.node_added.connect(_on_node_added)
+	call_deferred("_scan")
+
+
+func _on_node_added(n: Node) -> void:
+	if n == null:
+		return
+	if str(n.name) == "InfoPanel" or str(n.name) == "InfoContent":
+		call_deferred("_scan")
+
+
+func _scan() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var panel := tree.root.find_child("InfoPanel", true, false)
+	if panel is Control:
+		_mount_on_panel(panel as Control)
+
+
+func _mount_on_panel(panel: Control) -> void:
+	var host: Node = panel.get_parent()
+	if host == null:
+		host = panel
+	# Sibling of InfoPanel so clip_contents cannot hide the gutter Control.
+	# Name ends with View so MapRenderer._is_mouse_over_blocking_ui walks to it.
+	var existing_guard := host.get_node_or_null(GUARD_NAME)
+	if existing_guard == null and panel.get_node_or_null(GUARD_NAME) == null:
+		var guard: Control = (load("res://scripts/ui/ProvinceInfoScrollGuard.gd") as GDScript).new()
+		guard.name = GUARD_NAME
+		host.add_child(guard)
+		if guard.has_method("bind_panel"):
+			guard.call("bind_panel", panel)
+	var content := panel.get_node_or_null("InfoScroll/InfoContentMargin/InfoContent") as VBoxContainer
+	if content == null:
+		content = panel.get_node_or_null("InfoScroll/InfoContent") as VBoxContainer
+	if content == null:
+		return
+	var existing := content.get_node_or_null(CONSTRUCTION_NAME)
+	if existing != null:
+		return
+	var panel_script: GDScript = load("res://scripts/ui/ProvinceConstructionPanel.gd") as GDScript
+	if panel_script == null:
+		return
+	var cons: Node = panel_script.new()
+	cons.name = CONSTRUCTION_NAME
+	content.add_child(cons)
+	content.move_child(cons, 0)
+	_bind_selected(cons)
+
+
+func _bind_selected(cons: Node) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var mr: Node = tree.get_first_node_in_group("map_renderer")
+	if mr == null:
+		mr = tree.root.find_child("MapRenderer", true, false)
+	if mr != null and "selected_province_id" in mr and cons.has_method("bind_province"):
+		cons.call("bind_province", int(mr.get("selected_province_id")))

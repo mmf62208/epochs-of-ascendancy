@@ -354,8 +354,9 @@ func _chrome_widths() -> Vector2:
 func _force_child_geometry() -> void:
 	var widths := _chrome_widths()
 	if _line != null and is_instance_valid(_line):
-		_line.custom_minimum_size = Vector2(widths.x, 28)
-		_line.size = Vector2(widths.x, 28)
+		_line.expand_to_text_length = false
+		_line.custom_minimum_size = Vector2(maxf(widths.x, 80.0), 28)
+		_line.size = Vector2(_line.custom_minimum_size.x, 28)
 		_line.visible = true
 	if _go != null and is_instance_valid(_go):
 		_go.custom_minimum_size = Vector2(widths.y, 28)
