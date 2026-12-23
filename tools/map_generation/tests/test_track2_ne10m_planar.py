@@ -408,5 +408,85 @@ class Track2GlobalUncoveredLandFillTest(unittest.TestCase):
         self.assertEqual(missing, [], f"large NE10m land gaps uncovered again: {missing}")
 
 
+
+class Track2FixRound2GlobalCoverageAndSimplicityTest(unittest.TestCase):
+    """Fix Round 2 regression guards: global coverage, Cuba/Hispaniola NE10m clip, and strict simplicity."""
+
+    def test_all_3596_rings_strictly_simple_no_duplicate_vertices(self) -> None:
+        from shapely.geometry import LineString
+
+        geom = json.loads(GEOM_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(len(geom["provinces"]), 3596)
+        non_simple = []
+        dup_verts = []
+        for p in geom["provinces"]:
+            pid = int(p["id"])
+            pts = p["points"]
+            if len(pts) >= 2 and pts[0] == pts[-1]:
+                pts = pts[:-1]
+            seen = set()
+            for pt in pts:
+                k = (round(float(pt[0]), 4), round(float(pt[1]), 4))
+                if k in seen:
+                    dup_verts.append(pid)
+                    break
+                seen.add(k)
+            if not LineString(pts + [pts[0]]).is_simple:
+                non_simple.append(pid)
+        self.assertEqual(dup_verts, [], f"duplicate vertices found: {dup_verts[:10]}")
+        self.assertEqual(non_simple, [], f"non-simple rings found: {non_simple[:10]}")
+
+    def test_fix2_regions_and_cuba_hispaniola_coverage(self) -> None:
+        from shapely import make_valid
+        from shapely.geometry import box as sh_box
+        from shapely.ops import unary_union
+        from ne_full_geometry_align import DEFAULT_NE_LAND, lonlat_to_canvas
+        from rebuild_track2_ne10m_planar import DEFAULT_BOX_NE_LAND, load_ne_land_canvas
+
+        ne_path = DEFAULT_BOX_NE_LAND if DEFAULT_BOX_NE_LAND.is_file() else DEFAULT_NE_LAND
+        if not ne_path.is_file():
+            self.skipTest(f"NE10m land GeoJSON not found: {ne_path}")
+        ne_polys, ne_tree = load_ne_land_canvas(ne_path)
+        geom = json.loads(GEOM_PATH.read_text(encoding="utf-8"))
+        base = {int(p["id"]): p for p in json.loads(BASE_PATH.read_text(encoding="utf-8"))["provinces"]}
+        by_id = {int(p["id"]): make_valid(Polygon(p["points"])) for p in geom["provinces"]}
+        land_polys = [
+            by_id[pid]
+            for pid in by_id
+            if not (base[pid].get("is_sea") or base[pid].get("domain") in ("sea", "ocean", "lake", "strait") or pid >= 950000)
+        ]
+        land_tree = STRtree(land_polys)
+        inland_water = unary_union([by_id[pid] for pid in range(950333, 950340) if pid in by_id])
+
+        def ll_box(lon0: float, lat0: float, lon1: float, lat1: float):
+            x0, y1 = lonlat_to_canvas(lon0, lat0)
+            x1, y0 = lonlat_to_canvas(lon1, lat1)
+            return sh_box(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+        # Cuba & Hispaniola must sit >=95% on NE10m land (no blocky ocean trapezoids)
+        for pid in (904488, 904487, 904482, 905419, 905415, 905412, 904899, 904898, 904907):
+            p = by_id[pid]
+            ne_local = unary_union([ne_polys[int(i)] for i in ne_tree.query(p)])
+            frac = p.intersection(ne_local).area / max(p.area, 1e-6)
+            self.assertGreaterEqual(frac, 0.95, f"Caribbean pid {pid} has ocean overhang: on_land={frac:.3f}")
+
+        # Fix Round 2 target regions uncovered NE10m % must stay low
+        checks = [
+            ("north_china_manchuria_bohai", ll_box(105, 32, 136, 54), 1.0),
+            ("mexico", ll_box(-118, 14, -86, 33), 1.0),
+            ("northern_brazil", ll_box(-74, -15, -34, 6), 1.0),
+            ("south_america", ll_box(-82, -56, -34, 13), 1.5),
+            ("east_horn_south_africa", ll_box(10, -36, 52, 23), 1.0),
+            ("australia_nz", ll_box(112, -48, 180, -9), 1.5),
+        ]
+        for rname, w, max_pct in checks:
+            ne_r = unary_union([make_valid(ne_polys[int(i)].intersection(w)) for i in ne_tree.query(w)])
+            if ne_r.intersects(inland_water):
+                ne_r = make_valid(ne_r.difference(inland_water))
+            land_r = unary_union([make_valid(land_polys[int(i)].intersection(w)) for i in land_tree.query(w)])
+            pct = 100.0 * make_valid(ne_r.difference(land_r)).area / max(ne_r.area, 1.0)
+            self.assertLessEqual(pct, max_pct, f"{rname} uncovered NE10m land {pct:.2f}% > {max_pct}%")
+
+
 if __name__ == "__main__":
     unittest.main()

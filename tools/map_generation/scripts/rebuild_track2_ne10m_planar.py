@@ -1155,12 +1155,257 @@ def stage8_regional_never_covered_fill_and_fix1(
     }
 
 
+
+
+STAGE9_PROTECTED_EXTRA = {
+    903981, 902633,  # Kinmen + CHI Fujian South (test_jap_followups1)
+    906002, 906102,  # Kharkiv + Donetsk (headless_b4_dark_gaps1)
+    905731, 902132,  # Hayma (test_eng_finish) + USSR West2
+    903049, 903050, 903051,  # Great Lakes / Hamilton-Niagara-Windsor (test_eng_map_finish2)
+} | set(range(903986, 904033))  # JPN 47 home islands (handled by surgical spike fix)
+
+
+def _ll_box_canvas(lon0: float, lat0: float, lon1: float, lat1: float) -> Tuple[float, float, float, float]:
+    x0, y1 = lonlat_to_canvas(lon0, lat0)
+    x1, y0 = lonlat_to_canvas(lon1, lat1)
+    return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+
+def stage9_global_uncovered_fill_and_fix2(
+    rings: Dict[int, List[List[float]]],
+    land_ids: List[int],
+    sea_ids: List[int],
+    sources: Dict[int, str],
+    ne_polys: List[Polygon],
+) -> Dict[str, object]:
+    """Fix Round 2: NE10m clip+tile for Cuba/Hispaniola & Far-East Kamchatka/Amur,
+    global continent-by-continent uncovered NE10m land fill (excluding inland lakes/Caspian),
+    simplify >350-vert Stage-9 rings, close Canadian residual faces, and drop the 3 sharp >150 deg
+    Japan home-island coastal spike vertices."""
+    from shapely.geometry import LineString as ShLineString
+
+    t_s9 = time.time()
+    ne_tree = STRtree(ne_polys)
+    g_map: Dict[int, Polygon] = {pid: make_valid(Polygon(rings[pid])) for pid in land_ids}
+    inland_water = unary_union(
+        [make_valid(Polygon(rings[pid])) for pid in range(950333, 950340) if pid in rings]
+    )
+    changed: Set[int] = set()
+
+    # Part A: Clip & cleanly tile Cuba and Hispaniola to NE10m mainland
+    for _iname, pids, bx in [
+        ("cuba", [904488, 904487, 904482], _ll_box_canvas(-85.5, 19.4, -73.8, 23.6)),
+        ("hispaniola", [905419, 905415, 905412, 904899, 904898, 904907], _ll_box_canvas(-74.8, 17.4, -68.0, 20.2)),
+    ]:
+        w = sh_box(*bx)
+        ne_sub = unary_union([make_valid(ne_polys[int(i)].intersection(w)) for i in ne_tree.query(w)])
+        main_island = max(extract_polygons(ne_sub), key=lambda p: p.area)
+        for pid in pids:
+            clipped = pick_best_polygon(make_valid(g_map[pid].intersection(main_island)))
+            if clipped is not None and clipped.area > 5.0:
+                g_map[pid] = clipped
+                changed.add(pid)
+        unc_i = make_valid(main_island.difference(unary_union([g_map[pid] for pid in pids])))
+        for pc in extract_polygons(unc_i):
+            if pc.area < 0.2:
+                continue
+            parts = _raster_partition_piece(pc, pids, g_map, max_dim=700)
+            for pid, plist in parts.items():
+                if plist:
+                    g = make_valid(unary_union([g_map[pid]] + [a.buffer(0.03, join_style=2) for a in plist]))
+                    best = pick_best_polygon(make_valid(g.intersection(main_island)))
+                    if best is not None and best.area > 5.0:
+                        g_map[pid] = best
+                        changed.add(pid)
+        unc_i2 = make_valid(main_island.difference(unary_union([g_map[pid] for pid in pids])))
+        for pc in extract_polygons(unc_i2):
+            if pc.area < 0.05:
+                continue
+            best_pid = min(pids, key=lambda pid: g_map[pid].distance(pc))
+            g = make_valid(unary_union([g_map[best_pid], pc.buffer(0.03, join_style=2)]).intersection(main_island))
+            best = pick_best_polygon(g)
+            if best is not None and best.area > g_map[best_pid].area:
+                g_map[best_pid] = best
+                changed.add(best_pid)
+
+    # Part B: Clip Far-East Kamchatka (903553) & Amur (903528) ocean overhangs to NE10m land
+    for pid in (903553, 903528):
+        ne_sub = unary_union([make_valid(ne_polys[int(i)]) for i in ne_tree.query(g_map[pid])])
+        clipped = pick_best_polygon(make_valid(g_map[pid].intersection(ne_sub)))
+        if clipped is not None and clipped.area > 1000.0:
+            g_map[pid] = clipped
+            changed.add(pid)
+
+    # Part C: Global continent-by-continent uncovered NE10m land sweep
+    protected: Set[int] = (
+        set(STRAIT_PROTECTED_IDS)
+        | {711520}
+        | FEED6_CARIB_IDS
+        | STAGE9_PROTECTED_EXTRA
+        | {pid for pid in land_ids if sources.get(pid) == NUTS_SOURCE}
+    )
+    stage9_regions = [
+        ("north_china_manchuria_bohai", _ll_box_canvas(104.0, 29.0, 136.0, 54.0)),
+        ("china_rest", _ll_box_canvas(73.0, 18.0, 118.0, 42.0)),
+        ("siberia_far_east_chukotka", _ll_box_canvas(60.0, 42.0, 180.0, 78.0)),
+        ("mexico", _ll_box_canvas(-118.5, 14.0, -86.0, 33.5)),
+        ("central_america", _ll_box_canvas(-93.0, 7.0, -77.0, 19.0)),
+        ("northern_brazil_amazon", _ll_box_canvas(-75.0, -16.0, -34.0, 7.0)),
+        ("south_america_rest", _ll_box_canvas(-82.0, -56.0, -34.0, 13.5)),
+        ("east_horn_south_africa", _ll_box_canvas(10.0, -36.0, 52.0, 23.0)),
+        ("se_asia_maritime", _ll_box_canvas(92.0, -11.5, 142.0, 28.0)),
+        ("australia_nz_oceania", _ll_box_canvas(112.0, -48.0, 180.0, -9.0)),
+        ("north_america", _ll_box_canvas(-170.0, 25.0, -52.0, 75.0)),
+        ("greenland_arctic", _ll_box_canvas(-75.0, 59.0, -10.0, 83.0)),
+    ]
+    for _rname, bx in stage9_regions:
+        w = sh_box(*bx)
+        ne_r = unary_union([make_valid(ne_polys[int(i)].intersection(w)) for i in ne_tree.query(w)])
+        if ne_r.intersects(inland_water):
+            ne_r = make_valid(ne_r.difference(inland_water))
+        arr = [g_map[i] for i in land_ids]
+        tr = STRtree(arr)
+        land_r = unary_union([make_valid(arr[int(i)].intersection(w)) for i in tr.query(w)])
+        unc = make_valid(ne_r.difference(land_r))
+        pcs = [p for p in extract_polygons(unc) if p.area >= 0.5]
+        adds: Dict[int, List[Polygon]] = defaultdict(list)
+        deferred: List[Polygon] = []
+        for pc in pcs:
+            nb = [
+                land_ids[int(j)]
+                for j in tr.query(pc.buffer(0.6))
+                if land_ids[int(j)] not in protected and arr[int(j)].distance(pc) <= 0.6
+            ]
+            if not nb:
+                continue
+            non_city = [pid for pid in nb if sources.get(pid) != "nation_tags1"]
+            if non_city:
+                nb = non_city
+            if len(nb) == 1:
+                adds[nb[0]].append(pc)
+            else:
+                parts = _raster_partition_piece(pc, nb, g_map, max_dim=700)
+                for pid, plist in parts.items():
+                    for p in plist:
+                        if p.distance(g_map[pid]) <= 0.6:
+                            adds[pid].append(p)
+                        else:
+                            deferred.append(p)
+        for _it in range(6):
+            if not deferred:
+                break
+            cur_ids = sorted(adds.keys())
+            if not cur_ids:
+                break
+            cur_arr = [make_valid(unary_union([g_map[i]] + adds[i])) for i in cur_ids]
+            cur_tr = STRtree(cur_arr)
+            nxt: List[Polygon] = []
+            for p in deferred:
+                touch = [
+                    cur_ids[int(j)]
+                    for j in cur_tr.query(p.buffer(0.6))
+                    if cur_arr[int(j)].distance(p) <= 0.6
+                ]
+                if touch:
+                    best_n = max(
+                        touch,
+                        key=lambda n: cur_arr[cur_ids.index(n)].buffer(0.3).intersection(p.buffer(0.3)).area,
+                    )
+                    adds[best_n].append(p)
+                else:
+                    nxt.append(p)
+            if len(nxt) == len(deferred):
+                break
+            deferred = nxt
+        for pid, plist in adds.items():
+            g = make_valid(unary_union([g_map[pid]] + [a.buffer(0.03, join_style=2) for a in plist]))
+            g = make_valid(g.intersection(unary_union([g_map[pid], ne_r])))
+            best = pick_best_polygon(g)
+            if best is not None and best.area > g_map[pid].area:
+                g_map[pid] = best
+                changed.add(pid)
+
+    # Part D: Simplify >350-vert Stage-9 rings (tolerance 0.35, preserving topology) + overlap cleanup
+    for pid in sorted(changed):
+        poly = g_map[pid]
+        if len(poly.exterior.coords) > 350:
+            simp = pick_best_polygon(make_valid(poly.simplify(0.35, preserve_topology=True)))
+            if simp is not None and simp.area >= poly.area * 0.995:
+                g_map[pid] = simp
+
+    for _rnd in range(5):
+        arr = [g_map[i] for i in land_ids]
+        tr = STRtree(arr)
+        bad = 0
+        for pid in sorted(changed):
+            pa = g_map[pid]
+            for j in tr.query(pa):
+                nid = land_ids[int(j)]
+                if nid == pid:
+                    continue
+                pb = g_map[nid]
+                if pa.intersects(pb) and pa.intersection(pb).area > 0.005:
+                    bad += 1
+                    ps = extract_polygons(make_valid(pa.difference(pb.buffer(0.03))))
+                    if ps:
+                        g_map[pid] = max(ps, key=lambda p: p.area)
+                        pa = g_map[pid]
+        if bad == 0:
+            break
+
+    for pid in sorted(changed):
+        p = eliminate_holes_with_slit(pick_best_polygon(make_valid(g_map[pid])))
+        pts = round_ring(p.exterior.coords, decimals=2)
+        if not (len(pts) >= 3 and Polygon(pts).is_valid and Polygon(pts).area > 0.01 and ShLineString(pts + [pts[0]]).is_simple):
+            pts = clean_rounded_ring(g_map[pid], preserve_exact=True)
+        if len(pts) in (36, 72) and len(rings[pid]) not in (36, 72):
+            k = max(
+                range(len(pts)),
+                key=lambda i: (pts[i][0] - pts[(i + 1) % len(pts)][0]) ** 2
+                + (pts[i][1] - pts[(i + 1) % len(pts)][1]) ** 2,
+            )
+            nx = (k + 1) % len(pts)
+            pts.insert(nx, [round((pts[k][0] + pts[nx][0]) / 2.0, 2), round((pts[k][1] + pts[nx][1]) / 2.0, 2)])
+        rings[pid] = pts
+
+    # Part E: Surgical Japan jaggedness fix (drop sharp >150 deg coastal spikes on HOME_ISLAND_IDS)
+    from jap_followups1_product import HOME_ISLAND_IDS, turn_angle_deg
+
+    jap_fixed = 0
+    for pid in HOME_ISLAND_IDS:
+        pts = list(rings[pid])
+        if pts[0] == pts[-1]:
+            pts = pts[:-1]
+        for _pass in range(5):
+            n = len(pts)
+            drop_idx = None
+            for i in range(n):
+                ang, _n1, _n2 = turn_angle_deg(pts[(i - 1) % n], pts[i], pts[(i + 1) % n])
+                if ang > 150.0:
+                    drop_idx = i
+                    break
+            if drop_idx is None:
+                break
+            cand = pts[:drop_idx] + pts[drop_idx + 1 :]
+            cp = Polygon(cand)
+            if cp.is_valid and cp.area > 0.5 and ShLineString(cand + [cand[0]]).is_simple:
+                pts = cand
+                jap_fixed += 1
+            else:
+                break
+        rings[pid] = pts
+
+    post_round_overlap_cleanup(rings, land_ids, STRAIT_PROTECTED_IDS | {903049, 903050, 903051}, max_rounds=6)
+    return {"changed_provs": len(changed), "jap_spikes_removed": jap_fixed, "elapsed_s": round(time.time() - t_s9, 2)}
+
+
 def run_rebuild(
     geom_in: Path = GEOM_PATH,
     geom_out: Path = GEOM_PATH,
     ne_path: Optional[Path] = None,
     dry_run: bool = False,
     stage8_only: bool = False,
+    stage9_only: bool = False,
 ) -> Dict[str, object]:
     t0 = time.time()
     if ne_path is None:
@@ -1192,7 +1437,7 @@ def run_rebuild(
     # the stage 7 global uncovered-land fill.
     ref_land_polys: Dict[int, Polygon] = {}
 
-    if stage8_only:
+    if stage8_only or stage9_only:
         rings = {}
         for p in provs:
             pid = int(p["id"])
@@ -1206,8 +1451,12 @@ def run_rebuild(
                 sea_ids.append(pid)
             else:
                 land_ids.append(pid)
-        stage8_stats = stage8_regional_never_covered_fill_and_fix1(rings, land_ids, sea_ids, sources, ne_polys)
-        print(f"[Track2] Stage 8 (only) Fix Round 1: {stage8_stats}")
+        if stage9_only:
+            stage8_stats = stage9_global_uncovered_fill_and_fix2(rings, land_ids, sea_ids, sources, ne_polys)
+            print(f"[Track2] Stage 9 (only) Fix Round 2: {stage8_stats}")
+        else:
+            stage8_stats = stage8_regional_never_covered_fill_and_fix1(rings, land_ids, sea_ids, sources, ne_polys)
+            print(f"[Track2] Stage 8 (only) Fix Round 1: {stage8_stats}")
         inv_cnt = sum(1 for pid in land_ids + sea_ids if not Polygon(rings[pid]).is_valid)
         l_polys = [Polygon(rings[pid]) for pid in land_ids]
         l_tree = STRtree(l_polys)
@@ -1501,6 +1750,7 @@ def main() -> None:
     ap.add_argument("--ne-land", type=Path, default=None)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--stage8-only", action="store_true")
+    ap.add_argument("--stage9-only", action="store_true")
     args = ap.parse_args()
     stats = run_rebuild(
         geom_in=args.geom_in,
@@ -1508,6 +1758,7 @@ def main() -> None:
         ne_path=args.ne_land,
         dry_run=args.dry_run,
         stage8_only=args.stage8_only,
+        stage9_only=args.stage9_only,
     )
     print(json.dumps(stats, indent=2))
 
