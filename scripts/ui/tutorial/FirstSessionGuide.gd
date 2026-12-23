@@ -73,6 +73,10 @@ var _walk_factory_fp: String = ""
 var _walk_agent_screen: bool = false
 var _guide_surfaces_forced_hidden: bool = false
 var _boot_closed_pending: bool = false
+## LivingTitleBoot `boot_closed` tag. Autoload `_ready` often runs while the
+## title still has the default/GER player; `_player_tag()` must not stay GER
+## after Begin ITA/JAP if LeaderManager lags one frame.
+var _session_player_tag: String = ""
 ## Headless tests only. Merged last into `_snapshot_now` so a live-like
 ## overlay can prove 12-step auto-start would fire without the dismiss fix.
 var _test_snapshot_overlay: Dictionary = {}
@@ -273,6 +277,9 @@ func _hook_title(boot: Node) -> void:
 
 func _on_boot_closed(result: Dictionary) -> void:
 	_title_closed = true
+	var boot_tag := str(result.get("player_tag", "")).strip_edges().to_upper()
+	if not boot_tag.is_empty():
+		_session_player_tag = boot_tag
 	_loaded_save = str(result.get("mode", "")) == "load"
 	if _loaded_save:
 		_hide_card()
@@ -308,6 +315,7 @@ func reset_session_for_new_game() -> void:
 	_reset_walkthrough_runtime()
 	_walk_active = false
 	_boot_closed_pending = false
+	_session_player_tag = ""
 	_reset_session(false)
 	_title_closed = false
 	_loaded_save = false
@@ -404,6 +412,24 @@ func _eval_now() -> void:
 		return
 	if _briefing_is_holding_map():
 		return
+	var snap := _snapshot_now()
+	# Italy/Japan dad-build: never the Germany 4C card, never GER STEP 1/12.
+	# Check before `_walk_active` so a leftover GER 4C session cannot keep
+	# painting STEP 1/5 ARMY (or fall through to GER 12-step) after Begin ITA.
+	if _is_dad_nation_guide(snap):
+		_hide_walkthrough()
+		_walk_active = false
+		if TutorialGuideDomain.should_show_prompt(snap, _progress) and not _force_start:
+			if not _prompt.visible:
+				_show_prompt()
+			return
+		_hide_prompt()
+		if not TutorialGuideDomain.should_auto_start(snap, _progress) and not _force_start:
+			_hide_card()
+			return
+		snap["guide_active"] = true
+		_apply_result(TutorialGuideDomain.evaluate(snap, _progress))
+		return
 	if _walk_active:
 		_eval_walkthrough()
 		return
@@ -421,7 +447,6 @@ func _eval_now() -> void:
 		_hide_card()
 		_hide_prompt()
 		return
-	var snap := _snapshot_now()
 	if TutorialGuideDomain.should_show_prompt(snap, _progress) and not _prompt.visible and not _force_start:
 		_show_prompt()
 		return
@@ -1101,11 +1126,25 @@ func _siege_daily_press() -> bool:
 
 
 func _player_tag() -> String:
+	var overlay := str(_test_snapshot_overlay.get("player_tag", "")).strip_edges().to_upper()
+	if not overlay.is_empty():
+		return overlay
+	if not _session_player_tag.is_empty():
+		return _session_player_tag
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
 		var t := str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
 		if not t.is_empty():
 			return t
 	return "GER"
+
+
+func _is_dad_nation_guide(snap: Dictionary) -> bool:
+	var tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
+	if tag.is_empty() or tag == "GER":
+		return false
+	if not bool(snap.get("dad_build", false)):
+		return false
+	return TutorialGuideDomain.has_guide_for(tag, true)
 
 
 func _display_name(tag: String) -> String:
@@ -2039,6 +2078,15 @@ func clear_test_snapshot_overlay() -> void:
 	_test_snapshot_overlay.clear()
 
 
+func current_legacy_guide_model() -> Dictionary:
+	if _card == null or not is_instance_valid(_card):
+		return {}
+	var model: Variant = _card.get("_current")
+	if model is Dictionary:
+		return (model as Dictionary).duplicate(true)
+	return {}
+
+
 func is_legacy_12_step_visible() -> bool:
 	if _overlay_blocks_guide():
 		return false
@@ -2490,9 +2538,22 @@ func _apply_loading_visibility_guard() -> void:
 
 func _prepare_boot_closed_progress() -> void:
 	var snap := _snapshot_now()
-	_progress = TutorialGuideDomain.dad_autostart_progress(snap, _progress)
 	var boot_tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
 	var boot_has_guide := TutorialGuideDomain.has_guide_for(boot_tag, true)
+	# GER 4C Dismiss persist-sets guide completed=true. That is not Italy/Japan
+	# completing their own spec — a new ITA/JAP dad campaign must autostart.
+	if (
+		bool(snap.get("dad_build", false))
+		and boot_has_guide
+		and boot_tag != "GER"
+		and bool(_progress.get("completed", false))
+		and not bool(_progress.get("enabled", false))
+	):
+		_progress["completed"] = false
+		_progress["answered"] = false
+		_progress["done_steps"] = []
+		_progress["skipped_steps"] = []
+	_progress = TutorialGuideDomain.dad_autostart_progress(snap, _progress)
 	if bool(snap.get("dad_build", false)) and boot_has_guide and bool(_progress.get("enabled", false)) and not bool(_progress.get("completed", false)):
 		_progress["done_steps"] = []
 		_progress["skipped_steps"] = []
@@ -2511,12 +2572,22 @@ func _finish_boot_closed_start() -> void:
 		_apply_guide_layer_visible(false)
 		return
 	_prepare_boot_closed_progress()
+	if _try_start_briefing_on_boot():
+		return
+	var snap := _snapshot_now()
+	if _is_dad_nation_guide(snap):
+		_hide_walkthrough()
+		_walk_active = false
+		if TutorialGuideDomain.should_show_prompt(snap, _progress):
+			_show_prompt()
+			return
+		if TutorialGuideDomain.should_auto_start(snap, _progress) or _force_start:
+			_eval_now()
+		return
 	if _walk_active:
 		_eval_walkthrough()
 		return
-	if _try_start_briefing_on_boot():
-		return
-	if TutorialGuideDomain.should_show_prompt(_snapshot_now(), _progress):
+	if TutorialGuideDomain.should_show_prompt(snap, _progress):
 		_show_prompt()
 		return
 	if FirstSessionWalkthroughDomain.should_auto_start(_walkthrough_snapshot(), _walk_progress):
@@ -2530,7 +2601,7 @@ func _finish_boot_closed_start() -> void:
 		_hide_card()
 		_hide_prompt()
 		return
-	if TutorialGuideDomain.should_auto_start(_snapshot_now(), _progress) or _force_start:
+	if TutorialGuideDomain.should_auto_start(snap, _progress) or _force_start:
 		_eval_now()
 
 
@@ -2657,6 +2728,24 @@ func _handoff_after_briefing() -> void:
 	var snap := _snapshot_now()
 	var tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
 	var has := TutorialGuideDomain.has_guide_for(tag, bool(snap.get("dad_build", false)))
+	# Italy/Japan dad 9/7-step: skip GER 4C auto-start and the 4C-completed
+	# suppress that otherwise hid or replaced the nation spec after Skip Briefing.
+	if _is_dad_nation_guide(snap):
+		_hide_walkthrough()
+		_walk_active = false
+		if has and (TutorialGuideDomain.should_auto_start(snap, _progress) or _force_start):
+			_eval_now()
+			return
+		if tag == "ITA" and not _force_start:
+			if _clock_is_paused():
+				_toast_paused_ready()
+			return
+		if has and TutorialGuideDomain.should_show_prompt(snap, _progress):
+			_show_prompt()
+			return
+		if _clock_is_paused():
+			_toast_paused_ready()
+		return
 	if (
 		bool(_walk_progress.get("completed", false))
 		and not _force_start

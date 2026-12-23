@@ -60,9 +60,11 @@ func _run() -> void:
 	_test_suppressed_in_headless()
 	_test_source_needles()
 	_test_fence_and_seed_needles()
+	_test_evaluate_ita_never_uses_ger_spec()
 	await _test_ui_actions_and_layout()
 	await _test_ui_skip_dismiss()
 	await _test_dismiss_does_not_open_12_step()
+	await _test_ita_1936_dad_handoff_uses_italy_9_step()
 	await _test_loading_visibility_guard()
 	_test_sim_state_untouched()
 	_finish()
@@ -265,7 +267,16 @@ func _test_suppressed_in_headless() -> void:
 	if bool(r.get("visible", false)):
 		_fail("evaluate visible while loading_overlay")
 		return
-	_pass("headless/QA suppress auto-start; loading_overlay hides the card")
+	var ita_walk := _base_snap({
+		"headless": false,
+		"qa_run": false,
+		"player_tag": "ITA",
+		"dad_build": true,
+	})
+	if FirstSessionWalkthroughDomain.should_auto_start(ita_walk, progress):
+		_fail("4C should_auto_start must be false for ITA")
+		return
+	_pass("headless/QA suppress auto-start; loading_overlay hides the card; 4C GER-only")
 
 
 func _test_source_needles() -> void:
@@ -284,6 +295,9 @@ func _test_source_needles() -> void:
 		"_overlay_blocks_guide",
 		"_suppress_legacy_12_step_after_4core",
 		"func is_legacy_12_step_visible",
+		"_session_player_tag",
+		"_is_dad_nation_guide",
+		"func current_legacy_guide_model",
 	]:
 		if guide.find(needle) < 0:
 			_fail("FirstSessionGuide missing %s" % needle)
@@ -568,6 +582,156 @@ func _test_dismiss_does_not_open_12_step() -> void:
 		return
 	guide.call("clear_test_snapshot_overlay")
 	_pass("Dismiss Guide leaves 4C and 12-step hidden (idle / Esc / RTT → New Game)")
+
+
+func _ita_live_like_snap(extra: Dictionary = {}) -> Dictionary:
+	var snap := {
+		"headless": false,
+		"qa_run": false,
+		"world_map_present": true,
+		"title_closed": true,
+		"title_open": false,
+		"loaded_save": false,
+		"campaign_end_open": false,
+		"loading_overlay": false,
+		"start_year": 1936,
+		"dad_build": true,
+		"guide_active": true,
+	}
+	for k in extra.keys():
+		snap[k] = extra[k]
+	return snap
+
+
+func _test_evaluate_ita_never_uses_ger_spec() -> void:
+	TutorialGuideDomain.reset_for_test()
+	var enabled: Dictionary = TutorialGuideDomain.mark_answered(
+		TutorialGuideDomain.empty_progress(), true
+	)
+	enabled["completed"] = false
+	var on: Dictionary = TutorialGuideDomain.evaluate(
+		_ita_live_like_snap({"player_tag": "ITA", "dad_build": true}), enabled
+	)
+	var title_on := str(on.get("title", "")).to_upper()
+	var steps: Array = TutorialGuideDomain.steps_for("ITA", true)
+	if not bool(on.get("visible", false)):
+		_fail("evaluate(ITA, dad=true) hid the Italy 9-step")
+		return
+	if steps.size() != 9:
+		_fail("ITA spec steps=%d want 9" % steps.size())
+		return
+	if int(on.get("step_total", 0)) != 9:
+		_fail("ITA step_total=%s want 9" % str(on.get("step_total", 0)))
+		return
+	if title_on.find("ITALY") < 0 or title_on.find("GERMANY") >= 0:
+		_fail("ITA welcome title=%s" % str(on.get("title", "")))
+		return
+	if str(on.get("step_id", "")) != "welcome":
+		_fail("ITA first step=%s" % str(on.get("step_id", "")))
+		return
+	_pass("evaluate dad-build ITA is 9-step ITALY, not GERMANY")
+
+
+func _leader() -> Node:
+	if root == null:
+		return null
+	return root.get_node_or_null("LeaderManager")
+
+
+func _restore_ita_handoff_env(prev_tag: String, prev_dad_setting: bool) -> void:
+	OS.set_environment("EOA_DAD_BUILD", "")
+	OS.set_environment("EOA_TUTORIAL", "")
+	ProjectSettings.set_setting("eoa/dad_build", prev_dad_setting)
+	var lm := _leader()
+	if lm != null and lm.has_method("set_player_country_tag") and not prev_tag.is_empty():
+		lm.call("set_player_country_tag", prev_tag)
+	var guide := _guide()
+	if guide != null:
+		guide.call("clear_test_snapshot_overlay")
+		guide.set("_session_player_tag", "")
+		guide.call("dismiss_4core_walkthrough")
+
+
+func _test_ita_1936_dad_handoff_uses_italy_9_step() -> void:
+	var guide := _guide()
+	if guide == null:
+		_fail("ITA handoff: FirstSessionGuide missing")
+		return
+	var prev_tag := ""
+	var lm := _leader()
+	if lm != null and lm.has_method("get_player_country_tag"):
+		prev_tag = str(lm.call("get_player_country_tag"))
+	var prev_dad := bool(ProjectSettings.get_setting("eoa/dad_build", false))
+	# Autoload `_ready` already ran (default/GER). Keep LeaderManager on GER
+	# so the only ITA tag at handoff is boot_closed.player_tag.
+	if lm != null and lm.has_method("set_player_country_tag"):
+		lm.call("set_player_country_tag", "GER")
+	ProjectSettings.set_setting("eoa/dad_build", true)
+	OS.set_environment("EOA_DAD_BUILD", "1")
+	OS.set_environment("EOA_TUTORIAL", "")
+	guide.set("_title_closed", true)
+	guide.set("_loaded_save", false)
+	guide.set("_boot_closed_pending", false)
+	guide.set("_session_player_tag", "")
+	guide.set("_walk_active", false)
+	guide.set("_force_start", false)
+	guide.set("_progress", TutorialGuideDomain.empty_progress())
+	TutorialGuideDomain.save_cfg(TutorialGuideDomain.empty_progress())
+	# Leftover GER 4C enabled (same autoload, player_country GER → ITA).
+	guide.set(
+		"_walk_progress",
+		FirstSessionWalkthroughDomain.mark_enabled(FirstSessionWalkthroughDomain.empty_progress())
+	)
+	FirstSessionWalkthroughDomain.save_cfg(guide.get("_walk_progress"))
+	guide.call("_apply_guide_layer_visible", true)
+	# Live-like overlay without player_tag: snapshot must adopt boot_closed ITA.
+	guide.call("set_test_snapshot_overlay", _ita_live_like_snap())
+	guide.call("_on_boot_closed", {"mode": "new", "player_tag": "ITA"})
+	await process_frame
+	if bool(guide.get("_briefing_active")):
+		guide.call("_on_briefing_closed")
+		await process_frame
+	else:
+		guide.call("_handoff_after_briefing")
+		await process_frame
+	guide.call("_eval_now")
+	await process_frame
+	if bool(guide.call("is_4core_walkthrough_visible")):
+		_restore_ita_handoff_env(prev_tag, prev_dad)
+		_fail("ITA 1936 dad-build showed the Germany 4C walkthrough card")
+		return
+	if not bool(guide.call("is_legacy_12_step_visible")):
+		_restore_ita_handoff_env(prev_tag, prev_dad)
+		_fail("ITA 1936 dad-build did not show the 9-step guide card")
+		return
+	var model: Dictionary = guide.call("current_legacy_guide_model")
+	var title := str(model.get("title", "")).to_upper()
+	var chip := ""
+	var card: Control = guide.get("_card") as Control
+	if card != null:
+		var chip_n: Variant = card.get("_step_chip")
+		if chip_n is Label:
+			chip = (chip_n as Label).text
+	var total := int(model.get("step_total", 0))
+	var steps: Array = TutorialGuideDomain.steps_for("ITA", true)
+	if steps.size() != 9:
+		_restore_ita_handoff_env(prev_tag, prev_dad)
+		_fail("active ITA spec steps=%d want 9" % steps.size())
+		return
+	if total != 9:
+		_restore_ita_handoff_env(prev_tag, prev_dad)
+		_fail("ITA card step_total=%d want 9 (chip=%s)" % [total, chip])
+		return
+	if chip.find("STEP 1 / 9") < 0:
+		_restore_ita_handoff_env(prev_tag, prev_dad)
+		_fail("ITA chip=%s want STEP 1 / 9" % chip)
+		return
+	if title.find("ITALY") < 0 or title.find("GERMANY") >= 0:
+		_restore_ita_handoff_env(prev_tag, prev_dad)
+		_fail("ITA welcome title=%s" % str(model.get("title", "")))
+		return
+	_restore_ita_handoff_env(prev_tag, prev_dad)
+	_pass("ITA 1936 dad-build GER→ITA handoff shows STEP 1 / 9 ITALY, not GER 12-step or 4C")
 
 
 func _make_loading() -> CanvasLayer:

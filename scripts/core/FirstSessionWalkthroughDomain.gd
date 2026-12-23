@@ -121,6 +121,12 @@ static func should_auto_start(snapshot: Dictionary, progress: Dictionary) -> boo
 		return false
 	if not bool(progress.get("enabled", false)):
 		return false
+	# Compact 4-core card is Germany-only. Italy/Japan dad-build keep their
+	# own 9/7-step specs; leftover 4C enabled from a GER session must not steal
+	# `_handoff_after_briefing` / `_eval_now`.
+	var tag := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
+	if not tag.is_empty() and tag != "GER":
+		return false
 	return true
 
 

@@ -370,6 +370,10 @@ static func evaluate(snapshot: Dictionary, progress: Dictionary) -> Dictionary:
 		return hidden
 	var player := str(snapshot.get("player_tag", "")).strip_edges().to_upper()
 	var dad := bool(snapshot.get("dad_build", false))
+	# Switch-off still uses the Germany JSON for every tag (FRA auto-skip, etc.).
+	# Dad-build: only GER/ITA/JAP have a spec — never present GER copy for ITA.
+	if dad and not has_guide_for(player, dad):
+		return hidden
 	var spec := spec_for(player, dad)
 	var rows: Array = []
 	var raw_steps: Variant = spec.get("steps", [])
