@@ -238,6 +238,9 @@ const USSR_WEST_GAP_MASK_PATH := "res://assets/maps/layers/uncovered_land_ussr_w
 var _ussr_west_gap_mask: Node2D = null
 ## PR-C (#12): cosmetic warm desert-sand interior for uncovered Sahara/Arabia land gaps. Not a province.
 const AFRICA_ME_DESERT_MASK_PATH := "res://assets/maps/layers/uncovered_land_africa_me.json"
+## PR-C FR1 (#12): sea-zone provinces draw at z 0 and land provinces at z >= 2, so the desert
+## interior sits at absolute z 1: above sea-zone polygons that spill inland, below land fills.
+const AFRICA_ME_DESERT_MASK_Z := 1
 var _africa_me_desert_mask: Node2D = null
 
 var _is_middle_dragging := false
@@ -19793,7 +19796,7 @@ func _recolor_ussr_west_gap_mask() -> void:
 
 
 ## PR-C (#12): cosmetic Sahara / Arabian desert-sand interior cover. Canvas JSON x THEATER_SCALE.
-## Above WorldBackground (-20) and terrain stack (-15); strictly below province fills.
+## Above sea-zone province polygons (z 0); strictly below land province fills (z 2+).
 func _ensure_africa_me_desert_mask() -> void:
 	if not _is_gis_board_active():
 		return
@@ -19804,8 +19807,12 @@ func _ensure_africa_me_desert_mask() -> void:
 	if _africa_me_desert_mask != null and is_instance_valid(_africa_me_desert_mask):
 		if _africa_me_desert_mask.get_parent() != container:
 			_africa_me_desert_mask.reparent(container)
-		_africa_me_desert_mask.z_index = USSR_WEST_GAP_MASK_Z
+		_africa_me_desert_mask.z_index = AFRICA_ME_DESERT_MASK_Z
 		_africa_me_desert_mask.z_as_relative = false
+		# Tint copy from the shared ring helper is relative z 1; pin both copies to 0 so the mask stays at abs z 1.
+		for ch in _africa_me_desert_mask.get_children():
+			if ch is CanvasItem:
+				(ch as CanvasItem).z_index = 0
 		_recolor_africa_me_desert_mask()
 		return
 	if not FileAccess.file_exists(AFRICA_ME_DESERT_MASK_PATH):
@@ -19820,13 +19827,17 @@ func _ensure_africa_me_desert_mask() -> void:
 	var doc: Dictionary = parsed
 	var root := Node2D.new()
 	root.name = "AfricaMeDesertMask"
-	root.z_index = USSR_WEST_GAP_MASK_Z
+	root.z_index = AFRICA_ME_DESERT_MASK_Z
 	root.z_as_relative = false
 	root.set_meta("gap_mask", true)
 	var scale := MapCanvasConfig.THEATER_SCALE
 	_add_ussr_west_gap_rings(root, doc.get("land", []), "land", scale)
 	container.add_child(root)
 	_africa_me_desert_mask = root
+	# Tint copy from the shared ring helper is relative z 1; pin both copies to 0 so the mask stays at abs z 1.
+	for ch in root.get_children():
+		if ch is CanvasItem:
+			(ch as CanvasItem).z_index = 0
 	_recolor_africa_me_desert_mask()
 
 
@@ -19841,12 +19852,12 @@ func _recolor_africa_me_desert_mask() -> void:
 			continue
 		var poly := ch as Polygon2D
 		var gap_kind := str(poly.get_meta("gap_kind", ""))
-		if gap_kind == "land_plate":
+		if gap_kind == "land_plate" or gap_kind == "land_tint":
+			# PR-C FR1 (#12): both copies opaque warm sand (#C7B692 / #C7B591) with neutral modulate,
+			# so the tint copy never lets the ocean-navy floor bleed through and dim the interior.
 			poly.color = sand
-		elif gap_kind == "land_tint":
-			var tint := sand
-			tint.a = 0.85
-			poly.color = tint
+			poly.modulate = Color(1.0, 1.0, 1.0, 1.0)
+			poly.self_modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 
 ## Boot: build the one-time map-mode pieces. Fill colors for non-political
