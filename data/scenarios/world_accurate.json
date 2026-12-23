@@ -28,23 +28,23 @@
       "initial_factories": 85,
       "starting_oob": {
         "land_designs": [
-          "panzer_iii_j_medium",
-          "tiger_i_heavy_tank"
+          "ger_armor_1936"
         ],
         "air_designs": [
-          "bf109g_fighter"
+          "ger_fighter_1936"
         ],
         "naval_designs": [
-          "type_viic_uboat",
-          "bismarck_battleship"
+          "z_class_destroyer_1936",
+          "type_viia_uboat_1936"
         ]
       },
       "starting_equipment_stockpile": {
-        "panzer_iii_j_medium": 1200,
-        "tiger_i_heavy_tank": 150,
-        "bf109g_fighter": 2500,
-        "type_viic_uboat": 45,
-        "bismarck_battleship": 4
+        "ger_armor_1936": 800,
+        "infantry_k98_bolt_action": 12000,
+        "ger_fighter_1936": 1500,
+        "z_class_destroyer_1936": 8,
+        "type_viia_uboat_1936": 20,
+        "deutschland_class_1936": 3
       },
       "starting_agents": 6
     },
@@ -72,19 +72,22 @@
       "initial_factories": 55,
       "starting_oob": {
         "land_designs": [
-          "somua_s35_medium"
+          "fra_armor_1936"
         ],
         "air_designs": [
-          "spitfire_mk9_fighter"
+          "fra_fighter_1936"
         ],
         "naval_designs": [
-          "fletcher_class_destroyer"
+          "le_fantasque_1936",
+          "dunkerque_class_1936"
         ]
       },
       "starting_equipment_stockpile": {
-        "somua_s35_medium": 800,
-        "spitfire_mk9_fighter": 1200,
-        "fletcher_class_destroyer": 25
+        "fra_armor_1936": 800,
+        "infantry_mas36": 8000,
+        "fra_fighter_1936": 900,
+        "le_fantasque_1936": 6,
+        "dunkerque_class_1936": 2
       },
       "starting_agents": 6
     },
@@ -111,21 +114,22 @@
       "initial_factories": 72,
       "starting_oob": {
         "land_designs": [
-          "m4_sherman_medium_tank"
+          "eng_armor_1936"
         ],
         "air_designs": [
-          "spitfire_mk9_fighter"
+          "eng_fighter_1936"
         ],
         "naval_designs": [
-          "king_george_v_class_bb",
-          "fletcher_class_destroyer"
+          "tribal_class_1936",
+          "queen_elizabeth_bb_1936"
         ]
       },
       "starting_equipment_stockpile": {
-        "m4_sherman_medium_tank": 1500,
-        "spitfire_mk9_fighter": 1800,
-        "king_george_v_class_bb": 8,
-        "fletcher_class_destroyer": 60
+        "eng_armor_1936": 400,
+        "infantry_lee_enfield_smle": 10000,
+        "eng_fighter_1936": 800,
+        "tribal_class_1936": 8,
+        "queen_elizabeth_bb_1936": 5
       },
       "starting_agents": 6
     },
@@ -153,23 +157,23 @@
       "initial_factories": 140,
       "starting_oob": {
         "land_designs": [
-          "m4_sherman_medium_tank",
-          "m4a3e8_sherman_medium"
+          "usa_armor_1936"
         ],
         "air_designs": [
-          "p51d_mustang",
-          "b17g_fortress"
+          "usa_fighter_1936"
         ],
         "naval_designs": [
-          "fletcher_class_destroyer"
+          "fletcher_precursor_1936",
+          "northampton_class_1936"
         ]
       },
       "starting_equipment_stockpile": {
-        "m4_sherman_medium_tank": 2500,
-        "m4a3e8_sherman_medium": 800,
-        "p51d_mustang": 3000,
-        "b17g_fortress": 1200,
-        "fletcher_class_destroyer": 80
+        "usa_armor_1936": 400,
+        "infantry_m1903_springfield": 14000,
+        "usa_fighter_1936": 600,
+        "fletcher_precursor_1936": 18,
+        "northampton_class_1936": 6,
+        "lexington_class_cv_1936": 2
       },
       "starting_agents": 6
     },
@@ -194,23 +198,22 @@
       "initial_factories": 120,
       "starting_oob": {
         "land_designs": [
-          "t34_medium_tank",
           "sov_armor_1936"
         ],
         "air_designs": [
           "sov_fighter_1936"
         ],
         "naval_designs": [
-          "kirov_class_1936",
-          "sov_frigate_1936"
+          "shchuka_sub_1936",
+          "kirov_class_1936"
         ]
       },
       "starting_equipment_stockpile": {
-        "t34_medium_tank": 3500,
         "sov_armor_1936": 1200,
-        "sov_fighter_1936": 2800,
-        "kirov_class_1936": 15,
-        "sov_frigate_1936": 40
+        "infantry_mosin_nagant_m91_30": 18000,
+        "sov_fighter_1936": 1800,
+        "shchuka_sub_1936": 30,
+        "kirov_class_1936": 4
       },
       "starting_agents": 6
     },
@@ -236,21 +239,22 @@
       "initial_factories": 45,
       "starting_oob": {
         "land_designs": [
-          "cv33_tankette",
-          "ita_armor_1936"
+          "cv33_tankette"
         ],
         "air_designs": [
           "ita_fighter_1936"
         ],
         "naval_designs": [
-          "ita_frigate_1936"
+          "navigatori_destroyer_1936",
+          "vittorio_veneto_bb_1936"
         ]
       },
       "starting_equipment_stockpile": {
         "cv33_tankette": 600,
-        "ita_armor_1936": 400,
+        "infantry_carcano_m91": 8000,
         "ita_fighter_1936": 900,
-        "ita_frigate_1936": 30
+        "navigatori_destroyer_1936": 12,
+        "zara_class_1936": 4
       },
       "starting_agents": 6
     },
@@ -279,18 +283,20 @@
           "jap_armor_1936"
         ],
         "air_designs": [
-          "a6m_zero_fighter"
+          "jap_fighter_1936"
         ],
         "naval_designs": [
-          "akagi_carrier_1936",
-          "yamato_battleship"
+          "fubuki_class_1936",
+          "mogami_class_1936"
         ]
       },
       "starting_equipment_stockpile": {
         "jap_armor_1936": 900,
-        "a6m_zero_fighter": 1500,
-        "akagi_carrier_1936": 6,
-        "yamato_battleship": 3
+        "infantry_type38_arisaka": 10000,
+        "jap_fighter_1936": 800,
+        "fubuki_class_1936": 20,
+        "mogami_class_1936": 4,
+        "akagi_carrier_1936": 2
       },
       "starting_agents": 6
     },
@@ -308,21 +314,20 @@
       "initial_factories": 25,
       "starting_oob": {
         "land_designs": [
-          "pol_armor_1936",
-          "m3_stuart_light_tank"
+          "pol_armor_1936"
         ],
         "air_designs": [
           "pol_fighter_1936"
         ],
         "naval_designs": [
-          "pol_frigate_1936"
+          "grom_class_1936"
         ]
       },
       "starting_equipment_stockpile": {
         "pol_armor_1936": 250,
-        "m3_stuart_light_tank": 150,
+        "infantry_wz98_mauser": 4000,
         "pol_fighter_1936": 400,
-        "pol_frigate_1936": 8
+        "grom_class_1936": 2
       },
       "starting_agents": 2,
       "key_provinces": [

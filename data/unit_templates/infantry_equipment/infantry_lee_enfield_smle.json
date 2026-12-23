@@ -1,0 +1,22 @@
+{
+  "id": "infantry_lee_enfield_smle",
+  "template_id": "infantry_lee_enfield_smle",
+  "name": "Lee-Enfield SMLE No.1 Mk III*",
+  "infantry_equipment_type": "rifle",
+  "infantry_equipment_generation": 1,
+  "soft_attack": 0.92,
+  "hard_attack": 0.03,
+  "supply_consumption": 1.0,
+  "reliability": 0.95,
+  "infantry_equipment_per_soldier": 1.0,
+  "sustainment_equipment_per_soldier": 1.0,
+  "era": "interwar",
+  "unlock_year": 1907,
+  "design_nation": "ENG",
+  "owner_countries": ["ENG"],
+  "production_category": "infantry_equipment",
+  "base_production_days": 14,
+  "production_cost": 12.0,
+  "daily_resource_cost": { "steel": 0.4, "rubber": 0.2 },
+  "description": "Standard British bolt-action rifle. Fast bolt and ten-round magazine; the UK's 1936 infantry small arm (not the M1 Garand)."
+}

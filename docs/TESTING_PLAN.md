@@ -8,6 +8,19 @@
 
 ## Recommended Testing Approach
 
+### 0-4a. Default 1936 factory queues + free factories (TRACK 4A)
+
+`data/production/starting_queues_1936.json` + `StartingQueues1936.gd` assign nation/era-appropriate Day-1 lines and leave ~30% of military factories free. `oob_*` bootstrap is gated by `boot_design_allowed` (rejects ITA Kar98k, USA/ENG Sherman, GER Panzer III J, FRA SOMUA, SOV T-34, USA Garand).
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_starting_queues_1936 -v
+# Godot 4.7.1 on Ship / cachyos-miniH1 (not in this VM):
+tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessStartingQueues1936Test.gd
+md5sum data/tutorial/first_session_1936.json   # expect 1435ed36498cb4fb41dcca67043e124a
+```
+
+**Seed:** Day-1 factory allocations feed production ticks. Flag pin `20fe9063de285f19d4f9b8a105abfd31` for re-verify on `cachyos-miniH1` after this lands.
+
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

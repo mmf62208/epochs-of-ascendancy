@@ -1,0 +1,22 @@
+{
+  "id": "infantry_mas36",
+  "template_id": "infantry_mas36",
+  "name": "MAS-36",
+  "infantry_equipment_type": "rifle",
+  "infantry_equipment_generation": 1,
+  "soft_attack": 0.88,
+  "hard_attack": 0.03,
+  "supply_consumption": 1.0,
+  "reliability": 0.93,
+  "infantry_equipment_per_soldier": 1.0,
+  "sustainment_equipment_per_soldier": 1.0,
+  "era": "interwar",
+  "unlock_year": 1936,
+  "design_nation": "FRA",
+  "owner_countries": ["FRA"],
+  "production_category": "infantry_equipment",
+  "base_production_days": 14,
+  "production_cost": 12.0,
+  "daily_resource_cost": { "steel": 0.4, "rubber": 0.2 },
+  "description": "French bolt-action rifle adopted in 1936. Replacing Berthier/Lebel stocks as France's new standard infantry arm."
+}

@@ -1,0 +1,22 @@
+{
+  "id": "infantry_carcano_m91",
+  "template_id": "infantry_carcano_m91",
+  "name": "Carcano Mod. 91",
+  "infantry_equipment_type": "rifle",
+  "infantry_equipment_generation": 1,
+  "soft_attack": 0.85,
+  "hard_attack": 0.03,
+  "supply_consumption": 1.0,
+  "reliability": 0.92,
+  "infantry_equipment_per_soldier": 1.0,
+  "sustainment_equipment_per_soldier": 1.0,
+  "era": "interwar",
+  "unlock_year": 1891,
+  "design_nation": "ITA",
+  "owner_countries": ["ITA"],
+  "production_category": "infantry_equipment",
+  "base_production_days": 14,
+  "production_cost": 11.5,
+  "daily_resource_cost": { "steel": 0.38, "rubber": 0.18 },
+  "description": "Standard Italian bolt-action rifle. Lighter cartridge than contemporary Mausers; Italy's 1936 infantry small arm."
+}

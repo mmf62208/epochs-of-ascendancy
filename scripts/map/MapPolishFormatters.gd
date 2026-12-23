@@ -26624,13 +26624,13 @@ static func multi_party_peace_campaign_close_day(province_id: int = 1) -> Dictio
 static func historical_oob_content_product(province_id: int = 1) -> Dictionary:
 	var majors: Array = ["GER", "FRA", "ENG", "USA", "SOV", "ITA", "JAP"]
 	var designs := {
-		"GER": ["panzer_iii_j_medium", "infantry_k98_bolt_action"],
-		"FRA": ["somua_s35_medium", "infantry_k98_bolt_action"],
-		"ENG": ["m4_sherman_medium_tank", "infantry_m1_garand"],
-		"USA": ["m4_sherman_medium_tank", "infantry_m1_garand"],
-		"SOV": ["t34_medium_tank", "infantry_k98_bolt_action"],
-		"ITA": ["cv33_tankette", "infantry_k98_bolt_action"],
-		"JAP": ["jap_armor_1936", "infantry_k98_bolt_action"],
+		"GER": ["ger_armor_1936", "infantry_k98_bolt_action"],
+		"FRA": ["fra_armor_1936", "infantry_mas36"],
+		"ENG": ["eng_armor_1936", "infantry_lee_enfield_smle"],
+		"USA": ["usa_armor_1936", "infantry_m1903_springfield"],
+		"SOV": ["sov_armor_1936", "infantry_mosin_nagant_m91_30"],
+		"ITA": ["cv33_tankette", "infantry_carcano_m91"],
+		"JAP": ["jap_armor_1936", "infantry_type38_arisaka"],
 	}
 	var line_n := 0
 	for t in majors:

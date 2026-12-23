@@ -164,7 +164,8 @@ static func make_division(fid: String, tag: String, station: int) -> void:
 
 
 ## Opt-in OOB lines for headless campaign boots. boot() does not call this.
-## Same first-land-design rule as ScenarioLoader._start_demo_production_lines.
+## Primary land design from world_accurate starting_oob; infantry from
+## StartingQueues1936.infantry_design_for (never Kar98k outside GER, never Garand).
 ## Sim and soak harnesses must call it explicitly or they keep the soft-credit path.
 static func boot_ai_production(skip_tag: String = "") -> Dictionary:
 	var factories := 0
@@ -208,8 +209,8 @@ static func boot_ai_production(skip_tag: String = "") -> Dictionary:
 			lines += 1
 		var ids: Array = [lid]
 		var is_major := bool(entry.get("major_power", false)) or tag in AI_PROD_MAJORS
-		if is_major and fid > 0:
-			var infantry := "infantry_m1_garand" if (tag == "USA" or tag == "ENG") else "infantry_k98_bolt_action"
+		var infantry := StartingQueues1936.infantry_design_for(tag)
+		if is_major and fid > 0 and not infantry.is_empty():
 			var ilid := "oob_%s_%s" % [tag, infantry]
 			if ProductionManager.has_line(ilid):
 				ids.append(ilid)

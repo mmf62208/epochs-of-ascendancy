@@ -10,10 +10,13 @@
   "reliability": 0.95,
   "infantry_equipment_per_soldier": 1.0,
   "sustainment_equipment_per_soldier": 1.0,
-  "era": "ww2",
+  "era": "interwar",
+  "unlock_year": 1935,
+  "design_nation": "GER",
+  "owner_countries": ["GER"],
   "production_category": "infantry_equipment",
   "base_production_days": 14,
   "production_cost": 12.0,
   "daily_resource_cost": { "steel": 0.4, "rubber": 0.2 },
-  "description": "Standard German bolt-action rifle. Reliable and accurate at long range but slow rate of fire."
+  "description": "Standard German bolt-action rifle, adopted 1935. Reliable and accurate at long range but slow rate of fire. Germany's 1936 infantry small arm — not a universal starter rifle."
 }

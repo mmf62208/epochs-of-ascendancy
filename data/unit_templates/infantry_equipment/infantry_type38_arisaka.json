@@ -1,0 +1,22 @@
+{
+  "id": "infantry_type38_arisaka",
+  "template_id": "infantry_type38_arisaka",
+  "name": "Type 38 Arisaka",
+  "infantry_equipment_type": "rifle",
+  "infantry_equipment_generation": 1,
+  "soft_attack": 0.86,
+  "hard_attack": 0.03,
+  "supply_consumption": 1.0,
+  "reliability": 0.94,
+  "infantry_equipment_per_soldier": 1.0,
+  "sustainment_equipment_per_soldier": 1.0,
+  "era": "interwar",
+  "unlock_year": 1905,
+  "design_nation": "JAP",
+  "owner_countries": ["JAP"],
+  "production_category": "infantry_equipment",
+  "base_production_days": 14,
+  "production_cost": 11.5,
+  "daily_resource_cost": { "steel": 0.38, "rubber": 0.18 },
+  "description": "Standard Japanese bolt-action rifle in 1936. Type 99 was still entering service; Type 38 remained the mass-issue arm."
+}

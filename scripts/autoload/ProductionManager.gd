@@ -3020,9 +3020,20 @@ func get_concentrated_production_multiplier(factory_id: int, design_id: String) 
 	return minf(bonus, cap)
 
 
-## Scenario/OOB bootstrap: assign factory + design without tech/retool gates so starting lines produce.
-## Seeds modest tooling (historical starting industry already builds these designs) and skips retool delay.
+## Scenario/OOB bootstrap: assign factory + design, skip retool delay so Day-1 lines produce.
+## `oob_*` lines (1936 scenario start) still go through StartingQueues1936 nation/era/year
+## validation so leaked Kar98k / Sherman / T-34 / Garand cannot silently boot. Other callers
+## (post-capture, designer seed, headless stockpile tests) keep the skip-tech path.
 func bootstrap_line_on_factory(line_id: String, design_id: String, factory_id: int) -> bool:
+	if line_id.begins_with("oob_"):
+		var owner_tag := _bootstrap_owner_tag(line_id, factory_id)
+		var gate: Dictionary = StartingQueues1936.boot_design_allowed(owner_tag, design_id)
+		if not bool(gate.get("allowed", false)):
+			push_warning(
+				"ProductionManager: bootstrap rejected %s for %s (%s)"
+				% [design_id, owner_tag, str(gate.get("error", "1936_gate"))]
+			)
+			return false
 	var line := get_line(line_id)
 	if line == null:
 		line = create_line(line_id)
@@ -3050,6 +3061,20 @@ func bootstrap_line_on_factory(line_id: String, design_id: String, factory_id: i
 	if state != null:
 		state.tooling_efficiency = maxf(state.tooling_efficiency, 45.0)
 	return true
+
+
+func _bootstrap_owner_tag(line_id: String, factory_id: int) -> String:
+	if factory_manager != null and factory_id > 0:
+		var fac: Factory = factory_manager.get_factory(factory_id)
+		if fac != null:
+			var from_fac := str(fac.owner_tag).strip_edges().to_upper()
+			if not from_fac.is_empty():
+				return from_fac
+	if line_id.begins_with("oob_"):
+		var parts := line_id.split("_")
+		if parts.size() >= 2:
+			return str(parts[1]).strip_edges().to_upper()
+	return ""
 
 
 func assign_line_to_factory(line_id: String, factory_id: int) -> bool:

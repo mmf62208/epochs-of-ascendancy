@@ -266,6 +266,9 @@ print('open_p0_n=0 landed=%s' % p.get('landed_n'))
 run_step air_physics_p1 \
   "$PYTHON" -m unittest tools.map_generation.tests.test_air_physics_p1_product -v || fail
 
+run_step starting_queues_1936 \
+  "$PYTHON" -m unittest tools.map_generation.tests.test_starting_queues_1936 -v || fail
+
 if [[ "$QUICK" -eq 1 ]]; then
   if pgrep -af '[g]odot|[G]odot|[g]amescope' >/dev/null; then
     log "FAIL headless_garrison1 GODOT_BUSY"
