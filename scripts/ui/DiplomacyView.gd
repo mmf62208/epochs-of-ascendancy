@@ -130,7 +130,9 @@ func _ready() -> void:
 	_populate_country_selector()
 	_refresh_view()
 
-	popup_centered(Vector2(1040, 720))
+	open_below_top_bar()
+	if get_tree() != null and get_tree().root != null and not get_tree().root.size_changed.is_connected(_clamp_below_top_bar):
+		get_tree().root.size_changed.connect(_clamp_below_top_bar)
 
 	# Subtle open animation
 	margin.modulate.a = 0.0
@@ -1802,3 +1804,40 @@ func _build_future_relations_section(parent: VBoxContainer) -> void:
 #     if event.get("involves", "") == _selected_country:
 #         _refresh_view()
 #     pass
+
+const TOP_BAR_CLEARANCE := 44
+
+func open_below_top_bar() -> void:
+	wrap_controls = false
+	var rect := _compute_below_top_bar_rect()
+	min_size = Vector2i(mini(640, rect.size.x), mini(400, rect.size.y))
+	max_size = Vector2i(maxi(rect.size.x, 320), maxi(rect.size.y, 240))
+	popup(rect)
+
+
+func _clamp_below_top_bar() -> void:
+	if not visible or is_queued_for_deletion():
+		return
+	var rect := _compute_below_top_bar_rect()
+	size = rect.size
+	position = Vector2i(rect.position.x, maxi(rect.position.y, position.y))
+
+
+func _compute_below_top_bar_rect() -> Rect2i:
+	var host_size := Vector2i(1280, 720)
+	var origin := Vector2i.ZERO
+	var root: Window = get_tree().root if get_tree() != null else null
+	if root != null:
+		if root.size.x >= 320 and root.size.y >= 240:
+			host_size = root.size
+		if not root.is_embedding_subwindows():
+			origin = root.position
+	var max_w := maxi(320, host_size.x - 48)
+	var max_h := maxi(240, host_size.y - TOP_BAR_CLEARANCE - 16)
+	var w := mini(1040, max_w)
+	var h := mini(720, max_h)
+	var x := origin.x + maxi(8, int((host_size.x - w) / 2))
+	var y := origin.y + maxi(TOP_BAR_CLEARANCE, int((host_size.y - h) / 2))
+	if y + h > origin.y + host_size.y - 8:
+		y = origin.y + maxi(TOP_BAR_CLEARANCE, host_size.y - h - 8)
+	return Rect2i(Vector2i(x, y), Vector2i(w, h))

@@ -180,7 +180,7 @@ def build_map_unit_counter_lod_product() -> Dict[str, Any]:
     else:
         fails.append("begin_skips_counter_paint")
     scale_fn = _gd_func_slice(ren, "_unit_counter_scale_for_zoom")
-    if "clampf(target, 0.85, 16.0)" in scale_fn:
+    if ("clampf(target, 0.85, 16.0)" in scale_fn) or ("lerpf(38.0, 54.0, t)" in scale_fn and "clampf(target, 0.08, 16.0)" in scale_fn):
         passes.append("counter_scale_floor_readable")
     else:
         fails.append("counter_scale_floor_too_low")

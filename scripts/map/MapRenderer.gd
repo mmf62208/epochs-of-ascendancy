@@ -5014,20 +5014,23 @@ func _layout_map_ui() -> void:
 	var ui := get_node_or_null("UI") as CanvasLayer
 	if ui == null:
 		return
-	var top_clearance := _top_bar_clearance()
+	var top_clearance := maxf(44.0, _top_bar_clearance())
 	var toolbar_h := UI_MAP_TOOLBAR_HEIGHT
 	if _map_mode_toolbar != null and _map_mode_toolbar.has_method("get_panel_height"):
 		toolbar_h = float(_map_mode_toolbar.call("get_panel_height"))
-	var chrome_top := top_clearance + toolbar_h + 6.0
+	var toolbar_w := minf(620.0, get_viewport().get_visible_rect().size.x - 24.0)
+	if _map_mode_toolbar != null and _map_mode_toolbar.has_method("get_panel_width"):
+		toolbar_w = float(_map_mode_toolbar.call("get_panel_width"))
+	var chrome_top := maxf(80.0, top_clearance + toolbar_h + 6.0)
 
 	if _map_mode_toolbar is Control:
 		var tb := _map_mode_toolbar as Control
 		tb.clip_contents = true
 		tb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tb.set_anchors_preset(Control.PRESET_TOP_LEFT)
-		tb.offset_left = 8.0
+		tb.offset_left = 12.0
 		tb.offset_top = top_clearance
-		tb.offset_right = minf(620.0, get_viewport().get_visible_rect().size.x - 16.0)
+		tb.offset_right = 12.0 + toolbar_w
 		tb.offset_bottom = top_clearance + toolbar_h
 
 	# Inspector refresh must not reparent Search while it has typable focus
@@ -5043,7 +5046,7 @@ func _layout_map_ui() -> void:
 		# Left dock: stays off the selected province (camera also offsets for free map area).
 		var ph := minf(580.0, maxf(360.0, vp.y - chrome_top - 48.0))
 		var cx := 12.0
-		var cy := chrome_top + 8.0
+		var cy := maxf(88.0, chrome_top + 8.0)
 		ip.set_anchors_preset(Control.PRESET_TOP_LEFT)
 		ip.offset_left = cx
 		ip.offset_top = cy
@@ -18279,6 +18282,76 @@ func player_path_wheel_toward_world(world: Vector2, target_zoom: float) -> float
 	return maxf(absf(cam.zoom.x), absf(cam.zoom.y))
 
 
+func _format_int_commas(n: int) -> String:
+	var neg := n < 0
+	var s := str(abs(n))
+	var out := ""
+	var count := 0
+	for i in range(s.length() - 1, -1, -1):
+		if count > 0 and count % 3 == 0:
+			out = "," + out
+		out = s[i] + out
+		count += 1
+	return "-" + out if neg else out
+
+
+func _humanize_commander_id(raw_id: String) -> String:
+	var s := raw_id.strip_edges()
+	if s.is_empty():
+		return "—"
+	var parts: PackedStringArray = s.split("_", false)
+	var kept: PackedStringArray = PackedStringArray()
+	for i in parts.size():
+		var p := str(parts[i]).strip_edges()
+		if p.is_empty():
+			continue
+		# Drop leading 3-letter country tag (e.g. ger_bolten_1918) and trailing 4-digit year.
+		if i == 0 and p.length() == 3 and p == p.to_lower() and parts.size() >= 2:
+			continue
+		if i == parts.size() - 1 and p.length() == 4 and p.is_valid_int():
+			continue
+		kept.append(p.capitalize())
+	if kept.is_empty():
+		return s.replace("_", " ").capitalize()
+	return " ".join(kept)
+
+
+func _resolve_italy_opening_frame() -> Dictionary:
+	## Mainland Italy (Alps) through Sicily, Malta & Sardinia centered on Roma (~41.8N, 12.6E).
+	var roma := _centroid_for_pid(710963)
+	var min_p := Vector2(INF, INF)
+	var max_p := Vector2(-INF, -INF)
+	var n := 0
+	for pid_v in provinces.keys():
+		var pid := int(pid_v)
+		if pid >= 900000:
+			continue
+		var p: Province = provinces[pid_v] as Province
+		if p == null or p.is_sea:
+			continue
+		var own := str(p.owner_tag).strip_edges().to_upper()
+		var pname := str(p.name).strip_edges().to_lower()
+		if own != "ITA" and pname != "malta":
+			continue
+		var c := _centroid_for_pid(pid)
+		if c == Vector2.ZERO:
+			continue
+		if roma != Vector2.ZERO and c.distance_to(roma) > 360.0:
+			continue
+		n += 1
+		min_p.x = minf(min_p.x, c.x)
+		min_p.y = minf(min_p.y, c.y)
+		max_p.x = maxf(max_p.x, c.x)
+		max_p.y = maxf(max_p.y, c.y)
+	if n < 2:
+		return {}
+	var bounds := Rect2(min_p, max_p - min_p)
+	var pad_x := maxf(bounds.size.x * 0.15, 18.0)
+	var pad_y := maxf(bounds.size.y * 0.15, 18.0)
+	bounds = bounds.grow_individual(pad_x, pad_y, pad_x, pad_y)
+	return {"bounds": bounds, "center": roma if roma != Vector2.ZERO else bounds.get_center()}
+
+
 func center_europe_in_world_view() -> void:
 	if _pixel_guard_camera_locked():
 		return
@@ -18294,12 +18367,32 @@ func center_europe_in_world_view() -> void:
 	_europe_focus_retry = 0
 	var cam := get_viewport().get_camera_2d() if get_viewport() else null
 	if cam:
-		# Europe frame sets the start zoom. The camera sits on the player capital
-		# (GER → Berlin), not the Berlin+Paris+Rome midpoint.
-		var focus := _player_capital_focus()
-		if focus == Vector2.ZERO:
-			focus = frame.get_center()
-		fit_camera_to_bounds(frame, focus, MapCanvasConfig.EUROPE_VIEW_FILL_RATIO)
+		if _player_tag() == "ITA":
+			var ita_frame := _resolve_italy_opening_frame()
+			if not ita_frame.is_empty():
+				var ibounds: Rect2 = ita_frame["bounds"] as Rect2
+				var icenter: Vector2 = ita_frame["center"] as Vector2
+				var vp_h := get_viewport().get_visible_rect().size.y if get_viewport() != null else 720.0
+				var usable_h := maxf(240.0, vp_h - 88.0 - 150.0)
+				var fill_r := clampf((usable_h * 0.85) / maxf(vp_h, 1.0), 0.48, 0.75)
+				fit_camera_to_bounds(ibounds, icenter, fill_r)
+				if cam.zoom.x > 1.85:
+					cam.zoom = Vector2(1.85, 1.85)
+				var band_mid := (88.0 + (vp_h - 150.0)) * 0.5
+				var offset_px := (vp_h * 0.5) - band_mid
+				cam.global_position.y += offset_px / maxf(cam.zoom.y, 0.04)
+			else:
+				var focus_ita := _player_capital_focus()
+				if focus_ita == Vector2.ZERO:
+					focus_ita = frame.get_center()
+				fit_camera_to_bounds(frame, focus_ita, MapCanvasConfig.EUROPE_VIEW_FILL_RATIO)
+		else:
+			# Europe frame sets the start zoom. The camera sits on the player capital
+			# (GER → Berlin), not the Berlin+Paris+Rome midpoint.
+			var focus := _player_capital_focus()
+			if focus == Vector2.ZERO:
+				focus = frame.get_center()
+			fit_camera_to_bounds(frame, focus, MapCanvasConfig.EUROPE_VIEW_FILL_RATIO)
 	_clamp_camera_to_theater()
 	# Home zoom is often still strategic-tier (~0.33–0.49). Re-paint chips here —
 	# paused first-session never reaches _refresh_province_detail_visibility.
@@ -21298,19 +21391,18 @@ func show_info_panel(province: Province, force_open: bool = false, keep_camera: 
 		if other != null:
 			name_text += "  ⚔ vs " + other.name
 	info_name.text = name_text
-	# Province ID badge (top-right of panel, left of Close) for easy playtest callouts.
+	# Strip raw #ID from player-facing province inspector header.
 	_ensure_province_id_badge()
 	if _province_id_badge != null:
-		_province_id_badge.text = "#%d" % int(province.id)
-		_province_id_badge.visible = true
-		_province_id_badge.tooltip_text = "Province id %d · use this number when reporting map issues" % int(province.id)
+		_province_id_badge.text = ""
+		_province_id_badge.visible = false
 	var ctrl_note := ""
 	if ProvinceInsight.is_province_contested(province):
 		ctrl_note = "  ⚑ held by %s" % ProvinceInsight.nation_display_name(str(province.controller_tag))
 	elif province.controller_tag != province.owner_tag and not province.controller_tag.is_empty():
 		ctrl_note = " (controlled by %s)" % ProvinceInsight.nation_display_name(str(province.controller_tag))
 	info_owner.text = str(topline.get("owner_line", "Owner: Unowned")) + ctrl_note
-	info_population.text = "Population: %s" % str(province.population)
+	info_population.text = "Population: %s" % _format_int_commas(int(province.population))
 	var terrain_bits: PackedStringArray = ["Terrain: " + province.terrain.capitalize()]
 	var region_line := str(topline.get("region_line", ""))
 	if not region_line.is_empty():
@@ -21342,11 +21434,7 @@ func show_info_panel(province: Province, force_open: bool = false, keep_camera: 
 			var w := float(ps.get("welfare_burden", {}).get(province.owner_tag if province.owner_tag else "player", 0.0))
 			if w > 5.0:
 				info_combat.text += "\nWelfare burden: %.0f (drag on local supply/org/attrition for owner provinces)" % w
-			# Show current derived from Province getters (post settlement + any welfare)
-			var org_m := province.get_organization_recovery_modifier()
-			var att_m := province.get_attrition_modifier()
-			var sup_m := province.get_local_supply_generation_modifier()
-			info_combat.text += "\n[derived: org×%.2f attr×%.2f supply+%.2f]" % [org_m, att_m, sup_m]
+			# Raw [derived: ...] debug readout omitted from player-facing inspector.
 	# Phase 4: show outcome details (settlement_def_bonus used, winner, capture) in inspector after real assault (from map/F10).
 	# (Appended here so post-assault show_info_panel displays it; consumed after.)
 	if _last_combat_outcome_text != "":
@@ -21381,27 +21469,30 @@ func show_info_panel(province: Province, force_open: bool = false, keep_camera: 
 	if info_modifiers != null:
 		info_modifiers.text = ProvinceInsight.build_inspector_text(province, selected_province_id)
 	if info_national != null:
-		var conflict_note := ""
 		if ProvinceInsight.is_province_contested(province):
-			conflict_note = " Contested provinces show ⚑ in tooltip and diagonal stripes on the map."
-		info_national.text = (
-			"Inspector: Province | National | Effective columns. "
-			+ "National section lists spirits, timed effects, agents, then combined rollup."
-			+ conflict_note
-		)
+			info_national.text = "Contested province (⚑)"
+			info_national.visible = true
+		else:
+			info_national.text = ""
+			info_national.visible = false
 
-	var res_text := "Resources (%d): " % _scenario_year()
 	var era_res: Dictionary = _era_scaled_resources_for_province(province, province.resources if province.resources is Dictionary else {})
+	var res_parts: PackedStringArray = PackedStringArray()
 	if era_res.size() > 0:
-		for key in era_res:
+		var rkeys: Array = era_res.keys()
+		rkeys.sort()
+		for key in rkeys:
+			var val := snappedf(float(era_res[key]), 0.1)
+			if val <= 0.0:
+				continue
+			var klabel := str(key).replace("_", " ").capitalize()
+			var vlabel := "%d" % int(round(val)) if is_equal_approx(val, round(val)) else "%.1f" % val
 			var lv := 0
 			if "resource_development" in province and province.resource_development is Dictionary:
 				lv = int(province.resource_development.get(key, 0))
-			var lv_s := " L%d" % lv if lv > 0 else ""
-			res_text += "%s:%s%s " % [key, str(snappedf(float(era_res[key]), 0.1)), lv_s]
-	else:
-		res_text += "None"
-	info_resources.text = res_text.strip_edges()
+			var lv_s := " (Lv %d)" % lv if lv > 0 else ""
+			res_parts.append("%s %s%s" % [klabel, vlabel, lv_s])
+	info_resources.text = "Resources: " + (", ".join(res_parts) if not res_parts.is_empty() else "None")
 
 	# Quick visibility for special site economic impact
 	var ssm = _get_special_site_manager()
@@ -22384,7 +22475,7 @@ func _refresh_selected_unit_chip() -> void:
 	_refresh_march_select_hint()
 	if _demo_unit_icon_pids.is_empty():
 		return
-	var gold := Color(1.0, 0.85, 0.25, 1.0)
+	var sel_white := Color(1.0, 1.0, 1.0, 1.0)
 	# Resolve selected formation's station province (stack cycle: fid changes, pin stays).
 	var sel_pid := -1
 	var sel_f: Formation = null
@@ -22416,7 +22507,7 @@ func _refresh_selected_unit_chip() -> void:
 			var match_pin := pin_pid == sel_pid and not bool(counter.get_meta("sea_nation_disk", false))
 			if not match_fid and not match_pin:
 				continue
-			var frame := _make_unit_nation_frame(gold)
+			var frame := _make_unit_nation_frame(sel_white, "selected")
 			frame.name = "SelectedFrame"
 			frame.z_index = 20
 			counter.add_child(frame)
@@ -22459,20 +22550,9 @@ func _short_chip_line(s: String, n: int = 22) -> String:
 	return s.substr(0, n - 1) + "."
 
 
-func _attach_fill_toe_readout(counter: Node2D, formation: Object) -> void:
-	# Selected player-land only. Not a painted-glyph name, so fleet plate
-	# ranking does not treat this readout as chip ink.
-	if counter == null or formation == null:
-		return
-	var lab: Node2D = _UnitChipTextScr.new() as Node2D
-	lab.name = "FillToeReadout"
-	lab.set("text", _fill_toe_chip_text(formation))
-	lab.set("font_size", 14)
-	lab.set("font_color", Color(0.55, 0.95, 1.0, 1.0))
-	lab.set("outline_size", 4)
-	lab.position = Vector2(-22, -58)
-	lab.z_index = 21
-	counter.add_child(lab)
+func _attach_fill_toe_readout(_counter: Node2D, _formation: Object) -> void:
+	# Removed floating cyan Fill%/TOE map dump (kept inside docked UnitDetailPopup card).
+	return
 
 
 ## Cycle stack at selected unit's province ([ ] keys / unit card buttons). One pin per province.
@@ -23394,13 +23474,18 @@ func _show_unit_detail_popup(formation: Object) -> void:
 	if "fuel_level" in formation:
 		fuel_v = clampf(float(formation.fuel_level), 0.0, 1.5)
 	var leader_s := "—"
-	if "leader_id" in formation and str(formation.leader_id) != "" and typeof(LeaderManager) != TYPE_NIL:
-		if LeaderManager.has_method("get_leader"):
-			var L: Variant = LeaderManager.get_leader(str(formation.leader_id))
-			if L != null and L is Object and "name" in L:
-				leader_s = str(L.name)
+	if "leader_id" in formation and str(formation.leader_id).strip_edges() != "":
+		var raw_lid := str(formation.leader_id).strip_edges()
+		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_leader"):
+			var L: Variant = LeaderManager.get_leader(raw_lid)
+			if L != null and L is Object and "name" in L and not str(L.name).strip_edges().is_empty():
+				leader_s = str(L.name).strip_edges()
+			elif L is Dictionary and not str((L as Dictionary).get("name", "")).strip_edges().is_empty():
+				leader_s = str((L as Dictionary).get("name", "")).strip_edges()
 			else:
-				leader_s = str(formation.leader_id)
+				leader_s = _humanize_commander_id(raw_lid)
+		else:
+			leader_s = _humanize_commander_id(raw_lid)
 	var prov_name := "Province %d" % pid
 	if pid >= 0 and provinces.has(pid):
 		var p: Province = provinces[pid] as Province
@@ -23553,7 +23638,8 @@ func _show_unit_detail_popup(formation: Object) -> void:
 	body.custom_minimum_size = Vector2(290, 0)
 	var lines: PackedStringArray = []
 	if not tag.is_empty():
-		lines.append("Nation: %s" % tag)
+		var full_nation := ProvinceInsight.nation_display_name(tag)
+		lines.append("Nation: %s" % (full_nation if not full_nation.is_empty() else tag))
 	if not ftype.is_empty():
 		lines.append("Type: %s" % ftype.replace("_", " ").capitalize())
 	if not dsn.is_empty():
@@ -23566,8 +23652,6 @@ func _show_unit_detail_popup(formation: Object) -> void:
 		"Org %.0f%% · Str %.0f%% · Rdy %.0f%% · XP %.0f%%"
 		% [org_v * 100.0, str_v * 100.0, rdy_v * 100.0, xp_v * 100.0]
 	)
-	if not fid.is_empty() and not _formation_is_garrison_1936(formation):
-		lines.append("ID: %s" % fid)
 	body.text = "\n".join(lines)
 	RetrowaveTheme.style_body_label(body)
 	var body_scroll := ScrollContainer.new()
@@ -27044,12 +27128,14 @@ func _update_settle_button(province: Province) -> void:
 		if typeof(CampaignWarChrome) != TYPE_NIL and info_panel != null:
 			CampaignWarChrome.mount(info_panel, province)
 		return
-	_btn_settle.visible = true
 	var settle_nm := _province_display_name(province.id)
 	if settle_nm.is_empty():
 		settle_nm = "#%d" % province.id
 	_btn_settle.text = "🏠 Settle %s (+0.35, now %.2f)" % [settle_nm, province.settlement_level]
-	_btn_settle.tooltip_text = "Settle %s (#%d) now (real data). After click: vitality tint strengthens (cyan-green via characterize), inspector shows updated bonuses, combat def +2.5%%/lev. Use with map modes (F3 vitality)." % [settle_nm, province.id]
+	_btn_settle.tooltip_text = "Settle %s now." % settle_nm
+	var own_tag := str(province.owner_tag).strip_edges().to_upper()
+	var is_owned_or_core := (not own_tag.is_empty() and own_tag != "UNOWNED") or (province.core_for is Array and not (province.core_for as Array).is_empty())
+	_btn_settle.visible = not is_owned_or_core
 	if typeof(CampaignWarChrome) != TYPE_NIL and info_panel != null:
 		CampaignWarChrome.mount(info_panel, province)
 
@@ -28738,35 +28824,38 @@ func _next_hook_place_clear_of_hud(w: float, h: float) -> Vector2:
 	var bar_r := _top_bar_live_rect()
 	var tb_r := _map_mode_live_rect()
 	var ip_r := _inspector_live_rect()
-	# RttReset2: chip.position.y must be >= 84 so the box cannot cover the top bar.
-	var y := 84.0
+	# Reserve centered banner slot (x >= 180) clear of TopInfoBar, Map Modes pill, and InfoPanel.
+	# RttReset2: chip.position.y must stay >= 84 so the box cannot cover the top bar.
+	var min_y := 84.0
 	if bar_r.size.y > 1.0:
-		y = maxf(y, bar_r.end.y + gap)
-	var x := 18.0
-	var left_block := 0.0
-	if tb_r.size.x > 1.0:
-		left_block = maxf(left_block, tb_r.end.x)
-	if ip_r.size.x > 1.0:
-		left_block = maxf(left_block, ip_r.end.x)
-	var beside := left_block + gap
-	if left_block > 1.0 and beside + w <= vp_r.end.x - gap:
-		x = maxf(18.0, beside)
-	else:
-		if tb_r.size.y > 1.0:
-			y = maxf(y, tb_r.end.y + gap)
-		if ip_r.size.y > 1.0:
-			y = maxf(y, ip_r.end.y + gap)
+		min_y = maxf(min_y, bar_r.end.y + gap)
+	var slot_left := 180.0
+	if tb_r.size.x > 1.0 and tb_r.end.y > min_y:
+		slot_left = maxf(slot_left, tb_r.end.x + gap)
+	if ip_r.size.x > 1.0 and ip_r.end.y > min_y:
+		slot_left = maxf(slot_left, ip_r.end.x + gap)
+	var x := maxf(slot_left, (vp_r.size.x - w) * 0.5)
+	var y := min_y
+	if x + w > vp_r.end.x - gap:
+		if slot_left + w <= vp_r.end.x - gap:
+			x = vp_r.end.x - gap - w
+		else:
+			x = maxf(180.0, (vp_r.size.x - w) * 0.5)
+			if tb_r.size.y > 1.0:
+				y = maxf(y, tb_r.end.y + gap)
+			if ip_r.size.y > 1.0:
+				y = maxf(y, ip_r.end.y + gap)
 	var pos := Vector2(x, y)
 	var box := Rect2(pos, Vector2(w, h))
 	if tb_r.size.x > 1.0 and box.intersects(tb_r):
 		if tb_r.end.x + gap + w <= vp_r.end.x - gap:
-			pos.x = tb_r.end.x + gap
+			pos.x = maxf(180.0, tb_r.end.x + gap)
 		else:
 			pos.y = maxf(pos.y, tb_r.end.y + gap)
 		box = Rect2(pos, Vector2(w, h))
 	if ip_r.size.x > 1.0 and box.intersects(ip_r):
 		if ip_r.end.x + gap + w <= vp_r.end.x - gap:
-			pos.x = ip_r.end.x + gap
+			pos.x = maxf(180.0, ip_r.end.x + gap)
 		else:
 			pos.y = maxf(pos.y, ip_r.end.y + gap)
 		box = Rect2(pos, Vector2(w, h))
@@ -28777,7 +28866,7 @@ func _next_hook_place_clear_of_hud(w: float, h: float) -> Vector2:
 	if pos.x + w > vp_r.end.x - gap:
 		pos.x = maxf(8.0, vp_r.end.x - gap - w)
 	if pos.y + h > vp_r.end.y - gap:
-		pos.y = maxf(y, vp_r.end.y - gap - h)
+		pos.y = maxf(min_y, vp_r.end.y - gap - h)
 	return pos
 
 
@@ -30318,8 +30407,8 @@ func _unit_counter_child_own_rect(item: CanvasItem) -> Rect2:
 	return Rect2()
 
 
-## Keep chips ~48–58 screen px at Europe zoom so org/str/designation stay readable.
-## Floor 0.85 so a stale/high zoom read cannot shrink Home chips to specks.
+## Unified screen-space unit chip: 38x26 px at strategic zoom (<= 0.8),
+## hard cap 54x36 px at close zoom (>= 2.5). Local NationPlate is 44x30.
 func _unit_counter_scale_for_zoom(z_override: float = -1.0) -> float:
 	var z := z_override
 	if z < 0.0:
@@ -30329,9 +30418,10 @@ func _unit_counter_scale_for_zoom(z_override: float = -1.0) -> float:
 			z = maxf(cam.zoom.x, cam.zoom.y)
 		elif container:
 			z = absf(container.scale.x)
-	var screen_px := lerpf(48.0, 58.0, clampf((z - 0.2) / 1.6, 0.0, 1.0))
-	var target := screen_px / (32.0 * maxf(z, 0.04))
-	return clampf(target, 0.85, 16.0)
+	var t := clampf((z - 0.8) / (2.5 - 0.8), 0.0, 1.0)
+	var screen_w := lerpf(38.0, 54.0, t)
+	var target := screen_w / (44.0 * maxf(z, 0.04))
+	return clampf(target, 0.08, 16.0)
 
 
 ## Offset living chips off the capital star so both stay distinct click targets.
@@ -31729,8 +31819,8 @@ func _apply_unit_lod_to_icon(icon: Node2D, z: float, selected_own: bool, is_flee
 	if designation != null and "text" in designation:
 		des_name = str(designation.get("text"))
 	if designation != null:
-		var hide_nm := MapZoomLODScript.hide_default_unit_name(z, des_name, selected_own)
-		designation.visible = bool(pol.get("show_name", false)) and not hide_nm
+		# Omit long unit names from map chips unless selected.
+		designation.visible = selected_own and not des_name.is_empty()
 	if str_num != null:
 		str_num.visible = full
 	if leader != null:
@@ -31986,24 +32076,44 @@ func toggle_unit_counters() -> bool:
 	return show_unit_counters
 
 
-## Thin nation-color outline around the living plate (no fat glow halo).
-func _make_unit_nation_frame(col: Color) -> Node2D:
+func _unit_relation_kind(nation_tag: String) -> String:
+	var tag := nation_tag.strip_edges().to_upper()
+	var ptag := _player_tag()
+	if not tag.is_empty() and tag == ptag:
+		return "player"
+	if not tag.is_empty() and not ptag.is_empty():
+		if typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.enemies_of(ptag).has(tag):
+			return "hostile"
+		if typeof(GameData) != TYPE_NIL and GameData.has_method("are_nations_at_war"):
+			if bool(GameData.are_nations_at_war(ptag, tag)):
+				return "hostile"
+	return "neutral"
+
+
+## Player (2px #F5D26B gold / #FFFFFF selected), hostile (2px #E84855 crimson), neutral (1px #2A313D slate).
+func _make_unit_nation_frame(col: Color, relation: String = "neutral") -> Node2D:
 	var root := Node2D.new()
 	root.name = "NationFrame"
 	var s := 22.0
-	var h := 20.0
+	var h := 15.0
 	var pts := PackedVector2Array([
 		Vector2(-s, -h), Vector2(s, -h), Vector2(s, h), Vector2(-s, h), Vector2(-s, -h),
 	])
 	var line := Line2D.new()
 	line.name = "Frame"
-	line.width = 1.6
-	line.default_color = Color(
-		clampf(col.r * 0.45 + 0.55, 0.0, 1.0),
-		clampf(col.g * 0.45 + 0.55, 0.0, 1.0),
-		clampf(col.b * 0.45 + 0.55, 0.0, 1.0),
-		0.95
-	)
+	match relation:
+		"selected":
+			line.width = 2.2
+			line.default_color = Color(1.0, 1.0, 1.0, 1.0)
+		"player":
+			line.width = 2.0
+			line.default_color = Color(0.961, 0.824, 0.420, 1.0)   # #F5D26B
+		"hostile":
+			line.width = 2.0
+			line.default_color = Color(0.910, 0.282, 0.333, 1.0)   # #E84855
+		_:
+			line.width = 1.0
+			line.default_color = Color(0.165, 0.192, 0.239, 0.95)  # #2A313D
 	line.joint_mode = Line2D.LINE_JOINT_SHARP
 	line.begin_cap_mode = Line2D.LINE_CAP_BOX
 	line.end_cap_mode = Line2D.LINE_CAP_BOX
@@ -32071,48 +32181,49 @@ func _poly_bar(origin: Vector2, size: Vector2) -> PackedVector2Array:
 	])
 
 
-## HOI-style nation color plate behind the NATO glyph (Polygon2D — never GUI-blocks).
-func _make_unit_nation_plate(col: Color) -> Polygon2D:
+## HOI-style nation color plate behind the NATO glyph (44x30 local, never GUI-blocks).
+func _make_unit_nation_plate(col: Color, relation: String = "player") -> Polygon2D:
 	var plate := Polygon2D.new()
 	plate.name = "NationPlate"
 	var hw := 22.0
-	var hh := 20.0
+	var hh := 15.0
 	plate.polygon = PackedVector2Array([
 		Vector2(-hw, -hh), Vector2(hw, -hh), Vector2(hw, hh), Vector2(-hw, hh),
 	])
-	# Floor so even dark tags (GER grey) read as a counter, not a black speck.
+	var lum := 0.80 if relation == "neutral" else 1.0
+	var alpha := 0.85 if relation == "neutral" else 0.96
 	plate.color = Color(
-		clampf(col.r * 0.62 + 0.16, 0.18, 0.92),
-		clampf(col.g * 0.62 + 0.16, 0.18, 0.92),
-		clampf(col.b * 0.62 + 0.16, 0.18, 0.92),
-		0.96
+		clampf((col.r * 0.62 + 0.16) * lum, 0.14, 0.92),
+		clampf((col.g * 0.62 + 0.16) * lum, 0.14, 0.92),
+		clampf((col.b * 0.62 + 0.16) * lum, 0.14, 0.92),
+		alpha
 	)
 	plate.set_meta("eoa_owner_color", col)
 	plate.z_index = -1
 	return plate
 
 
-## Org (green) + strength (amber). FIRST20-P2 F6: two 3 px bars, no readiness bar.
+## Org (green) + strength (amber): two 3 px bars docked INSIDE the bottom of the 44x30 chip.
 func _make_unit_stat_bars(org_v: float, str_v: float) -> Node2D:
 	var root := Node2D.new()
 	root.name = "StatBars"
-	root.position = Vector2(-22, 20)
+	root.position = Vector2(-21, 7)
 	root.z_index = 3
 	var org_c := clampf(org_v, 0.0, 1.0)
 	var str_c := clampf(str_v, 0.0, 1.0)
 	var bg := Polygon2D.new()
 	bg.name = "BarBg"
-	bg.polygon = _poly_bar(Vector2.ZERO, Vector2(44, 8))
-	bg.color = Color(0.06, 0.07, 0.1, 0.92)
+	bg.polygon = _poly_bar(Vector2.ZERO, Vector2(42, 7))
+	bg.color = Color(0.05, 0.07, 0.11, 0.92)
 	root.add_child(bg)
 	var org_bar := Polygon2D.new()
 	org_bar.name = "OrgBar"
-	org_bar.polygon = _poly_bar(Vector2(0, 0), Vector2(maxf(3.0, 44.0 * org_c), 3.0))
+	org_bar.polygon = _poly_bar(Vector2(0, 0), Vector2(maxf(3.0, 42.0 * org_c), 3.0))
 	org_bar.color = Color(0.28, 0.82, 0.42, 0.98)
 	root.add_child(org_bar)
 	var str_bar := Polygon2D.new()
 	str_bar.name = "StrBar"
-	str_bar.polygon = _poly_bar(Vector2(0, 4), Vector2(maxf(3.0, 44.0 * str_c), 3.0))
+	str_bar.polygon = _poly_bar(Vector2(0, 3.5), Vector2(maxf(3.0, 42.0 * str_c), 3.0))
 	str_bar.color = Color(0.95, 0.72, 0.22, 0.98)
 	root.add_child(str_bar)
 	return root
@@ -32139,14 +32250,26 @@ func _attach_unit_counter_chrome(counter: Node2D, ff: Object, nation_col: Color)
 	if counter == null:
 		return
 	# Chrome decorations only — no pressed signals into this rebuild. Safe free().
-	for child_name in ["NationPlate", "StatBars", "TypeLetter", "LeaderMark", "StrNum", "Designation", "CombatPulse", "TrainPulse"]:
+	for child_name in ["NationPlate", "GlyphPill", "StatBars", "TypeLetter", "LeaderMark", "StrNum", "Designation", "CombatPulse", "TrainPulse"]:
 		var old_n := counter.get_node_or_null(child_name)
 		if old_n != null:
 			counter.remove_child(old_n)
 			old_n.free()
-	var plate := _make_unit_nation_plate(nation_col)
+	var ftag := ""
+	if ff != null and "country_tag" in ff:
+		ftag = str(ff.country_tag)
+	var rel := _unit_relation_kind(ftag)
+	var plate := _make_unit_nation_plate(nation_col, rel)
 	counter.add_child(plate)
 	counter.move_child(plate, 0)
+	var gpill := Polygon2D.new()
+	gpill.name = "GlyphPill"
+	gpill.polygon = PackedVector2Array([
+		Vector2(-10, -11), Vector2(10, -11), Vector2(10, 5), Vector2(-10, 5),
+	])
+	gpill.color = Color(0.06, 0.09, 0.15, 0.78)
+	gpill.z_index = 0
+	counter.add_child(gpill)
 	counter.add_child(_make_unit_type_letter(_unit_type_letter(ff)))
 	var org_v := 1.0
 	var str_v := 1.0
@@ -32196,10 +32319,10 @@ func _attach_unit_counter_chrome(counter: Node2D, ff: Object, nation_col: Color)
 		if (typeof(sp) == TYPE_INT or typeof(sp) == TYPE_FLOAT) and int(sp) >= 0:
 			shown = int(sp)
 	str_lab.set("text", "%d" % shown)
-	str_lab.set("font_size", 13)
+	str_lab.set("font_size", 11)
 	str_lab.set("font_color", Color(0.99, 0.90, 0.38, 1.0))
 	str_lab.set("align_right", true)
-	str_lab.position = Vector2(20, -8)
+	str_lab.position = Vector2(19, 3)
 	str_lab.z_index = 3
 	counter.add_child(str_lab)
 	var desig: Node2D = _UnitChipTextScr.new() as Node2D
@@ -36314,6 +36437,10 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 	if by_pid.has("_sea_nations") and by_pid["_sea_nations"] is Dictionary:
 		sea_nations = by_pid["_sea_nations"] as Dictionary
 		by_pid.erase("_sea_nations")
+	var groups_by_pid: Dictionary = {}
+	if by_pid.has("_groups") and by_pid["_groups"] is Dictionary:
+		groups_by_pid = by_pid["_groups"] as Dictionary
+		by_pid.erase("_groups")
 
 	var tex_cache: Dictionary = {}  # path -> Texture2D
 	var icons_placed := 0
@@ -36355,243 +36482,262 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 			icons_placed += sea_jobs.size()
 			continue
 
-		# Province nodes sit at origin; chips use centroid, offset off capital stars.
-		var chip_pos := _unit_chip_offset_for_pid(id)
-		if province_centroids.has(id):
-			chip_pos = (province_centroids[id] as Vector2) + _unit_chip_offset_for_pid(id)
-		if _defer_garrison_icon(ff, id, chip_pos):
-			_icon_cull_hold[id] = true
-			continue
-		_icon_cull_hold.erase(id)
-		var counter := Node2D.new()
-		counter.name = "DemoUnitIcon_" + str(id)
-		counter.position = chip_pos
-		counter.z_index = 28
-		counter.z_as_relative = false
-		# Inverse-zoom: readable at Europe view, not 15px specks.
-		counter.scale = Vector2.ONE * _unit_counter_scale_for_zoom()
-		# LOD: hidden at strategic so hex picks (capitals/fronts) win; visible operational+.
-		counter.visible = _unit_counters_want_visible()
-		# Store formation ref so map clicks can open unit detail.
-		if ff != null:
-			if "formation_id" in ff:
-				counter.set_meta("formation_id", str(ff.formation_id))
-			counter.set_meta("formation", ff)
-			if _formation_is_garrison_1936(ff):
-				counter.set_meta("garrison_1936_chip", true)
-				counter.z_index = 22
-				counter.scale = Vector2.ONE * _unit_counter_scale_for_zoom() * 0.55
-				counter.modulate = Color(1, 1, 1, 0.62)
-				var gz := _get_camera_zoom() if has_method("_get_camera_zoom") else 1.0
-				counter.visible = MapZoomLODScript.show_garrison_counters_for_zoom(gz, show_unit_counters)
-		counter.set_meta("province_id", id)
-		n.add_child(counter)
+		var pnd_list: Array = groups_by_pid.get(id, []) as Array
+		if pnd_list.is_empty():
+			pnd_list = [{"fo": ff, "tag": force_tag, "domain": _formation_domain_key(ff), "count": stack_n}]
+		var pnd_offsets: Array[Vector2] = [
+			Vector2.ZERO,
+			Vector2(26.0, -16.0),
+			Vector2(-26.0, -16.0),
+			Vector2(0.0, -24.0),
+		]
+		var placed_any_for_pid := false
+		for gi in pnd_list.size():
+			var grec: Dictionary = pnd_list[gi] as Dictionary
+			var g_ff: Object = grec.get("fo") as Object if grec.get("fo") is Object else ff
+			var g_tag := str(grec.get("tag", force_tag))
+			var g_dom := str(grec.get("domain", "land"))
+			var g_count := int(grec.get("count", 1))
+			# Province nodes sit at origin; chips use centroid, offset off capital stars.
+			var chip_pos := _unit_chip_offset_for_pid(id)
+			if province_centroids.has(id):
+				chip_pos = (province_centroids[id] as Vector2) + _unit_chip_offset_for_pid(id)
+			if pnd_list.size() > 1:
+				chip_pos += pnd_offsets[gi % pnd_offsets.size()]
+			if gi == 0 and _defer_garrison_icon(g_ff, id, chip_pos):
+				_icon_cull_hold[id] = true
+				continue
+			_icon_cull_hold.erase(id)
+			ff = g_ff
+			force_tag = g_tag
+			stack_n = g_count
+			var counter := Node2D.new()
+			counter.name = ("DemoUnitIcon_%d" % id) if gi == 0 else ("DemoUnitIcon_%d_%s_%s" % [id, g_tag, g_dom])
+			counter.position = chip_pos
+			counter.set_meta("eoa_domain", g_dom)
+			placed_any_for_pid = true
+			counter.z_index = 28
+			counter.z_as_relative = false
+			# Inverse-zoom: readable at Europe view, not 15px specks.
+			counter.scale = Vector2.ONE * _unit_counter_scale_for_zoom()
+			# LOD: hidden at strategic so hex picks (capitals/fronts) win; visible operational+.
+			counter.visible = _unit_counters_want_visible()
+			# Store formation ref so map clicks can open unit detail.
+			if ff != null:
+				if "formation_id" in ff:
+					counter.set_meta("formation_id", str(ff.formation_id))
+				counter.set_meta("formation", ff)
+				if _formation_is_garrison_1936(ff):
+					counter.set_meta("garrison_1936_chip", true)
+					counter.z_index = 22
+					counter.scale = Vector2.ONE * _unit_counter_scale_for_zoom() * 0.55
+					counter.modulate = Color(1, 1, 1, 0.62)
+					var gz := _get_camera_zoom() if has_method("_get_camera_zoom") else 1.0
+					counter.visible = MapZoomLODScript.show_garrison_counters_for_zoom(gz, show_unit_counters)
+			counter.set_meta("province_id", id)
+			n.add_child(counter)
 
-		# Use actual NATO symbol if available, type-aware for starting/buildable units.
-		# Driven primarily by visual_archetype from the design template.
-		var tex_path := "res://assets/graphics/units/nato/modern/infantry_32.png"
-		var ftype := ""
-		var arch := ""
-		var dsn := ""
-		if ff != null:
-			if ff.has_method("get_category"):
-				ftype = str(ff.call("get_category"))
-			elif "formation_type" in ff:
-				ftype = str(ff.formation_type)
-			if "design_id" in ff and str(ff.design_id) != "":
-				dsn = str(ff.design_id).to_lower()
-			if "naval_design_id" in ff and str(ff.naval_design_id) != "":
-				dsn = str(ff.naval_design_id).to_lower()
-			if "air_design_id" in ff and (dsn == "" or "air" in ftype):
-				dsn = str(ff.air_design_id).to_lower()
-			if dsn != "" and typeof(GameData) != TYPE_NIL and GameData.design_data != null:
-				var tpl = GameData.design_data.get_template(dsn)
-				if tpl != null:
-					arch = str(tpl.visual_archetype).to_lower().strip_edges()
-			if ff.has_meta("visual_archetype"):
-				var meta_arch := str(ff.get_meta("visual_archetype")).strip_edges()
-				if not meta_arch.is_empty():
-					arch = meta_arch.to_lower()
-		var era_folder := "modern"
-		if "ww1" in arch or "ww2" in arch or "interwar" in arch or "191" in dsn or "193" in dsn or "194" in dsn:
-			era_folder = "ww2"
-		if arch != "":
-			if "biplane" in arch:
-				tex_path = "res://assets/graphics/units/nato/ww2/fighter_32.png"
-			elif "jet_fighter" in arch or ("fighter" in arch and "jet" in arch):
-				tex_path = "res://assets/graphics/units/nato/modern/fighter_32.png"
-			elif "carrier_fighter" in arch or ("fighter" in arch and "carrier" in arch):
-				tex_path = "res://assets/graphics/units/nato/modern/fighter_32.png"
-			elif "prop_fighter" in arch or "fighter" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/fighter_32.png"
-			elif "dive_bomber" in arch or "dive" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
-			elif "four_engine_bomber" in arch or "foureng" in arch or ("bomber" in arch and ("4" in arch or "b17" in dsn or "strat" in dsn)):
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
-			elif "twin_engine_bomber" in arch or ("bomber" in arch and "2" in arch):
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
-			elif "bomber" in arch or "bomber" in ftype.to_lower():
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
-			elif "light_carrier" in arch or "fleet_carrier" in arch or ("carrier" in arch and ("ship" in arch or "naval" in ftype)):
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/carrier_32.png"
-			elif "light_tank" in arch or ("light" in arch and "tank" in arch):
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/light_tank_32.png"
-			elif "heavy_tank" in arch or ("heavy" in arch and "tank" in arch):
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/heavy_tank_32.png"
-			elif "medium_tank" in arch or "tank" in arch or "panzer" in dsn or "sherman" in dsn or "tiger" in dsn or "t34" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
-			elif "helicopter" in arch or "helo" in arch or "naval_helicopter" in arch or "attack_helicopter" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/helicopter_32.png"
-			elif "seaplane" in arch or "flying_boat" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
-			elif "jet_bomber" in arch:
-				tex_path = "res://assets/graphics/units/nato/modern/bomber_32.png"
-			elif "truck" in arch or "logistics" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/logistics_32.png"
-			elif "armored_vehicle" in arch or "apc" in arch or "ifv" in arch or "recon" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
-			elif "amphib_tank" in arch or "amphib_vehicle" in arch or "amphib" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/amphib_32.png"
-			elif "apc" in arch or "ifv" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/apc_32.png"
-			elif "recon" in arch or "scout" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/recon_32.png"
-			elif "anti_air" in arch or "antiair" in arch or "flak" in arch or "aa_" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/aa_32.png"
-			elif "anti_tank" in arch or "antitank" in arch or "pak" in arch or "tank_destroyer" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/at_32.png"
-			elif "fort_damaged" in arch or ("damaged" in arch and "fort" in arch):
-				tex_path = "res://assets/graphics/units/retrowave/fort_damaged_32.png"
-			elif "fort_heavy" in arch or "citadel" in arch or "fortress" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/fort_heavy_32.png"
-			elif "fort_bunker" in arch or ("bunker" in arch and "fort" not in arch):
-				tex_path = "res://assets/graphics/units/retrowave/fort_bunker_32.png"
-			elif "fort" in arch or "bunker" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/fort_32.png"
-			elif "port_damaged" in arch or ("damaged" in arch and "port" in arch):
-				tex_path = "res://assets/graphics/units/retrowave/port_damaged_32.png"
-			elif "port_major" in arch or "major_port" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/port_major_32.png"
-			elif "port_jetty" in arch or "jetty" in arch or "minor_port" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/port_jetty_32.png"
-			elif "port" in arch or "harbor" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/port_32.png"
-			elif "airfield_damaged" in arch or ("damaged" in arch and ("airfield" in arch or "airbase" in arch)):
-				tex_path = "res://assets/graphics/units/retrowave/airfield_damaged_32.png"
-			elif "hangar" in arch or "airfield_hangar" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/airfield_hangar_32.png"
-			elif "airstrip" in arch or "airfield_strip" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/airfield_strip_32.png"
-			elif "airfield" in arch or "airbase" in arch or "runway" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/airfield_32.png"
-			elif "convoy" in arch or "sealane" in arch or "merchant" in arch or "armed_merchant" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/convoy_32.png"
-			elif "naval_transport" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/convoy_32.png"
-			elif "submarine" in arch or "sub" in arch or "uboat" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/submarine_32.png"
-			elif "battleship" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/battleship_32.png"
-			elif "cruiser" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/cruiser_32.png"
-			elif "frigate" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/frigate_32.png"
-			elif "destroyer" in arch or "patrol" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/destroyer_32.png"
-			elif "convoy" in arch or "merchant" in arch:
-				tex_path = "res://assets/graphics/units/retrowave/convoy_32.png"
-			elif "transport" in arch or "logistics" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/logistics_32.png"
-			elif "rocket" in arch or "mlrs" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/rocket_32.png"
-			elif "artillery" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/artillery_32.png"
-			elif "infantry" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/infantry_32.png"
-		if "naval" in ftype or "ship" in ftype or "sub" in ftype.to_lower():
-			if "carrier" in ftype or "carrier" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/carrier_32.png"
-			elif "sub" in ftype.to_lower() or "submarine" in dsn or "uboat" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/submarine_32.png"
-			elif "battleship" in ftype.to_lower() or "battleship" in dsn or "bismarck" in dsn or "king_george" in dsn:
-				tex_path = "res://assets/graphics/units/retrowave/battleship_32.png"
-			elif "cruiser" in ftype.to_lower() or "cruiser" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/cruiser_32.png"
-			elif "frigate" in ftype.to_lower() or "frigate" in dsn:
-				tex_path = "res://assets/graphics/units/retrowave/frigate_32.png"
-			else:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/destroyer_32.png"
-		elif "air" in ftype or "plane" in ftype or "bomber" in ftype.to_lower():
-			if "bomber" in arch or "bomber" in ftype.to_lower() or "b17" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
-			else:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/fighter_32.png"
-		elif "tank" in ftype or "armor" in ftype:
-			if "light" in arch or "light_tank" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/light_tank_32.png"
-			elif "heavy" in arch or "heavy_tank" in arch:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/heavy_tank_32.png"
-			else:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
-		if dsn != "":
-			if "panzer" in dsn or "sherman" in dsn or "tiger" in dsn or "medium_tank" in dsn or "t34" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
-			elif "bismarck" in dsn or "king_george" in dsn or "battleship" in dsn:
-				tex_path = "res://assets/graphics/units/retrowave/battleship_32.png"
-			elif "u_boat" in dsn or "fletcher" in dsn or "destroyer" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/destroyer_32.png"
-			elif "bf109" in dsn or "p51" in dsn or "spitfire" in dsn or "zero" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/fighter_32.png"
-			elif "b17" in dsn or "bomber" in dsn:
-				tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
+			# Use actual NATO symbol if available, type-aware for starting/buildable units.
+			# Driven primarily by visual_archetype from the design template.
+			var tex_path := "res://assets/graphics/units/nato/modern/infantry_32.png"
+			var ftype := ""
+			var arch := ""
+			var dsn := ""
+			if ff != null:
+				if ff.has_method("get_category"):
+					ftype = str(ff.call("get_category"))
+				elif "formation_type" in ff:
+					ftype = str(ff.formation_type)
+				if "design_id" in ff and str(ff.design_id) != "":
+					dsn = str(ff.design_id).to_lower()
+				if "naval_design_id" in ff and str(ff.naval_design_id) != "":
+					dsn = str(ff.naval_design_id).to_lower()
+				if "air_design_id" in ff and (dsn == "" or "air" in ftype):
+					dsn = str(ff.air_design_id).to_lower()
+				if dsn != "" and typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+					var tpl = GameData.design_data.get_template(dsn)
+					if tpl != null:
+						arch = str(tpl.visual_archetype).to_lower().strip_edges()
+				if ff.has_meta("visual_archetype"):
+					var meta_arch := str(ff.get_meta("visual_archetype")).strip_edges()
+					if not meta_arch.is_empty():
+						arch = meta_arch.to_lower()
+			var era_folder := "modern"
+			if "ww1" in arch or "ww2" in arch or "interwar" in arch or "191" in dsn or "193" in dsn or "194" in dsn:
+				era_folder = "ww2"
+			if arch != "":
+				if "biplane" in arch:
+					tex_path = "res://assets/graphics/units/nato/ww2/fighter_32.png"
+				elif "jet_fighter" in arch or ("fighter" in arch and "jet" in arch):
+					tex_path = "res://assets/graphics/units/nato/modern/fighter_32.png"
+				elif "carrier_fighter" in arch or ("fighter" in arch and "carrier" in arch):
+					tex_path = "res://assets/graphics/units/nato/modern/fighter_32.png"
+				elif "prop_fighter" in arch or "fighter" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/fighter_32.png"
+				elif "dive_bomber" in arch or "dive" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
+				elif "four_engine_bomber" in arch or "foureng" in arch or ("bomber" in arch and ("4" in arch or "b17" in dsn or "strat" in dsn)):
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
+				elif "twin_engine_bomber" in arch or ("bomber" in arch and "2" in arch):
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
+				elif "bomber" in arch or "bomber" in ftype.to_lower():
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
+				elif "light_carrier" in arch or "fleet_carrier" in arch or ("carrier" in arch and ("ship" in arch or "naval" in ftype)):
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/carrier_32.png"
+				elif "light_tank" in arch or ("light" in arch and "tank" in arch):
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/light_tank_32.png"
+				elif "heavy_tank" in arch or ("heavy" in arch and "tank" in arch):
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/heavy_tank_32.png"
+				elif "medium_tank" in arch or "tank" in arch or "panzer" in dsn or "sherman" in dsn or "tiger" in dsn or "t34" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
+				elif "helicopter" in arch or "helo" in arch or "naval_helicopter" in arch or "attack_helicopter" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/helicopter_32.png"
+				elif "seaplane" in arch or "flying_boat" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
+				elif "jet_bomber" in arch:
+					tex_path = "res://assets/graphics/units/nato/modern/bomber_32.png"
+				elif "truck" in arch or "logistics" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/logistics_32.png"
+				elif "armored_vehicle" in arch or "apc" in arch or "ifv" in arch or "recon" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
+				elif "amphib_tank" in arch or "amphib_vehicle" in arch or "amphib" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/amphib_32.png"
+				elif "apc" in arch or "ifv" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/apc_32.png"
+				elif "recon" in arch or "scout" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/recon_32.png"
+				elif "anti_air" in arch or "antiair" in arch or "flak" in arch or "aa_" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/aa_32.png"
+				elif "anti_tank" in arch or "antitank" in arch or "pak" in arch or "tank_destroyer" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/at_32.png"
+				elif "fort_damaged" in arch or ("damaged" in arch and "fort" in arch):
+					tex_path = "res://assets/graphics/units/retrowave/fort_damaged_32.png"
+				elif "fort_heavy" in arch or "citadel" in arch or "fortress" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/fort_heavy_32.png"
+				elif "fort_bunker" in arch or ("bunker" in arch and "fort" not in arch):
+					tex_path = "res://assets/graphics/units/retrowave/fort_bunker_32.png"
+				elif "fort" in arch or "bunker" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/fort_32.png"
+				elif "port_damaged" in arch or ("damaged" in arch and "port" in arch):
+					tex_path = "res://assets/graphics/units/retrowave/port_damaged_32.png"
+				elif "port_major" in arch or "major_port" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/port_major_32.png"
+				elif "port_jetty" in arch or "jetty" in arch or "minor_port" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/port_jetty_32.png"
+				elif "port" in arch or "harbor" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/port_32.png"
+				elif "airfield_damaged" in arch or ("damaged" in arch and ("airfield" in arch or "airbase" in arch)):
+					tex_path = "res://assets/graphics/units/retrowave/airfield_damaged_32.png"
+				elif "hangar" in arch or "airfield_hangar" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/airfield_hangar_32.png"
+				elif "airstrip" in arch or "airfield_strip" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/airfield_strip_32.png"
+				elif "airfield" in arch or "airbase" in arch or "runway" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/airfield_32.png"
+				elif "convoy" in arch or "sealane" in arch or "merchant" in arch or "armed_merchant" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/convoy_32.png"
+				elif "naval_transport" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/convoy_32.png"
+				elif "submarine" in arch or "sub" in arch or "uboat" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/submarine_32.png"
+				elif "battleship" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/battleship_32.png"
+				elif "cruiser" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/cruiser_32.png"
+				elif "frigate" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/frigate_32.png"
+				elif "destroyer" in arch or "patrol" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/destroyer_32.png"
+				elif "convoy" in arch or "merchant" in arch:
+					tex_path = "res://assets/graphics/units/retrowave/convoy_32.png"
+				elif "transport" in arch or "logistics" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/logistics_32.png"
+				elif "rocket" in arch or "mlrs" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/rocket_32.png"
+				elif "artillery" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/artillery_32.png"
+				elif "infantry" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/infantry_32.png"
+			if "naval" in ftype or "ship" in ftype or "sub" in ftype.to_lower():
+				if "carrier" in ftype or "carrier" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/carrier_32.png"
+				elif "sub" in ftype.to_lower() or "submarine" in dsn or "uboat" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/submarine_32.png"
+				elif "battleship" in ftype.to_lower() or "battleship" in dsn or "bismarck" in dsn or "king_george" in dsn:
+					tex_path = "res://assets/graphics/units/retrowave/battleship_32.png"
+				elif "cruiser" in ftype.to_lower() or "cruiser" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/cruiser_32.png"
+				elif "frigate" in ftype.to_lower() or "frigate" in dsn:
+					tex_path = "res://assets/graphics/units/retrowave/frigate_32.png"
+				else:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/destroyer_32.png"
+			elif "air" in ftype or "plane" in ftype or "bomber" in ftype.to_lower():
+				if "bomber" in arch or "bomber" in ftype.to_lower() or "b17" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
+				else:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/fighter_32.png"
+			elif "tank" in ftype or "armor" in ftype:
+				if "light" in arch or "light_tank" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/light_tank_32.png"
+				elif "heavy" in arch or "heavy_tank" in arch:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/heavy_tank_32.png"
+				else:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
+			if dsn != "":
+				if "panzer" in dsn or "sherman" in dsn or "tiger" in dsn or "medium_tank" in dsn or "t34" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/medium_tank_32.png"
+				elif "bismarck" in dsn or "king_george" in dsn or "battleship" in dsn:
+					tex_path = "res://assets/graphics/units/retrowave/battleship_32.png"
+				elif "u_boat" in dsn or "fletcher" in dsn or "destroyer" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/destroyer_32.png"
+				elif "bf109" in dsn or "p51" in dsn or "spitfire" in dsn or "zero" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/fighter_32.png"
+				elif "b17" in dsn or "bomber" in dsn:
+					tex_path = "res://assets/graphics/units/nato/" + era_folder + "/bomber_32.png"
 
-		# Prefer retrowave unit chips when present (world-class map counters).
-		tex_path = _prefer_retrowave_unit_icon(tex_path)
-		var tex: Texture2D = null
-		if tex_cache.has(tex_path):
-			tex = tex_cache[tex_path] as Texture2D
-		else:
-			if ResourceLoader.exists(tex_path):
-				tex = load(tex_path) as Texture2D
-			tex_cache[tex_path] = tex
-		# Do not atlas-crop nato_counters_sheet onto map chips (64px cells hide chrome).
-		var using_retrowave := tex_path.begins_with("res://assets/graphics/units/retrowave/")
-		var nation_tag := force_tag
-		if nation_tag.is_empty() and p != null:
-			nation_tag = p.owner_tag
-		var nation_col := Color(0.85, 0.88, 0.95, 1.0)
-		if not nation_tag.is_empty() and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_country_color"):
-			nation_col = MapManager.get_country_color(nation_tag)
-		if tex:
-			var spr := Sprite2D.new()
-			spr.texture = tex
-			spr.centered = true
-			spr.position = Vector2(0, -2)
-			spr.scale = Vector2(0.82, 0.82)
-			spr.z_index = 1
-			# NATO glyph keeps its own colors; nation identity is the plate, not a modulate wash.
-			spr.modulate = Color.WHITE
-			# One living plate per hex; stack count is the badge (fan-out looked like dummy units).
-			var fan := 1
-			if fan <= 1:
+			# Prefer retrowave unit chips when present (world-class map counters).
+			tex_path = _prefer_retrowave_unit_icon(tex_path)
+			var tex: Texture2D = null
+			if tex_cache.has(tex_path):
+				tex = tex_cache[tex_path] as Texture2D
+			else:
+				if ResourceLoader.exists(tex_path):
+					tex = load(tex_path) as Texture2D
+				tex_cache[tex_path] = tex
+			# Do not atlas-crop nato_counters_sheet onto map chips (64px cells hide chrome).
+			var using_retrowave := tex_path.begins_with("res://assets/graphics/units/retrowave/")
+			var nation_tag := force_tag
+			if nation_tag.is_empty() and p != null:
+				nation_tag = p.owner_tag
+			var nation_col := Color(0.85, 0.88, 0.95, 1.0)
+			if not nation_tag.is_empty() and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_country_color"):
+				nation_col = MapManager.get_country_color(nation_tag)
+			var rel_kind := _unit_relation_kind(nation_tag)
+			if tex:
+				var spr := Sprite2D.new()
+				spr.texture = tex
+				spr.centered = true
+				spr.position = Vector2(0, -3)
+				spr.scale = Vector2(0.54, 0.54)
+				spr.z_index = 1
+				spr.modulate = Color(0.92, 0.95, 1.0, 0.92)
 				counter.add_child(spr)
 				if not nation_tag.is_empty():
-					counter.add_child(_make_unit_nation_frame(nation_col))
+					counter.add_child(_make_unit_nation_frame(nation_col, rel_kind))
+				_attach_unit_counter_chrome(counter, ff, nation_col)
+				counter.set_meta("eoa_stack_n", stack_n)
+				if stack_n > 1:
+					counter.add_child(_make_formation_stack_badge(stack_n))
 			else:
-				_add_unit_stack_fanout(counter, spr, tex, tex_cache, samples, fan, nation_tag, nation_col, using_retrowave, era_folder)
-			_attach_unit_counter_chrome(counter, ff, nation_col)
-			counter.set_meta("eoa_stack_n", stack_n)
-			if stack_n > 1:
-				counter.add_child(_make_formation_stack_badge(stack_n))
-		else:
-			_attach_unit_counter_chrome(counter, ff, nation_col)
-			counter.set_meta("eoa_stack_n", stack_n)
-			if not nation_tag.is_empty():
-				counter.add_child(_make_unit_nation_frame(nation_col))
-			if stack_n > 1:
-				counter.add_child(_make_formation_stack_badge(stack_n))
-		_demo_unit_icon_pids.append(id)
-		icons_placed += 1
+				_attach_unit_counter_chrome(counter, ff, nation_col)
+				counter.set_meta("eoa_stack_n", stack_n)
+				if not nation_tag.is_empty():
+					counter.add_child(_make_unit_nation_frame(nation_col, rel_kind))
+				if stack_n > 1:
+					counter.add_child(_make_formation_stack_badge(stack_n))
+			icons_placed += 1
+		if placed_any_for_pid:
+			_demo_unit_icon_pids.append(id)
 
 	if not scoped and icons_placed > 0:
 		print("[MapRenderer] Unit icons placed=%d (indexed formations, no per-province template reload)" % icons_placed)
@@ -36747,7 +36893,7 @@ func _place_sea_nation_fleet_counter(
 		spr.modulate = Color.WHITE
 		counter.add_child(spr)
 		if not nation_tag.is_empty():
-			counter.add_child(_make_unit_nation_frame(nation_col))
+			counter.add_child(_make_unit_nation_frame(nation_col, _unit_relation_kind(nation_tag)))
 	_attach_unit_counter_chrome(counter, fo, nation_col)
 	_style_sea_nation_plate_chrome(counter, fo, nation_tag, index, nation_col)
 
@@ -36816,11 +36962,27 @@ func _attach_sea_nation_fleet_disk(counter: Node2D, _radius_world: float, nation
 
 ## O(formations + deployments) index for unit icons.
 ## Returns { province_id: Formation|String, "_counts": {...}, "_samples": {pid: Array} }.
+func _formation_domain_key(fo: Object) -> String:
+	if fo == null:
+		return "land"
+	var ftype := ""
+	if fo.has_method("get_category"):
+		ftype = str(fo.call("get_category")).strip_edges().to_lower()
+	elif "formation_type" in fo:
+		ftype = str(fo.formation_type).strip_edges().to_lower()
+	if "air" in ftype or "fighter" in ftype or "bomber" in ftype or "wing" in ftype:
+		return "air"
+	if "naval" in ftype or "fleet" in ftype or "ship" in ftype or "sub" in ftype or _formation_is_fleet_counter(fo):
+		return "naval"
+	return "land"
+
+
 func _build_stationed_formation_index_for_icons() -> Dictionary:
 	var by_pid: Dictionary = {}
 	var counts: Dictionary = {}
 	var samples: Dictionary = {}
 	var sea_nation_buckets: Dictionary = {}
+	var pnd_buckets: Dictionary = {}  # pid -> { "TAG|domain": { "fo", "tag", "domain", "count" } }
 	# Prefer full Formation objects from LeaderManager (all countries, land/air/naval).
 	if typeof(LeaderManager) != TYPE_NIL and "formations" in LeaderManager:
 		for fid_v in LeaderManager.formations.keys():
@@ -36840,6 +37002,19 @@ func _build_stationed_formation_index_for_icons() -> Dictionary:
 			if arr.size() < 4:
 				arr.append(fo)
 				samples[sid] = arr
+			var gtag := str(fo.country_tag).strip_edges().to_upper() if "country_tag" in fo else ""
+			var gdom := _formation_domain_key(fo)
+			var gkey := "%s|%s" % [gtag, gdom]
+			if not pnd_buckets.has(sid):
+				pnd_buckets[sid] = {}
+			var pb: Dictionary = pnd_buckets[sid] as Dictionary
+			if not pb.has(gkey):
+				pb[gkey] = {"fo": fo, "tag": gtag, "domain": gdom, "count": 1}
+			else:
+				var rec: Dictionary = pb[gkey] as Dictionary
+				rec["count"] = int(rec.get("count", 1)) + 1
+				pb[gkey] = rec
+			pnd_buckets[sid] = pb
 			if _formation_is_fleet_counter(fo) and _province_id_is_sea(sid):
 				var ntag := str(fo.country_tag).strip_edges().to_upper() if "country_tag" in fo else ""
 				if not ntag.is_empty():
@@ -36890,9 +37065,29 @@ func _build_stationed_formation_index_for_icons() -> Dictionary:
 				arr2.append({"tag": tg, "fo": bucket2[tg]})
 		if not arr2.is_empty():
 			sea_list[pid2] = arr2
+	var groups_by_pid: Dictionary = {}
+	var ptag_idx := _player_tag()
+	for pid_g in pnd_buckets.keys():
+		var pb2: Dictionary = pnd_buckets[pid_g] as Dictionary
+		var glist: Array = []
+		for gk in pb2.keys():
+			glist.append(pb2[gk])
+		glist.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var ap := 0 if str(a.get("tag", "")) == ptag_idx else 1
+			var bp := 0 if str(b.get("tag", "")) == ptag_idx else 1
+			if ap != bp:
+				return ap < bp
+			var ad := 0 if str(a.get("domain", "")) == "land" else (1 if str(a.get("domain", "")) == "air" else 2)
+			var bd := 0 if str(b.get("domain", "")) == "land" else (1 if str(b.get("domain", "")) == "air" else 2)
+			if ad != bd:
+				return ad < bd
+			return str(a.get("tag", "")) < str(b.get("tag", ""))
+		)
+		groups_by_pid[int(pid_g)] = glist
 	by_pid["_counts"] = counts
 	by_pid["_samples"] = samples
 	by_pid["_sea_nations"] = sea_list
+	by_pid["_groups"] = groups_by_pid
 	return by_pid
 
 
@@ -36977,38 +37172,33 @@ func _unit_tex_path_for_formation_object(fo: Object, era_folder: String) -> Stri
 func _make_formation_stack_badge(count: int) -> Node2D:
 	var root := Node2D.new()
 	root.name = "StackBadge"
-	root.position = Vector2(14, -14)
-	root.scale = Vector2(0.85, 0.85)
-	root.set_meta("eoa_stack_pulse", true)
-	root.set_meta("eoa_stack_base_scale", 0.85)
-	var badge_path := "res://assets/graphics/icons/hud/stack_badge_circle_24.png"
-	if not ResourceLoader.exists(badge_path):
-		badge_path = "res://assets/graphics/icons/hud/stack_badge_diamond_24.png"
-	if ResourceLoader.exists(badge_path):
-		var spr := Sprite2D.new()
-		spr.texture = load(badge_path) as Texture2D
-		spr.centered = true
-		root.add_child(spr)
-	else:
-		var disc := Polygon2D.new()
-		var pts := PackedVector2Array()
-		for i in 12:
-			var a := TAU * float(i) / 12.0
-			pts.append(Vector2(cos(a), sin(a)) * 10.0)
-		disc.polygon = pts
-		disc.color = Color(0.08, 0.1, 0.18, 0.92)
-		root.add_child(disc)
-	var lbl := Label.new()
-	lbl.text = str(mini(count, 99))
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 11)
-	lbl.add_theme_color_override("font_color", Color(0.2, 0.95, 1.0, 1.0))
-	lbl.position = Vector2(-10, -9)
-	lbl.size = Vector2(20, 18)
-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.position = Vector2(18, -13)
+	root.scale = Vector2(1.0, 1.0)
+	root.z_index = 6
+	var pill := Polygon2D.new()
+	pill.name = "PillBg"
+	pill.polygon = PackedVector2Array([
+		Vector2(-10, -6), Vector2(10, -6), Vector2(10, 6), Vector2(-10, 6),
+	])
+	pill.color = Color(0.055, 0.078, 0.122, 0.94)   # #0E141F dark pill
+	root.add_child(pill)
+	var rim := Line2D.new()
+	rim.name = "PillRim"
+	rim.width = 1.0
+	rim.default_color = Color(0.32, 0.40, 0.52, 0.95)
+	rim.points = PackedVector2Array([
+		Vector2(-10, -6), Vector2(10, -6), Vector2(10, 6), Vector2(-10, 6), Vector2(-10, -6),
+	])
+	root.add_child(rim)
+	var lbl: Node2D = _UnitChipTextScr.new() as Node2D
+	lbl.name = "StackCountText"
+	lbl.set("text", "×%d" % mini(count, 99))
+	lbl.set("font_size", 10)
+	lbl.set("font_color", Color(0.95, 0.97, 1.0, 1.0))
+	lbl.set("outline_size", 2)
+	lbl.set("align_center", true)
+	lbl.position = Vector2(0, 3)
 	root.add_child(lbl)
-	_stack_badge_pulse_nodes.append(root)
 	return root
 
 

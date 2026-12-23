@@ -68,6 +68,7 @@ const HEADER_SPECS: Array[Dictionary] = [
 const ROW_HEIGHT := 36
 const PANEL_DESIGN_SIZE := Vector2(1440, 800)
 const VIEWPORT_MARGIN := 16.0
+const TOP_BAR_CLEARANCE := 44.0
 
 
 func _ready() -> void:
@@ -125,16 +126,20 @@ func _fit_to_viewport() -> void:
 		_fitting_viewport = false
 		return
 	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0, 320.0)
-	var max_h: float = maxf(avail.y - VIEWPORT_MARGIN * 2.0, 240.0)
+	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN, 240.0)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
 	custom_minimum_size = Vector2(w, h)
 	size = Vector2(w, h)
-	set_anchors_preset(Control.PRESET_CENTER)
-	offset_left = -w * 0.5
-	offset_right = w * 0.5
-	offset_top = -h * 0.5
-	offset_bottom = h * 0.5
+	var left_x: float = maxf(VIEWPORT_MARGIN, (avail.x - w) * 0.5)
+	var top_y: float = maxf(TOP_BAR_CLEARANCE, (avail.y - h) * 0.5)
+	if top_y + h > avail.y - 8.0:
+		top_y = maxf(TOP_BAR_CLEARANCE, avail.y - h - 8.0)
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
+	offset_left = left_x
+	offset_top = top_y
+	offset_right = left_x + w
+	offset_bottom = top_y + h
 	clip_contents = true
 	# Keep Close pinned to the fitted panel's top-right (always inside the panel).
 	if close_button != null:

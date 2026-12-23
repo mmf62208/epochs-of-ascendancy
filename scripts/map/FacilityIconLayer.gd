@@ -236,7 +236,7 @@ func _should_draw_at(zoom: float) -> bool:
 		return false
 	if not _mode_allows_facilities():
 		return false
-	if zoom < _site_min_zoom():
+	if zoom <= 0.6 or zoom < _site_min_zoom():
 		return false
 	return true
 
@@ -1137,18 +1137,13 @@ func _should_draw() -> bool:
 	if not _mode_allows_facilities():
 		return false
 	var z := _canvas_zoom()
-	if z < _site_min_zoom():
+	if z <= 0.6 or z < _site_min_zoom():
 		return false
 	return true
 
 
 func _icon_screen_px(zoom: float) -> float:
-	if zoom >= GROW_ZOOM:
-		return CLOSE_GROW_PX
-	if zoom >= CLOSE_ZOOM:
-		var t := (zoom - CLOSE_ZOOM) / maxf(GROW_ZOOM - CLOSE_ZOOM, 0.01)
-		return lerpf(CLOSE_ICON_PX, CLOSE_GROW_PX, clampf(t, 0.0, 1.0))
-	return MID_ICON_PX
+	return clampf(12.0 + 4.8 * zoom, 14.0, 28.0)
 
 
 func _world_size(screen_px: float) -> float:

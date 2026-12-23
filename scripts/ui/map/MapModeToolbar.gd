@@ -81,6 +81,7 @@ const PRESETS: Array[Dictionary] = [
 ]
 
 const COLLAPSED_HEIGHT := 28.0
+const COLLAPSED_WIDTH := 148.0
 const EXPANDED_HEIGHT := 56.0
 ## Pass 9: slightly taller when weather icon strip is shown.
 const EXPANDED_HEIGHT_WX := 72.0
@@ -102,7 +103,7 @@ var _secondary_row: HFlowContainer = null
 var _mode_row: HFlowContainer = null
 var _overflow_bin: Control = null
 var _current_mode: String = "political"
-var _collapsed: bool = false
+var _collapsed: bool = true
 var _secondary_rebuild_queued: bool = false
 var _pending_secondary_stack: Array = []
 
@@ -132,12 +133,36 @@ func bind_map_renderer(renderer: Node) -> void:
 	set_mode(live, false)
 
 
+func is_collapsed() -> bool:
+	return _collapsed
+
+
+func get_panel_width() -> float:
+	if _collapsed:
+		return COLLAPSED_WIDTH
+	var vp_w := 1280.0
+	var vp := get_viewport()
+	if vp != null:
+		vp_w = vp.get_visible_rect().size.x
+	return minf(620.0, maxf(240.0, vp_w - 24.0))
+
+
 func get_panel_height() -> float:
 	if _collapsed:
 		return COLLAPSED_HEIGHT
 	if _wx_row != null and _wx_row.visible:
-		return EXPANDED_HEIGHT_PRESETS
-	return EXPANDED_HEIGHT_PRESETS if _preset_row != null else EXPANDED_HEIGHT
+		return EXPANDED_HEIGHT_PRESETS + COLLAPSED_HEIGHT + 6.0
+	return (EXPANDED_HEIGHT_PRESETS if _preset_row != null else EXPANDED_HEIGHT) + COLLAPSED_HEIGHT + 6.0
+
+
+func _input(event: InputEvent) -> void:
+	if _collapsed or not is_visible_in_tree():
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			if not get_live_panel_rect().has_point(mb.position):
+				set_collapsed(true)
 
 
 ## Painted Map Mode chrome, including wrapped Preset/Overview chips that may
@@ -169,17 +194,20 @@ func get_live_panel_rect() -> Rect2:
 
 
 func _build_ui() -> void:
-	var outer := HBoxContainer.new()
-	outer.add_theme_constant_override("separation", 6)
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 4)
 	outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	outer.clip_contents = true
 	add_child(outer)
 
 	_collapse_btn = Button.new()
-	_collapse_btn.text = "▾"
+	_collapse_btn.name = "BtnMapModePill"
 	_collapse_btn.focus_mode = Control.FOCUS_NONE
 	_collapse_btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	_collapse_btn.custom_minimum_size = Vector2(28, 24)
+	_collapse_btn.custom_minimum_size = Vector2(140, 28)
+	_collapse_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_collapse_btn.add_theme_font_size_override("font_size", 12)
+	_collapse_btn.tooltip_text = "Click to expand or collapse Map Modes"
 	_collapse_btn.pressed.connect(_toggle_collapsed)
 	outer.add_child(_collapse_btn)
 
@@ -188,7 +216,9 @@ func _build_ui() -> void:
 	_body.add_theme_constant_override("separation", 2)
 	_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_body.clip_contents = true
+	_body.visible = not _collapsed
 	outer.add_child(_body)
+	_update_collapse_pill_text()
 
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 8)
@@ -650,17 +680,32 @@ func _sync_weather_filter_buttons() -> void:
 		btn.modulate = Color(1.15, 1.15, 1.2, 1.0) if on else Color(0.85, 0.9, 1.0, 0.9)
 
 
-func _toggle_collapsed() -> void:
-	_collapsed = not _collapsed
+func _update_collapse_pill_text() -> void:
+	if _collapse_btn == null:
+		return
+	var lbl := str(MODE_LABELS.get(_current_mode, _current_mode.capitalize()))
+	_collapse_btn.text = "Map: %s %s" % [lbl, "▾" if _collapsed else "▴"]
+
+
+func set_collapsed(collapsed: bool) -> void:
+	if _collapsed == collapsed:
+		_update_collapse_pill_text()
+		return
+	_collapsed = collapsed
 	if _body:
 		_body.visible = not _collapsed
-	if _collapse_btn:
-		_collapse_btn.text = "▸" if _collapsed else "▾"
+	_update_collapse_pill_text()
 	layout_changed.emit()
+
+
+func _toggle_collapsed() -> void:
+	set_collapsed(not _collapsed)
 
 
 func _on_mode_pressed(mode: String) -> void:
 	set_mode(mode, true)
+	if not _collapsed:
+		set_collapsed(true)
 
 
 func set_mode(mode: String, notify_renderer: bool = true) -> void:
@@ -675,6 +720,7 @@ func set_mode(mode: String, notify_renderer: bool = true) -> void:
 		return
 	_current_mode = m
 	_sync_mode_chip_pressed()
+	_update_collapse_pill_text()
 	var legend_t0 := Time.get_ticks_usec()
 	_update_legend(m)
 	if _map_renderer != null and "ui_perf_legend_us" in _map_renderer:

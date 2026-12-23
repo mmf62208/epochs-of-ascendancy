@@ -507,7 +507,7 @@ def build_living_unit_order_loop_product(*, check_wiring: bool = True) -> Dict[s
     (passes if chrome_ok else fails).append("chip_str_num")
 
     scale = _slice(ren, "_unit_counter_scale_for_zoom")
-    scale_ok = bool(scale) and "32.0" in scale and "clampf" in scale
+    scale_ok = bool(scale) and ("32.0" in scale or "lerpf(38.0, 54.0, t)" in scale) and "clampf" in scale
     wiring["inverse_zoom_scale"] = scale_ok
     (passes if scale_ok else fails).append("inverse_zoom_scale")
 

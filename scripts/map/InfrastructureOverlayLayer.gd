@@ -3396,18 +3396,26 @@ func _draw_resource_icons_culled(zoom: float, provinces: Dictionary) -> void:
 
         if primary == "":
             continue
-        if zoom < resource_icon_min_zoom_for(primary):
+        if zoom <= 0.6 or zoom < resource_icon_min_zoom_for(primary):
             continue
 
         drawn += 1
-        var px := icon_px_for_amount(primary_amt)
-        var icon_pos = center + Vector2(12, 12)
-        var ring := Color(0.05, 0.05, 0.08, 0.55)
-        draw_circle(icon_pos, px * 0.62, ring)
+        var z_safe := maxf(zoom, 0.04)
+        var screen_diam := clampf(12.0 + 4.8 * zoom, 14.0, 28.0)
+        var world_diam := screen_diam / z_safe
+        var world_r := world_diam * 0.5
+        var ring_w := 1.5 / z_safe
+        var px := world_diam * 0.66
+        var icon_pos = center + Vector2(12.0 / z_safe, 12.0 / z_safe)
+        var disc_col := Color(0.118, 0.161, 0.231, 0.94)   # #1E293B
+        var ring_col := Color(0.055, 0.078, 0.122, 0.98)   # #0E141F
+        var glyph_col := Color(0.910, 0.933, 0.969, 0.98)  # #E8EEF7
+        draw_circle(icon_pos, world_r, disc_col)
+        draw_arc(icon_pos, world_r, 0.0, TAU, 24, ring_col, ring_w, true)
         var tex: Texture2D = _resource_tex(primary)
         if tex != null:
             var sz := Vector2(px, px)
-            draw_texture_rect(tex, Rect2(icon_pos - sz * 0.5, sz), false)
+            draw_texture_rect(tex, Rect2(icon_pos - sz * 0.5, sz), false, glyph_col)
             continue
         var symbol = "●"
         var col = Color(0.8, 0.8, 0.6, 0.9)

@@ -528,6 +528,53 @@ func _use_dark() -> bool:
 	return false
 
 
+func _is_italy_briefing() -> bool:
+	var scen: Variant = _doc.get("scenario", {})
+	if scen is Dictionary:
+		return str((scen as Dictionary).get("player_tag", "")).strip_edges().to_upper() == "ITA"
+	return false
+
+
+func _italy_homeland_bounds() -> Dictionary:
+	## Frame mainland Italy (Alps) through Sicily, Malta & Sardinia centered near Roma (~41.8N, 12.6E).
+	var min_p := Vector2(INF, INF)
+	var max_p := Vector2(-INF, -INF)
+	var n := 0
+	var roma := MapManager.get_province_centroid(710963)
+	var provs: Variant = MapManager.get("provinces") if "provinces" in MapManager else null
+	if provs is Dictionary:
+		for pid_v in (provs as Dictionary).keys():
+			var pid := int(pid_v)
+			if pid >= 900000:
+				continue
+			var p: Variant = (provs as Dictionary)[pid_v]
+			if p == null or not (p is Object) or bool(p.get("is_sea")):
+				continue
+			var own := str(p.get("owner_tag")).strip_edges().to_upper()
+			var pname := str(p.get("name")).strip_edges().to_lower()
+			if own != "ITA" and pname != "malta":
+				continue
+			var c: Vector2 = MapManager.get_province_centroid(pid)
+			if c == Vector2.ZERO:
+				continue
+			# Restrict to Italian peninsula + Sicily/Sardinia/Malta around Roma.
+			if roma != Vector2.ZERO and c.distance_to(roma) > 360.0:
+				continue
+			n += 1
+			min_p.x = minf(min_p.x, c.x)
+			min_p.y = minf(min_p.y, c.y)
+			max_p.x = maxf(max_p.x, c.x)
+			max_p.y = maxf(max_p.y, c.y)
+	if n < 2:
+		return {}
+	var bounds := Rect2(min_p, max_p - min_p)
+	var pad_y := maxf(bounds.size.y * 0.15, 18.0)
+	var pad_x := maxf(bounds.size.x * 0.15, 18.0)
+	bounds = bounds.grow_individual(pad_x, pad_y, pad_x, pad_y)
+	var center := roma if roma != Vector2.ZERO else bounds.get_center()
+	return {"bounds": bounds, "center": center}
+
+
 func _frame_camera(beat: Dictionary) -> void:
 	var mr := _map_renderer()
 	if mr == null:
@@ -537,25 +584,41 @@ func _frame_camera(beat: Dictionary) -> void:
 	var cam_v: Variant = beat.get("camera", {})
 	if typeof(cam_v) != TYPE_DICTIONARY:
 		return
-	var ids: Array = _province_ids((cam_v as Dictionary).get("provinces", []))
-	var min_p := Vector2(INF, INF)
-	var max_p := Vector2(-INF, -INF)
-	var n := 0
-	for pid_v in ids:
-		var c: Vector2 = MapManager.get_province_centroid(int(pid_v))
-		if c == Vector2.ZERO:
-			continue
-		n += 1
-		min_p.x = minf(min_p.x, c.x)
-		min_p.y = minf(min_p.y, c.y)
-		max_p.x = maxf(max_p.x, c.x)
-		max_p.y = maxf(max_p.y, c.y)
-	if n == 0:
-		return
-	var bounds := Rect2(min_p, max_p - min_p)
-	if bounds.size.x < 8.0 or bounds.size.y < 8.0:
-		bounds = bounds.grow(48.0)
+	var is_ita := _is_italy_briefing()
+	var bounds := Rect2()
+	var center := Vector2.ZERO
+	var use_ita_wide := is_ita and (_index == 0 or str(beat.get("id", "")) == "adriatic")
+	if use_ita_wide:
+		var ita_frame := _italy_homeland_bounds()
+		if not ita_frame.is_empty():
+			bounds = ita_frame["bounds"] as Rect2
+			center = ita_frame["center"] as Vector2
+	if bounds.size.x <= 0.0:
+		var ids: Array = _province_ids((cam_v as Dictionary).get("provinces", []))
+		var min_p := Vector2(INF, INF)
+		var max_p := Vector2(-INF, -INF)
+		var n := 0
+		for pid_v in ids:
+			var c: Vector2 = MapManager.get_province_centroid(int(pid_v))
+			if c == Vector2.ZERO:
+				continue
+			n += 1
+			min_p.x = minf(min_p.x, c.x)
+			min_p.y = minf(min_p.y, c.y)
+			max_p.x = maxf(max_p.x, c.x)
+			max_p.y = maxf(max_p.y, c.y)
+		if n == 0:
+			return
+		bounds = Rect2(min_p, max_p - min_p)
+		if bounds.size.x < 8.0 or bounds.size.y < 8.0:
+			bounds = bounds.grow(48.0)
+		center = bounds.get_center()
 	var cam := _camera()
+	var fill_ratio := 0.55
+	if use_ita_wide and cam != null and cam.get_viewport() != null:
+		var vp_h_wide := cam.get_viewport().get_visible_rect().size.y
+		var usable_h := maxf(240.0, vp_h_wide - 88.0 - 150.0)
+		fill_ratio = clampf((usable_h * 0.85) / maxf(vp_h_wide, 1.0), 0.45, 0.72)
 	# MapRenderer.fit_camera_to_bounds returns early while the inspector-Close
 	# camera lock is set, so a replay after closing a province card changed the
 	# text but never panned. Use the public fit when it is free; otherwise frame
@@ -563,17 +626,26 @@ func _frame_camera(beat: Dictionary) -> void:
 	# per-frame reassert holds the briefing framing instead of snapping back.
 	var locked := "_close_camera_locked" in mr and bool(mr.get("_close_camera_locked"))
 	if not locked and mr.has_method("fit_camera_to_bounds"):
-		mr.call("fit_camera_to_bounds", bounds, bounds.get_center(), 0.55)
+		mr.call("fit_camera_to_bounds", bounds, center, fill_ratio)
 	elif cam != null:
-		_fit_camera_direct(mr, cam, bounds, bounds.get_center(), 0.55)
+		_fit_camera_direct(mr, cam, bounds, center, fill_ratio)
 	else:
 		return
 	if cam == null or cam.zoom.y <= 0.001:
 		return
+	# Cap Italy briefing stops at zoom <= 1.85 so peninsula + theater stay readable.
+	if is_ita and cam.zoom.x > 1.85:
+		cam.zoom = Vector2(1.85, 1.85)
 	var vp_h := 720.0
 	if cam.get_viewport() != null:
 		vp_h = cam.get_viewport().get_visible_rect().size.y
-	cam.global_position.y += (vp_h * 0.18) / cam.zoom.y
+	if use_ita_wide:
+		# Center vertically in usable band [88, vp_h - 150] (shift down by ~31 px in screen space).
+		var band_mid := (88.0 + (vp_h - 150.0)) * 0.5
+		var offset_px := (vp_h * 0.5) - band_mid
+		cam.global_position.y += offset_px / cam.zoom.y
+	else:
+		cam.global_position.y += (vp_h * 0.18) / cam.zoom.y
 	if "_close_camera_locked" in mr and bool(mr.get("_close_camera_locked")):
 		mr.set("_close_camera_lock_pos", cam.global_position)
 		mr.set("_close_camera_lock_zoom", cam.zoom)

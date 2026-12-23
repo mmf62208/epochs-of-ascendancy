@@ -234,8 +234,9 @@ static func style_search(line_edit: LineEdit) -> void:
 static func style_item_list(item_list: ItemList) -> void:
 	item_list.add_theme_stylebox_override("panel", _panel_style())
 	item_list.add_theme_color_override("font_color", TEXT_PRIMARY)
-	item_list.add_theme_color_override("font_selected_color", BG_DARK)
+	item_list.add_theme_color_override("font_selected_color", Color("#FFFFFF"))
 	item_list.add_theme_stylebox_override("selected", _selected_style())
+	item_list.add_theme_stylebox_override("selected_focus", _selected_style())
 
 
 static func style_primary_button(button: Button) -> void:
@@ -299,9 +300,46 @@ static func _panel_style() -> StyleBoxFlat:
 
 static func _selected_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
-	style.bg_color = CYAN
+	style.bg_color = Color("#1B3B5A")
+	style.border_color = CYAN
+	style.set_border_width_all(1)
 	style.set_corner_radius_all(3)
 	return style
+
+
+## Resolve a production/unit design slug (e.g. grl_fighter_1936, infantry_k98_bolt_action)
+## to its human display name from GameData.design_data, falling back to clean title-case.
+static func format_design_display_name(design_id: String) -> String:
+	var raw := design_id.strip_edges()
+	if raw.is_empty():
+		return "(idle)"
+	var tree := Engine.get_main_loop() as SceneTree
+	var gd: Node = tree.root.get_node_or_null("GameData") if tree != null and tree.root != null else null
+	if gd != null and "design_data" in gd and gd.get("design_data") != null:
+		var ddata: Object = gd.get("design_data")
+		if ddata.has_method("get_template"):
+			var template: Variant = ddata.call("get_template", raw)
+			if template != null and "display_name" in template:
+				var dname := str(template.get("display_name")).strip_edges()
+				if not dname.is_empty():
+					return dname
+	const KNOWN_LABELS := {
+		"infantry_k98_bolt_action": "Infantry Rifle (K98 Bolt-Action)",
+		"light_tank_line_seed": "Light Tank",
+	}
+	if KNOWN_LABELS.has(raw):
+		return str(KNOWN_LABELS[raw])
+	var words := raw.split("_", false)
+	var out: PackedStringArray = []
+	for w in words:
+		var lw := w.to_lower()
+		if lw in ["aa", "at", "spg", "mg", "oob", "hq", "icbm", "sam", "cas", "tac", "nav", "str"]:
+			out.append(w.to_upper())
+		elif w.length() >= 2 and w[0].to_lower() >= "a" and w[0].to_lower() <= "z" and w.substr(1).is_valid_int():
+			out.append(w.to_upper())
+		else:
+			out.append(w.capitalize())
+	return " ".join(out)
 
 
 static func _input_style(bg: Color, border: Color, border_width: int) -> StyleBoxFlat:

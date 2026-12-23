@@ -200,9 +200,28 @@ func _tex_for(key: String) -> Texture2D:
 	return tex
 
 
+func _canvas_zoom() -> float:
+	var vp := get_viewport()
+	if vp != null:
+		var cam := vp.get_camera_2d()
+		if cam != null:
+			return maxf(absf(cam.zoom.x), absf(cam.zoom.y))
+	return 1.0
+
+
 func _draw() -> void:
 	if _markers.is_empty():
 		return
+	var zoom := _canvas_zoom()
+	if zoom <= 0.6:
+		return
+	var z_safe := maxf(zoom, 0.04)
+	var screen_diam := clampf(12.0 + 4.8 * zoom, 14.0, 28.0)
+	var world_r := (screen_diam * 0.5) / z_safe
+	var ring_w := 1.5 / z_safe
+	var disc_col := Color(0.118, 0.161, 0.231, 0.94)   # #1E293B
+	var dark_ring := Color(0.055, 0.078, 0.122, 0.98)  # #0E141F
+	var glyph_col := Color(0.910, 0.933, 0.969, 0.98)  # #E8EEF7
 	for row_v in _markers:
 		if typeof(row_v) != TYPE_DICTIONARY:
 			continue
@@ -212,12 +231,14 @@ func _draw() -> void:
 			continue
 		var c: Vector2 = _centroids[pid]
 		var stopped := str(row.get("outline", "")) == "stopped"
-		var ring := Color(0.92, 0.22, 0.18, 0.92) if stopped else Color(0.95, 0.62, 0.12, 0.9)
-		draw_arc(c, marker_radius, 0.0, TAU, 20, ring, 2.4, true)
-		draw_circle(c, marker_radius - 2.5, Color(0.08, 0.08, 0.1, 0.72))
+		var status_ring := Color(0.92, 0.22, 0.18, 0.92) if stopped else Color(0.95, 0.62, 0.12, 0.9)
+		draw_circle(c, world_r, disc_col)
+		draw_arc(c, world_r, 0.0, TAU, 24, dark_ring, ring_w, true)
+		draw_arc(c, maxf(world_r - ring_w, 0.5), 0.0, TAU, 20, status_ring, maxf(ring_w * 0.85, 0.5), true)
 		var tex := _tex_for(str(row.get("missing_key", "oil")))
 		if tex != null:
-			var sz := Vector2(12, 12)
-			draw_texture_rect(tex, Rect2(c - sz * 0.5, sz), false)
+			var glyph_w := (screen_diam * 0.62) / z_safe
+			var sz := Vector2(glyph_w, glyph_w)
+			draw_texture_rect(tex, Rect2(c - sz * 0.5, sz), false, glyph_col)
 		else:
-			draw_circle(c, 3.2, ring)
+			draw_circle(c, world_r * 0.32, glyph_col)

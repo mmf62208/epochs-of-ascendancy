@@ -209,7 +209,7 @@ func _assert_toast_zoom_pick() -> void:
 		return
 	var card_fn := _func_slice(src, "_show_unit_detail_popup")
 	var label_fn := _func_slice(src, "_formation_card_design_text")
-	if "garrison_1936_design_label" not in label_fn or "_formation_is_garrison_1936" not in card_fn:
+	if "garrison_1936_design_label" not in label_fn or "_formation_card_design_text" not in card_fn:
 		_fail("card still prints raw garrison design")
 		return
 	var raise_src := FileAccess.get_file_as_string("res://scripts/combat/BattleManager.gd")
