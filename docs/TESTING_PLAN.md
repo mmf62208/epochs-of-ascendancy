@@ -8,6 +8,23 @@
 
 ## Recommended Testing Approach
 
+### 0-p0-rtt-input. P0 Return-to-Title and unit-selection input lockup
+
+M1 RC v2 playtest: after Italy 1936 → Return to Title → Begin as ITA again, WASD / wheel zoom / map clicks were dead. During play around the March 1 autosave, unit selection could stick so neither Esc nor the Units toggle cleared it.
+
+Root cause: `FirstSessionGuide` is an autoload. `HistoryBriefingPanel` and `_briefing_active` survived `change_scene`, so `_process` kept calling `_gate_map_input(true)` on the **new** `MapRenderer` (clicks / zoom live in `_input`). WASD lives in `MapRenderer._handle_camera_input` and freezes when `MapViewInput.modal_blocks_map_nav` is true; `_close_session_root_popups` missed root `DesignPickerPopup` / `FormationPickerPopup` / `LeaderPickerPopup` / `RetoolingWarningPopup` / `DomainDesignPopup` / `EoaModalScrim_*`. Units-off was view-only and did not drop `selected_formation_id`. `MapRenderer.gd` is unedited.
+
+`HeadlessRttInputLockup1Test` covers leftover briefing gate → session reset, stranded pickers/scrim, Units-off clearing selection, and pause / Esc / autosave leaving the map ready. TopInfoBar's gated-MapRenderer Esc backup skips a visible tutorial prompt / live briefing (`FirstSessionGuide.is_holding_escape`). Wired on `--quick` after `headless_rtt_reset2` and on the full headless path after `headless_history_briefing1`. `HeadlessInputPolish1Test` prompt_dismiss must stay PASS.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessRttInputLockup1Test.gd
+```
+
+Godot 4.7 live check: ITA 1936 → skip briefing → Command Center → Return to Title → Begin as ITA again → WASD, wheel, and a Rome click must work. Select a unit, wait through a 7-day autosave (or pause), Esc and Units-off must clear the card.
+
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

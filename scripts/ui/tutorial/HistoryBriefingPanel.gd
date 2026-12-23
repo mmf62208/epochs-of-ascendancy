@@ -407,6 +407,21 @@ func _close() -> void:
 	closed.emit()
 
 
+## Return-to-Title / session reset: hide immediately. Do not wait for a leftover
+## mouse-up, and do not emit `closed` (the guide already dropped `_briefing_active`).
+func force_dismiss() -> void:
+	_hide_after_release = false
+	_open = false
+	_confirming = false
+	_auto = false
+	_closed_emitted = true
+	if _confirm != null:
+		_confirm.visible = false
+		_confirm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_finish_close_hide()
+	set_process_input(false)
+
+
 func _finish_close_hide() -> void:
 	_hide_after_release = false
 	if _host != null:

@@ -930,6 +930,10 @@ func _on_units_view_toggled(pressed: bool) -> void:
 		mr = get_tree().current_scene.find_child("MapRenderer", true, false)
 	if mr != null and mr.has_method("set_unit_counters_visible"):
 		mr.call("set_unit_counters_visible", pressed)
+		# View-only hide must also drop a stuck unit card / selection so Esc is
+		# not the only way out (M1 RC v2: Units toggle left selection latched).
+		if not pressed and mr.has_method("_hide_unit_card_keep_map_focus"):
+			mr.call("_hide_unit_card_keep_map_focus")
 		if "show_unit_counters" in mr:
 			sync_units_view_button(bool(mr.get("show_unit_counters")))
 		return
@@ -1158,6 +1162,18 @@ func _search_line_owns_typed_keys() -> bool:
 	return _gui_text_field_has_focus()
 
 
+func _guide_owns_escape() -> bool:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var guide: Node = tree.root.get_node_or_null("FirstSessionGuide")
+	if guide == null or not is_instance_valid(guide):
+		return false
+	if guide.has_method("is_holding_escape"):
+		return bool(guide.call("is_holding_escape"))
+	return false
+
+
 func _input(event: InputEvent) -> void:
 	# Live F5: Search LineEdit focus makes Space/_unhandled_input a no-op.
 	if not (event is InputEventKey and event.pressed and not event.echo):
@@ -1165,6 +1181,15 @@ func _input(event: InputEvent) -> void:
 	if _gui_text_field_has_focus():
 		return
 	var key: InputEventKey = event
+	# When FirstSessionGuide has gated MapRenderer `_input`, Esc still has to
+	# clear a stuck unit card / selection (M1 RC v2 lockup). Do not steal Esc
+	# from a visible tutorial prompt or live history briefing.
+	if _is_live_escape_event(event) or key.keycode == KEY_ESCAPE:
+		var mr_esc: Node = get_tree().get_first_node_in_group("map_renderer") if get_tree() else null
+		if mr_esc != null and not mr_esc.is_processing_input() and mr_esc.has_method("_handle_escape_key") and not _guide_owns_escape():
+			mr_esc.call("_handle_escape_key")
+			get_viewport().set_input_as_handled()
+			return
 	if key.keycode == KEY_SPACE or key.keycode == KEY_PERIOD:
 		if _overlay_holds_clock():
 			get_viewport().set_input_as_handled()
@@ -2180,6 +2205,9 @@ func _close_overlay_screens() -> void:
 	_close_screen("RetoolingWarningPopup")
 	_close_screen("FormationPickerPopup")
 	_close_screen("LeaderPickerPopup")
+	_close_screen("LeaderReplacementPickerPopup")
+	_close_screen("DomainDesignPopup")
+	_close_session_scrims()
 
 
 func _on_orders_pressed() -> void:
@@ -2594,6 +2622,18 @@ func _close_screen(screen_name: String) -> void:
 			break
 		_retire_named_screen(n)
 		guard += 1
+
+
+func _close_session_scrims() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	for child in tree.root.get_children():
+		if child == null or not is_instance_valid(child) or child.is_queued_for_deletion():
+			continue
+		var nn := str(child.name)
+		if nn.begins_with("EoaModalScrim"):
+			_retire_named_screen(child)
 
 
 func _toggle_root_popup(scene_name: String, scene_path: String, configure: Callable = Callable()) -> void:
