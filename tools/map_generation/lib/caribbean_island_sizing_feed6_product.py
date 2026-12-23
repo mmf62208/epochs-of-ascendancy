@@ -102,6 +102,9 @@ ISLAND_NAMES: Dict[int, str] = {pid: name for pid, name, _lon, _lat, _dlon, _dla
 ISLAND_AREA_MIN = 4.0
 ISLAND_AREA_MAX = 25.0
 MAINLAND_AREA_FLOOR = 2000.0
+# Track 2 NE10m rebuild clipped Guyana North East (900332) to the NE10m coast
+# (2123.5 -> 1925.8 u^2); it is still far larger than the Windward islands (<= 25).
+MAINLAND_AREA_FLOOR_BY_ID = {900332: 1900.0}
 THEATER_LON_WINDOW = (-63.5, -58.5)
 THEATER_LAT_WINDOW = (11.6, 14.4)
 
@@ -511,7 +514,7 @@ def build_caribbean_island_sizing_product(board_dir: str = "") -> Dict[str, Any]
         int(pid): polygon_area((geo.get(int(pid)) or {}).get("points") or []) for pid in MAINLAND_COMPARE_IDS
     }
     for mid, marea in mainland_areas.items():
-        if marea < MAINLAND_AREA_FLOOR:
+        if marea < MAINLAND_AREA_FLOOR_BY_ID.get(mid, MAINLAND_AREA_FLOOR):
             fails.append(f"mainland_{mid}_shrunk area={marea:.1f}")
         for iid, iarea in island_areas.items():
             if iarea >= marea:

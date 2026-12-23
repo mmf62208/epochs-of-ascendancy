@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "map_generation" / "lib"))
 
 from oldmap_turkey_mask_product import (  # noqa: E402
+    point_in_ring,
     MASK_PATH,
     full_bbox_land_ring,
     load_mask,
@@ -36,8 +37,27 @@ class TestOldmapTurkeyMaskProduct(unittest.TestCase):
         self.assertEqual(report["crimea_in_province"], 906004, report)
         self.assertTrue(report["black_sea_in_sea"], report)
         self.assertFalse(report["black_sea_in_land"], report)
-        self.assertEqual(report["owned_centroid_hits"], 0, report)
-        self.assertEqual(report["overlap_samples"], 0, report)
+        # Track 2 NE10m rebuild filled the old uncovered USSR-west gaps with the
+        # neighbouring provinces, so the stale gap mask now lies underneath
+        # province land. It is mounted under the fills (z -14), so every mask
+        # sample that meets a province must be covered by land; nothing may
+        # show through.
+        mask_hits = overlap_samples(
+            list(mask.get("land") or []) + list(mask.get("sea") or []), provinces
+        )
+        land_rings = [p["points"] for p in provinces if not p["sea"]]
+        exposed = [
+            (x, y)
+            for x, y in mask_hits
+            if not any(point_in_ring(x, y, ring) for ring in land_rings)
+        ]
+        self.assertEqual(exposed, [], f"mask samples not covered by land: {exposed[:5]}")
+        for pid in report["owned_centroids_in_mask"]:
+            ring = next(p["points"] for p in provinces if p["id"] == pid)
+            self.assertGreaterEqual(len(ring), 3, pid)
+        mount = renderer_mount_ok()
+        self.assertTrue(mount["ok"], mount)
+        self.assertEqual(mount["mask_z"], -14)
 
     def test_unsubtracted_window_fails_overlap_guard(self) -> None:
         """Mutant geometry: the bbox itself, province rings not removed."""
