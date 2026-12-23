@@ -2683,10 +2683,11 @@ func _resolve_formation_equip_design(f: Formation, primary_land: Dictionary) -> 
 	return candidates[0] if not candidates.is_empty() else ""
 
 
-## Production bootstrap from scenario starting_oob → live lines on owned factories.
-## Uses capital/key_provinces and FactoryManager.factory_id (not obsolete demo province ids).
-## Majors also get a fast infantry consumer line so short evidence windows (≤20d) prove
-## daily_production_tick → stockpile growth (medium tanks alone need ~60d+).
+## Production bootstrap: 1936 default factory queues (nation/era-appropriate) with a
+## reserved pool of free military/naval factories (~30%). Data lives in
+## res://data/production/starting_queues_1936.json via StartingQueues1936.
+## Infantry consumer lines remain in each major's military list so short evidence
+## windows (≤20d) still prove daily_production_tick → stockpile growth.
 func _start_demo_production_lines(data: Dictionary) -> void:
 	if typeof(ProductionManager) == TYPE_NIL or typeof(FactoryManager) == TYPE_NIL:
 		return
@@ -2694,9 +2695,17 @@ func _start_demo_production_lines(data: Dictionary) -> void:
 	if typeof(block) != TYPE_ARRAY:
 		return
 	_seed_starting_industrial_resources()
-	var started := 0
-	var assigned_count := 0
-	var major_bits: PackedStringArray = []
+	var queued: Dictionary = StartingQueues1936.apply_all_from_scenario(data)
+	var started := int(queued.get("lines", 0))
+	var assigned_count := int(queued.get("assigned", 0))
+	var major_bits: PackedStringArray = PackedStringArray()
+	var raw_bits: Variant = queued.get("major_bits", PackedStringArray())
+	if typeof(raw_bits) == TYPE_PACKED_STRING_ARRAY:
+		major_bits = raw_bits
+	elif typeof(raw_bits) == TYPE_ARRAY:
+		for b in raw_bits as Array:
+			major_bits.append(str(b))
+	# Fallback for tags without a 1936 queue recipe (should not hit majors).
 	for entryv in block:
 		if typeof(entryv) != TYPE_DICTIONARY:
 			continue
@@ -2704,52 +2713,36 @@ func _start_demo_production_lines(data: Dictionary) -> void:
 		var tag: String = str(entry.get("tag", "")).strip_edges().to_upper()
 		if tag.is_empty():
 			continue
+		if not StartingQueues1936.country_block(tag).is_empty():
+			continue
 		var oobv: Variant = entry.get("starting_oob", {})
 		if typeof(oobv) != TYPE_DICTIONARY:
 			continue
 		var oob: Dictionary = oobv
-		var designs: Array[String] = []
-		for key in ["land_designs", "air_designs", "naval_designs"]:
-			var arr: Variant = oob.get(key, [])
-			if typeof(arr) != TYPE_ARRAY:
-				continue
-			for d in arr as Array:
-				var ds := str(d).strip_edges()
-				if not ds.is_empty() and ds not in designs:
-					designs.append(ds)
-		if designs.is_empty():
-			continue
-		# Prefer first land design for bootstrap line (majors always have land_designs).
-		var design := designs[0]
 		var land_arr: Array = oob.get("land_designs", [])
-		if not land_arr.is_empty():
-			design = str(land_arr[0]).strip_edges()
+		if land_arr.is_empty():
+			continue
+		var design := str(land_arr[0]).strip_edges()
+		if design.is_empty():
+			continue
 		var fid := _resolve_factory_id_for_country(tag, entry)
 		var lid := "oob_%s_%s" % [tag, design]
 		var primary_already := (
 			ProductionManager.has_method("get_line") and ProductionManager.get_line(lid) != null
 		)
-		if not primary_already:
-			if fid <= 0:
-				print("[OOB PRODUCTION] Skip %s — no factory for design %s" % [tag, design])
-				continue
-			var ok := _bootstrap_oob_line(lid, design, fid)
-			if not ok:
-				continue
-			assigned_count += 1
-			started += 1
-			if bool(entry.get("major_power", false)) or tag in ["GER", "FRA", "ENG", "USA", "SOV", "ITA", "JAP"]:
-				major_bits.append("%s line=%s fac=%d design=%s" % [tag, lid, fid, design])
-			print(
-				"[OOB PRODUCTION] Started line %s design=%s factory=%d for %s"
-				% [lid, design, fid, tag]
-			)
-		# Fast infantry line for majors — proves daily production within short evidence windows.
-		var is_major := bool(entry.get("major_power", false)) or tag in ["GER", "FRA", "ENG", "USA", "SOV", "ITA", "JAP"]
-		if is_major and fid > 0:
-			if _bootstrap_major_infantry_line(tag, fid):
-				started += 1
-				assigned_count += 1
+		if primary_already:
+			continue
+		if fid <= 0:
+			print("[OOB PRODUCTION] Skip %s — no factory for design %s" % [tag, design])
+			continue
+		if not _bootstrap_oob_line(lid, design, fid):
+			continue
+		assigned_count += 1
+		started += 1
+		print(
+			"[OOB PRODUCTION] Started fallback line %s design=%s factory=%d for %s"
+			% [lid, design, fid, tag]
+		)
 	print(
 		"[ScenarioLoader] OOB production bootstrap — lines=%d assigned_to_factory=%d"
 		% [started, assigned_count]
@@ -2799,6 +2792,11 @@ func _bootstrap_oob_line(lid: String, design: String, fid: int) -> bool:
 
 
 func _major_infantry_design(tag: String) -> String:
+	# Per-nation 1936 rifles (Carcano/Arisaka/Lee-Enfield/MAS-36/Springfield/Mosin/wz.98).
+	# Never the old USA/ENG → M1 Garand, everyone-else → Kar98k map.
+	var from_queues := StartingQueues1936.infantry_design_for(tag)
+	if not from_queues.is_empty():
+		return from_queues
 	return StartingDesignPools.infantry(tag)
 
 

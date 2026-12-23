@@ -1,0 +1,22 @@
+{
+  "id": "infantry_m1903_springfield",
+  "template_id": "infantry_m1903_springfield",
+  "name": "M1903 Springfield",
+  "infantry_equipment_type": "rifle",
+  "infantry_equipment_generation": 1,
+  "soft_attack": 0.90,
+  "hard_attack": 0.03,
+  "supply_consumption": 1.0,
+  "reliability": 0.95,
+  "infantry_equipment_per_soldier": 1.0,
+  "sustainment_equipment_per_soldier": 1.0,
+  "era": "interwar",
+  "unlock_year": 1903,
+  "design_nation": "USA",
+  "owner_countries": ["USA"],
+  "production_category": "infantry_equipment",
+  "base_production_days": 14,
+  "production_cost": 12.0,
+  "daily_resource_cost": { "steel": 0.4, "rubber": 0.2 },
+  "description": "Standard US bolt-action rifle in 1936. The M1 Garand was adopted in 1936 but was not in mass production until 1937."
+}

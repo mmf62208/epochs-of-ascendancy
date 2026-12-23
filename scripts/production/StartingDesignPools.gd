@@ -11,7 +11,7 @@ static func infantry(tag: String, year: int = 1936) -> String:
 		return "infantry_m1_garand"
 	match t:
 		"USA":
-			return "infantry_m1_garand"
+			return "infantry_m1903_springfield"
 		"ENG":
 			return "infantry_lee_enfield"
 		"ITA":
@@ -24,6 +24,8 @@ static func infantry(tag: String, year: int = 1936) -> String:
 			return "infantry_mosin_nagant"
 		"JAP":
 			return "infantry_arisaka_type38"
+		"POL":
+			return "infantry_wz98_mauser"
 		_:
 			return "infantry_k98_bolt_action"
 
@@ -50,11 +52,11 @@ static func armor(tag: String, year: int = 1936) -> String:
 		"ENG":
 			return "eng_armor_1936"
 		"GER":
-			return "panzer_iii_j_medium"
+			return "ger_armor_1936"
 		"FRA":
-			return "somua_s35_medium"
+			return "fra_armor_1936"
 		"SOV":
-			return "t34_medium_tank"
+			return "sov_armor_1936"
 		"ITA":
 			return "cv33_tankette"
 		"JAP":

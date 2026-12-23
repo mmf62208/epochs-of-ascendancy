@@ -324,6 +324,9 @@ fi
 if [[ -f tools/map_generation/tests/test_industry_bootstrap.py ]]; then
   python3 tools/map_generation/tests/test_industry_bootstrap.py
 fi
+if [[ -f tools/map_generation/tests/test_starting_queues_1936.py ]]; then
+  python3 tools/map_generation/tests/test_starting_queues_1936.py
+fi
 if [[ -f tools/map_generation/tests/test_production_stockpile.py ]]; then
   python3 tools/map_generation/tests/test_production_stockpile.py
 fi
@@ -355,6 +358,18 @@ if [[ -x tools/run_godot.sh ]] && tools/run_godot.sh --version >/dev/null 2>&1; 
       exit "$_daily_rc"
     fi
     echo "PASS HeadlessDailyProductionStockpileTest"
+  fi
+  if [[ -f scripts/core/HeadlessStartingQueues1936Test.gd ]]; then
+    echo "--- HeadlessStartingQueues1936Test (1936 default queues + free factories) ---"
+    set +e
+    tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessStartingQueues1936Test.gd
+    _q1936_rc=$?
+    set -e
+    if [[ $_q1936_rc -ne 0 ]]; then
+      echo "FAIL: HeadlessStartingQueues1936Test exit $_q1936_rc"
+      exit "$_q1936_rc"
+    fi
+    echo "PASS HeadlessStartingQueues1936Test"
   fi
   if [[ -f scripts/core/HeadlessCombatEquipShortageTest.gd ]]; then
     echo "--- HeadlessCombatEquipShortageTest (combat equip + reinforce stockpile) ---"

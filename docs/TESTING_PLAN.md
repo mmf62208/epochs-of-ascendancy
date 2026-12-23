@@ -19,6 +19,18 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
 
 ## Recommended Testing Approach
 
+### 0-4a. Default 1936 factory queues + free factories (TRACK 4A)
+
+`data/production/starting_queues_1936.json` + `StartingQueues1936.gd` assign nation/era-appropriate Day-1 lines and leave ~30% of military factories free. Canonical rifles (PR #261 IDs): Carcano / Kar98k / Arisaka Type 38 / Lee-Enfield / MAS-36 / Springfield / Mosin / wz.98. USA 1936 is Springfield — Garand is barred from Day-1 queues. `oob_*` bootstrap is gated by `#261` `StartingDesignPools` nation/era **and** `boot_design_allowed` (rejects ITA Kar98k, USA/ENG Sherman, GER Panzer III J, FRA SOMUA, SOV T-34, USA Garand).
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_starting_queues_1936 -v
+tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessStartingQueues1936Test.gd
+md5sum data/tutorial/first_session_1936.json   # expect 1435ed36498cb4fb41dcca67043e124a
+```
+
+**Seed:** Day-1 factory allocations feed production ticks. `multi_ai_decisions` tag-rotation digest was `20fe9063de285f19d4f9b8a105abfd31` on the `#261` parent; confirm on `cachyos-miniH1` after this lands on `f6bcb9fb`.
+
 ### 0-4c. Track 4C hands-on 4-core walkthrough + loading-screen guard
 
 Option 1 first-session walkthrough: compact bottom-right card at 1280×800 that auto-advances through unit order, factory assignment, first tech, first agent assignment, then unpause+save. Outer hosts stay `MOUSE_FILTER_IGNORE`. Spec lives in `data/tutorial/first_session_walkthrough_4core.json` — **do not edit** `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Return-to-Title → New Game hides the welcome / walkthrough while the loading overlay is up (layer 118 must not paint over layer 80). Auto-start is suppressed in headless / QA / AI-vs-AI (`EOA_WALKTHROUGH_4CORE=1` to force). PR #258 `reset_session_for_new_game` / `_briefing_is_holding_map` / `is_holding_escape` stay. While `opening_decisions_panel` is open, both the 4C card and the top-right guide stay hidden (Track 4B). `MapRenderer.gd` unedited. Seed `20fe9063de285f19d4f9b8a105abfd31` untouched.
@@ -77,6 +89,7 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
 ```
 
 Godot 4.7 live check: ITA 1936 → skip briefing → Command Center → Return to Title → Begin as ITA again → WASD, wheel, and a Rome click must work. Select a unit, wait through a 7-day autosave (or pause), Esc and Units-off must clear the card.
+
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

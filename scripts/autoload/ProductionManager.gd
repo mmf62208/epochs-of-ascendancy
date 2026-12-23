@@ -3020,24 +3020,30 @@ func get_concentrated_production_multiplier(factory_id: int, design_id: String) 
 	return minf(bonus, cap)
 
 
-## Scenario/OOB bootstrap: assign factory + design without tech/retool gates so starting lines produce.
-## Seeds modest tooling (historical starting industry already builds these designs) and skips retool delay.
+## Scenario/OOB bootstrap: assign factory + design, skip retool delay so Day-1 lines produce.
+## Factory.owner_tag nation/era gate (#261 StartingDesignPools) runs for every bootstrap.
+## `oob_*` lines also run StartingQueues1936.boot_design_allowed so leaked Kar98k /
+## Sherman / T-34 / Garand cannot silently boot as 1936 starting queues.
 func bootstrap_line_on_factory(line_id: String, design_id: String, factory_id: int) -> bool:
-	var line := get_line(line_id)
-	if line == null:
-		line = create_line(line_id)
-	if line == null or design_id.is_empty() or factory_id <= 0:
-		return false
-	var owner_tag := ""
-	if factory_manager != null:
-		var boot_fac: Factory = factory_manager.get_factory(factory_id)
-		if boot_fac != null:
-			owner_tag = str(boot_fac.owner_tag).strip_edges().to_upper()
+	var owner_tag := _bootstrap_owner_tag(line_id, factory_id)
 	if not owner_tag.is_empty() and not _bootstrap_design_allowed(owner_tag, design_id):
 		push_warning(
 			"ProductionManager: bootstrap refused %s on %s (nation/era gate)"
 			% [design_id, owner_tag]
 		)
+		return false
+	if line_id.begins_with("oob_"):
+		var gate: Dictionary = StartingQueues1936.boot_design_allowed(owner_tag, design_id)
+		if not bool(gate.get("allowed", false)):
+			push_warning(
+				"ProductionManager: bootstrap rejected %s for %s (%s)"
+				% [design_id, owner_tag, str(gate.get("error", "1936_gate"))]
+			)
+			return false
+	var line := get_line(line_id)
+	if line == null:
+		line = create_line(line_id)
+	if line == null or design_id.is_empty() or factory_id <= 0:
 		return false
 	if not assign_line_to_factory(line_id, factory_id):
 		# Still force factory_id if assign failed due to slot cap — allow production evidence path
@@ -3083,6 +3089,20 @@ func _bootstrap_design_allowed(country_tag: String, design_id: String) -> bool:
 		if DesignManager.has_method("get_unlock_year") and int(DesignManager.get_unlock_year(did)) > year:
 			return false
 	return true
+
+
+func _bootstrap_owner_tag(line_id: String, factory_id: int) -> String:
+	if factory_manager != null and factory_id > 0:
+		var fac: Factory = factory_manager.get_factory(factory_id)
+		if fac != null:
+			var from_fac := str(fac.owner_tag).strip_edges().to_upper()
+			if not from_fac.is_empty():
+				return from_fac
+	if line_id.begins_with("oob_"):
+		var parts := line_id.split("_")
+		if parts.size() >= 2:
+			return str(parts[1]).strip_edges().to_upper()
+	return ""
 
 
 func assign_line_to_factory(line_id: String, factory_id: int) -> bool:
