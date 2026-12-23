@@ -23380,6 +23380,9 @@ func _pick_unit_formation_at_world(world_pos: Vector2, land_only: bool = false, 
 			# FLEET-2b: only actually painted pixels (plate, bars, glyph ink).
 			# A fat designation AABB with no ink cannot win.
 			if not is_sea_disk:
+				var broad_r: float = _unit_counter_hit_radius_world(z, counter)
+				if d > broad_r * broad_r:
+					continue
 				if not _world_in_unit_painted_rect(world_pos, counter):
 					continue
 			else:
@@ -30418,13 +30421,15 @@ func _unit_counter_hit_radius_world(z: float, counter: Node2D = null) -> float:
 		cscale = maxf(counter.scale.x, counter.scale.y)
 	if cscale < 0.05:
 		cscale = _unit_counter_scale_for_zoom(z)
-	var plate_half_diag_world: float = 0.5 * 44.0 * cscale * sqrt(2.0)
-	var hit_screen: float = plate_half_diag_world * zz
+	var sprite_px: float = 32.0
+	# Broad-phase disk for painted land chips (narrow-phase is _world_in_unit_painted_rect).
+	var label_pad: float = 16.0 if cscale >= 2.0 else 0.0
+	var hit_screen: float = maxf(48.0, 0.5 * sprite_px * cscale * sqrt(2.0) + label_pad)
 	if counter != null and is_instance_valid(counter) and counter.is_inside_tree():
 		var live_s: float = _unit_counter_aabb_hit_screen(counter)
-		if live_s > 0.0:
+		if live_s > hit_screen:
 			hit_screen = live_s
-	return maxf(hit_screen / zz, 2.0 / zz)
+	return maxf(hit_screen / zz, 20.0)
 
 
 ## Screen-space half-diagonal of the painted plate + UnitChipText from the
@@ -30511,7 +30516,7 @@ func _unit_counter_scale_for_zoom(z_override: float = -1.0) -> float:
 		var t_close := clampf((z - 2.5) / (8.0 - 2.5), 0.0, 1.0)
 		screen_w = lerpf(54.0, 68.0, t_close)
 	var target := screen_w / (44.0 * maxf(z, 0.04))
-	return clampf(target, 0.05, 16.0)
+	return clampf(target, 0.08, 16.0)
 
 
 func _garrison_scale_factor_for_zoom(z: float) -> float:
