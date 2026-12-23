@@ -23379,13 +23379,14 @@ func _pick_unit_formation_at_world(world_pos: Vector2, land_only: bool = false, 
 			# topmost draw order wins (not nearest centre).
 			# FLEET-2b: only actually painted pixels (plate, bars, glyph ink).
 			# A fat designation AABB with no ink cannot win.
-			if z < 0.65 and not is_sea_disk:
+			if not is_sea_disk:
+				var broad_r: float = _unit_counter_hit_radius_world(z, counter)
+				if d > broad_r * broad_r:
+					continue
 				if not _world_in_unit_painted_rect(world_pos, counter):
 					continue
 			else:
 				var hit_r: float = _demo_unit_icon_hit_radius_world(z, counter)
-				if not is_sea_disk:
-					hit_r = _unit_counter_hit_radius_world(z, counter)
 				if d > hit_r * hit_r:
 					continue
 			var fo: Object = null
@@ -30421,7 +30422,7 @@ func _unit_counter_hit_radius_world(z: float, counter: Node2D = null) -> float:
 	if cscale < 0.05:
 		cscale = _unit_counter_scale_for_zoom(z)
 	var sprite_px: float = 32.0
-	# Home-band nameplate sits below the NATO plate; tactical chips stay 48px.
+	# Broad-phase disk for painted land chips (narrow-phase is _world_in_unit_painted_rect).
 	var label_pad: float = 16.0 if cscale >= 2.0 else 0.0
 	var hit_screen: float = maxf(48.0, 0.5 * sprite_px * cscale * sqrt(2.0) + label_pad)
 	if counter != null and is_instance_valid(counter) and counter.is_inside_tree():
@@ -30511,8 +30512,21 @@ func _unit_counter_scale_for_zoom(z_override: float = -1.0) -> float:
 			z = absf(container.scale.x)
 	var t := clampf((z - 0.8) / (2.5 - 0.8), 0.0, 1.0)
 	var screen_w := lerpf(38.0, 54.0, t)
+	if z > 2.5:
+		var t_close := clampf((z - 2.5) / (8.0 - 2.5), 0.0, 1.0)
+		screen_w = lerpf(54.0, 68.0, t_close)
 	var target := screen_w / (44.0 * maxf(z, 0.04))
 	return clampf(target, 0.08, 16.0)
+
+
+func _garrison_scale_factor_for_zoom(z: float) -> float:
+	var t := clampf((z - 1.2) / (3.0 - 1.2), 0.0, 1.0)
+	return lerpf(0.60, 0.90, t)
+
+
+func _garrison_alpha_for_zoom(z: float) -> float:
+	var t := clampf((z - 1.2) / (3.0 - 1.2), 0.0, 1.0)
+	return lerpf(0.65, 0.92, t)
 
 
 ## Offset living chips off the capital star so both stay distinct click targets.
@@ -30524,6 +30538,37 @@ func _unit_chip_offset_for_pid(pid: int) -> Vector2:
 	if p != null and p.has_method("has_feature") and p.has_feature("capital"):
 		return Vector2(22, -28)
 	return Vector2(0, -12)
+
+
+func _clamp_land_unit_pos_to_province(pid: int, desired_pos: Vector2) -> Vector2:
+	var poly: PackedVector2Array = _sea_province_poly_world(pid)
+	if poly.size() < 3:
+		return desired_pos
+	if Geometry2D.is_point_in_polygon(desired_pos, poly):
+		return desired_pos
+	if province_centroids.has(pid):
+		var c: Vector2 = province_centroids[pid] as Vector2
+		if Geometry2D.is_point_in_polygon(c, poly):
+			return c
+	# Concave island fallback: centroid of largest ear-clipped triangle (strictly interior).
+	var tris: PackedInt32Array = Geometry2D.triangulate_polygon(poly)
+	var best_area: float = -1.0
+	var best_pt: Vector2 = desired_pos
+	var i := 0
+	while i + 2 < tris.size():
+		var a: Vector2 = poly[tris[i]]
+		var b: Vector2 = poly[tris[i + 1]]
+		var c_pt: Vector2 = poly[tris[i + 2]]
+		var area: float = absf((b.x - a.x) * (c_pt.y - a.y) - (c_pt.x - a.x) * (b.y - a.y)) * 0.5
+		if area > best_area:
+			var tc: Vector2 = (a + b + c_pt) / 3.0
+			if Geometry2D.is_point_in_polygon(tc, poly):
+				best_area = area
+				best_pt = tc
+		i += 3
+	if best_area > 0.0:
+		return best_pt
+	return _sea_poly_centroid(poly)
 
 
 func _unit_chip_base_world(pid: int) -> Vector2:
@@ -31796,9 +31841,13 @@ func _sync_sea_nation_fleet_offsets(z: float) -> void:
 func _sync_unit_counter_scales(z: float = -1.0) -> void:
 	if _demo_unit_icon_pids.is_empty():
 		return
-	var s := _unit_counter_scale_for_zoom(z)
+	var zz_scale: float = z
+	if zz_scale < 0.0:
+		zz_scale = _get_camera_zoom() if has_method("_get_camera_zoom") else 1.0
+	var s := _unit_counter_scale_for_zoom(zz_scale)
 	var sv := Vector2(s, s)
-	var gsv := sv * 0.55
+	var gsv := sv * _garrison_scale_factor_for_zoom(zz_scale)
+	var g_alpha := _garrison_alpha_for_zoom(zz_scale)
 	for id_v in _demo_unit_icon_pids:
 		var id := int(id_v)
 		if not province_nodes.has(id):
@@ -31813,7 +31862,7 @@ func _sync_unit_counter_scales(z: float = -1.0) -> void:
 				var icon := c as Node2D
 				if bool(icon.get_meta("garrison_1936_chip", false)):
 					icon.scale = gsv
-					icon.modulate = Color(1, 1, 1, 0.62)
+					icon.modulate = Color(1, 1, 1, g_alpha)
 					icon.z_index = 22
 					icon.z_as_relative = false
 				else:
@@ -36635,6 +36684,9 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 				chip_pos = (province_centroids[id] as Vector2) + _unit_chip_offset_for_pid(id)
 			if pnd_list.size() > 1:
 				chip_pos += pnd_offsets[gi % pnd_offsets.size()]
+			var is_land_prov: bool = (p == null or not bool(p.is_sea)) and id < 950000
+			if is_land_prov and g_dom != "naval" and g_dom != "sea":
+				chip_pos = _clamp_land_unit_pos_to_province(id, chip_pos)
 			if gi == 0 and _defer_garrison_icon(g_ff, id, chip_pos):
 				_icon_cull_hold[id] = true
 				continue
@@ -36661,9 +36713,9 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 				if _formation_is_garrison_1936(ff):
 					counter.set_meta("garrison_1936_chip", true)
 					counter.z_index = 22
-					counter.scale = Vector2.ONE * _unit_counter_scale_for_zoom() * 0.55
-					counter.modulate = Color(1, 1, 1, 0.62)
 					var gz := _get_camera_zoom() if has_method("_get_camera_zoom") else 1.0
+					counter.scale = Vector2.ONE * _unit_counter_scale_for_zoom(gz) * _garrison_scale_factor_for_zoom(gz)
+					counter.modulate = Color(1, 1, 1, _garrison_alpha_for_zoom(gz))
 					counter.visible = MapZoomLODScript.show_garrison_counters_for_zoom(gz, show_unit_counters)
 			counter.set_meta("province_id", id)
 			n.add_child(counter)
