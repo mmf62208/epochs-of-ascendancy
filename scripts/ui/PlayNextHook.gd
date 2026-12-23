@@ -1215,12 +1215,12 @@ static func _apply_goal_why(chip: Button) -> void:
 	if display.is_empty():
 		display = _chip_goal_display_name(tag)
 	var why := chip.get_node_or_null("GoalWhy") as Label
-	if why == null:
-		return
-	var line := goal_why_line(tag, display)
-	why.text = line
-	why.visible = not line.is_empty()
-	_bind_chip_refresh(chip)
+	if why != null:
+		var line := goal_why_line(tag, display)
+		why.text = line
+		why.visible = not line.is_empty()
+		_bind_chip_refresh(chip)
+	HudHintLayout.apply_to_chip(chip)
 
 
 static func _bind_chip_refresh(chip: Control) -> void:

@@ -1,0 +1,148 @@
+# scripts/ui/ProvinceConstructionPanel.gd
+## Province Info construction controls: infra, airfield, factory, port.
+class_name ProvinceConstructionPanel
+extends VBoxContainer
+
+const _Domain := preload("res://scripts/map/ProvinceConstructionDomain.gd")
+
+var _pid: int = -1
+var _status: Label
+var _rows_host: VBoxContainer
+
+
+func _ready() -> void:
+	name = "ProvinceConstruction"
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 6)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_build_chrome()
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_signal("province_selected"):
+		if not MapManager.province_selected.is_connected(_on_province_selected):
+			MapManager.province_selected.connect(_on_province_selected)
+	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL:
+		if InfrastructureDevelopmentManager.has_signal("project_started") and not InfrastructureDevelopmentManager.project_started.is_connected(_on_project_ping):
+			InfrastructureDevelopmentManager.project_started.connect(_on_project_ping)
+		if InfrastructureDevelopmentManager.has_signal("project_completed") and not InfrastructureDevelopmentManager.project_completed.is_connected(_on_project_done):
+			InfrastructureDevelopmentManager.project_completed.connect(_on_project_done)
+		if InfrastructureDevelopmentManager.has_signal("project_progress_updated") and not InfrastructureDevelopmentManager.project_progress_updated.is_connected(_on_project_progress):
+			InfrastructureDevelopmentManager.project_progress_updated.connect(_on_project_progress)
+
+
+func bind_province(pid: int) -> void:
+	_pid = pid
+	refresh()
+
+
+func _on_province_selected(pid: int) -> void:
+	bind_province(pid)
+
+
+func _on_project_ping(_proj: Variant = null) -> void:
+	refresh()
+
+
+func _on_project_done(_pid: int = -1, _level: int = 0, _axis: String = "", _proj: Variant = null) -> void:
+	refresh()
+
+
+func _on_project_progress(_pid: int = -1, _proj: Variant = null, _delta: float = 0.0) -> void:
+	refresh()
+
+
+func _build_chrome() -> void:
+	var hdr := Label.new()
+	hdr.name = "ConstructionHeader"
+	hdr.text = "Province Construction"
+	hdr.add_theme_font_size_override("font_size", 14)
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		hdr.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
+	add_child(hdr)
+	_status = Label.new()
+	_status.name = "ConstructionStatus"
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.add_theme_font_size_override("font_size", 11)
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		_status.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
+	add_child(_status)
+	_rows_host = VBoxContainer.new()
+	_rows_host.name = "ConstructionRows"
+	_rows_host.add_theme_constant_override("separation", 4)
+	add_child(_rows_host)
+
+
+func refresh() -> void:
+	if _rows_host == null:
+		return
+	for child in _rows_host.get_children():
+		child.queue_free()
+	var province: Province = null
+	if _pid > 0 and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+		province = MapManager.get_province(_pid)
+	if province == null or province.is_sea:
+		_status.text = "Select a land province you control to build."
+		visible = province != null and not province.is_sea
+		return
+	visible = true
+	var rows: Array[Dictionary] = _Domain.build_rows(province)
+	var owned := _Domain.is_player_owned(province)
+	_status.text = "Level · cost · queue for this hex." if owned else "You do not control this province."
+	for row in rows:
+		_rows_host.add_child(_make_row(province, row))
+
+
+func _make_row(province: Province, row: Dictionary) -> Control:
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var info := Label.new()
+	var bits: PackedStringArray = []
+	bits.append(str(row.get("label", "")))
+	bits.append(str(row.get("level_text", "")))
+	if str(row.get("cost_text", "")) != "":
+		bits.append(str(row.get("cost_text", "")))
+	if str(row.get("eta_text", "")) != "":
+		bits.append(str(row.get("eta_text", "")))
+	info.text = " · ".join(bits)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_theme_font_size_override("font_size", 12)
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_body_label(info)
+	var reason := str(row.get("reason", ""))
+	if reason != "" and not bool(row.get("enabled", false)):
+		info.tooltip_text = reason
+	box.add_child(info)
+	var btn := Button.new()
+	btn.text = str(row.get("button_text", "Build"))
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	btn.custom_minimum_size = Vector2(88, 26)
+	btn.disabled = not bool(row.get("enabled", false))
+	btn.tooltip_text = reason if reason != "" else str(row.get("name", btn.text))
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_secondary_button(btn)
+	var kind := str(row.get("kind", ""))
+	btn.pressed.connect(func() -> void:
+		_on_build_pressed(province, kind)
+	)
+	box.add_child(btn)
+	return box
+
+
+func _on_build_pressed(province: Province, kind: String) -> void:
+	if province == null:
+		return
+	var rows: Array[Dictionary] = _Domain.build_rows(province)
+	var chosen: Dictionary = {}
+	for row in rows:
+		if str(row.get("kind", "")) == kind:
+			chosen = row
+			break
+	var res: Dictionary = _Domain.start_row(province, chosen)
+	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
+		if bool(res.get("ok", false)):
+			LeaderEventUI.show_toast(str(res.get("reason", "Construction queued")), 3.5)
+		else:
+			LeaderEventUI.show_toast(str(res.get("reason", "Cannot build")), 3.0, true)
+	refresh()
