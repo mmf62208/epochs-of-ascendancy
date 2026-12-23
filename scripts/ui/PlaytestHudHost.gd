@@ -4,7 +4,7 @@
 class_name PlaytestHudHost
 extends Node
 
-const HINT_PERIOD_SEC := 0.45
+const HINT_PERIOD_SEC := 0.12
 
 var log_panel: Node
 var _hint_accum: float = 0.0
@@ -55,17 +55,21 @@ func _on_node_added(n: Node) -> void:
 	if n == null:
 		return
 	var nm := str(n.name)
-	if nm == "SettingsPin" or nm == "AudioSettings" or nm == "InfoPanel":
+	if nm == "SettingsPin" or nm == "AudioSettings" or nm == "GameActionsScroll" or nm == "MainMenu":
 		call_deferred("_inject_settings")
+	if nm == "FirstSessionTipStrip" or nm == "MarchSelectHint" or nm == "PlayNextHookChip" or nm == "MapModeToolbar" or nm == "TutorialCard":
+		call_deferred("_apply_hints")
 
 
 func _inject_settings() -> void:
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return
-	var pin := tree.root.find_child("SettingsPin", true, false)
-	if pin != null:
-		NotificationSettingsMount.fill_into(pin)
+	NotificationSettingsMount.ensure_in_pause_scroll(tree)
+
+
+func _apply_hints() -> void:
+	HudHintLayout.apply_from(self)
 
 
 func _process(delta: float) -> void:

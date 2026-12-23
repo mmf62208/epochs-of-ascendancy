@@ -116,7 +116,7 @@ static func site_definition(site_id: String) -> Dictionary:
 	return {}
 
 
-static func build_rows(province: Province, tag: String = "") -> Array[Dictionary]:
+static func build_rows(province: Province, tag: String = "", status_override: Dictionary = {}) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if province == null or province.is_sea:
 		return out
@@ -124,19 +124,47 @@ static func build_rows(province: Province, tag: String = "") -> Array[Dictionary
 	if player.is_empty():
 		player = player_tag()
 	var owned := is_player_owned(province, player)
-	out.append(_infra_row(province, player, owned))
-	out.append(_site_row(province, player, owned, "Airfield", next_airfield_id(province), "AIRFIELD"))
-	out.append(_site_row(province, player, owned, "Factory", next_factory_id(province), "FACTORY"))
-	out.append(_site_row(province, player, owned, "Port", next_port_id(province), "PORT"))
+	var status: Dictionary = status_override.duplicate(true) if not status_override.is_empty() else _live_status(province)
+	out.append(_infra_row(province, player, owned, status))
+	out.append(_site_row(province, player, owned, "Airfield", next_airfield_id(province), "AIRFIELD", status))
+	out.append(_site_row(province, player, owned, "Factory", next_factory_id(province), "FACTORY", status))
+	out.append(_site_row(province, player, owned, "Port", next_port_id(province), "PORT", status))
 	return out
 
 
-static func _infra_row(province: Province, player: String, owned: bool) -> Dictionary:
-	var level := int(province.infrastructure)
-	var status: Dictionary = {}
+static func _live_status(province: Province) -> Dictionary:
+	if province == null:
+		return {}
 	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL and InfrastructureDevelopmentManager.has_method("get_project_status"):
-		status = InfrastructureDevelopmentManager.get_project_status(province.id)
+		var st: Dictionary = InfrastructureDevelopmentManager.get_project_status(province.id)
+		if st is Dictionary:
+			return st
+	return {}
+
+
+static func _queued_site_id(status: Dictionary) -> String:
+	if status.is_empty() or not bool(status.get("active", false)):
+		return ""
+	var mods_any: Variant = status.get("modifiers", {})
+	if mods_any is Dictionary:
+		return str((mods_any as Dictionary).get("special_site_id", ""))
+	return ""
+
+
+static func _slot_button_text(can: bool, idle_text: String, queued: bool, this_row_active: bool) -> String:
+	if can:
+		return idle_text
+	if queued:
+		return "Queued" if this_row_active else "Busy"
+	return idle_text
+
+
+static func _infra_row(province: Province, player: String, owned: bool, status: Dictionary) -> Dictionary:
+	var level := int(province.infrastructure)
 	var queued := bool(status.get("active", false))
+	var queued_site := _queued_site_id(status)
+	var axis := str(status.get("axis", ""))
+	var this_active := queued and queued_site.is_empty() and axis != "special_site"
 	var preview: Dictionary = {}
 	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL and InfrastructureDevelopmentManager.has_method("can_start_project"):
 		preview = InfrastructureDevelopmentManager.can_start_project(province.id, "infrastructure", player)
@@ -145,12 +173,15 @@ static func _infra_row(province: Province, player: String, owned: bool) -> Dicti
 	if not owned:
 		reason = "Not your province"
 		can = false
-	elif queued:
+	elif queued and this_active:
 		reason = "In queue · %d%% · ETA %dd" % [int(status.get("progress", 0)), int(status.get("eta_days", 0))]
+	elif queued:
+		reason = "Slot busy — another project is queued here"
 	elif not bool(preview.get("ok", false)):
 		reason = str(preview.get("reason", "Cannot invest here."))
 	var cost := int(preview.get("cost_pp", 0))
 	var eta := int(preview.get("eta_days", 0))
+	var idle := "Upgrade" if can else "Invest"
 	return {
 		"kind": "infrastructure",
 		"label": "Infrastructure",
@@ -158,7 +189,7 @@ static func _infra_row(province: Province, player: String, owned: bool) -> Dicti
 		"cost_text": "%d Mandate" % cost if cost > 0 else "",
 		"eta_text": "%dd" % eta if eta > 0 else "",
 		"queue_text": reason if queued else "",
-		"button_text": "Upgrade" if can else ("Queued" if queued else "Invest"),
+		"button_text": _slot_button_text(can, idle, queued, this_active),
 		"enabled": can,
 		"site_id": "",
 		"reason": reason,
@@ -172,21 +203,16 @@ static func _site_row(
 	owned: bool,
 	label: String,
 	site_id: String,
-	type_name: String
+	type_name: String,
+	status: Dictionary
 ) -> Dictionary:
 	var have := existing_site_of_type(province, type_name)
 	var level_text := "None"
 	if have != null:
 		level_text = "T%d" % int(have.tier)
-	var status: Dictionary = {}
-	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL and InfrastructureDevelopmentManager.has_method("get_project_status"):
-		status = InfrastructureDevelopmentManager.get_project_status(province.id)
 	var queued := bool(status.get("active", false))
-	var queued_site := ""
-	if queued:
-		var mods_any: Variant = status.get("modifiers", {})
-		if mods_any is Dictionary:
-			queued_site = str((mods_any as Dictionary).get("special_site_id", ""))
+	var queued_site := _queued_site_id(status)
+	var this_active := queued and not queued_site.is_empty() and queued_site == site_id
 	var def := site_definition(site_id)
 	var cons: Dictionary = def.get("construction", {}) if def.get("construction") is Dictionary else {}
 	var cost := int(cons.get("political_power_cost", 0))
@@ -201,19 +227,17 @@ static func _site_row(
 		reason = "Max level"
 		can = false
 	elif queued:
-		if queued_site == site_id:
+		if this_active:
 			reason = "In queue · %d%% · ETA %dd" % [int(status.get("progress", 0)), int(status.get("eta_days", 0))]
 		else:
-			reason = "Another project is queued here"
+			reason = "Slot busy — another project is queued here"
 		can = false
 	elif int(province.infrastructure) < req_infra:
 		reason = "Needs infra %d" % req_infra
 		can = false
-	var btn := "Build"
+	var idle := "Build"
 	if have != null and not site_id.is_empty():
-		btn = "Upgrade"
-	if queued:
-		btn = "Queued"
+		idle = "Upgrade"
 	return {
 		"kind": type_name.to_lower(),
 		"label": label,
@@ -221,7 +245,7 @@ static func _site_row(
 		"cost_text": "%d PP" % cost if cost > 0 else "",
 		"eta_text": "%dd" % eta if eta > 0 else "",
 		"queue_text": reason if queued else "",
-		"button_text": btn,
+		"button_text": _slot_button_text(can, idle, queued, this_active),
 		"enabled": can,
 		"site_id": site_id,
 		"reason": reason,

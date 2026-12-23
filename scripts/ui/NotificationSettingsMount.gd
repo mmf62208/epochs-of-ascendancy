@@ -7,6 +7,55 @@ extends RefCounted
 const BLOCK_NAME := "NotificationSettings"
 
 
+## Wrap SettingsPin in a ScrollContainer in-place so SETTINGS/Mute stay on
+## screen (Audio1) while TUTORIAL / AUTOSAVE / NOTIFICATIONS are reachable
+## at 1280×800. Do not bury Mute under GAME buttons in GameActionsScroll.
+static func ensure_in_pause_scroll(tree: SceneTree) -> Control:
+	if tree == null or tree.root == null:
+		return null
+	var pin := tree.root.find_child("SettingsPin", true, false)
+	if pin is Control:
+		_wrap_pin_in_scroll(pin as Control)
+		return fill_into(pin)
+	var audio := tree.root.find_child("AudioSettings", true, false)
+	if audio != null:
+		return fill_into(audio)
+	return null
+
+
+static func _wrap_pin_in_scroll(pin: Control) -> void:
+	if pin == null:
+		return
+	var parent := pin.get_parent()
+	if parent == null:
+		return
+	if parent is ScrollContainer:
+		parent.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		parent.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		return
+	var wrap := parent.get_node_or_null("SettingsPinScroll") as ScrollContainer
+	if wrap == null:
+		wrap = ScrollContainer.new()
+		wrap.name = "SettingsPinScroll"
+		wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		wrap.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		wrap.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		wrap.mouse_filter = Control.MOUSE_FILTER_STOP
+		wrap.clip_contents = true
+		wrap.custom_minimum_size = Vector2(0, 220)
+		wrap.size_flags_stretch_ratio = 1.25
+		var idx := pin.get_index()
+		parent.add_child(wrap)
+		parent.move_child(wrap, idx)
+	if pin.get_parent() != wrap:
+		var old: Node = pin.get_parent()
+		if old != null:
+			old.remove_child(pin)
+		wrap.add_child(pin)
+	pin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
 static func fill_into(parent: Node) -> Control:
 	if parent == null or not is_instance_valid(parent):
 		return null

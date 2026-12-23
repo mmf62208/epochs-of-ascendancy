@@ -26,7 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
-| **M1 RC v2 HUD** | Draft HOLD: Notification Log + 12s/manual toast settings + AI toast filter + Province Info construction/scrollbar + NEXT-chip hint layout. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput unedited. |
+| **M1 RC v2 HUD** | Draft HOLD PR **#260** live-smoke r2: cyan tip strip stacked off Map: Political / selection banner; InfoPanel+VScrollBar consume (no Italy→Norway pan); Pause Settings scroll reaches NOTIFICATIONS; Queued vs Busy. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited. |
 | **Human** | Not required for units. When you do open the map: Maginot chips sit on the hex (centroid), player is GER. M6 20d/60d still open. |
 | **Machine** | `--quick` **PASS** + `HeadlessWorldAccurateUnitOrderLoopTest` **RESULT=PASS** (organize/train/priority included). Soft 30fps still FAIL honest. |
 | **GitHub** | `origin/main` @ `26f9eb8f`. **ONBOARDING-P1a FIX r1** draft **HOLD** PR **#187** (`grok/onboarding-p1a`): step-12 idle hug lock, Got it consumes map click, visible don't-show checkbox, no DateTimeLabel pan, silent missing `tutorial_step`/`justify_ready`. Do not force-push. |

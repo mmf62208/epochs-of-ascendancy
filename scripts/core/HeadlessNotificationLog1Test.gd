@@ -64,6 +64,7 @@ func _run() -> void:
 	_test_prefs()
 	_test_history_and_log()
 	_test_settings_mount()
+	await _test_pause_settings_reachable()
 	await process_frame
 
 
@@ -94,6 +95,11 @@ func _test_source_needles() -> void:
 		_fail("NotificationPreferences.gd missing")
 	else:
 		_pass("NotificationPreferences.gd present")
+	var mount_src := _read("res://scripts/ui/NotificationSettingsMount.gd")
+	if "ensure_in_pause_scroll" not in mount_src or "SettingsPinScroll" not in mount_src:
+		_fail("NotificationSettingsMount does not wrap SettingsPin in a scroll")
+	else:
+		_pass("SettingsPin is wrapped in SettingsPinScroll for 1280×800 reachability")
 	for path in FORBIDDEN:
 		if not ResourceLoader.exists(path):
 			_fail("forbidden-path missing (unexpected): " + path)
@@ -261,3 +267,104 @@ func _test_settings_mount() -> void:
 	else:
 		_pass("settings injects duration slider and manual dismiss")
 	host.queue_free()
+
+
+func _test_pause_settings_reachable() -> void:
+	DisplayServer.window_set_size(Vector2i(1280, 800))
+	if root != null:
+		root.size = Vector2i(1280, 800)
+	var menu_scr: GDScript = load("res://scripts/ui/MainMenu.gd") as GDScript
+	if menu_scr == null:
+		_fail("MainMenu.gd failed to load")
+		return
+	var menu: Node = menu_scr.new()
+	menu.name = "MainMenu"
+	root.add_child(menu)
+	await process_frame
+	await process_frame
+	var mount: GDScript = load("res://scripts/ui/NotificationSettingsMount.gd") as GDScript
+	if mount != null and mount.has_method("ensure_in_pause_scroll"):
+		mount.call("ensure_in_pause_scroll", self)
+	await process_frame
+	await process_frame
+	var pin := menu.find_child("SettingsPin", true, false) as Control
+	var pin_scroll := menu.find_child("SettingsPinScroll", true, false) as ScrollContainer
+	var hdr := menu.find_child("NotificationSettingsHeader", true, false) as Control
+	var slider := menu.find_child("NotificationDurationSlider", true, false) as Control
+	var manual := menu.find_child("NotificationManualDismiss", true, false) as Control
+	var settings_hdr := menu.find_child("SettingsHeader", true, false) as Control
+	var tut_hdr := menu.find_child("TutorialSettingsHeader", true, false) as Control
+	var auto_hdr := menu.find_child("AutosaveSettingsHeader", true, false) as Control
+	var mute := menu.find_child("MuteAudio", true, false) as Control
+	if pin == null or pin_scroll == null:
+		_fail("real Pause/Settings missing SettingsPin or SettingsPinScroll")
+		menu.queue_free()
+		return
+	if not _is_ancestor(pin_scroll, pin):
+		_fail("SettingsPin is not inside SettingsPinScroll")
+	else:
+		_pass("SettingsPin lives inside SettingsPinScroll")
+	if hdr == null or slider == null or manual == null:
+		_fail("NOTIFICATIONS / Toast duration / manual-dismiss missing on real Pause panel")
+		menu.queue_free()
+		return
+	_pass("real Pause/Settings mounts NOTIFICATIONS + slider + manual-dismiss")
+	if settings_hdr == null or tut_hdr == null or auto_hdr == null:
+		_fail("SETTINGS / TUTORIAL / AUTOSAVE headers missing on Pause panel")
+	else:
+		_pass("SETTINGS / TUTORIAL / AUTOSAVE present on Pause panel")
+	var vp := Rect2(Vector2.ZERO, Vector2(1280, 800))
+	if mute != null:
+		var mute_box := mute.get_global_rect()
+		if not vp.intersects(mute_box):
+			_fail("Mute was pushed off 1280×800 (must stay pinned at top of settings scroll)")
+		else:
+			_pass("Mute stays on-screen at 1280×800")
+	if not _is_ancestor(pin_scroll, slider) or not _is_ancestor(pin_scroll, manual):
+		_fail("toast controls are not in SettingsPinScroll")
+		menu.queue_free()
+		return
+	_pass("toast controls are descendants of SettingsPinScroll")
+	var all_ok := true
+	var to_show: Array[Control] = [hdr, slider, manual]
+	for ctrl in to_show:
+		_scroll_child_into_view(pin_scroll, ctrl)
+		await process_frame
+		var sbox: Rect2 = pin_scroll.get_global_rect()
+		var cbox: Rect2 = ctrl.get_global_rect()
+		if not sbox.intersects(cbox):
+			all_ok = false
+			_fail("%s not reachable in SettingsPinScroll (scroll=%s ctrl=%s)" % [str(ctrl.name), str(sbox), str(cbox)])
+	if all_ok:
+		_pass("NOTIFICATIONS / Toast duration / manual-dismiss reachable at 1280×800")
+	var scroll_box := pin_scroll.get_global_rect()
+	if not vp.intersects(scroll_box):
+		_fail("SettingsPinScroll itself is off the 1280×800 viewport")
+	else:
+		_pass("SettingsPinScroll sits in the 1280×800 viewport")
+	menu.queue_free()
+
+
+func _scroll_child_into_view(scroll: ScrollContainer, ctrl: Control) -> void:
+	if scroll == null or ctrl == null:
+		return
+	var sbox: Rect2 = scroll.get_global_rect()
+	var cbox: Rect2 = ctrl.get_global_rect()
+	if sbox.size.y < 1.0:
+		return
+	var delta: float = cbox.position.y - sbox.position.y
+	if delta < 0.0:
+		scroll.scroll_vertical = maxi(0, scroll.scroll_vertical + int(delta) - 8)
+		return
+	var overflow: float = cbox.end.y - sbox.end.y
+	if overflow > 0.0:
+		scroll.scroll_vertical = scroll.scroll_vertical + int(overflow) + 8
+
+
+func _is_ancestor(ancestor: Node, node: Node) -> bool:
+	var walk: Node = node
+	while walk != null:
+		if walk == ancestor:
+			return true
+		walk = walk.get_parent()
+	return false
