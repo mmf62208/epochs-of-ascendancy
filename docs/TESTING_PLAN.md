@@ -8,6 +8,20 @@
 
 ## Recommended Testing Approach
 
+### 0-m1-rc2-hud. Notification log, AI toast filter, Province Info construction
+
+`HeadlessNotificationLog1Test` covers toast filter (drop routine AI infra/doctrine/tech, keep player + war/diplomacy), doubled 12s default, manual-dismiss, news_history still recording filtered items, Menu Notification Log API, and Settings inject. `HeadlessProvinceConstruction1Test` covers Province Info construction rows (infra/airfield/factory/port), coastal port without an existing port, scrollbar STOP/View guard, and NEXT-chip layout vs Map: Political / Select a unit. Wired on `--quick` after `headless_b4_dark_gaps1`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput unedited.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessNotificationLog1Test.gd
+
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessProvinceConstruction1Test.gd
+```
+
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

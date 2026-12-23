@@ -151,7 +151,7 @@ func get_constructible_sites_for_province(province: Province) -> Array[String]:
 			var can_build := true
 
 			if site_type_str in ["port", "naval_shipyard"]:
-				if not province.has_port and not province.has_feature("port") and not province.has_feature("harbor"):
+				if not ProvinceConstructionDomain.can_build_port_here(province):
 					can_build = false
 
 			if site_type_str == "airfield" and province.terrain in ["mountains", "jungle", "swamp"]:

@@ -785,6 +785,7 @@ func _setup_compact_menu() -> void:
 	popup.add_separator()
 	popup.add_item("Policies / Direction (Dir)", 6)  # consolidated per spec to keep core 6 overhead clean
 	popup.add_item("Map (current view)", 7)
+	popup.add_item("Notification Log", 8)
 	popup.add_separator()
 	popup.add_item("Exit to Desktop", 5)
 	var is_headless_ev := OS.get_environment("EOA_HEADLESS_EVIDENCE") == "1"
@@ -831,6 +832,9 @@ func _on_menu_item_pressed(id: int) -> void:
 			print("TopInfoBar: Policies/Dir via Menu (core overhead clean).")
 		7:
 			_on_map_pressed()
+		8:
+			if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("toggle_notification_log"):
+				LeaderEventUI.toggle_notification_log()
 
 func _toggle_signal_graph_safe() -> void:
 	if _DadBuild.hide("signal_graph"):
@@ -2806,7 +2810,7 @@ func _on_help_pressed() -> void:
 		+ "• Click provinces to inspect ownership, logistics, and combat stats\n"
 		+ "• F10 — debug tools (map editor, borders, combat demo)\n"
 		+ "• L — supply overlay · R/T/C/Y — infra sub-layers · S — peak snow\n"
-		+ "• Menu — save/load and settings\n\n"
+		+ "• Menu — save/load, settings, and Notification Log\n\n"
 		+ "Ctrl+S quicksave · Ctrl+L quickload · Ctrl+Shift+S save browser · ESC closes most panels."
 	)
 	dlg.confirmed.connect(dlg.queue_free)

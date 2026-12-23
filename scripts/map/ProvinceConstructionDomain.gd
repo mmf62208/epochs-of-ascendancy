@@ -1,0 +1,265 @@
+# scripts/map/ProvinceConstructionDomain.gd
+## Player-facing Province Info construction rows (infra / airfield / factory / port).
+## Pure enough to unit-test without MapRenderer. Uses existing IDM + SpecialSite APIs.
+class_name ProvinceConstructionDomain
+extends RefCounted
+
+const AIRFIELD_TIERS: PackedStringArray = [
+	"airfield_tier_1",
+	"airfield_tier_2",
+	"airfield_tier_3",
+	"airfield_tier_4",
+]
+const PORT_IDS: PackedStringArray = ["port_tier_2", "port_tier_3"]
+const FACTORY_ID := "factory_tier_1"
+
+
+static func player_tag() -> String:
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		return str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	return ""
+
+
+static func is_player_owned(province: Province, tag: String = "") -> bool:
+	if province == null:
+		return false
+	var t := tag.strip_edges().to_upper()
+	if t.is_empty():
+		t = player_tag()
+	if t.is_empty():
+		return false
+	var owner := str(province.owner_tag).strip_edges().to_upper()
+	var ctrl := str(province.controller_tag).strip_edges().to_upper()
+	return owner == t or ctrl == t
+
+
+static func can_build_port_here(province: Province) -> bool:
+	if province == null or province.is_sea:
+		return false
+	if province.has_method("resolve_has_port") and province.resolve_has_port():
+		return true
+	var domain := str(province.domain).strip_edges().to_lower()
+	if domain in ["coastal_land", "coastal", "strait"]:
+		return true
+	if "coastal" in province.tags or "port" in province.tags or "harbor" in province.tags:
+		return true
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_adjacent_provinces"):
+		return false
+	var adj: Array[int] = MapManager.get_adjacent_provinces(province.id, false)
+	for pid in adj:
+		var n: Province = MapManager.get_province(pid) if MapManager.has_method("get_province") else null
+		if n != null and n.is_sea:
+			return true
+	return false
+
+
+static func existing_site_of_type(province: Province, site_type_name: String) -> SpecialSite:
+	if province == null:
+		return null
+	var want := site_type_name.strip_edges().to_upper()
+	var st: SpecialSite.SiteType = SpecialSite.SiteType.PORT
+	match want:
+		"AIRFIELD":
+			st = SpecialSite.SiteType.AIRFIELD
+		"PORT":
+			st = SpecialSite.SiteType.PORT
+		"FACTORY":
+			st = SpecialSite.SiteType.FACTORY
+		_:
+			return null
+	if province.has_method("get_special_sites_of_type"):
+		var typed: Array[SpecialSite] = province.get_special_sites_of_type(st)
+		if not typed.is_empty():
+			return typed[0]
+	for site in province.special_sites:
+		if site != null and int(site.site_type) == int(st):
+			return site
+	return null
+
+
+static func next_airfield_id(province: Province) -> String:
+	var have := existing_site_of_type(province, "AIRFIELD")
+	if have == null:
+		return "airfield_tier_1"
+	var tier := int(have.tier)
+	if tier < 1:
+		tier = 1
+	if tier >= 4:
+		return ""
+	return "airfield_tier_%d" % (tier + 1)
+
+
+static func next_port_id(province: Province) -> String:
+	if not can_build_port_here(province):
+		return ""
+	var have := existing_site_of_type(province, "PORT")
+	if have == null:
+		return "port_tier_2"
+	if int(have.tier) >= 3:
+		return ""
+	return "port_tier_3"
+
+
+static func next_factory_id(province: Province) -> String:
+	if existing_site_of_type(province, "FACTORY") != null:
+		return ""
+	return FACTORY_ID
+
+
+static func site_definition(site_id: String) -> Dictionary:
+	if site_id.is_empty():
+		return {}
+	if typeof(SpecialSiteManager) != TYPE_NIL and SpecialSiteManager.has_method("get_site_definition"):
+		var d: Variant = SpecialSiteManager.get_site_definition(site_id)
+		if d is Dictionary:
+			return d
+	return {}
+
+
+static func build_rows(province: Province, tag: String = "") -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if province == null or province.is_sea:
+		return out
+	var player := tag.strip_edges().to_upper()
+	if player.is_empty():
+		player = player_tag()
+	var owned := is_player_owned(province, player)
+	out.append(_infra_row(province, player, owned))
+	out.append(_site_row(province, player, owned, "Airfield", next_airfield_id(province), "AIRFIELD"))
+	out.append(_site_row(province, player, owned, "Factory", next_factory_id(province), "FACTORY"))
+	out.append(_site_row(province, player, owned, "Port", next_port_id(province), "PORT"))
+	return out
+
+
+static func _infra_row(province: Province, player: String, owned: bool) -> Dictionary:
+	var level := int(province.infrastructure)
+	var status: Dictionary = {}
+	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL and InfrastructureDevelopmentManager.has_method("get_project_status"):
+		status = InfrastructureDevelopmentManager.get_project_status(province.id)
+	var queued := bool(status.get("active", false))
+	var preview: Dictionary = {}
+	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL and InfrastructureDevelopmentManager.has_method("can_start_project"):
+		preview = InfrastructureDevelopmentManager.can_start_project(province.id, "infrastructure", player)
+	var reason := ""
+	var can := owned and not queued and bool(preview.get("ok", false))
+	if not owned:
+		reason = "Not your province"
+		can = false
+	elif queued:
+		reason = "In queue · %d%% · ETA %dd" % [int(status.get("progress", 0)), int(status.get("eta_days", 0))]
+	elif not bool(preview.get("ok", false)):
+		reason = str(preview.get("reason", "Cannot invest here."))
+	var cost := int(preview.get("cost_pp", 0))
+	var eta := int(preview.get("eta_days", 0))
+	return {
+		"kind": "infrastructure",
+		"label": "Infrastructure",
+		"level_text": "Lv.%d" % level,
+		"cost_text": "%d Mandate" % cost if cost > 0 else "",
+		"eta_text": "%dd" % eta if eta > 0 else "",
+		"queue_text": reason if queued else "",
+		"button_text": "Upgrade" if can else ("Queued" if queued else "Invest"),
+		"enabled": can,
+		"site_id": "",
+		"reason": reason,
+		"owned": owned,
+	}
+
+
+static func _site_row(
+	province: Province,
+	player: String,
+	owned: bool,
+	label: String,
+	site_id: String,
+	type_name: String
+) -> Dictionary:
+	var have := existing_site_of_type(province, type_name)
+	var level_text := "None"
+	if have != null:
+		level_text = "T%d" % int(have.tier)
+	var status: Dictionary = {}
+	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL and InfrastructureDevelopmentManager.has_method("get_project_status"):
+		status = InfrastructureDevelopmentManager.get_project_status(province.id)
+	var queued := bool(status.get("active", false))
+	var queued_site := ""
+	if queued:
+		var mods_any: Variant = status.get("modifiers", {})
+		if mods_any is Dictionary:
+			queued_site = str((mods_any as Dictionary).get("special_site_id", ""))
+	var def := site_definition(site_id)
+	var cons: Dictionary = def.get("construction", {}) if def.get("construction") is Dictionary else {}
+	var cost := int(cons.get("political_power_cost", 0))
+	var eta := int(cons.get("base_days", 0))
+	var req_infra := int(cons.get("required_infra_level", 1))
+	var reason := ""
+	var can := owned and not site_id.is_empty() and not queued
+	if not owned:
+		reason = "Not your province"
+		can = false
+	elif site_id.is_empty():
+		reason = "Max level"
+		can = false
+	elif queued:
+		if queued_site == site_id:
+			reason = "In queue · %d%% · ETA %dd" % [int(status.get("progress", 0)), int(status.get("eta_days", 0))]
+		else:
+			reason = "Another project is queued here"
+		can = false
+	elif int(province.infrastructure) < req_infra:
+		reason = "Needs infra %d" % req_infra
+		can = false
+	var btn := "Build"
+	if have != null and not site_id.is_empty():
+		btn = "Upgrade"
+	if queued:
+		btn = "Queued"
+	return {
+		"kind": type_name.to_lower(),
+		"label": label,
+		"level_text": level_text,
+		"cost_text": "%d PP" % cost if cost > 0 else "",
+		"eta_text": "%dd" % eta if eta > 0 else "",
+		"queue_text": reason if queued else "",
+		"button_text": btn,
+		"enabled": can,
+		"site_id": site_id,
+		"reason": reason,
+		"owned": owned,
+		"name": str(def.get("name", label)),
+	}
+
+
+static func start_row(province: Province, row: Dictionary, tag: String = "") -> Dictionary:
+	var result := {"ok": false, "reason": "unavailable"}
+	if province == null:
+		return result
+	var player := tag.strip_edges().to_upper()
+	if player.is_empty():
+		player = player_tag()
+	if not is_player_owned(province, player):
+		return {"ok": false, "reason": "Not your province"}
+	var kind := str(row.get("kind", ""))
+	if kind == "infrastructure":
+		if typeof(InfrastructureDevelopmentManager) == TYPE_NIL:
+			return {"ok": false, "reason": "Construction system unavailable"}
+		if InfrastructureDevelopmentManager.has_method("try_start_infrastructure_investment"):
+			var res: Dictionary = InfrastructureDevelopmentManager.try_start_infrastructure_investment(province.id, player)
+			return {
+				"ok": bool(res.get("success", false)),
+				"reason": str(res.get("reason", "")),
+				"eta_days": int(res.get("eta_days", 0)),
+			}
+		return {"ok": false, "reason": "Invest API missing"}
+	var site_id := str(row.get("site_id", ""))
+	if site_id.is_empty():
+		return {"ok": false, "reason": str(row.get("reason", "Nothing to build"))}
+	if typeof(InfrastructureDevelopmentManager) == TYPE_NIL or not InfrastructureDevelopmentManager.has_method("start_special_site_project"):
+		return {"ok": false, "reason": "Site construction unavailable"}
+	var proj: Variant = InfrastructureDevelopmentManager.start_special_site_project(province.id, site_id, player)
+	if proj == null:
+		var preview: Dictionary = {}
+		if InfrastructureDevelopmentManager.has_method("can_start_project"):
+			preview = InfrastructureDevelopmentManager.can_start_project(province.id, "special_site", player)
+		return {"ok": false, "reason": str(preview.get("reason", "Could not start construction"))}
+	return {"ok": true, "reason": "Construction queued", "site_id": site_id}
