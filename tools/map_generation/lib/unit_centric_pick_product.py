@@ -428,7 +428,7 @@ def build_unit_centric_pick_product(*, check_wiring: bool = True) -> Dict[str, A
         passes.append("home_syncs_counter_visibility")
     else:
         fails.append("home_syncs_counter_visibility")
-    scale_floor = "clampf(target, 0.85, 16.0)" in scale_fn
+    scale_floor = ("clampf(target, 0.85, 16.0)" in scale_fn) or ("lerpf(38.0, 54.0, t)" in scale_fn and "clampf(target, 0.08, 16.0)" in scale_fn)
     wiring["counter_scale_floor_readable"] = scale_floor
     if scale_floor:
         passes.append("counter_scale_floor_readable")

@@ -240,18 +240,20 @@ static func build_inspector_text(
 static func build_inspector_full_bbcode(
 	province: Province,
 	selected_province_id: int = -1,
+	include_topline: bool = false,
 ) -> String:
 	var report := build_province_report(province, selected_province_id, null)
 	if report.is_empty():
 		return ""
 	var pe: ProvinceEffects = report["province_effects"]
 	var lines: PackedStringArray = []
-	# Always lead with name / owner / region / sea zone top-line.
-	var topline: Dictionary = build_inspector_topline(province)
-	var top_bb := str(topline.get("bbcode", ""))
-	if not top_bb.is_empty():
-		lines.append(top_bb)
-		lines.append("")
+	# Deduplicate province title: InfoPanel already renders info_name + info_owner above.
+	if include_topline:
+		var topline: Dictionary = build_inspector_topline(province)
+		var top_bb := str(topline.get("bbcode", ""))
+		if not top_bb.is_empty():
+			lines.append(top_bb)
+			lines.append("")
 	var compare_hdr := build_inspector_compare_header(province, selected_province_id)
 	if not compare_hdr.is_empty():
 		lines.append(compare_hdr)
@@ -763,12 +765,11 @@ static func get_province_effects_for(province: Province, country_tag: String = "
 static func build_at_a_glance_logistics(province: Province) -> String:
 	var pe := get_province_effects_for(province)
 	return (
-		"Effective: throughput ×%.2f · local gen +%.0f%% · interdict resist ×%.2f · reinf ×%.2f"
+		"Supply: Throughput %.0f%% · Local Supply +%.0f%% · Reinforce %.0f%%"
 		% [
-			pe.get_effective_throughput_multiplier(),
+			pe.get_effective_throughput_multiplier() * 100.0,
 			pe.get_effective_local_supply_generation() * 100.0,
-			pe.get_effective_interdiction_resistance(),
-			pe.get_effective_reinforcement_speed(),
+			pe.get_effective_reinforcement_speed() * 100.0,
 		]
 	)
 
@@ -776,11 +777,11 @@ static func build_at_a_glance_logistics(province: Province) -> String:
 static func build_at_a_glance_combat(province: Province) -> String:
 	var pe := get_province_effects_for(province)
 	return (
-		"Effective: width ×%.2f · org recovery ×%.2f · attrition ×%.2f"
+		"Combat: Width %.0f%% · Org Recovery %.0f%% · Attrition %.0f%%"
 		% [
-			pe.get_effective_combat_width_multiplier(),
-			pe.get_effective_organization_recovery(),
-			pe.get_effective_attrition_multiplier(),
+			pe.get_effective_combat_width_multiplier() * 100.0,
+			pe.get_effective_organization_recovery() * 100.0,
+			pe.get_effective_attrition_multiplier() * 100.0,
 		]
 	)
 

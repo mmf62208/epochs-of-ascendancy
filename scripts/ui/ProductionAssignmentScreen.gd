@@ -401,9 +401,12 @@ func _matches_type_filter(factory: Dictionary, type_filter_text: String) -> bool
 
 
 func _matches_search(factory: Dictionary, search_text: String) -> bool:
-	var design := str(factory.get("current_design", "")).to_lower()
+	var design_raw := str(factory.get("current_design", ""))
+	var design := design_raw.to_lower()
+	var design_disp := RetrowaveTheme.format_design_display_name(design_raw).to_lower()
 	var province := str(factory.get("province_id", ""))
-	return search_text in design or search_text in province
+	var prov_disp := _province_display_name(factory.get("province_id", "")).to_lower()
+	return search_text in design or search_text in design_disp or search_text in province or search_text in prov_disp
 
 
 func _populate_factory_list() -> void:
@@ -559,12 +562,13 @@ func _relayout_detail_wrap() -> void:
 
 
 func _format_design_label(design_id: String) -> String:
+	var display := RetrowaveTheme.format_design_display_name(design_id)
 	if typeof(TechnologyManager) == TYPE_NIL:
-		return design_id
+		return display
 	var availability: Dictionary = TechnologyManager.get_design_availability(country_tag, design_id)
 	if bool(availability.get("available", true)):
-		return design_id
-	return "%s 🔒" % design_id
+		return display
+	return "%s 🔒" % display
 
 
 func _efficiency_color(efficiency: float) -> Color:
@@ -587,8 +591,8 @@ func _on_details_pressed(summary: Dictionary) -> void:
 	if detail_title != null:
 		detail_title.text = "Factory %s" % str(summary.get("factory_id", "?"))
 	if detail_headline != null:
-		detail_headline.text = "Prov %s  ·  %s  ·  %.0f%% eff  ·  %.1f/day" % [
-			str(summary.get("province_id", "?")),
+		detail_headline.text = "%s  ·  %s  ·  %.0f%% eff  ·  %.1f/day" % [
+			_province_display_name(summary.get("province_id", "?")),
 			design_disp,
 			float(summary.get("efficiency", 0.0)) * 100.0,
 			float(summary.get("daily_output_estimate", 0.0)),

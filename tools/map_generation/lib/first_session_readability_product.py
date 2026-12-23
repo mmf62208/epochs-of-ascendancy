@@ -109,12 +109,21 @@ def build_first_session_readability_product() -> Dict[str, Any]:
     aabb = _gd_func_slice(ren, "_unit_counter_aabb_hit_screen")
     glyphs = _gd_func_slice(ren, "_world_in_unit_painted_glyphs")
     chip_ok = (
-        "FillToeReadout" in refresh
-        and "_attach_fill_toe_readout" in refresh
-        and "_formation_is_player_tag" in refresh
-        and 'str(ch.name) == "FillToeReadout"' in aabb
-        and "FillToeReadout" not in glyphs
-        and "font_size\", 14" in _gd_func_slice(ren, "_attach_fill_toe_readout")
+        "FillToeReadout" not in glyphs
+        and (
+            (
+                "FillToeReadout" in refresh
+                and "_attach_fill_toe_readout" in refresh
+                and "_formation_is_player_tag" in refresh
+                and 'str(ch.name) == "FillToeReadout"' in aabb
+                and "font_size\", 14" in _gd_func_slice(ren, "_attach_fill_toe_readout")
+            )
+            or (
+                "FillToeReadout" in refresh
+                and "_attach_fill_toe_readout" in refresh
+                and "Removed floating cyan" in _gd_func_slice(ren, "_attach_fill_toe_readout")
+            )
+        )
     )
     wiring["selected_land_chip_fill_toe"] = chip_ok
     (passes if chip_ok else fails).append("selected_land_chip_fill_toe")

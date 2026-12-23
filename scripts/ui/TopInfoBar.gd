@@ -2460,8 +2460,10 @@ func _on_diplomacy_pressed() -> void:
 		"DiplomacyView",
 		"res://scenes/ui/DiplomacyView.tscn",
 		func(view: Node) -> void:
-			if view.has_method("popup_centered"):
-				view.call_deferred("popup_centered", Vector2i(1100, 700))
+			if view.has_method("open_below_top_bar"):
+				view.call_deferred("open_below_top_bar")
+			elif view.has_method("popup_centered"):
+				view.call_deferred("popup_centered", Vector2i(1100, 660))
 	)
 
 

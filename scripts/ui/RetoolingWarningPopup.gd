@@ -48,9 +48,8 @@ func _update_warning_text() -> void:
 		warning_label.text = "[color=#ff6666]Error: Factory not found.[/color]"
 		return
 
-	var old_design := factory.current_production_design
-	if old_design.is_empty():
-		old_design = "(idle)"
+	var old_design_disp := RetrowaveTheme.format_design_display_name(factory.current_production_design)
+	var new_design_disp := RetrowaveTheme.format_design_display_name(new_design)
 
 	var old_group := RetoolingSimilarityTable.category_group_for_design(factory.current_production_design)
 	var new_group := RetoolingSimilarityTable.category_group_for_design(new_design)
@@ -61,8 +60,8 @@ func _update_warning_text() -> void:
 	var retained_eff := float(params.get("retained_efficiency", 0.5))
 
 	var text := "[color=#33e6ff][b]You are about to change production[/b][/color]\n\n"
-	text += "Current:  [b]%s[/b]\n" % old_design
-	text += "New:      [color=#ff33cc][b]%s[/b][/color]\n\n" % new_design
+	text += "Current:  [b]%s[/b]\n" % old_design_disp
+	text += "New:      [color=#ff33cc][b]%s[/b][/color]\n\n" % new_design_disp
 	text += (
 		"This will put the factory into [b]retooling[/b] for approximately "
 		+ "[b]%.0f days[/b] (recovery ~%.0f days).\n"
