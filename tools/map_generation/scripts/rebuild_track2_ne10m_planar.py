@@ -1,0 +1,972 @@
+#!/usr/bin/env python3
+"""Track 2: Global NE10m Clean Planar Partition Rebuild for provinces_geometry.json.
+
+Reproducible, deterministic, zero-seed-impact rebuild of
+data/provinces_world_accurate/provinces_geometry.json:
+
+1. Repairs all 57 invalid polygons (51 land + 6 sea), including detached shards
+   such as 902521 (CHN East) and self-intersecting CHN West / USSR rings.
+2. Replaces broken synthetic shapes (map_reconcile1 rectilinear boxes in USSR West,
+   gap_china2 stepped rectangles in Xinjiang/China West, and 36-vertex placeholder
+   blobs in Afghanistan) with organic centroidal Voronoi planar cells clipped to
+   Natural Earth 10m land.
+3. Closes swiss-cheese NE10m land voids and clips sea spill across NW Africa,
+   USSR West, Caucasus, Iran, Afghanistan, Central Asia/Kazakhstan, and
+   Xinjiang/China West via boundary-sampled medial-axis Voronoi partitioning.
+4. Enforces a global clean planar non-overlapping partition across all 3,256 land
+   provinces (0 pairwise overlaps > 0.01 u^2), using hairline keyhole slits to
+   preserve enclave/Stadtkreis provinces in single-exterior-ring format.
+5. Preserves exact 3,596 province IDs and all Track 1 / PR-C fixes (Strait of
+   Messina, Strait of Bonifacio, Dardanelles, Yugoslavia/Bosnia closure).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import sys
+import time
+from collections import defaultdict
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+import numpy as np
+from shapely import make_valid
+from shapely.geometry import (
+    GeometryCollection,
+    LineString,
+    MultiPoint,
+    MultiPolygon,
+    Point,
+    Polygon,
+    box as sh_box,
+    shape,
+)
+from shapely.ops import nearest_points, unary_union, voronoi_diagram
+from shapely.strtree import STRtree
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools" / "map_generation" / "lib"))
+sys.path.insert(0, str(ROOT / "tools" / "map_generation" / "scripts"))
+
+from ne_full_geometry_align import DEFAULT_NE_LAND, lonlat_to_canvas  # noqa: E402
+
+BOARD = ROOT / "data" / "provinces_world_accurate"
+GEOM_PATH = BOARD / "provinces_geometry.json"
+BASE_PATH = BOARD / "provinces_base.json"
+OWN_PATH = BOARD / "province_ownership_1936.json"
+DEFAULT_BOX_NE_LAND = Path("/workspace/se41-triage/ne_land.geojson")
+
+THEATER_SCALE = 1.728
+
+# Protected Track 1 / PR-C strait provinces (never clip away carved channels).
+STRAIT_PROTECTED_IDS: Set[int] = {
+    710907, 710910,  # Strait of Messina
+    710801, 710917,  # Strait of Bonifacio
+    711255, 711259,  # Dardanelles
+}
+
+YUG_BORDER_IDS: List[int] = [
+    710811, 710813, 710814, 710815, 710817, 710818, 710819,
+    710820, 710822, 710984, 711195, 711196, 711198,
+]
+
+# SE-41 broken regions (lon0, lat0, lon1, lat1)
+SE41_BELTS = [
+    ("NW_Africa", (-18.0, 18.0, 12.5, 37.5)),
+    ("Eurasia_Belt", (22.0, 24.0, 108.0, 68.0)),
+]
+
+NUTS_SOURCE = "eurostat_gisco_nuts3_2021_20m"
+
+
+def poly_area_pts(pts: Sequence[Sequence[float]]) -> float:
+    a = 0.0
+    n = len(pts)
+    for i in range(n):
+        j = (i + 1) % n
+        a += pts[i][0] * pts[j][1] - pts[j][0] * pts[i][1]
+    return abs(a) * 0.5
+
+
+def poly_extent_pts(pts: Sequence[Sequence[float]]) -> float:
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return max(max(xs) - min(xs), max(ys) - min(ys))
+
+
+def poly_centroid_pts(pts: Sequence[Sequence[float]]) -> Tuple[float, float]:
+    a = cx = cy = 0.0
+    n = len(pts)
+    for i in range(n):
+        j = (i + 1) % n
+        cr = pts[i][0] * pts[j][1] - pts[j][0] * pts[i][1]
+        a += cr
+        cx += (pts[i][0] + pts[j][0]) * cr
+        cy += (pts[i][1] + pts[j][1]) * cr
+    if abs(a) < 1e-9:
+        return (sum(p[0] for p in pts) / n, sum(p[1] for p in pts) / n)
+    a *= 0.5
+    return (cx / (6.0 * a), cy / (6.0 * a))
+
+
+def island_inflation_factor(pts: Sequence[Sequence[float]]) -> float:
+    if len(pts) < 3:
+        return 1.0
+    ext = poly_extent_pts(pts)
+    area = poly_area_pts(pts)
+    if ext <= 22.0 or area <= 90.0:
+        return 1.55
+    if ext <= 45.0 or area <= 280.0:
+        return 1.4
+    return 1.0
+
+
+def inflate_poly(pts: Sequence[Sequence[float]]) -> Polygon:
+    f = island_inflation_factor(pts)
+    if f <= 1.001:
+        return Polygon(pts).buffer(0)
+    cx, cy = poly_centroid_pts(pts)
+    return Polygon([[cx + (x - cx) * f, cy + (y - cy) * f] for x, y in pts]).buffer(0)
+
+
+def extract_polygons(geom) -> List[Polygon]:
+    if geom is None or geom.is_empty:
+        return []
+    if isinstance(geom, Polygon):
+        return [geom] if geom.area > 1e-9 else []
+    if isinstance(geom, (MultiPolygon, GeometryCollection)):
+        out: List[Polygon] = []
+        for g in geom.geoms:
+            out.extend(extract_polygons(g))
+        return out
+    return []
+
+
+def pick_best_polygon(geom, anchor: Optional[Tuple[float, float]] = None) -> Polygon:
+    polys = extract_polygons(geom)
+    if not polys:
+        raise ValueError(f"No Polygon extracted from {getattr(geom, 'geom_type', type(geom))}")
+    if len(polys) == 1:
+        return polys[0]
+    largest = max(polys, key=lambda g: g.area)
+    if anchor is not None:
+        pt = Point(anchor[0], anchor[1])
+        for p in polys:
+            if p.area >= largest.area * 0.12 and (p.contains(pt) or p.distance(pt) < 2.0):
+                return p
+    return largest
+
+
+def repair_geom(geom, anchor: Optional[Tuple[float, float]] = None) -> Polygon:
+    if geom.is_valid and isinstance(geom, Polygon) and geom.area > 1e-6:
+        return geom
+    fixed = make_valid(geom)
+    if fixed.is_empty:
+        fixed = geom.buffer(0)
+    return pick_best_polygon(fixed, anchor=anchor)
+
+
+def eliminate_holes_with_slit(poly: Polygon, slit_half_width: float = 0.025) -> Polygon:
+    """Convert a Polygon with interior holes into a valid single-ring Polygon via hairline slits."""
+    if not poly.interiors:
+        return poly
+    cur = poly
+    for _ in range(len(poly.interiors) + 4):
+        if not isinstance(cur, Polygon):
+            cur = pick_best_polygon(cur)
+        if not cur.interiors:
+            break
+        ext_ls = LineString(cur.exterior.coords)
+        # Pick hole closest to exterior
+        best_hole = None
+        best_pair = None
+        best_dist = float("inf")
+        for hole in cur.interiors:
+            h_ls = LineString(hole.coords)
+            p_h, p_e = nearest_points(h_ls, ext_ls)
+            d = p_h.distance(p_e)
+            if d < best_dist:
+                best_dist = d
+                best_hole = hole
+                best_pair = (p_h, p_e)
+        if best_pair is None:
+            break
+        p_h, p_e = best_pair
+        # Extend slit slightly into hole and outside exterior so difference cleanly opens the ring
+        dx = p_e.x - p_h.x
+        dy = p_e.y - p_h.y
+        ln = math.hypot(dx, dy)
+        if ln < 1e-9:
+            slit = p_h.buffer(slit_half_width * 2.0)
+        else:
+            ux, uy = dx / ln, dy / ln
+            ext_a = (p_h.x - ux * 0.05, p_h.y - uy * 0.05)
+            ext_b = (p_e.x + ux * 0.05, p_e.y + uy * 0.05)
+            slit = LineString([ext_a, ext_b]).buffer(slit_half_width, cap_style=2)
+        nxt = make_valid(cur.difference(slit))
+        polys = extract_polygons(nxt)
+        if not polys:
+            break
+        cur = max(polys, key=lambda g: g.area)
+    if cur.interiors:
+        # Fallback: exterior only if micro-sliver hole refused to open
+        cur = Polygon(cur.exterior.coords).buffer(0)
+        cur = pick_best_polygon(cur)
+    return cur
+
+
+def load_ne_land_canvas(ne_path: Path) -> Tuple[List[Polygon], STRtree]:
+    with open(ne_path, "r", encoding="utf-8") as f:
+        doc = json.load(f)
+    clip_ll = sh_box(-180.0, -56.0, 180.0, 83.0)
+    canvas_polys: List[Polygon] = []
+
+    def _proj_coords(coords):
+        return [lonlat_to_canvas(c[0], c[1]) for c in coords]
+
+    def _proj_poly(g: Polygon) -> Optional[Polygon]:
+        ext = _proj_coords(g.exterior.coords)
+        if len(ext) < 4:
+            return None
+        ints = [_proj_coords(h.coords) for h in g.interiors if len(h.coords) >= 4]
+        p = Polygon(ext, ints)
+        if not p.is_valid:
+            p = make_valid(p)
+        return p
+
+    for feat in doc["features"]:
+        g = shape(feat["geometry"])
+        if not g.is_valid:
+            g = make_valid(g)
+        g = g.intersection(clip_ll)
+        for sub in extract_polygons(g):
+            cp = _proj_poly(sub)
+            if cp is None or cp.is_empty:
+                continue
+            for p2 in extract_polygons(cp):
+                if p2.area > 0.05:
+                    canvas_polys.append(p2)
+    tree = STRtree(canvas_polys)
+    return canvas_polys, tree
+
+
+def ne_land_in_box(roi: Polygon, ne_polys: List[Polygon], ne_tree: STRtree):
+    idxs = ne_tree.query(roi)
+    hits = [ne_polys[i].intersection(roi) for i in idxs if ne_polys[i].intersects(roi)]
+    if not hits:
+        return Polygon()
+    return make_valid(unary_union(hits))
+
+
+def axis_aligned_ratio(pts: Sequence[Sequence[float]]) -> float:
+    """Fraction of polygon perimeter that is strictly horizontal or vertical."""
+    tot = aa = 0.0
+    n = len(pts)
+    for i in range(n):
+        j = (i + 1) % n
+        dx = abs(pts[j][0] - pts[i][0])
+        dy = abs(pts[j][1] - pts[i][1])
+        d = math.hypot(dx, dy)
+        tot += d
+        if d > 1e-6 and (dx < 0.05 * d or dy < 0.05 * d):
+            aa += d
+    return aa / tot if tot > 1e-6 else 0.0
+
+
+def det_jitter(pid: int, mag: float = 2.2) -> Tuple[float, float]:
+    h = hashlib.md5(f"track2-{pid}".encode("utf-8")).digest()
+    ax = (int.from_bytes(h[0:4], "little") / 4294967295.0) * 2.0 - 1.0
+    ay = (int.from_bytes(h[4:8], "little") / 4294967295.0) * 2.0 - 1.0
+    return (ax * mag, ay * mag)
+
+
+def voronoi_partition_region(
+    region_geom,
+    seed_map: Dict[int, Tuple[float, float]],
+    lloyd_iters: int = 2,
+) -> Dict[int, Polygon]:
+    """Partition region_geom cleanly among seed_map PIDs using Lloyd-relaxed Voronoi."""
+    if region_geom.is_empty or not seed_map:
+        return {}
+    pids = sorted(seed_map.keys())
+    if len(pids) == 1:
+        return {pids[0]: pick_best_polygon(region_geom)}
+
+    # Ensure every seed is unique and inside/near region_geom
+    pts: Dict[int, Point] = {}
+    for pid in pids:
+        sx, sy = seed_map[pid]
+        jx, jy = det_jitter(pid, mag=1.8)
+        pt = Point(sx + jx, sy + jy)
+        if not region_geom.contains(pt):
+            p_on, _ = nearest_points(region_geom, pt)
+            pt = p_on
+        pts[pid] = pt
+
+    env = region_geom.envelope.buffer(80.0)
+    result: Dict[int, Polygon] = {}
+
+    for it in range(max(1, lloyd_iters + 1)):
+        # Deduplicate coincident points slightly
+        seen = set()
+        pt_list: List[Point] = []
+        pt_pids: List[int] = []
+        for pid in pids:
+            p = pts[pid]
+            key = (round(p.x, 3), round(p.y, 3))
+            k = 0
+            while key in seen:
+                k += 1
+                p = Point(p.x + 0.05 * k, p.y + 0.03 * k)
+                key = (round(p.x, 3), round(p.y, 3))
+            seen.add(key)
+            pt_list.append(p)
+            pt_pids.append(pid)
+
+        vd = voronoi_diagram(MultiPoint(pt_list), envelope=env)
+        cells: Dict[int, List[Polygon]] = defaultdict(list)
+        # Map each Voronoi cell to its containing seed
+        seed_tree = STRtree(pt_list)
+        for cell in extract_polygons(vd):
+            clipped = make_valid(cell.intersection(region_geom))
+            if clipped.is_empty:
+                continue
+            cand_idxs = seed_tree.query(cell)
+            owner_pid = None
+            for ci in cand_idxs:
+                if cell.contains(pt_list[ci]) or cell.touches(pt_list[ci]):
+                    owner_pid = pt_pids[ci]
+                    break
+            if owner_pid is None:
+                c_pt = cell.representative_point()
+                best_i = min(range(len(pt_list)), key=lambda idx: pt_list[idx].distance(c_pt))
+                owner_pid = pt_pids[best_i]
+            cells[owner_pid].extend(extract_polygons(clipped))
+
+        next_result: Dict[int, Polygon] = {}
+        for pid in pids:
+            if cells[pid]:
+                u = make_valid(unary_union(cells[pid]))
+                next_result[pid] = pick_best_polygon(u, anchor=(pts[pid].x, pts[pid].y))
+            else:
+                # Fallback: tiny disk around seed
+                next_result[pid] = pick_best_polygon(pts[pid].buffer(1.0).intersection(region_geom))
+
+        result = next_result
+        if it < lloyd_iters:
+            for pid in pids:
+                if pid in result and not result[pid].is_empty:
+                    c = result[pid].centroid
+                    if not result[pid].contains(c):
+                        c = result[pid].representative_point()
+                    # Blend 65% toward centroid so provinces stay anchored near their true location
+                    old = pts[pid]
+                    pts[pid] = Point(old.x * 0.35 + c.x * 0.65, old.y * 0.35 + c.y * 0.65)
+
+    return result
+
+
+def sample_boundary_sites(poly: Polygon, step: float = 10.0, max_pts: int = 40) -> List[Point]:
+    ls = LineString(poly.exterior.coords)
+    length = ls.length
+    if length < 1e-6:
+        return [poly.representative_point()]
+    n = max(4, min(max_pts, int(math.ceil(length / step))))
+    return [ls.interpolate(i / n, normalized=True) for i in range(n)]
+
+
+def fill_uncovered_holes_in_belt(
+    belt_name: str,
+    belt_roi: Polygon,
+    belt_pids: Set[int],
+    land_polys: Dict[int, Polygon],
+    own_by_id: Dict[int, str],
+    ne_polys: List[Polygon],
+    ne_tree: STRtree,
+    protected_ids: Set[int],
+) -> int:
+    """Fill uncovered NE10m land holes inside belt_roi using boundary-sampled Voronoi."""
+    ne_r = ne_land_in_box(belt_roi, ne_polys, ne_tree)
+    if ne_r.is_empty:
+        return 0
+
+    all_in_roi = [p for pid, p in land_polys.items() if p.intersects(belt_roi)]
+    if not all_in_roi:
+        return 0
+    covered = make_valid(unary_union(all_in_roi)).intersection(belt_roi)
+    uncovered = make_valid(ne_r.difference(covered))
+    holes = [h for h in extract_polygons(uncovered) if h.area >= 0.8]
+    if not holes:
+        return 0
+
+    # Spatial index of claimable belt provinces (non-protected)
+    claim_pids = sorted(pid for pid in belt_pids if pid not in protected_ids and pid in land_polys)
+    claim_polys = [land_polys[pid] for pid in claim_pids]
+    if not claim_pids:
+        return 0
+    claim_tree = STRtree(claim_polys)
+
+    additions: Dict[int, List[Polygon]] = defaultdict(list)
+    filled_count = 0
+
+    for h in holes:
+        # Find nearby claimable provinces within buffer
+        search_buf = h.buffer(4.0)
+        cand_idxs = list(claim_tree.query(search_buf))
+        if not cand_idxs:
+            search_buf = h.buffer(35.0)
+            cand_idxs = list(claim_tree.query(search_buf))
+        if not cand_idxs:
+            continue
+
+        # Keep provinces that actually touch or are within 35u
+        touching = [ci for ci in cand_idxs if claim_polys[ci].distance(h) <= 2.5]
+        if touching:
+            cand_idxs = touching
+        else:
+            cand_idxs = sorted(cand_idxs, key=lambda ci: claim_polys[ci].distance(h))[:6]
+
+        if len(cand_idxs) == 1:
+            additions[claim_pids[cand_idxs[0]]].append(h)
+            filled_count += 1
+            continue
+
+        # Multi-site boundary-sampled Voronoi for medial-axis partition of hole h
+        site_pts: List[Point] = []
+        site_owners: List[int] = []
+        seen = set()
+        h_buf = h.buffer(12.0)
+        for ci in cand_idxs:
+            pid = claim_pids[ci]
+            poly = claim_polys[ci]
+            # Sample along the portion of boundary near h
+            pts = sample_boundary_sites(poly, step=8.0, max_pts=48)
+            near_pts = [pt for pt in pts if pt.distance(h) <= 20.0]
+            if not near_pts:
+                p_on, _ = nearest_points(poly, h)
+                near_pts = [p_on]
+            for pt in near_pts:
+                key = (round(pt.x, 2), round(pt.y, 2))
+                if key not in seen:
+                    seen.add(key)
+                    site_pts.append(pt)
+                    site_owners.append(pid)
+
+        if len(site_pts) < 2:
+            best_ci = min(cand_idxs, key=lambda ci: claim_polys[ci].distance(h))
+            additions[claim_pids[best_ci]].append(h)
+            filled_count += 1
+            continue
+
+        env = h.envelope.buffer(40.0)
+        vd = voronoi_diagram(MultiPoint(site_pts), envelope=env)
+        s_tree = STRtree(site_pts)
+        for cell in extract_polygons(vd):
+            if not cell.intersects(h):
+                continue
+            piece = make_valid(cell.intersection(h))
+            if piece.is_empty:
+                continue
+            s_cands = s_tree.query(cell)
+            owner_pid = None
+            for si in s_cands:
+                if cell.contains(site_pts[si]) or cell.touches(site_pts[si]):
+                    owner_pid = site_owners[si]
+                    break
+            if owner_pid is None:
+                c_pt = piece.representative_point()
+                best_si = min(range(len(site_pts)), key=lambda idx: site_pts[idx].distance(c_pt))
+                owner_pid = site_owners[best_si]
+            additions[owner_pid].extend(extract_polygons(piece))
+        filled_count += 1
+
+    # Merge additions into each province, keeping connected largest component
+    for pid, pieces in additions.items():
+        merged = make_valid(unary_union([land_polys[pid]] + [pc.buffer(0.08) for pc in pieces]))
+        # Keep only pieces that connect to the main polygon (avoid floating disconnected islands)
+        polys = extract_polygons(merged)
+        if len(polys) == 1:
+            land_polys[pid] = polys[0]
+        else:
+            # Prefer the part that overlaps the original polygon most
+            orig = land_polys[pid]
+            best = max(polys, key=lambda g: g.intersection(orig).area + 0.01 * g.area)
+            land_polys[pid] = best
+
+    return filled_count
+
+
+def split_overlap_pair(
+    pa: Polygon, pb: Polygon, protect_a: bool, protect_b: bool
+) -> Tuple[Polygon, Polygon]:
+    """Resolve overlap between two polygons pa and pb deterministically."""
+    if protect_a and not protect_b:
+        return pa, make_valid(pb.difference(pa))
+    if protect_b and not protect_a:
+        return make_valid(pa.difference(pb)), pb
+
+    aa, ab = pa.area, pb.area
+    # Enclave or much smaller province is protected so it never vanishes
+    if aa < 0.35 * ab:
+        return pa, make_valid(pb.difference(pa))
+    if ab < 0.35 * aa:
+        return make_valid(pa.difference(pb)), pb
+
+    # Comparable sizes: split overlap along perpendicular bisector of non-overlapping cores
+    ov = make_valid(pa.intersection(pb))
+    core_a = make_valid(pa.difference(pb))
+    core_b = make_valid(pb.difference(pa))
+    if core_a.is_empty:
+        return pa, make_valid(pb.difference(pa))
+    if core_b.is_empty:
+        return make_valid(pa.difference(pb)), pb
+
+    ca = core_a.centroid
+    cb = core_b.centroid
+    dx = cb.x - ca.x
+    dy = cb.y - ca.y
+    dist = math.hypot(dx, dy)
+    if dist < 1e-6:
+        # Degenerate identical centroids: smaller wins
+        if aa <= ab:
+            return pa, make_valid(pb.difference(pa))
+        return make_valid(pa.difference(pb)), pb
+
+    # Half-plane dividing line at midpoint between ca and cb
+    mx = (ca.x + cb.x) * 0.5
+    my = (ca.y + cb.y) * 0.5
+    ux, uy = dx / dist, dy / dist
+    px, py = -uy, ux  # perpendicular
+    span = max(pa.bounds[2] - pa.bounds[0], pa.bounds[3] - pa.bounds[1],
+               pb.bounds[2] - pb.bounds[0], pb.bounds[3] - pb.bounds[1], 100.0) * 4.0
+
+    # Half-plane for A (side of ca)
+    half_a = Polygon([
+        (mx + px * span, my + py * span),
+        (mx - px * span, my - py * span),
+        (mx - px * span - ux * span, my - py * span - uy * span),
+        (mx + px * span - ux * span, my + py * span - uy * span),
+    ])
+    give_to_b = make_valid(ov.difference(half_a))
+    give_to_a = make_valid(ov.intersection(half_a))
+
+    new_a = make_valid(pa.difference(give_to_b))
+    new_b = make_valid(pb.difference(give_to_a))
+    # Guarantee strict disjointness
+    if new_a.intersects(new_b) and new_a.intersection(new_b).area > 1e-6:
+        new_b = make_valid(new_b.difference(new_a))
+    return new_a, new_b
+
+
+def planarize_all_land(
+    land_polys: Dict[int, Polygon],
+    anchors: Dict[int, Optional[Tuple[float, float]]],
+    protected_ids: Set[int],
+    max_passes: int = 5,
+) -> None:
+    """Resolve all pairwise land overlaps globally so 0 pairs overlap > 1e-4."""
+    pids = sorted(land_polys.keys())
+    for pass_idx in range(max_passes):
+        plist = [land_polys[pid] for pid in pids]
+        tree = STRtree(plist)
+        pairs: List[Tuple[float, int, int]] = []
+        for i, pid_a in enumerate(pids):
+            pa = plist[i]
+            for j in tree.query(pa):
+                if j <= i:
+                    continue
+                pb = plist[j]
+                if not pa.intersects(pb):
+                    continue
+                ia = pa.intersection(pb).area
+                if ia > 1e-4:
+                    pairs.append((ia, pid_a, pids[j]))
+        if not pairs:
+            break
+        # Process largest overlaps first
+        pairs.sort(reverse=True)
+        for _, pid_a, pid_b in pairs:
+            pa = land_polys[pid_a]
+            pb = land_polys[pid_b]
+            if not pa.intersects(pb):
+                continue
+            if pa.intersection(pb).area <= 1e-4:
+                continue
+            na, nb = split_overlap_pair(
+                pa, pb, pid_a in protected_ids, pid_b in protected_ids
+            )
+            if not na.is_empty:
+                land_polys[pid_a] = pick_best_polygon(na, anchor=anchors.get(pid_a))
+            if not nb.is_empty:
+                land_polys[pid_b] = pick_best_polygon(nb, anchor=anchors.get(pid_b))
+
+    # Eliminate any interior holes via hairline slits so exterior ring is 100% non-overlapping
+    for pid in pids:
+        p = land_polys[pid]
+        if p.interiors:
+            land_polys[pid] = eliminate_holes_with_slit(p, slit_half_width=0.025)
+
+
+def round_ring(coords: Sequence[Sequence[float]], decimals: int = 2) -> List[List[float]]:
+    out: List[List[float]] = []
+    for c in coords:
+        pt = [round(float(c[0]), decimals), round(float(c[1]), decimals)]
+        if not out or out[-1] != pt:
+            out.append(pt)
+    if len(out) >= 2 and out[0] == out[-1]:
+        out.pop()
+    return out
+
+
+def clean_rounded_ring(poly: Polygon, preserve_exact: bool = False) -> List[List[float]]:
+    """Return a guaranteed-valid rounded exterior ring with reasonable vertex count."""
+    p = eliminate_holes_with_slit(pick_best_polygon(make_valid(poly)))
+    tols = (0.0,) if preserve_exact else (
+        (0.08, 0.04, 0.02, 0.0) if len(p.exterior.coords) > 120
+        else (0.03, 0.01, 0.0) if len(p.exterior.coords) > 60
+        else (0.0, 0.01, 0.03)
+    )
+    for tol in tols:
+        cand = p if tol == 0.0 else pick_best_polygon(make_valid(p.simplify(tol, preserve_topology=True)))
+        cand = eliminate_holes_with_slit(cand)
+        pts = round_ring(cand.exterior.coords, decimals=2)
+        if len(pts) >= 3 and Polygon(pts).is_valid and Polygon(pts).area > 0.01:
+            return pts
+    # Fallback: buffer(0) on rounded coordinates
+    pts = round_ring(p.exterior.coords, decimals=2)
+    fixed = pick_best_polygon(make_valid(Polygon(pts)))
+    fixed = eliminate_holes_with_slit(fixed)
+    pts2 = round_ring(fixed.exterior.coords, decimals=2)
+    if len(pts2) >= 3 and Polygon(pts2).is_valid and Polygon(pts2).area > 0.01:
+        return pts2
+    # Final fallback: slight inward buffer + simplify
+    for eps in (0.02, 0.05, 0.1):
+        fixed = pick_best_polygon(make_valid(p.buffer(-eps).buffer(eps * 0.5)))
+        pts3 = round_ring(fixed.exterior.coords, decimals=2)
+        if len(pts3) >= 3 and Polygon(pts3).is_valid and Polygon(pts3).area > 0.01:
+            return pts3
+    return pts2
+
+
+def post_round_overlap_cleanup(
+    rings: Dict[int, List[List[float]]],
+    land_ids: List[int],
+    protected_ids: Set[int],
+    max_rounds: int = 4,
+) -> None:
+    """Guarantee 0 pairwise overlaps > 0.01 u^2 on the exact serialized 2-decimal rings."""
+    for _ in range(max_rounds):
+        polys = [Polygon(rings[pid]) for pid in land_ids]
+        tree = STRtree(polys)
+        bad_pairs: List[Tuple[float, int, int]] = []
+        for i, pid_a in enumerate(land_ids):
+            pa = polys[i]
+            for j in tree.query(pa):
+                if j <= i:
+                    continue
+                pb = polys[j]
+                if not pa.intersects(pb):
+                    continue
+                ia = pa.intersection(pb).area
+                if ia > 0.008:
+                    bad_pairs.append((ia, pid_a, land_ids[j]))
+        if not bad_pairs:
+            break
+        bad_pairs.sort(reverse=True)
+        for _, pid_a, pid_b in bad_pairs:
+            pa = Polygon(rings[pid_a])
+            pb = Polygon(rings[pid_b])
+            if not pa.intersects(pb) or pa.intersection(pb).area <= 0.008:
+                continue
+            # Trim the larger (or unprotected) polygon by a tiny margin around the smaller
+            if pid_a in protected_ids and pid_b not in protected_ids:
+                victim, keeper = pid_b, pid_a
+            elif pid_b in protected_ids and pid_a not in protected_ids:
+                victim, keeper = pid_a, pid_b
+            elif pa.area <= pb.area:
+                victim, keeper = pid_b, pid_a
+            else:
+                victim, keeper = pid_a, pid_b
+            pv = Polygon(rings[victim])
+            pk = Polygon(rings[keeper])
+            trimmed = make_valid(pv.difference(pk.buffer(0.025)))
+            if not trimmed.is_empty:
+                rings[victim] = clean_rounded_ring(pick_best_polygon(trimmed), preserve_exact=True)
+
+
+def run_rebuild(
+    geom_in: Path = GEOM_PATH,
+    geom_out: Path = GEOM_PATH,
+    ne_path: Optional[Path] = None,
+    dry_run: bool = False,
+) -> Dict[str, object]:
+    t0 = time.time()
+    if ne_path is None:
+        ne_path = DEFAULT_BOX_NE_LAND if DEFAULT_BOX_NE_LAND.is_file() else DEFAULT_NE_LAND
+    if not ne_path.is_file():
+        raise FileNotFoundError(f"NE10m land GeoJSON not found: {ne_path}")
+
+    with open(geom_in, "r", encoding="utf-8") as f:
+        geom_doc = json.load(f)
+    provs = geom_doc["provinces"]
+    with open(BASE_PATH, "r", encoding="utf-8") as f:
+        base_by_id = {int(p["id"]): p for p in json.load(f)["provinces"]}
+    with open(OWN_PATH, "r", encoding="utf-8") as f:
+        own_raw = json.load(f)["owners"]
+    own_by_id = {int(k): v for k, v in own_raw.items()}
+
+    print(f"[Track2] Loaded {len(provs)} provinces. Loading NE10m land from {ne_path}...")
+    ne_polys, ne_tree = load_ne_land_canvas(ne_path)
+    print(f"[Track2] Loaded {len(ne_polys)} NE10m canvas polygons in {time.time()-t0:.1f}s.")
+
+    land_ids: List[int] = []
+    sea_ids: List[int] = []
+    land_polys: Dict[int, Polygon] = {}
+    sea_rings: Dict[int, List[List[float]]] = {}
+    anchors: Dict[int, Optional[Tuple[float, float]]] = {}
+    sources: Dict[int, str] = {}
+
+    # Stage 1: Classify & repair all invalid polygons (land & sea)
+    for p in provs:
+        pid = int(p["id"])
+        b = base_by_id.get(pid, {})
+        is_sea = bool(
+            b.get("is_sea") or b.get("domain") == "sea" or b.get("terrain") == "ocean" or pid >= 950000
+        )
+        anc = p.get("label_anchor")
+        anchor_pt = (float(anc[0]), float(anc[1])) if isinstance(anc, (list, tuple)) and len(anc) >= 2 else None
+        anchors[pid] = anchor_pt
+        sources[pid] = str(p.get("meta", {}).get("source", ""))
+
+        raw_poly = Polygon(p["points"])
+        if is_sea:
+            sea_ids.append(pid)
+            if raw_poly.is_valid:
+                sea_rings[pid] = p["points"]
+            else:
+                fixed = repair_geom(raw_poly, anchor=anchor_pt)
+                sea_rings[pid] = clean_rounded_ring(fixed, preserve_exact=True)
+        else:
+            land_ids.append(pid)
+            land_polys[pid] = repair_geom(raw_poly, anchor=anchor_pt)
+
+    print(f"[Track2] Stage 1 complete: {len(land_ids)} land, {len(sea_ids)} sea repaired.")
+
+    # Stage 2A: Replace synthetic/rectilinear broken shapes (map_reconcile1 + boxy Belarus/Ukraine
+    # SOV grid cells, gap_china2 + boxy Xinjiang/CHN West cells, and AFG 36v blobs)
+    # with organic Lloyd-relaxed Voronoi cells clipped to NE10m land!
+    ussr_box_roi = sh_box(*lonlat_to_canvas(23.0, 61.0), *lonlat_to_canvas(44.0, 46.0))
+    xj_box_roi = sh_box(*lonlat_to_canvas(73.0, 49.0), *lonlat_to_canvas(105.0, 27.0))
+    raw_by_id = {int(p["id"]): p["points"] for p in provs}
+
+    ussr_rect_pids = [
+        pid for pid in land_ids
+        if sources[pid] == "map_reconcile1"
+        or (
+            sources[pid] != NUTS_SOURCE
+            and own_by_id.get(pid) == "SOV"
+            and land_polys[pid].intersects(ussr_box_roi)
+            and land_polys[pid].area < 20000.0
+            and axis_aligned_ratio(raw_by_id[pid]) >= 0.65
+        )
+    ]
+    xj_rect_pids = [
+        pid for pid in land_ids
+        if sources[pid] == "gap_china2"
+        or (
+            sources[pid] != NUTS_SOURCE
+            and own_by_id.get(pid) == "CHI"
+            and pid != 902521
+            and land_polys[pid].intersects(xj_box_roi)
+            and land_polys[pid].area < 55000.0
+            and axis_aligned_ratio(raw_by_id[pid]) >= 0.55
+        )
+    ]
+
+    synthetic_groups = [
+        ("USSR_West_rectilinear", ussr_rect_pids),
+        ("Xinjiang_CHN_West_rectilinear", xj_rect_pids),
+        ("Afghanistan_36v_blobs", [pid for pid in land_ids if own_by_id.get(pid) == "AFG"]),
+    ]
+
+    for gname, gpids in synthetic_groups:
+        if not gpids:
+            continue
+        gset = set(gpids)
+        group_u = make_valid(unary_union([land_polys[pid] for pid in gpids]))
+        # Expand envelope slightly to capture immediate interior swiss-cheese holes
+        if gname == "Afghanistan_36v_blobs":
+            env_geom = group_u.convex_hull.buffer(4.0)
+        else:
+            env_geom = group_u.buffer(6.0)
+        ne_env = ne_land_in_box(env_geom.envelope, ne_polys, ne_tree)
+        # Subtract all OTHER land provinces so we don't invade intact neighbors
+        other_in_env = [
+            land_polys[pid] for pid in land_ids
+            if pid not in gset and land_polys[pid].intersects(env_geom)
+        ]
+        other_u = make_valid(unary_union(other_in_env)) if other_in_env else Polygon()
+        avail = make_valid(env_geom.intersection(ne_env).difference(other_u))
+        # Also include original group territory clipped to NE10m minus others
+        avail = make_valid(avail.union(group_u.intersection(ne_env).difference(other_u)))
+
+        seed_map: Dict[int, Tuple[float, float]] = {}
+        for pid in gpids:
+            c = land_polys[pid].centroid
+            if not land_polys[pid].contains(c):
+                c = land_polys[pid].representative_point()
+            seed_map[pid] = (c.x, c.y)
+
+        if not avail.is_empty:
+            new_cells = voronoi_partition_region(avail, seed_map, lloyd_iters=2)
+            for pid, cell in new_cells.items():
+                if not cell.is_empty and cell.area > 0.5:
+                    land_polys[pid] = cell
+        print(f"[Track2] Stage 2A {gname}: rebuilt {len(gpids)} organic Voronoi cells.")
+
+    # Stage 2B: Clip non-NUTS3 provinces in SE-41 belts to NE10m land (crisp coastlines, 0 sea spill)
+    belt_boxes: List[Tuple[str, Polygon, Set[int]]] = []
+    for bname, (lon0, lat0, lon1, lat1) in SE41_BELTS:
+        x0, y0 = lonlat_to_canvas(lon0, lat1)
+        x1, y1 = lonlat_to_canvas(lon1, lat0)
+        roi = sh_box(x0, y0, x1, y1)
+        bpids: Set[int] = set()
+        for pid in land_ids:
+            if pid in STRAIT_PROTECTED_IDS or sources[pid] == NUTS_SOURCE:
+                continue
+            if land_polys[pid].intersects(roi):
+                bpids.add(pid)
+        belt_boxes.append((bname, roi, bpids))
+
+        ne_r = ne_land_in_box(roi.buffer(40.0), ne_polys, ne_tree)
+        clipped_cnt = 0
+        for pid in bpids:
+            p = land_polys[pid]
+            if not p.within(ne_r):
+                cp = make_valid(p.intersection(ne_r))
+                if not cp.is_empty and cp.area >= max(1.0, p.area * 0.25):
+                    land_polys[pid] = pick_best_polygon(cp, anchor=anchors.get(pid))
+                    clipped_cnt += 1
+        print(f"[Track2] Stage 2B {bname}: clipped {clipped_cnt}/{len(bpids)} coastal provinces to NE10m land.")
+
+    # Stage 2C: Fill all uncovered NE10m land holes in SE-41 belts via medial-axis Voronoi (2 passes)
+    for pass_i in range(2):
+        for bname, roi, bpids in belt_boxes:
+            filled = fill_uncovered_holes_in_belt(
+                bname, roi, bpids, land_polys, own_by_id, ne_polys, ne_tree, STRAIT_PROTECTED_IDS
+            )
+            print(f"[Track2] Stage 2C pass {pass_i+1} {bname}: filled {filled} uncovered NE10m land voids.")
+
+    # Stage 3: Global planar non-overlapping partition across ALL 3,256 land provinces
+    t_pl = time.time()
+    planarize_all_land(land_polys, anchors, STRAIT_PROTECTED_IDS, max_passes=6)
+    # Close any remaining interior voids exposed by overlap removal in SE-41 belts
+    for bname, roi, bpids in belt_boxes:
+        filled_post = fill_uncovered_holes_in_belt(
+            bname, roi, bpids, land_polys, own_by_id, ne_polys, ne_tree, STRAIT_PROTECTED_IDS
+        )
+        if filled_post:
+            print(f"[Track2] Stage 3B post-planarize {bname}: filled {filled_post} remaining voids.")
+    planarize_all_land(land_polys, anchors, STRAIT_PROTECTED_IDS, max_passes=3)
+    print(f"[Track2] Stage 3 global planarization complete in {time.time()-t_pl:.1f}s.")
+
+    # Stage 4: Clean rounded rings + post-rounding overlap cleanup
+    t_rd = time.time()
+    rings: Dict[int, List[List[float]]] = {}
+    for pid in land_ids:
+        rings[pid] = clean_rounded_ring(
+            land_polys[pid],
+            preserve_exact=(pid in STRAIT_PROTECTED_IDS or pid in YUG_BORDER_IDS),
+        )
+    post_round_overlap_cleanup(rings, land_ids, STRAIT_PROTECTED_IDS, max_rounds=5)
+    for pid in sea_ids:
+        rings[pid] = sea_rings[pid]
+    print(f"[Track2] Stage 4 rounding & post-round cleanup complete in {time.time()-t_rd:.1f}s.")
+
+    # Stage 5: Verify hard invariants on exact serialized rings
+    inv_cnt = 0
+    for pid in land_ids + sea_ids:
+        if not Polygon(rings[pid]).is_valid:
+            inv_cnt += 1
+    l_polys = [Polygon(rings[pid]) for pid in land_ids]
+    l_tree = STRtree(l_polys)
+    ov_pairs = 0
+    ov_area = 0.0
+    for i, pid_a in enumerate(land_ids):
+        pa = l_polys[i]
+        for j in l_tree.query(pa):
+            if j <= i:
+                continue
+            pb = l_polys[j]
+            if pa.intersects(pb):
+                ia = pa.intersection(pb).area
+                if ia > 0.01:
+                    ov_pairs += 1
+                    ov_area += ia
+
+    # Strait checks
+    messina_d = inflate_poly(rings[710907]).distance(inflate_poly(rings[710910]))
+    bonifacio_w = inflate_poly(rings[710801]).distance(inflate_poly(rings[710917])) * THEATER_SCALE
+    dard_w = inflate_poly(rings[711255]).distance(inflate_poly(rings[711259])) * THEATER_SCALE
+
+    print(
+        f"[Track2] VERIFY: total={len(rings)} invalid={inv_cnt} "
+        f"raw_overlaps={ov_pairs} (area={ov_area:.4f} u2) "
+        f"messina={messina_d:.2f}c bonifacio={bonifacio_w:.2f}w dard={dard_w:.2f}w"
+    )
+    if inv_cnt != 0:
+        raise AssertionError(f"Expected 0 invalid polygons, got {inv_cnt}")
+    if ov_pairs != 0:
+        raise AssertionError(f"Expected 0 pairwise overlaps > 0.01 u2, got {ov_pairs} (area={ov_area:.4f})")
+
+    # Stage 6: Update provinces payload & label anchors if needed
+    updated_anchors = 0
+    for p in provs:
+        pid = int(p["id"])
+        p["points"] = rings[pid]
+        poly = Polygon(rings[pid])
+        anc = p.get("label_anchor")
+        if isinstance(anc, (list, tuple)) and len(anc) >= 2:
+            if not poly.contains(Point(float(anc[0]), float(anc[1]))):
+                rp = poly.representative_point()
+                p["label_anchor"] = [round(rp.x, 2), round(rp.y, 2)]
+                updated_anchors += 1
+
+    if not dry_run:
+        with open(geom_out, "w", encoding="utf-8") as f:
+            json.dump(geom_doc, f, separators=(",", ":"))
+        print(f"[Track2] Wrote {geom_out} (updated {updated_anchors} label_anchors) in {time.time()-t0:.1f}s.")
+
+    return {
+        "total_provinces": len(provs),
+        "invalid": inv_cnt,
+        "raw_overlap_pairs": ov_pairs,
+        "raw_overlap_area": ov_area,
+        "messina_canvas_dist": round(messina_d, 3),
+        "bonifacio_world_px": round(bonifacio_w, 3),
+        "dardanelles_world_px": round(dard_w, 3),
+        "updated_anchors": updated_anchors,
+        "total_vertices": sum(len(p["points"]) for p in provs),
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Track 2 global NE10m planar geometry rebuild.")
+    ap.add_argument("--geom-in", type=Path, default=GEOM_PATH)
+    ap.add_argument("--geom-out", type=Path, default=GEOM_PATH)
+    ap.add_argument("--ne-land", type=Path, default=None)
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+    stats = run_rebuild(
+        geom_in=args.geom_in,
+        geom_out=args.geom_out,
+        ne_path=args.ne_land,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(stats, indent=2))
+
+
+if __name__ == "__main__":
+    main()
