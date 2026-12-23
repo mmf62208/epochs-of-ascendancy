@@ -110,7 +110,8 @@ func _ready() -> void:
 	_rebuild_list()
 	_update_legend_visibility()
 	search_edit.call_deferred("grab_focus")
-	popup_centered()
+	popup_centered(size)
+	RetrowaveTheme.attach_modal_scrim(self)
 
 
 func _legend_key_text() -> String:
@@ -132,14 +133,14 @@ func _update_legend_visibility() -> void:
 
 
 func _clamp_window_to_viewport() -> void:
-	var vp_size := get_viewport().get_visible_rect().size
-	var max_w := mini(MAX_WINDOW_SIZE.x, int(vp_size.x * 0.9))
-	var max_h := mini(MAX_WINDOW_SIZE.y, int(vp_size.y * 0.85))
-	max_size = Vector2i(max_w, max_h)
-	min_size = Vector2i(mini(420, max_w), mini(460, max_h))
-	if size.x > max_w or size.y > max_h:
-		size = Vector2i(mini(size.x, max_w), mini(size.y, max_h))
+	var modal_sz := RetrowaveTheme.configure_modal_window(self, 0.82, 0.82, 720, 520)
 	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	list_scroll.custom_minimum_size = Vector2(0, maxi(300, int(modal_sz.y * 0.56)))
+	if design_list != null:
+		design_list.add_theme_font_size_override("font_size", 14)
+	if cancel_button != null:
+		cancel_button.text = "Close (Esc)"
+	RetrowaveTheme.attach_modal_scrim(self)
 	design_list.tooltip_text = (
 		"Hover for origin, province fit (good/weak), lock kind, and retool vs relocate guidance"
 	)

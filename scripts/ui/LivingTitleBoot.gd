@@ -355,20 +355,28 @@ func _build_ui() -> void:
 	row_b.add_theme_constant_override("separation", 4)
 	col.add_child(row_b)
 	var nation_choices: Array = _DadBuild.title_nations(LIVING_TITLE_NATIONS)
+	var card_mode := nation_choices.size() <= 4
 	var i := 0
 	for tag in nation_choices:
+		var tag_s := str(tag)
+		var full_name := str(NATION_LABELS.get(tag_s, tag_s))
 		var nbtn := Button.new()
-		nbtn.text = str(tag)
-		nbtn.tooltip_text = str(NATION_LABELS.get(str(tag), tag))
-		nbtn.custom_minimum_size = Vector2(88, 32)
+		nbtn.text = tag_s
+		nbtn.tooltip_text = full_name
 		nbtn.mouse_filter = Control.MOUSE_FILTER_STOP
 		nbtn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-		nbtn.pressed.connect(_on_tag.bind(str(tag)))
+		nbtn.pressed.connect(_on_tag.bind(tag_s))
+		if card_mode:
+			nbtn.custom_minimum_size = Vector2(118, 76)
+			nbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_build_nation_card_contents(nbtn, tag_s, full_name)
+		else:
+			nbtn.custom_minimum_size = Vector2(88, 32)
 		if i < 4:
 			row_a.add_child(nbtn)
 		else:
 			row_b.add_child(nbtn)
-		_nation_btns[str(tag)] = nbtn
+		_nation_btns[tag_s] = nbtn
 		i += 1
 	if row_b.get_child_count() == 0:
 		row_b.visible = false
@@ -650,12 +658,97 @@ func _on_year(year: int) -> void:
 	_refresh_choice_buttons()
 
 
+const _NATION_CARD_ACCENTS := {
+	"ITA": Color("#4CAF6A"),
+	"GER": Color("#7D8A99"),
+	"JAP": Color("#D94A4A"),
+	"ENG": Color("#C96B7E"),
+	"FRA": Color("#4A7BD9"),
+	"USA": Color("#3D8BC9"),
+	"SOV": Color("#B83A3A"),
+	"POL": Color("#C98A5B"),
+}
+
+
+func _build_nation_card_contents(btn: Button, tag_s: String, full_name: String) -> void:
+	btn.set_meta("eoa_nation_card", true)
+	var clear := Color(0.0, 0.0, 0.0, 0.0)
+	btn.add_theme_color_override("font_color", clear)
+	btn.add_theme_color_override("font_hover_color", clear)
+	btn.add_theme_color_override("font_pressed_color", clear)
+	btn.add_theme_color_override("font_focus_color", clear)
+	btn.add_theme_color_override("font_disabled_color", clear)
+	var outer := VBoxContainer.new()
+	outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	outer.add_theme_constant_override("separation", 4)
+	btn.add_child(outer)
+	var accent := ColorRect.new()
+	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	accent.custom_minimum_size = Vector2(0, 6)
+	accent.color = _NATION_CARD_ACCENTS.get(tag_s, RetrowaveTheme.CYAN)
+	outer.add_child(accent)
+	var pad := MarginContainer.new()
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pad.add_theme_constant_override("margin_left", 8)
+	pad.add_theme_constant_override("margin_right", 8)
+	pad.add_theme_constant_override("margin_top", 4)
+	pad.add_theme_constant_override("margin_bottom", 6)
+	outer.add_child(pad)
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 2)
+	pad.add_child(col)
+	var name_lbl := Label.new()
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_lbl.text = full_name
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_lbl.add_theme_font_size_override("font_size", 15)
+	name_lbl.add_theme_color_override("font_color", Color("#F4F8FF"))
+	col.add_child(name_lbl)
+	if tag_s == "ITA":
+		var badge := Label.new()
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.text = "★ Recommended"
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.add_theme_font_size_override("font_size", 11)
+		badge.add_theme_color_override("font_color", Color("#FFD24A"))
+		col.add_child(badge)
+	else:
+		var sub := Label.new()
+		sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sub.text = "1936 Major"
+		sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		sub.add_theme_font_size_override("font_size", 11)
+		sub.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
+		col.add_child(sub)
+
+
+func _style_nation_card_button(btn: Button, tag_s: String, selected: bool) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color("#162338") if selected else Color("#0D1524")
+	normal.border_color = Color("#FFD24A") if (selected and tag_s == "ITA") else (RetrowaveTheme.CYAN if selected else Color("#2B3B58"))
+	normal.set_border_width_all(2 if selected else 1)
+	normal.set_corner_radius_all(6)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("#1D2E48")
+	hover.border_color = Color("#FFD24A") if tag_s == "ITA" else RetrowaveTheme.CYAN
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", hover)
+	btn.add_theme_stylebox_override("focus", hover)
+
+
 func _refresh_choice_buttons() -> void:
 	for k in _nation_btns.keys():
 		var btn: Button = _nation_btns[k]
 		if btn == null or not is_instance_valid(btn):
 			continue
-		if str(k) == _tag:
+		if bool(btn.get_meta("eoa_nation_card", false)):
+			_style_nation_card_button(btn, str(k), str(k) == _tag)
+		elif str(k) == _tag:
 			RetrowaveTheme.style_primary_button(btn)
 		else:
 			RetrowaveTheme.style_secondary_button(btn)

@@ -187,14 +187,18 @@ func _raise_title_chrome() -> void:
 	## overflow (Play 1280×800: DetailPanel covered Close; Show: overlapped title).
 	var title_bar := get_node_or_null("TitleBar") as Control
 	var margin := get_node_or_null("MarginContainer") as Control
+	var safe_top := maxf(TITLE_BAR_HEIGHT, 48.0)
 	if margin != null:
-		margin.offset_top = TITLE_BAR_HEIGHT
+		margin.offset_top = safe_top + 6.0
 		margin.clip_contents = true
 	if title_bar != null:
 		title_bar.z_index = 20
 		title_bar.mouse_filter = Control.MOUSE_FILTER_STOP
-		title_bar.offset_bottom = TITLE_BAR_HEIGHT
+		title_bar.offset_bottom = safe_top
 		move_child(title_bar, get_child_count() - 1)
+	if title_label != null:
+		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		title_label.clip_text = true
 	if close_button != null:
 		close_button.z_index = 21
 		close_button.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -836,16 +840,25 @@ func _populate_national_effects() -> void:
 	if current_data == null:
 		return
 
-	if current_data.national_effects.is_empty():
+	var visible_effects: Array = []
+	for eff_v in current_data.national_effects:
+		if typeof(eff_v) != TYPE_DICTIONARY:
+			continue
+		var eff_d := eff_v as Dictionary
+		var ename := str(eff_d.get("name", "")).to_lower()
+		var edetail := str(eff_d.get("source_detail", "")).to_lower()
+		if ename.contains("test agent boost") or edetail.contains("mission test"):
+			continue
+		visible_effects.append(eff_d)
+
+	if visible_effects.is_empty():
 		var empty := Label.new()
 		empty.text = "No active national modifiers."
 		RetrowaveTheme.style_body_label(empty)
 		empty.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 		national_effects_list.add_child(empty)
 	else:
-		for effect in current_data.national_effects:
-			if typeof(effect) != TYPE_DICTIONARY:
-				continue
+		for effect in visible_effects:
 			national_effects_list.add_child(_create_national_effect_chip(effect as Dictionary))
 
 	var spirits_btn := Button.new()
@@ -861,7 +874,10 @@ func _on_open_national_spirits_pressed() -> void:
 
 
 func _open_national_spirits_screen() -> void:
-	var existing := get_tree().root.get_node_or_null("NationalSpiritsScreen")
+	var host: Node = get_parent() if get_parent() != null else get_tree().root
+	var existing := host.get_node_or_null("NationalSpiritsScreen")
+	if existing == null:
+		existing = get_tree().root.get_node_or_null("NationalSpiritsScreen")
 	if existing != null:
 		existing.queue_free()
 		return
@@ -874,7 +890,9 @@ func _open_national_spirits_screen() -> void:
 		return
 	screen.country_tag = country_tag
 	screen.name = "NationalSpiritsScreen"
-	get_tree().root.add_child(screen)
+	screen.z_index = 55
+	host.add_child(screen)
+	screen.move_to_front()
 
 
 func _populate_recent_operations() -> void:

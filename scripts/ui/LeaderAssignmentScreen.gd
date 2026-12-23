@@ -339,7 +339,10 @@ func _setup_national_spirits_button() -> void:
 
 
 func _on_national_spirits_pressed() -> void:
-	var existing := get_tree().root.get_node_or_null("NationalSpiritsScreen")
+	var host: Node = get_parent() if get_parent() != null else get_tree().root
+	var existing := host.get_node_or_null("NationalSpiritsScreen")
+	if existing == null:
+		existing = get_tree().root.get_node_or_null("NationalSpiritsScreen")
 	if existing != null:
 		existing.queue_free()
 		return
@@ -352,7 +355,9 @@ func _on_national_spirits_pressed() -> void:
 		return
 	screen.country_tag = country_tag
 	screen.name = "NationalSpiritsScreen"
-	get_tree().root.add_child(screen)
+	screen.z_index = 55
+	host.add_child(screen)
+	screen.move_to_front()
 
 
 func _setup_pending_replacements_badge() -> void:
@@ -475,6 +480,10 @@ func _populate_national_positions() -> void:
 
 	for entry in NATIONAL_POSITIONS:
 		var position_key: String = str(entry.get("key", ""))
+		if position_key == LeaderManager.POSITION_CHIEF_OF_SPACE_FORCE and not _is_space_era_reached(country_tag):
+			continue
+		if position_key == LeaderManager.POSITION_CHIEF_OF_NAVY and not _country_has_port_or_coast(country_tag):
+			continue
 		var display_name: String = str(entry.get("label", position_key))
 		var leader: Leader = LeaderManager.get_country_position_leader(country_tag, position_key)
 		var card: Control = _create_national_position_card(display_name, position_key, leader)
@@ -954,13 +963,31 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 
 		if bool(row.get("can_level_up", false)):
 			var cost := int(row.get("level_up_cost", 0))
+			var lvl_hbox := HBoxContainer.new()
+			lvl_hbox.add_theme_constant_override("separation", 10)
 			var level_btn := Button.new()
 			level_btn.text = "Level Up (%d XP)" % cost
 			RetrowaveTheme.style_primary_button(level_btn)
 			level_btn.disabled = leader_xp < cost
 			var trait_id: String = str(row.get("id", ""))
 			level_btn.pressed.connect(_on_level_trait_pressed.bind(trait_id))
-			trait_row.add_child(level_btn)
+			lvl_hbox.add_child(level_btn)
+			var xp_lbl := Label.new()
+			var need := maxi(cost - leader_xp, 0)
+			if need > 0:
+				xp_lbl.text = "XP: %d / %d (need %d more)" % [leader_xp, cost, need]
+			else:
+				xp_lbl.text = "XP: %d / %d — Ready" % [leader_xp, cost]
+			RetrowaveTheme.style_body_label(xp_lbl)
+			xp_lbl.add_theme_color_override("font_color", RetrowaveTheme.SUCCESS if need == 0 else RetrowaveTheme.TEXT_DIM)
+			lvl_hbox.add_child(xp_lbl)
+			trait_row.add_child(lvl_hbox)
+		elif level >= max_level:
+			var cap_lbl := Label.new()
+			cap_lbl.text = "MAX LEVEL (%d/%d)  ·  Leader XP: %d" % [level, max_level, leader_xp]
+			RetrowaveTheme.style_body_label(cap_lbl)
+			cap_lbl.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
+			trait_row.add_child(cap_lbl)
 
 		_detail_traits_box.add_child(trait_row)
 
@@ -1005,3 +1032,44 @@ func _position_display_name(position_key: String) -> String:
 		if str(entry.get("key", "")) == position_key:
 			return str(entry.get("label", position_key))
 	return position_key
+
+
+func _is_space_era_reached(tag: String) -> bool:
+	var yr := 1936
+	if typeof(TimeManager) != TYPE_NIL:
+		yr = int(TimeManager.current_year)
+	if yr >= 1957:
+		return true
+	if typeof(SpaceLayerManager) != TYPE_NIL and SpaceLayerManager.has_method("is_space_unlocked"):
+		if bool(SpaceLayerManager.is_space_unlocked(tag)):
+			return true
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("has_completed_tech"):
+		for tid in ["rocketry_1955", "orbital_rocketry", "space_program", "satellite_launch"]:
+			if bool(TechnologyManager.has_completed_tech(tag, tid)):
+				return true
+	return false
+
+
+func _country_has_port_or_coast(tag: String) -> bool:
+	var clean_tag := tag.strip_edges().to_upper()
+	if clean_tag.is_empty():
+		return true
+	if typeof(MapManager) != TYPE_NIL and "provinces" in MapManager:
+		var provs_v: Variant = MapManager.get("provinces")
+		if provs_v is Dictionary and not (provs_v as Dictionary).is_empty():
+			var found_any_owned := false
+			for p in (provs_v as Dictionary).values():
+				if p == null:
+					continue
+				var owner_s := str(p.get("owner_tag") if "owner_tag" in p else "").strip_edges().to_upper()
+				if owner_s != clean_tag:
+					continue
+				found_any_owned = true
+				var is_coastal := bool(p.get("is_coastal")) if "is_coastal" in p else false
+				var port_lvl := int(p.get("naval_base_level")) if "naval_base_level" in p else 0
+				var has_port := bool(p.get("has_port")) if "has_port" in p else false
+				if is_coastal or port_lvl > 0 or has_port:
+					return true
+			if found_any_owned:
+				return false
+	return true

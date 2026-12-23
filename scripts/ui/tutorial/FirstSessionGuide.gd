@@ -1926,6 +1926,8 @@ func _start_briefing(restore_unpause: bool) -> void:
 	_ensure_briefing_panel()
 	if _briefing_panel != null and _briefing_panel.has_method("open_document"):
 		_briefing_panel.call("open_document", doc)
+		var btag := str(_briefing_snapshot().get("player_tag", "")).strip_edges().to_upper()
+		print("[Briefing] launched for %s" % (btag if not btag.is_empty() else "UNKNOWN"))
 	_gate_map_input(true)
 
 
@@ -1955,6 +1957,11 @@ func _handoff_after_briefing() -> void:
 	var snap := _snapshot_now()
 	var tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
 	var has := TutorialGuideDomain.has_guide_for(tag, bool(snap.get("dad_build", false)))
+	# Dedupe P1 #13: Italy already received its 1936 opening briefing; do not stack a second opening popup immediately after closing it.
+	if tag == "ITA" and not _force_start:
+		if _clock_is_paused():
+			_toast_paused_ready()
+		return
 	if has and TutorialGuideDomain.should_show_prompt(snap, _progress):
 		_show_prompt()
 		return
