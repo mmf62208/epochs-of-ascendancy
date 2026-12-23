@@ -410,6 +410,13 @@ func _eval_now() -> void:
 			_hide_walkthrough()
 			_dismiss_briefing_for_session_reset()
 		return
+	if _opening_posture_open():
+		# Track 4B + 4C: Opening Posture must not share 1280×800 with either
+		# the top-right 12/9-step guide or the bottom-right 4C card.
+		# `_walk_active` stays set so refresh_after_blocking_modal restores it.
+		_hide_card()
+		_hide_walkthrough()
+		return
 	if _briefing_is_holding_map():
 		return
 	var snap := _snapshot_now()
@@ -1457,6 +1464,55 @@ func _end_screen_open() -> bool:
 	return false
 
 
+## Track 4B: hide the top-right guide AND the 4C walkthrough card while the
+## Day-1 opening card is up (1280×800 overlap). Restore via
+## refresh_after_blocking_modal on close.
+func _opening_posture_open() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for n in tree.get_nodes_in_group("opening_decisions_panel"):
+		if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+			continue
+		if str(n.name).ends_with("_dying"):
+			continue
+		if n.has_method("is_open") and bool(n.call("is_open")):
+			return true
+		if n.has_method("is_holding_close_release") and bool(n.call("is_holding_close_release")):
+			return true
+	return false
+
+
+func refresh_after_blocking_modal() -> void:
+	_eval_now()
+
+
+func guide_card_visible() -> bool:
+	return _card != null and is_instance_valid(_card) and _card.visible and _card.is_visible_in_tree()
+
+
+func guide_card_global_rect() -> Rect2:
+	if not guide_card_visible():
+		return Rect2()
+	return _card.get_global_rect()
+
+
+func show_guide_card_for_test(title: String) -> void:
+	if _card == null:
+		return
+	var model := {
+		"visible": true,
+		"step_id": "welcome",
+		"title": title,
+		"body": "This is your country. The game is paused.",
+		"state": "active",
+		"p1_anchor": "top_right",
+	}
+	_present_card(model)
+	_place_card(model)
+	_card.visible = true
+
+
 func _title_is_open() -> bool:
 	if _title_closed:
 		return false
@@ -2279,6 +2335,9 @@ func _make_walk_btn(text: String) -> Button:
 
 func _eval_walkthrough() -> void:
 	if not _walk_active:
+		_hide_walkthrough()
+		return
+	if _opening_posture_open():
 		_hide_walkthrough()
 		return
 	if _overlay_blocks_guide():

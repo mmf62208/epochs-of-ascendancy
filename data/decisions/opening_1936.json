@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "year": 1936,
+  "duration_months": 24,
+  "source": "opening_decision",
+  "supported": ["ITA", "GER", "JAP"],
+  "countries": {
+    "ITA": {
+      "display_name": "Italy",
+      "headline": "Rome, 1 January 1936 — choose Italy's opening posture",
+      "choices": [
+        {
+          "id": "ita_autarky_iri",
+          "focus": "industry",
+          "title": "IRI Autarky Drive",
+          "summary": "Pour state credit into IRI steel, chemicals, and autarkic industry after the Ethiopian war.",
+          "tooltip": "• Factory output +8% for 24 months\n• Industrial base +6\n• Stability -2 for 24 months (consumer squeeze)",
+          "modifiers": {
+            "factory_output": 0.08,
+            "stability": -2.0
+          },
+          "pillars": {
+            "industrial_base": 6
+          },
+          "equipment": {},
+          "relations": []
+        },
+        {
+          "id": "ita_army_readiness",
+          "focus": "military",
+          "title": "Army of the Empire",
+          "summary": "Convert the Ethiopian victory into a ready metropolitan army and colonial garrisons.",
+          "tooltip": "• Army organization +8% for 24 months\n• Training efficiency +10% for 24 months\n• Infantry equipment stockpile +80",
+          "modifiers": {
+            "army_org_factor": 0.08,
+            "training_efficiency": 0.10
+          },
+          "pillars": {},
+          "equipment": {
+            "infantry_equipment": 80
+          },
+          "relations": []
+        },
+        {
+          "id": "ita_rome_protocols",
+          "focus": "diplomacy",
+          "title": "Rome Protocols",
+          "summary": "Double down on the Rome–Berlin axis and Mediterranean influence, even if London bristles.",
+          "tooltip": "• Mandate +8\n• Ascendancy +4\n• Relations with Germany: alignment +8, trust +6\n• Relations with United Kingdom: trust -5",
+          "modifiers": {},
+          "pillars": {
+            "mandate": 8,
+            "ascendancy": 4
+          },
+          "equipment": {},
+          "relations": [
+            {
+              "other": "GER",
+              "deltas": {
+                "alignment": 8,
+                "trust": 6
+              }
+            },
+            {
+              "other": "ENG",
+              "deltas": {
+                "trust": -5
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "GER": {
+      "display_name": "Germany",
+      "headline": "Berlin, 1 January 1936 — choose Germany's opening posture",
+      "choices": [
+        {
+          "id": "ger_four_year_plan",
+          "focus": "industry",
+          "title": "Four Year Plan",
+          "summary": "Put Göring's Four Year Plan in motion: steel, synthetics, and autarky before a general war.",
+          "tooltip": "• Factory output +10% for 24 months\n• Industrial base +8\n• Stability -3 for 24 months (guns before butter)",
+          "modifiers": {
+            "factory_output": 0.10,
+            "stability": -3.0
+          },
+          "pillars": {
+            "industrial_base": 8
+          },
+          "equipment": {},
+          "relations": []
+        },
+        {
+          "id": "ger_wehrmacht_ready",
+          "focus": "military",
+          "title": "Wehrmacht Expansion",
+          "summary": "Accelerate conscription, staff work, and a ready field army after the Rhineland gamble.",
+          "tooltip": "• Army organization +10% for 24 months\n• Training efficiency +12% for 24 months\n• Attack factor +5% for 24 months\n• Infantry equipment stockpile +100",
+          "modifiers": {
+            "army_org_factor": 0.10,
+            "training_efficiency": 0.12,
+            "attack_factor": 0.05
+          },
+          "pillars": {},
+          "equipment": {
+            "infantry_equipment": 100
+          },
+          "relations": []
+        },
+        {
+          "id": "ger_anticomintern",
+          "focus": "diplomacy",
+          "title": "Anti-Comintern Opening",
+          "summary": "Court Tokyo and Rome against Moscow before the pact is signed, spending political capital on the axis.",
+          "tooltip": "• Mandate +8\n• Ascendancy +5\n• Relations with Japan: alignment +12, trust +8\n• Relations with Italy: alignment +6, trust +4",
+          "modifiers": {},
+          "pillars": {
+            "mandate": 8,
+            "ascendancy": 5
+          },
+          "equipment": {},
+          "relations": [
+            {
+              "other": "JAP",
+              "deltas": {
+                "alignment": 12,
+                "trust": 8
+              }
+            },
+            {
+              "other": "ITA",
+              "deltas": {
+                "alignment": 6,
+                "trust": 4
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "JAP": {
+      "display_name": "Japan",
+      "headline": "Tokyo, 1 January 1936 — choose Japan's opening posture",
+      "choices": [
+        {
+          "id": "jap_zaibatsu_drive",
+          "focus": "industry",
+          "title": "Zaibatsu Heavy Industry",
+          "summary": "Direct zaibatsu cartels into steel, chemicals, and munitions for a long China war.",
+          "tooltip": "• Factory output +9% for 24 months\n• Industrial base +7\n• Stability -2 for 24 months (civilian squeeze)",
+          "modifiers": {
+            "factory_output": 0.09,
+            "stability": -2.0
+          },
+          "pillars": {
+            "industrial_base": 7
+          },
+          "equipment": {},
+          "relations": []
+        },
+        {
+          "id": "jap_kwantung_ready",
+          "focus": "military",
+          "title": "Kwantung Readiness",
+          "summary": "Stock the Kwantung Army and China theater for a hard land campaign.",
+          "tooltip": "• Army organization +10% for 24 months\n• Attack factor +6% for 24 months\n• Training efficiency +8% for 24 months\n• Infantry equipment stockpile +90",
+          "modifiers": {
+            "army_org_factor": 0.10,
+            "attack_factor": 0.06,
+            "training_efficiency": 0.08
+          },
+          "pillars": {},
+          "equipment": {
+            "infantry_equipment": 90
+          },
+          "relations": []
+        },
+        {
+          "id": "jap_anticomintern",
+          "focus": "diplomacy",
+          "title": "Anti-Comintern Courtship",
+          "summary": "Align with Berlin against the Comintern and accept British coolness in China.",
+          "tooltip": "• Mandate +7\n• Ascendancy +5\n• Relations with Germany: alignment +12, trust +8\n• Relations with United Kingdom: trust -4",
+          "modifiers": {},
+          "pillars": {
+            "mandate": 7,
+            "ascendancy": 5
+          },
+          "equipment": {},
+          "relations": [
+            {
+              "other": "GER",
+              "deltas": {
+                "alignment": 12,
+                "trust": 8
+              }
+            },
+            {
+              "other": "ENG",
+              "deltas": {
+                "trust": -4
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
