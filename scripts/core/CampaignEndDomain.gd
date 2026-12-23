@@ -36,6 +36,9 @@ static func reset_session_for_new_game() -> void:
 		CampaignInkEndDomain.reset_for_test()
 	if typeof(GameData) != TYPE_NIL:
 		GameData.peace_state.erase("pending_continuation")
+	var od: GDScript = load("res://scripts/core/OpeningDecisionsDomain.gd") as GDScript
+	if od != null and od.has_method("reset_for_new_campaign"):
+		od.call("reset_for_new_campaign")
 	if typeof(CampaignEndScreen) != TYPE_NIL:
 		CampaignEndScreen.dismiss_all()
 	var tree := Engine.get_main_loop() as SceneTree
@@ -50,6 +53,9 @@ static func reset_session_for_new_game() -> void:
 		for p in tree.get_nodes_in_group("continuation_picker"):
 			if p != null and is_instance_valid(p):
 				p.queue_free()
+		for op in tree.get_nodes_in_group("opening_decisions_panel"):
+			if op != null and is_instance_valid(op):
+				op.queue_free()
 		for bar in tree.get_nodes_in_group("top_info_bar"):
 			if bar != null and is_instance_valid(bar) and bar.has_method("refresh_campaign_war_readout"):
 				bar.call("refresh_campaign_war_readout")

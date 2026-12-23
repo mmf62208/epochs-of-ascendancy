@@ -258,6 +258,7 @@ func _init_peace_state_if_needed() -> void:
 		"population": {"GER": 65000000.0, "FRA": 40000000.0, "ENG": 45000000.0, "USA": 120000000.0, "SOV": 160000000.0, "JAP": 70000000.0, "ITA": 42000000.0, "POL": 35000000.0, "FIN": 3500000.0, "NOR": 3000000.0, "SWE": 6000000.0, "DNK": 3500000.0, "NLD": 8000000.0, "BEL": 8000000.0},  # initial ~1936-ish for demo; grows monthly
 		"fertility_rate": {},   # tag -> float e.g. 1.2-2.5; real-world inspired demographic transition: high welfare/education/urbanization (dev/settlement) + career focus often drives sub-replacement fertility in developed societies, creating long-term labor/manpower shortages balanced by player choices (pro-natal initiatives, immigration, automation tech). Adds complexity/fun tradeoff loops without railroading.
 		"epoch_decisions": {},  # year -> {tag: choice_id} for follow-ups
+		"opening_decisions": {},  # tag -> {choice_id, applied, dismissed} Day-1 ITA/GER/JAP posture (Track 4B)
 		"inflation_risk": {},   # tag -> bool or level, for follow-up events after economic choices like off-gold
 		"hand_influence": {},   # tag -> float; grows with wars, certain policies (fiat expansion, social overreach that weakens society for control). When high at epoch, enables revelation events where Hand outs itself as serving dark transcendent agenda (chaos, war as sacrament to Moloch etc). Subtle setup for Good-vs-Evil narrative that starts as proxy 'our side vs theirs' but reveals third force.
 		"righteous_cause": {},    # tag -> float 0-1; early 'good vs evil' propaganda bonus (WWI mutual, WWII Allies/Axis). Gives small combat org/recovery vs 'demonized' opponents. Hand revelation can invert or cause dissent ('our leaders serve the same dark lords').
@@ -12375,6 +12376,7 @@ func get_save_data() -> Dictionary:
 		"custom_initiative_nodes": peace_state.get("custom_initiative_nodes", {}).duplicate(true),
 		"initiative_progress": peace_state.get("initiative_progress", {}).duplicate(true),
 		"epoch_decisions": peace_state.get("epoch_decisions", {}).duplicate(true),
+		"opening_decisions": peace_state.get("opening_decisions", {}).duplicate(true),
 		"inflation_risk": peace_state.get("inflation_risk", {}).duplicate(true),
 		"hand_revelation": peace_state.get("hand_revelation", {}).duplicate(true),
 		"narrative_phase": peace_state.get("narrative_phase", {}).duplicate(true),
@@ -12471,6 +12473,10 @@ func apply_save_data(data: Dictionary) -> void:
 		peace_state["initiative_progress"] = data["initiative_progress"].duplicate(true)
 	if data.has("epoch_decisions"):
 		peace_state["epoch_decisions"] = data["epoch_decisions"].duplicate(true)
+	if data.has("opening_decisions") and data["opening_decisions"] is Dictionary:
+		peace_state["opening_decisions"] = data["opening_decisions"].duplicate(true)
+	elif not peace_state.has("opening_decisions"):
+		peace_state["opening_decisions"] = {}
 	if data.has("inflation_risk"):
 		peace_state["inflation_risk"] = data["inflation_risk"].duplicate(true)
 	if data.has("hand_revelation"):
@@ -12613,6 +12619,7 @@ func clear_for_load() -> void:
 	peace_state["custom_initiative_nodes"] = {}
 	peace_state["initiative_progress"] = {}
 	peace_state["epoch_decisions"] = {}
+	peace_state["opening_decisions"] = {}
 	peace_state["inflation_risk"] = {}
 	peace_state["hand_revelation"] = {}
 	peace_state["narrative_phase"] = {}

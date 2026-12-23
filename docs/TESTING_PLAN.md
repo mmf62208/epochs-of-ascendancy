@@ -8,6 +8,19 @@
 
 ## Recommended Testing Approach
 
+### 0-4b. Track 4B Day-1 opening postures (ITA / GER / JAP)
+
+`HeadlessOpeningDecisions4bTest` loads `data/decisions/opening_1936.json`, checks three choices per major (industry / military / diplomacy) with real NMM / pillar / equipment / relations effects, one-time apply + save round-trip without double-apply, no GER mutation when ITA picks, headless/AI `should_show=false`, panel Decide Later input release + reopen chip, ITA auto-present waiting on briefing (no Decide-Later chip), dimmer click-through grace, tooltip placement near the choice inside 1280×800 (not `(0,0)`), apply confirmation toast `MOUSE_FILTER_IGNORE`, **1280×800 ITA/GER guide overlap** (guide hidden or zero intersection while the opening card is up on auto-present and chip-reopen; guide can display after Decide Later / apply), and `data/tutorial/first_session_1936.json` md5 `1435ed36498cb4fb41dcca67043e124a`. Pure `test_opening_decisions_product` validates the JSON. Wired on `--quick` after `headless_history_briefing1`.
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_opening_decisions_product -v
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessOpeningDecisions4bTest.gd
+```
+
+Seed impact: **none**. Opening apply is player-only and never runs on `HeadlessPerf4LiveMultiAiDayTest` / year multi-AI. Pin `20fe9063de285f19d4f9b8a105abfd31` stays.
+
 ### 0-m1-rc2-hud. Notification log, AI toast filter, Province Info construction
 
 `HeadlessNotificationLog1Test` covers toast filter (drop routine AI infra/doctrine/tech, keep player + war/diplomacy), doubled 12s default, manual-dismiss, news_history still recording filtered items, Menu Notification Log API, Settings inject, and a **real Pause/Settings `MainMenu` at 1280×800** so SETTINGS/Mute stay on-screen while NOTIFICATIONS / Toast duration / manual-dismiss sit inside `SettingsPinScroll` with an 8px left pad. `HeadlessProvinceConstruction1Test` covers Province Info construction rows (infra/airfield/factory/port), coastal port without an existing port, Queued vs Busy (including a **real Airfield Build click** then re-render), scrollbar consume of the native `VScrollBar` + last-row pad, and a **1280×800 bounding-rect** assert that `MarchSelectHint`, the cyan `FirstSessionTipStrip`, and NEXT do not overlap `Map: Political` or each other. Wired on `--quick` after `headless_b4_dark_gaps1`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited.
