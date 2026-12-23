@@ -2,6 +2,8 @@
   "id": "infantry_k98_bolt_action",
   "template_id": "infantry_k98_bolt_action",
   "name": "Karabiner 98k",
+  "design_nation": "GER",
+  "owner_countries": ["GER"],
   "infantry_equipment_type": "rifle",
   "infantry_equipment_generation": 1,
   "soft_attack": 0.90,

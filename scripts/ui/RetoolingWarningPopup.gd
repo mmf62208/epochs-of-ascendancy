@@ -4,6 +4,7 @@ extends Window
 
 @export var factory_id: int = 0
 @export var new_design: String = ""
+@export var extra_idle_count: int = 0
 
 @onready var title_label: Label = $MarginContainer/VBoxContainer/TitleLabel
 @onready var warning_label: RichTextLabel = $MarginContainer/VBoxContainer/WarningLabel
@@ -14,7 +15,11 @@ extends Window
 func _ready() -> void:
 	title = "Retooling Warning"
 	close_requested.connect(_on_cancel_pressed)
-	var modal_sz := RetrowaveTheme.configure_modal_window(self, 0.48, 0.56, 480, 380)
+	var modal_sz := RetrowaveTheme.configure_list_picker_window(
+		self, null, "You are about to change production — retooling warning line", 6, 360, 320, 420
+	)
+	if warning_label != null:
+		warning_label.add_theme_font_size_override("normal_font_size", RetrowaveTheme.font_px(16))
 
 	RetrowaveTheme.style_popup_root(self)
 	RetrowaveTheme.style_title(title_label, RetrowaveTheme.WARNING)
@@ -71,6 +76,11 @@ func _update_warning_text() -> void:
 		retained_eff * 100.0
 	)
 	text += "[color=#ff6666][b]Current production progress will be lost.[/b][/color]\n\n"
+	if extra_idle_count > 0:
+		text += "\n[color=#33e6ff]Also assign %d idle factor%s to this design.[/color]\n" % [
+			extra_idle_count,
+			"y" if extra_idle_count == 1 else "ies",
+		]
 	text += "[color=#9aa8c7]Proceed with retooling?[/color]"
 
 	warning_label.text = text
@@ -82,6 +92,15 @@ func _on_confirm_pressed() -> void:
 	if not ok:
 		push_warning("Failed to reassign factory %d to %s" % [factory_id, new_design])
 	else:
+		if extra_idle_count > 0 and ProductionManager.has_method("assign_idle_factories_to_design"):
+			var factory := FactoryManager.get_factory(factory_id) if FactoryManager != null else null
+			var tag := ""
+			if factory != null:
+				tag = str(factory.owner_tag)
+			if not tag.is_empty():
+				ProductionManager.assign_idle_factories_to_design(
+					tag, new_design, extra_idle_count, factory_id
+				)
 		var main_screen := get_tree().get_first_node_in_group("production_screen")
 		if main_screen != null and main_screen.has_method("refresh_screen"):
 			main_screen.refresh_screen()

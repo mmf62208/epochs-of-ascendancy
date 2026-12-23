@@ -66,9 +66,15 @@ func _update_title() -> void:
 func _present_popup() -> void:
 	if not is_inside_tree():
 		return
-	var sz := RetrowaveTheme.configure_modal_window(self, 0.78, 0.78, 640, 480)
+	var longest := "Assign Officer Training Command — Field Marshal"
 	if leader_list != null:
-		leader_list.add_theme_font_size_override("font_size", 14)
+		for i in leader_list.item_count:
+			var t := leader_list.get_item_text(i)
+			if t.length() > longest.length():
+				longest = t
+	var sz := RetrowaveTheme.configure_list_picker_window(
+		self, leader_list, longest, maxi(leader_list.item_count if leader_list != null else 8, 6), 360, 320, 420
+	)
 	if cancel_button != null:
 		cancel_button.text = "Close (Esc)"
 	popup_centered(sz)

@@ -287,10 +287,6 @@ theme_override_constants/separation = 4
 layout_mode = 2
 text = "Assign Mission..."
 
-[node name="OpenTechnologyButton" type="Button" parent="MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"]
-layout_mode = 2
-text = "Open Technology Screen"
-
 [node name="TitleBar" type="HBoxContainer" parent="."]
 z_index = 20
 layout_mode = 1

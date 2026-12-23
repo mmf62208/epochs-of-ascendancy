@@ -3028,6 +3028,17 @@ func bootstrap_line_on_factory(line_id: String, design_id: String, factory_id: i
 		line = create_line(line_id)
 	if line == null or design_id.is_empty() or factory_id <= 0:
 		return false
+	var owner_tag := ""
+	if factory_manager != null:
+		var boot_fac: Factory = factory_manager.get_factory(factory_id)
+		if boot_fac != null:
+			owner_tag = str(boot_fac.owner_tag).strip_edges().to_upper()
+	if not owner_tag.is_empty() and not _bootstrap_design_allowed(owner_tag, design_id):
+		push_warning(
+			"ProductionManager: bootstrap refused %s on %s (nation/era gate)"
+			% [design_id, owner_tag]
+		)
+		return false
 	if not assign_line_to_factory(line_id, factory_id):
 		# Still force factory_id if assign failed due to slot cap — allow production evidence path
 		line.factory_id = factory_id
@@ -3049,6 +3060,28 @@ func bootstrap_line_on_factory(line_id: String, design_id: String, factory_id: i
 	var state: DesignLineState = line.get_current_state() if line.has_method("get_current_state") else null
 	if state != null:
 		state.tooling_efficiency = maxf(state.tooling_efficiency, 45.0)
+	return true
+
+
+func _bootstrap_design_allowed(country_tag: String, design_id: String) -> bool:
+	var tag := country_tag.strip_edges().to_upper()
+	var did := design_id.strip_edges()
+	if tag.is_empty() or did.is_empty():
+		return false
+	if (
+		did == StartingDesignPools.infantry(tag)
+		or did == StartingDesignPools.armor(tag)
+		or did == StartingDesignPools.air(tag)
+	):
+		return true
+	if typeof(DesignManager) != TYPE_NIL:
+		if DesignManager.has_method("country_may_use_design") and not DesignManager.country_may_use_design(tag, did):
+			return false
+		var year := 1936
+		if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_current_year"):
+			year = int(TimeManager.get_current_year())
+		if DesignManager.has_method("get_unlock_year") and int(DesignManager.get_unlock_year(did)) > year:
+			return false
 	return true
 
 
@@ -3321,6 +3354,56 @@ func _append_to_group(group_dict: Dictionary, key: String, value: Variant) -> vo
 	if not group_dict.has(key):
 		group_dict[key] = []
 	(group_dict[key] as Array).append(value)
+
+
+func count_idle_factories_for_design(country_tag: String, design_id: String, exclude_factory_id: int = -1) -> int:
+	return get_idle_factories_for_design(country_tag, design_id, exclude_factory_id).size()
+
+
+func get_idle_factories_for_design(
+	country_tag: String,
+	design_id: String,
+	exclude_factory_id: int = -1,
+) -> Array[Factory]:
+	var out: Array[Factory] = []
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty() or design_id.strip_edges().is_empty():
+		return out
+	for factory in get_all_factories_for_country(tag):
+		if factory == null:
+			continue
+		if factory.factory_id == exclude_factory_id:
+			continue
+		if factory.is_retooling:
+			continue
+		if not str(factory.current_production_design).strip_edges().is_empty():
+			continue
+		if typeof(DesignManager) != TYPE_NIL and not DesignManager.is_design_factory_compatible(design_id, factory):
+			continue
+		if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("factory_can_build_design"):
+			var gate: Dictionary = TechnologyManager.factory_can_build_design(tag, factory, design_id)
+			if not bool(gate.get("allowed", true)):
+				continue
+		out.append(factory)
+	return out
+
+
+func assign_idle_factories_to_design(
+	country_tag: String,
+	design_id: String,
+	count: int,
+	exclude_factory_id: int = -1,
+) -> int:
+	var assigned := 0
+	var want := maxi(count, 0)
+	if want <= 0:
+		return 0
+	for factory in get_idle_factories_for_design(country_tag, design_id, exclude_factory_id):
+		if assigned >= want:
+			break
+		if reassign_factory(factory.factory_id, design_id):
+			assigned += 1
+	return assigned
 
 
 func reassign_factory(factory_id: int, new_design_id: String, new_category: String = "") -> bool:

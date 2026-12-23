@@ -6144,8 +6144,13 @@ func apply_historical_oob_live(step: String = "catalog", province_id: int = 1) -
 		if boot_n <= 0:
 			# Soft seed only when no OOB lines exist: create at most one proven line per major via existing bootstrap.
 			var designs := {
-				"GER": "panzer_iii_j_medium", "FRA": "somua_s35_medium", "ENG": "m4_sherman_medium_tank",
-				"USA": "m4_sherman_medium_tank", "SOV": "t34_medium_tank", "ITA": "cv33_tankette", "JAP": "jap_armor_1936",
+				"GER": StartingDesignPools.armor("GER"),
+				"FRA": StartingDesignPools.armor("FRA"),
+				"ENG": StartingDesignPools.armor("ENG"),
+				"USA": StartingDesignPools.armor("USA"),
+				"SOV": StartingDesignPools.armor("SOV"),
+				"ITA": StartingDesignPools.armor("ITA"),
+				"JAP": StartingDesignPools.armor("JAP"),
 			}
 			if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("bootstrap_line_on_factory"):
 				for tag in designs.keys():

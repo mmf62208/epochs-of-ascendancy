@@ -1,6 +1,9 @@
 {
   "id": "p51d_mustang",
   "name": "P-51D Mustang",
+  "design_nation": "USA",
+  "owner_countries": ["USA"],
+  "unlock_year": 1942,
   "design_family": "us_air_ww2",
   "base_type": "Air",
   "size_category": "Light",

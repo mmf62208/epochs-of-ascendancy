@@ -1,6 +1,9 @@
 {
   "id": "m4_sherman_medium_tank",
   "name": "M4 Sherman Medium Tank",
+  "design_nation": "USA",
+  "owner_countries": ["USA"],
+  "unlock_year": 1942,
   "base_type": "Armored",
   "size_category": "Medium",
   "visual_archetype": "medium_tank",

@@ -2,15 +2,40 @@
 class_name AgentGenerator
 extends Node
 
-const POSSIBLE_FIRST_NAMES: Array[String] = [
-	"Alexei", "Elena", "Marcus", "Sofia", "Johan", "Lila", "Victor", "Anya",
-	"Thomas", "Isabelle", "Klaus", "Freya", "Hiroshi", "Mei", "Dmitri", "Natasha"
-]
-
-const POSSIBLE_LAST_NAMES: Array[String] = [
-	"Voss", "Kovacs", "Lang", "Moreau", "Schmidt", "Petrov", "Tanaka", "Rossi",
-	"Bauer", "Dubois", "Kowalski", "Santos", "Yamamoto", "Ivanov", "Laurent"
-]
+const NATION_NAME_POOLS := {
+	"USA": {
+		"first": ["Ethan", "Sophia", "Marcus", "Jordan", "Lila", "Harper", "Nathaniel", "Aisha"],
+		"last": ["Brooks", "Ramirez", "Hale", "Pierce", "Chen", "Kline", "Monroe", "Caldwell"],
+	},
+	"GER": {
+		"first": ["Klaus", "Elena", "Hans", "Greta", "Felix", "Ingrid", "Otto", "Nina"],
+		"last": ["Weber", "Richter", "Brandt", "Hoffmann", "Kruger", "Holtz", "Steiner", "Falk"],
+	},
+	"ENG": {
+		"first": ["Oliver", "Charlotte", "Thomas", "Amelia", "Henry", "Evelyn", "James", "Grace"],
+		"last": ["Ashford", "Reid", "Greer", "Shaw", "Talbot", "Moore", "Whitaker", "Palmer"],
+	},
+	"ITA": {
+		"first": ["Marco", "Giulia", "Alessandro", "Chiara", "Luca", "Elena", "Paolo", "Francesca"],
+		"last": ["Bellini", "Conti", "Ricci", "Esposito", "Moretti", "Ferrari", "Gentile", "Bianchi"],
+	},
+	"FRA": {
+		"first": ["Henri", "Claire", "Jean", "Sophie", "Louis", "Isabelle", "Pierre", "Camille"],
+		"last": ["Moreau", "Dubois", "Lefevre", "Martin", "Bernard", "Laurent", "Petit", "Roux"],
+	},
+	"SOV": {
+		"first": ["Ivan", "Olga", "Dmitri", "Nadia", "Alexei", "Elena", "Yuri", "Tatiana"],
+		"last": ["Petrov", "Sokolova", "Volkov", "Kuznetsova", "Morozov", "Orlov", "Smirnov", "Ivanov"],
+	},
+	"JAP": {
+		"first": ["Hiroshi", "Yuki", "Kenji", "Aiko", "Takeshi", "Mei", "Haruto", "Hana"],
+		"last": ["Tanaka", "Nakamura", "Yamamoto", "Suzuki", "Watanabe", "Kobayashi", "Saito", "Ito"],
+	},
+	"POL": {
+		"first": ["Jakub", "Anna", "Piotr", "Ewa", "Marek", "Magdalena", "Tomasz"],
+		"last": ["Nowak", "Kowalska", "Wisniewski", "Zielinski", "Lewandowska", "Kaminski", "Wozniak"],
+	},
+}
 
 
 static func generate_agent(country_tag: String, year: int = 1936) -> Agent:
@@ -18,7 +43,7 @@ static func generate_agent(country_tag: String, year: int = 1936) -> Agent:
 
 	agent.agent_id = "%s_agent_unset" % country_tag.to_lower()
 	agent.country_tag = country_tag
-	agent.name = _generate_name()
+	agent.name = _generate_name(country_tag)
 	agent.birth_year = year - randi_range(25, 42)
 	agent.start_year = year
 	agent.level = randi_range(1, 3)
@@ -60,14 +85,27 @@ static func generate_agent(country_tag: String, year: int = 1936) -> Agent:
 		"res://assets/graphics/portraits/agents/visionary_scientist.png",
 		"res://assets/graphics/portraits/agents/agent_male.png",
 		"res://assets/graphics/portraits/agents/agent_female.png",
-		"res://assets/graphics/portraits/agents/agent_italian.png",
 	]
-	agent.portrait_path = agent_portraits[randi() % agent_portraits.size()]
+	var tag := country_tag.strip_edges().to_upper()
+	if tag == "ITA" and ResourceLoader.exists("res://assets/graphics/portraits/agents/agent_italian.png"):
+		agent.portrait_path = "res://assets/graphics/portraits/agents/agent_italian.png"
+	else:
+		agent.portrait_path = agent_portraits[randi() % agent_portraits.size()]
+	if agent.portrait_path.is_empty() or not ResourceLoader.exists(agent.portrait_path):
+		agent.portrait_path = "res://assets/graphics/portraits/agents/agent_male.png"
 
 	return agent
 
 
-static func _generate_name() -> String:
-	var first: String = POSSIBLE_FIRST_NAMES[randi() % POSSIBLE_FIRST_NAMES.size()]
-	var last: String = POSSIBLE_LAST_NAMES[randi() % POSSIBLE_LAST_NAMES.size()]
+static func _generate_name(country_tag: String) -> String:
+	var tag := country_tag.strip_edges().to_upper()
+	var pool: Dictionary = NATION_NAME_POOLS.get(tag, {}) as Dictionary
+	if pool.is_empty():
+		pool = NATION_NAME_POOLS.get("USA", {}) as Dictionary
+	var firsts: Array = pool.get("first", []) as Array
+	var lasts: Array = pool.get("last", []) as Array
+	if firsts.is_empty() or lasts.is_empty():
+		return "%s Operative %d" % [tag, randi_range(100, 999)]
+	var first: String = str(firsts[randi() % firsts.size()])
+	var last: String = str(lasts[randi() % lasts.size()])
 	return "%s %s" % [first, last]

@@ -1648,11 +1648,20 @@ func get_available_formations(country_tag: String) -> Array[Dictionary]:
 		if formation.has_leader():
 			continue
 
+		var pid := int(formation.stationed_province_id) if "stationed_province_id" in formation else -1
+		var pname := ""
+		if pid > 0 and typeof(MapManager) != TYPE_NIL:
+			var prov: Province = MapManager.get_province(pid) if MapManager.has_method("get_province") else null
+			if prov != null:
+				pname = str(prov.name).strip_edges()
 		available.append({
 			"formation_id": formation.formation_id,
 			"name": formation.name,
 			"type": formation.formation_type,
 			"category": formation.get_category(),
+			"province_id": pid,
+			"province_name": pname,
+			"strength": float(formation.strength) if "strength" in formation else 1.0,
 		})
 
 	return available
@@ -3698,10 +3707,13 @@ func get_leader_trait_display_data(leader_id: String) -> Array[Dictionary]:
 		var trait_data := get_trait_data(tid)
 		var effects := get_trait_effects_at_level(tid, level)
 		var can_level := can_level_trait(leader_id, tid)
+		var trait_name := str(trait_data.get("name", "")).strip_edges()
+		if trait_name.is_empty() or trait_name == tid:
+			trait_name = UiLabels.trait_label(tid)
 		display_data.append({
 			"trait_id": tid,
 			"id": tid,
-			"name": str(trait_data.get("name", tid)),
+			"name": trait_name,
 			"level": level,
 			"max_level": get_trait_max_level(tid),
 			"roman": ROMAN_LEVELS[mini(level, ROMAN_LEVELS.size() - 1)],
@@ -4577,6 +4589,7 @@ func generate_new_leader_from_training(
 	new_leader.birth_year = get_current_year() - randi_range(27, 35)
 	new_leader.start_year = get_current_year()
 	new_leader.name = _generate_officer_cadet_name(tag, new_leader.leader_type)
+	new_leader.portrait_path = _fallback_leader_portrait(tag, new_leader.leader_type)
 
 	_roll_officer_cadet_skills(new_leader, effective_quality, new_leader.leader_type)
 
@@ -4714,6 +4727,100 @@ func _generate_officer_cadet_name(country_tag: String, leader_type: String) -> S
 				"Sebastian Cole",
 			],
 		},
+		"ITA": {
+			"general": [
+				"Marco Bellini",
+				"Giulia Conti",
+				"Alessandro Ricci",
+				"Chiara Esposito",
+				"Luca Moretti",
+				"Elena Ferrari",
+				"Paolo Gentile",
+			],
+			"admiral": [
+				"Vittorio De Luca",
+				"Francesca Marino",
+				"Enrico Bianchi",
+				"Silvia Greco",
+			],
+			"air_marshal": [
+				"Nicola Lombardi",
+				"Valentina Rizzo",
+				"Giorgio Fontana",
+				"Anna Colombo",
+			],
+		},
+		"FRA": {
+			"general": [
+				"Henri Moreau",
+				"Claire Dubois",
+				"Jean-Paul Lefevre",
+				"Sophie Martin",
+				"Louis Bernard",
+			],
+			"admiral": [
+				"Pierre Laurent",
+				"Isabelle Petit",
+				"Andre Rousseau",
+			],
+			"air_marshal": [
+				"Antoine Girard",
+				"Camille Roux",
+				"Michel Blanc",
+			],
+		},
+		"SOV": {
+			"general": [
+				"Ivan Petrov",
+				"Olga Sokolova",
+				"Dmitri Volkov",
+				"Nadia Kuznetsova",
+				"Alexei Morozov",
+			],
+			"admiral": [
+				"Viktor Orlov",
+				"Elena Popova",
+				"Sergei Ivanov",
+			],
+			"air_marshal": [
+				"Yuri Smirnov",
+				"Tatiana Novikova",
+				"Pavel Fedorov",
+			],
+		},
+		"JAP": {
+			"general": [
+				"Hiroshi Tanaka",
+				"Yuki Nakamura",
+				"Kenji Yamamoto",
+				"Aiko Suzuki",
+			],
+			"admiral": [
+				"Takeshi Watanabe",
+				"Mei Kobayashi",
+				"Satoshi Kato",
+			],
+			"air_marshal": [
+				"Haruto Saito",
+				"Hana Ito",
+				"Ren Takahashi",
+			],
+		},
+		"POL": {
+			"general": [
+				"Jakub Nowak",
+				"Anna Kowalska",
+				"Piotr Wisniewski",
+			],
+			"admiral": [
+				"Marek Zielinski",
+				"Ewa Lewandowska",
+			],
+			"air_marshal": [
+				"Tomasz Kaminski",
+				"Magdalena Wozniak",
+			],
+		},
 	}
 
 	var tag := country_tag.to_upper()
@@ -4723,14 +4830,34 @@ func _generate_officer_cadet_name(country_tag: String, leader_type: String) -> S
 		var country_pool: Variant = pools[tag]
 		if typeof(country_pool) == TYPE_DICTIONARY:
 			names = (country_pool as Dictionary).get(branch, []) as Array
+			if names.is_empty():
+				names = (country_pool as Dictionary).get("general", []) as Array
 	if names.is_empty() and pools.has("USA"):
-		names = (pools["USA"] as Dictionary).get(branch, []) as Array
+		names = []
 	if not names.is_empty():
 		var picked: String = str(names[randi() % names.size()])
 		return picked
 
 	var rank := _officer_cadet_rank_prefix(leader_type)
 	return "%s %s %s" % [rank, tag, randi_range(100, 999)]
+
+
+func _fallback_leader_portrait(country_tag: String, leader_type: String) -> String:
+	var tag := country_tag.strip_edges().to_lower()
+	var branch := leader_type.strip_edges().to_lower()
+	var candidates: PackedStringArray = []
+	if branch in ["admiral", "naval", "fleet_admiral"]:
+		candidates.append("res://assets/graphics/portraits/leaders/%s_admiral.png" % tag)
+	elif branch in ["air_marshal", "air"]:
+		candidates.append("res://assets/graphics/portraits/leaders/%s_air.png" % tag)
+	candidates.append("res://assets/graphics/portraits/leaders/%s_general.png" % tag)
+	candidates.append("res://assets/graphics/portraits/leaders/ita_messe.png")
+	candidates.append("res://assets/graphics/portraits/leaders/usa_general.png")
+	candidates.append("res://assets/graphics/portraits/agents/agent_male.png")
+	for path in candidates:
+		if ResourceLoader.exists(path):
+			return path
+	return "res://assets/graphics/portraits/leaders/usa_general.png"
 
 
 func _officer_cadet_rank_prefix(leader_type: String) -> String:

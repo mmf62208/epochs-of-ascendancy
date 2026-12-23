@@ -22,9 +22,15 @@ static func style_top_info_bar(bar: Control) -> void:
 		bg.color = BG_DEEP
 
 
+static func font_px(base: int) -> int:
+	if typeof(UiTextScale) != TYPE_NIL:
+		return UiTextScale.px(base)
+	return base
+
+
 static func style_info_bar_label(label: Label, accent: Color = TEXT_PRIMARY) -> void:
 	label.add_theme_color_override("font_color", accent)
-	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_font_size_override("font_size", font_px(14))
 
 
 static func style_nav_button(button: Button) -> void:
@@ -47,18 +53,18 @@ static func style_production_screen(screen: Control) -> void:
 
 static func style_summary_metric(label: Label, accent: Color = TEXT_PRIMARY) -> void:
 	label.add_theme_color_override("font_color", accent)
-	label.add_theme_font_size_override("font_size", 17)
+	label.add_theme_font_size_override("font_size", font_px(17))
 
 
 static func style_column_header(label: Label) -> void:
 	label.add_theme_color_override("font_color", CYAN)
-	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_font_size_override("font_size", font_px(13))
 	# Labels ignore stylebox content margins, so the 4 px top pad is extra height
 	# with the glyphs sitting on the bottom of that rect.
 	var line := 18.0
 	var font := ThemeDB.fallback_font
 	if font != null:
-		line = float(font.get_height(13))
+		line = float(font.get_height(font_px(13)))
 	var ms := label.custom_minimum_size
 	label.custom_minimum_size = Vector2(ms.x, maxf(ms.y, line + 4.0))
 	label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
@@ -66,7 +72,7 @@ static func style_column_header(label: Label) -> void:
 
 static func style_row_label(label: Label) -> void:
 	label.add_theme_color_override("font_color", TEXT_PRIMARY)
-	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_font_size_override("font_size", font_px(14))
 
 
 static func style_detail_panel(panel: PanelContainer) -> void:
@@ -184,7 +190,7 @@ static func style_progress_bar(bar: ProgressBar) -> void:
 
 static func style_detail_label(label: Label) -> void:
 	label.add_theme_color_override("font_color", TEXT_DIM)
-	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_font_size_override("font_size", font_px(14))
 
 
 static func style_filter_option(option: OptionButton) -> void:
@@ -210,12 +216,12 @@ static func style_popup_root(popup: Window) -> void:
 
 static func style_title(label: Label, accent: Color = CYAN) -> void:
 	label.add_theme_color_override("font_color", accent)
-	label.add_theme_font_size_override("font_size", 20)
+	label.add_theme_font_size_override("font_size", font_px(20))
 
 
 static func style_body_label(label: Label) -> void:
 	label.add_theme_color_override("font_color", TEXT_DIM)
-	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_font_size_override("font_size", font_px(14))
 
 
 static func style_rich_text(label: RichTextLabel) -> void:
@@ -244,7 +250,7 @@ static func style_primary_button(button: Button) -> void:
 	button.add_theme_stylebox_override("hover", _button_style(Color("#1f2a44"), MAGENTA))
 	button.add_theme_stylebox_override("pressed", _button_style(Color("#0f1528"), CYAN))
 	button.add_theme_color_override("font_color", CYAN)
-	button.add_theme_font_size_override("font_size", 15)
+	button.add_theme_font_size_override("font_size", font_px(15))
 
 
 static func style_secondary_button(button: Button) -> void:
@@ -252,7 +258,7 @@ static func style_secondary_button(button: Button) -> void:
 	button.add_theme_stylebox_override("hover", _button_style(BG_PANEL, CYAN))
 	button.add_theme_stylebox_override("pressed", _button_style(Color("#0f1528"), TEXT_DIM))
 	button.add_theme_color_override("font_color", TEXT_DIM)
-	button.add_theme_font_size_override("font_size", 15)
+	button.add_theme_font_size_override("font_size", font_px(15))
 
 
 static func style_danger_button(button: Button) -> void:
@@ -260,7 +266,7 @@ static func style_danger_button(button: Button) -> void:
 	button.add_theme_stylebox_override("hover", _button_style(Color("#3a1a28"), MAGENTA))
 	button.add_theme_stylebox_override("pressed", _button_style(Color("#1a0f14"), WARNING))
 	button.add_theme_color_override("font_color", WARNING)
-	button.add_theme_font_size_override("font_size", 15)
+	button.add_theme_font_size_override("font_size", font_px(15))
 
 
 static func _load_tex(path: String) -> Texture2D:
@@ -743,6 +749,51 @@ static func configure_modal_window(
 	var target_h := clampi(int(round(float(host_size.y) * clampf(height_frac, 0.55, 0.88))), mini(min_h, max_h), max_h)
 	win.min_size = Vector2i(mini(min_w, max_w), mini(min_h, max_h))
 	win.max_size = Vector2i(max_w, max_h)
+	win.size = Vector2i(target_w, target_h)
+	return win.size
+
+
+## Compact list/picker: width hugs the longest row, height scrolls, window stays resizable.
+static func configure_list_picker_window(
+	win: Window,
+	item_list: ItemList = null,
+	longest_entry: String = "",
+	row_count: int = 8,
+	min_w: int = 360,
+	min_h: int = 320,
+	default_w: int = 0,
+) -> Vector2i:
+	if win == null or not is_instance_valid(win):
+		return Vector2i(min_w, min_h)
+	win.wrap_controls = false
+	win.unresizable = false
+	var host_size := Vector2i(1280, 800)
+	if DisplayServer.get_name() != "headless":
+		var ds_sz := DisplayServer.window_get_size(0)
+		if ds_sz.x >= 320 and ds_sz.y >= 240:
+			host_size = ds_sz
+	elif win.get_tree() != null and win.get_tree().root != null:
+		var root_sz := win.get_tree().root.size
+		if root_sz.x >= 320 and root_sz.y >= 240:
+			host_size = root_sz
+	var font_size := font_px(16)
+	if item_list != null:
+		item_list.add_theme_font_size_override("font_size", font_size)
+	var text_w := 280
+	var sample := longest_entry if not longest_entry.is_empty() else "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+	var font := ThemeDB.fallback_font
+	if font != null:
+		text_w = int(ceil(font.get_string_size(sample, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x))
+	var chrome := 96
+	var hug_w := text_w + chrome
+	if default_w > 0:
+		hug_w = maxi(hug_w, default_w)
+	var target_w := clampi(hug_w, min_w, mini(host_size.x - 64, maxi(min_w, int(host_size.x * 0.52))))
+	var row_h := font_size + 10
+	var list_h := clampi(maxi(row_count, 4) * row_h + 24, 160, int(host_size.y * 0.55))
+	var target_h := clampi(list_h + 220, min_h, host_size.y - 48)
+	win.min_size = Vector2i(min_w, min_h)
+	win.max_size = Vector2i(maxi(host_size.x - 32, min_w), maxi(host_size.y - 32, min_h))
 	win.size = Vector2i(target_w, target_h)
 	return win.size
 

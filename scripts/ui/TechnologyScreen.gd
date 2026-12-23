@@ -15,7 +15,7 @@ const TECH_DOMAIN_ICON_DIR := "res://assets/graphics/icons/tech_domains/"
 @onready var completed_label: Label = $MarginContainer/VBoxContainer/SummaryBar/CompletedLabel
 @onready var compromised_label: Label = $MarginContainer/VBoxContainer/SummaryBar/CompromisedLabel
 @onready var agent_summary_label: Label = $MarginContainer/VBoxContainer/AgentBar/AgentSummaryLabel
-@onready var open_agents_button: Button = $MarginContainer/VBoxContainer/AgentBar/OpenAgentsButton
+@onready var available_filter: CheckButton = $MarginContainer/VBoxContainer/ToolRow/AvailableFilter
 @onready var active_research_label: Label = (
 	$MarginContainer/VBoxContainer/ActiveBar/ActiveResearchLabel
 )
@@ -72,6 +72,7 @@ var _selected_tech_id: String = ""
 var _domain_filter_id: String = "all"
 var _view_mode: String = "list"
 var _era_filter_key: String = "all"
+var _available_only: bool = false
 var _pending_select_tech_id: String = ""
 var _select_refresh_queued: bool = false
 var _domain_filter_ready: bool = false
@@ -97,7 +98,9 @@ func _ready() -> void:
 	# was stacking 2–3 full tree rebuilds and freezing F5 before the panel appeared.
 	reset_view_button.pressed.connect(_on_reset_view_pressed)
 	open_training_button.pressed.connect(_on_open_training_pressed)
-	open_agents_button.pressed.connect(_on_open_agents_pressed)
+	if available_filter != null:
+		available_filter.toggled.connect(_on_available_filter_toggled)
+		available_filter.tooltip_text = "Show researchable technologies across every era without moving the era slider."
 	if graph_view:
 		graph_view.node_selected.connect(_on_graph_node_selected)
 	_apply_screen_theme()
@@ -283,7 +286,8 @@ func _apply_screen_theme() -> void:
 	RetrowaveTheme.style_summary_metric(completed_label)
 	RetrowaveTheme.style_summary_metric(compromised_label, RetrowaveTheme.WARNING)
 	RetrowaveTheme.style_body_label(agent_summary_label)
-	RetrowaveTheme.style_secondary_button(open_agents_button)
+	if available_filter != null:
+		available_filter.add_theme_font_size_override("font_size", RetrowaveTheme.font_px(14))
 	RetrowaveTheme.style_filter_option(domain_filter)
 	RetrowaveTheme.style_filter_option(view_mode_filter)
 	# Flat panels — no ornamented red corner chrome on Technology.
@@ -395,22 +399,9 @@ func _on_graph_node_selected(tech_id: String) -> void:
 	_queue_row_select(tech_id)
 
 
-func _on_open_agents_pressed() -> void:
-	var tree := get_tree()
-	if tree == null:
-		return
-	for node in tree.get_nodes_in_group("agent_screen"):
-		node.queue_free()
-	var scene: PackedScene = load("res://scenes/ui/AgentAssignmentScreen.tscn")
-	if scene == null:
-		return
-	var screen: AgentAssignmentScreen = scene.instantiate() as AgentAssignmentScreen
-	if screen == null:
-		return
-	screen.country_tag = country_tag
-	screen.z_index = z_index
-	tree.root.add_child(screen)
-	screen.refresh_screen()
+func _on_available_filter_toggled(pressed: bool) -> void:
+	_available_only = pressed
+	refresh_screen()
 
 
 func _populate_agent_bar() -> void:
@@ -434,7 +425,6 @@ func _populate_agent_bar() -> void:
 		agent_summary_label.text = "Espionage: standing by"
 	else:
 		agent_summary_label.text = "Espionage: " + ", ".join(parts)
-	open_agents_button.tooltip_text = "Open the Agents screen to assign steal-research and counter-intel missions."
 
 
 func _apply_filter_tooltips() -> void:
@@ -572,13 +562,16 @@ func refresh_screen() -> void:
 	if typeof(TechnologyManager) == TYPE_NIL:
 		return
 	# Single data pull (was 2× get_technology_screen_data + domain recount = freeze on open).
+	var era_key := "all" if _available_only else _era_filter_key
 	current_data = TechnologyManager.get_technology_screen_data(
 		country_tag,
 		_domain_filter_id,
 		_selected_tech_id,
-		_era_filter_key,
+		era_key,
 		_view_mode == "graph",
 	)
+	if _available_only:
+		_filter_available_entries()
 	if not _selected_tech_id.is_empty():
 		var still_visible := false
 		for entry in current_data.research_entries:
@@ -591,9 +584,11 @@ func refresh_screen() -> void:
 				country_tag,
 				_domain_filter_id,
 				_selected_tech_id,
-				_era_filter_key,
+				era_key,
 				_view_mode == "graph",
 			)
+			if _available_only:
+				_filter_available_entries()
 	elif not current_data.research_entries.is_empty():
 		_selected_tech_id = str(current_data.research_entries[0].get("tech_id", ""))
 
@@ -683,6 +678,30 @@ func _populate_active_bar() -> void:
 	active_research_label.tooltip_text = "\n".join(tip_parts)
 	active_research_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	active_research_label.modulate = Color.WHITE
+
+
+func _filter_available_entries() -> void:
+	if current_data == null:
+		return
+	var kept: Array = []
+	for entry in current_data.research_entries:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var st := str((entry as Dictionary).get("status", ""))
+		if st in ["available", "in_progress"]:
+			kept.append(entry)
+	current_data.research_entries = kept
+	current_data.available_count = 0
+	current_data.in_progress_count = 0
+	for entry in kept:
+		match str((entry as Dictionary).get("status", "")):
+			"available":
+				current_data.available_count += 1
+			"in_progress":
+				current_data.in_progress_count += 1
+	current_data.locked_count = 0
+	current_data.completed_count = 0
+	current_data.compromised_count = 0
 
 
 func _populate_research_list() -> void:
@@ -927,6 +946,35 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 	RetrowaveTheme.style_body_label(meta)
 	meta.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 	box.add_child(meta)
+	if status == "locked":
+		var prereq_bits: PackedStringArray = []
+		var lines_v: Variant = entry.get("prerequisite_lines", [])
+		if lines_v is PackedStringArray:
+			prereq_bits = lines_v as PackedStringArray
+		elif lines_v is Array:
+			for raw in lines_v as Array:
+				prereq_bits.append(str(raw))
+		if prereq_bits.is_empty():
+			var raw_ids: Array = entry.get("prerequisites", []) as Array
+			for pid in raw_ids:
+				prereq_bits.append(str(pid).replace("_", " ").capitalize())
+		if not prereq_bits.is_empty():
+			var req := Label.new()
+			req.text = "Requires: %s" % ", ".join(prereq_bits)
+			req.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			req.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			req.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			RetrowaveTheme.style_body_label(req)
+			req.add_theme_color_override("font_color", RetrowaveTheme.WARNING)
+			box.add_child(req)
+		else:
+			var req := Label.new()
+			req.text = "Locked — check era, prior research, and doctrine requirements in the inspector."
+			req.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			req.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			RetrowaveTheme.style_body_label(req)
+			req.add_theme_color_override("font_color", RetrowaveTheme.WARNING)
+			box.add_child(req)
 
 	return panel
 

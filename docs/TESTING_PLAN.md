@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-m1-rc2. M1 RC v2 production / tech / agents / leaders / diplomacy UI polish
+
+`HeadlessM1Rc2UiPolishTest` checks 1936 ITA/USA production picker catalogs (no Ju 87, Kar98k, Sherman, P-51), `country_may_use_design` nation gates, StartingDesignPools for ITA/ENG/FRA/SOV/JAP, OOB bootstrap refusal of ITA Kar98k and USA Sherman, unique `cyber_enhanced_infantry` ids, compact list-picker sizing (420/560, min 360×320), UI text scale ≥12px, dead Open Agents / Open Technology Screen buttons gone, Technology Available filter + prerequisite lines, merged Diplomacy missions, Biotech hidden in 1936, Italian cadet/agent names, National Assign hidden, Fleet vs Army status, admiral/garrison branch match, formation rows with strength, and alliance proposals in All/Sent/Received plus `alliance_resolved` listeners. Wired on `--quick` after `headless_b4_dark_gaps1`. Does not load WorldMap / 3520 polygons. Does not edit `ProvinceInsight.gd`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessM1Rc2UiPolishTest.gd
+```
+
+
 ## Goals
 
 - Ensure new systems (especially Time + Daily Effects) work reliably.

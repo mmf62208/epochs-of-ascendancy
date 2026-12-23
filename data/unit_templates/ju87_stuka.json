@@ -1,6 +1,8 @@
 {
   "id": "ju87_stuka",
   "name": "Ju 87 Stuka Dive Bomber",
+  "design_nation": "GER",
+  "owner_countries": ["GER"],
   "base_type": "Air",
   "size_category": "Bomber",
   "visual_archetype": "dive_bomber",

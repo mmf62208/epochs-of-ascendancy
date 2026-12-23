@@ -2762,8 +2762,15 @@ func _instance_command_center_now(refresh_list: bool = true) -> void:
 	if _living_title_boot_is_up():
 		menu.set_meta("eoa_opened_from_living_title", true)
 	get_tree().root.add_child(menu)
+	call_deferred("_attach_ui_text_scale_to_menu", menu)
 	if refresh_list and menu.has_method("_refresh_save_list"):
 		menu.call_deferred("_refresh_save_list")
+
+
+func _attach_ui_text_scale_to_menu(menu: Node) -> void:
+	if menu == null or not is_instance_valid(menu):
+		return
+	UiTextScale.attach_to_command_center(menu)
 
 
 func _open_command_center(refresh_list: bool = true) -> void:

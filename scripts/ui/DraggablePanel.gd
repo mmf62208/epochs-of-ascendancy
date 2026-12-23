@@ -9,6 +9,7 @@ extends Control
 
 var _dragging := false
 var _drag_offset := Vector2.ZERO
+var user_placed := false
 
 ## Shared stacking so each bring-to-front lands above the last.
 static var _stack_z: int = 100
@@ -78,6 +79,7 @@ func _on_drag_input(event: InputEvent) -> void:
 			else:
 				_dragging = false
 	elif event is InputEventMouseMotion and _dragging:
+		user_placed = true
 		global_position = get_global_mouse_position() - _drag_offset
 		# Keep fully on-screen when possible.
 		var vp := get_viewport()

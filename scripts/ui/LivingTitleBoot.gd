@@ -382,6 +382,7 @@ func _build_ui() -> void:
 		row_b.visible = false
 
 	fill_system_toggles(col)
+	UiTextScale.attach_settings_row(col)
 
 	var sav_h := Label.new()
 	sav_h.text = "LOAD GAME"

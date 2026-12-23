@@ -57,6 +57,9 @@ var selected_design: String = ""
 var _relocate_map_button: Button = null
 var _relocate_target_pid: int = -1
 var _relocate_target_name: String = ""
+var _idle_count_spin: SpinBox = null
+var _idle_count_label: Label = null
+var extra_idle_count: int = 0
 
 
 func _ready() -> void:
@@ -94,6 +97,7 @@ func _ready() -> void:
 	show_obsolete_check.button_pressed = false
 
 	_setup_domain_filter()
+	_setup_idle_count_row()
 	_update_filter_labels()
 	_update_default_lock_hint()
 
@@ -110,6 +114,7 @@ func _ready() -> void:
 	_rebuild_list()
 	_update_legend_visibility()
 	search_edit.call_deferred("grab_focus")
+	_clamp_window_to_viewport()
 	popup_centered(size)
 	RetrowaveTheme.attach_modal_scrim(self)
 
@@ -133,16 +138,62 @@ func _update_legend_visibility() -> void:
 
 
 func _clamp_window_to_viewport() -> void:
-	var modal_sz := RetrowaveTheme.configure_modal_window(self, 0.82, 0.82, 720, 520)
+	var longest := "ACTIVE — BUILDABLE  ·  🏠 DOMESTIC  ·  previously used"
+	var rows := design_list.get_item_count() if design_list != null else 8
+	var modal_sz := RetrowaveTheme.configure_list_picker_window(
+		self, design_list, longest, maxi(rows, 8), 360, 320, 560
+	)
 	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	list_scroll.custom_minimum_size = Vector2(0, maxi(300, int(modal_sz.y * 0.56)))
+	list_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	list_scroll.custom_minimum_size = Vector2(0, maxi(220, int(modal_sz.y * 0.50)))
 	if design_list != null:
-		design_list.add_theme_font_size_override("font_size", 14)
+		design_list.add_theme_font_size_override("font_size", RetrowaveTheme.font_px(16))
 	if cancel_button != null:
 		cancel_button.text = "Close (Esc)"
 	RetrowaveTheme.attach_modal_scrim(self)
 	design_list.tooltip_text = (
-		"Hover for origin, province fit (good/weak), lock kind, and retool vs relocate guidance"
+		"Select a design. Extra idle factories can be assigned below."
+	)
+
+
+func _setup_idle_count_row() -> void:
+	if _idle_count_spin != null or confirm_button == null:
+		return
+	var row := confirm_button.get_parent()
+	if row == null:
+		return
+	_idle_count_label = Label.new()
+	_idle_count_label.text = "Idle factories:"
+	RetrowaveTheme.style_body_label(_idle_count_label)
+	_idle_count_spin = SpinBox.new()
+	_idle_count_spin.min_value = 1
+	_idle_count_spin.max_value = 1
+	_idle_count_spin.value = 1
+	_idle_count_spin.custom_minimum_size = Vector2(72, 0)
+	_idle_count_spin.tooltip_text = "Assign this design to this factory plus extra idle factories of the same type."
+	row.add_child(_idle_count_label)
+	row.move_child(_idle_count_label, 0)
+	row.add_child(_idle_count_spin)
+	row.move_child(_idle_count_spin, 1)
+	_refresh_idle_count_spin()
+
+
+func _refresh_idle_count_spin() -> void:
+	if _idle_count_spin == null:
+		return
+	var idle_n := 1
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("count_idle_factories_for_design"):
+		var extra: int = int(
+			ProductionManager.count_idle_factories_for_design(country_tag, selected_design, factory_id)
+		)
+		idle_n = 1 + extra
+	_idle_count_spin.max_value = maxi(idle_n, 1)
+	if _idle_count_spin.value > _idle_count_spin.max_value:
+		_idle_count_spin.value = _idle_count_spin.max_value
+	if _idle_count_label != null:
+		_idle_count_label.text = "Factories (1 + idle):"
+	_idle_count_spin.tooltip_text = (
+		"This factory plus up to %d idle factories of a matching type." % maxi(idle_n - 1, 0)
 	)
 
 
@@ -774,16 +825,6 @@ func _append_design_section(
 	for design_id in sorted:
 		if _matches_search(design_id, needle):
 			visible.append(design_id)
-	if (
-		not locked_section
-		and province_id > 0
-		and typeof(MapTechnologyContext) != TYPE_NIL
-		and visible.size() > 1
-	):
-		visible.sort_custom(func(a: String, b: String) -> bool:
-			return _design_fit_sort_key(a) < _design_fit_sort_key(b)
-		)
-
 	if visible.is_empty():
 		if not show_empty_note:
 			return false
@@ -816,7 +857,7 @@ func _append_design_section(
 		var row_idx := design_list.add_item(
 			ROW_INDENT + _design_list_label(design_id, status, is_foreign, locked_section),
 		)
-		design_list.set_item_tooltip(row_idx, _design_row_tooltip(design_id, status, locked_section))
+		design_list.set_item_tooltip(row_idx, _design_row_tooltip_short(design_id, status, locked_section))
 		var dtex: Texture2D = _UnitIcons.icon_for_design_id(str(design_id), 32)
 		if dtex != null:
 			design_list.set_item_icon(row_idx, dtex)
@@ -831,6 +872,37 @@ func _append_design_section(
 		design_list.set_item_disabled(row_idx, locked_section or not _is_design_selectable(design_id))
 		_visible_design_count += 1
 	return true
+
+
+func _design_row_tooltip_short(
+	design_id: String,
+	status: DesignManager.DesignStatus,
+	locked_section: bool,
+) -> String:
+	var display := design_id
+	if GameData.design_data != null:
+		var template: UnitTemplate = GameData.design_data.get_template(design_id)
+		if template != null and not template.display_name.is_empty():
+			display = template.display_name
+	var origin := ""
+	if typeof(DesignManager) != TYPE_NIL:
+		origin = DesignManager.format_origin_badge(country_tag, design_id)
+	var year := 0
+	if typeof(DesignManager) != TYPE_NIL:
+		year = DesignManager.get_unlock_year(design_id)
+	var bits: PackedStringArray = [display]
+	if not origin.is_empty():
+		bits.append(origin)
+	if year > 0:
+		bits.append(str(year))
+	if locked_section:
+		bits.append(_lock_suffix(design_id))
+	match status:
+		DesignManager.DesignStatus.PREVIOUSLY_USED:
+			bits.append("Previously used")
+		DesignManager.DesignStatus.OBSOLETE:
+			bits.append("Obsolete")
+	return " · ".join(bits)
 
 
 func _design_row_tooltip(
@@ -855,14 +927,6 @@ func _design_row_tooltip(
 		var template: UnitTemplate = GameData.design_data.get_template(design_id)
 		if template != null and not template.visual_archetype.is_empty():
 			lines.append("Base Visual Model: " + template.visual_archetype + " (affects map icons + designer flavor; modules customize further for special variants)")
-		# Doctrine suggestions (from 3-option assessment): choose for memorable trade-offs (rugged vs lightweight vs compartmentalized) then tune armor/hull.
-		if typeof(DesignManager) != TYPE_NIL:
-			var doctrines = DesignManager.get_available_doctrines()
-			if doctrines.size() > 0:
-				var doctrine_names: PackedStringArray = []
-				for d in doctrines.slice(0, 3):
-					doctrine_names.append(str(d.get("name", "")))
-				lines.append("Design Doctrines available: " + ", ".join(doctrine_names))
 	match status:
 		DesignManager.DesignStatus.PREVIOUSLY_USED:
 			lines.append("Previously used in this role — still authorized for production.")
@@ -1065,28 +1129,6 @@ func _design_list_label(
 		return _truncate_list_label(line)
 
 	var line := "%s%s%s  ·  %s%s" % [role_mark, status_mark, display, badge, ship]
-	if province_id > 0 and typeof(MapTechnologyContext) != TYPE_NIL:
-		var prov_row := _get_province()
-		if prov_row != null:
-			var fit: Dictionary = MapTechnologyContext.evaluate_design_province_fit(
-				prov_row, design_id, country_tag, _get_factory(),
-			)
-			var fit_lbl := str(fit.get("label", "")).strip_edges()
-			if not fit_lbl.is_empty():
-				line += "  ·  " + _truncate_list_label(fit_lbl, 14)
-			var rec_badge := MapTechnologyContext.build_design_row_recommendation_plain(
-				prov_row, design_id, country_tag, _get_factory(),
-			)
-			if not rec_badge.is_empty():
-				line += "  ·  " + _truncate_list_label(rec_badge, 18)
-			else:
-				var reloc_tgt := str(fit.get("relocate_target", "")).strip_edges()
-				if not reloc_tgt.is_empty() and str(fit.get("rating", "")) in ["blocked", "poor", "fair"]:
-					line += "  ·  ↗ " + _truncate_list_label(reloc_tgt, 12)
-	var lock_reason := _design_lock_reason(design_id)
-	if not lock_reason.is_empty() and lock_reason != "Research required":
-		line += "  ·  %s %s" % [_design_lock_kind_icon(design_id), _truncate_list_label(lock_reason, 14)]
-
 	return _truncate_list_label(line)
 
 
@@ -1384,6 +1426,7 @@ func _on_design_selected(index: int) -> void:
 
 	selected_design = str(entry.get("design_id", ""))
 	confirm_button.disabled = not _is_design_selectable(selected_design)
+	_refresh_idle_count_spin()
 	_update_lock_hint()
 
 
@@ -1402,6 +1445,9 @@ func _on_confirm_pressed() -> void:
 			c.call_deferred("queue_free")
 	warning.factory_id = factory_id
 	warning.new_design = selected_design
+	if _idle_count_spin != null:
+		warning.extra_idle_count = maxi(int(_idle_count_spin.value) - 1, 0)
+		extra_idle_count = warning.extra_idle_count
 	get_tree().root.add_child(warning)
 	hide()
 	call_deferred("queue_free")

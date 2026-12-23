@@ -125,14 +125,22 @@ func _fit_to_viewport() -> void:
 	if avail.x < 8.0 or avail.y < 8.0:
 		_fitting_viewport = false
 		return
-	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0, 320.0)
+	const MINIMAP_LEFT := 220.0
+	const MINIMAP_BOTTOM := 168.0
+	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN - MINIMAP_LEFT, 320.0)
 	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN, 240.0)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
 	custom_minimum_size = Vector2(w, h)
 	size = Vector2(w, h)
-	var left_x: float = maxf(VIEWPORT_MARGIN, (avail.x - w) * 0.5)
+	var left_x: float = maxf(MINIMAP_LEFT, (avail.x - w) * 0.5)
+	if left_x + w > avail.x - VIEWPORT_MARGIN:
+		left_x = maxf(MINIMAP_LEFT, avail.x - w - VIEWPORT_MARGIN)
 	var top_y: float = maxf(TOP_BAR_CLEARANCE, (avail.y - h) * 0.5)
+	if top_y + h > avail.y - MINIMAP_BOTTOM:
+		h = maxf(240.0, avail.y - MINIMAP_BOTTOM - TOP_BAR_CLEARANCE)
+		custom_minimum_size = Vector2(w, h)
+		size = Vector2(w, h)
 	if top_y + h > avail.y - 8.0:
 		top_y = maxf(TOP_BAR_CLEARANCE, avail.y - h - 8.0)
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -796,10 +804,15 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	p_rect.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
 	p_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	var ppath := str(summary.get("portrait_path", ""))
+	if ppath.is_empty() or not ResourceLoader.exists(ppath):
+		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("_fallback_leader_portrait"):
+			ppath = str(LeaderManager._fallback_leader_portrait(country_tag, str(summary.get("leader_type", ""))))
 	if ppath != "" and ResourceLoader.exists(ppath):
 		var tex := load(ppath) as Texture2D
 		if tex:
 			p_rect.texture = tex
+	if p_rect.texture == null and ResourceLoader.exists("res://assets/graphics/portraits/leaders/usa_general.png"):
+		p_rect.texture = load("res://assets/graphics/portraits/leaders/usa_general.png") as Texture2D
 	p_rect.visible = p_rect.texture != null
 	hbox.add_child(p_rect)
 
@@ -851,9 +864,14 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	assign_btn.custom_minimum_size = Vector2(80, 0)
 	RetrowaveTheme.style_primary_button(assign_btn)
 	var is_assigned := not str(summary.get("assigned_army_id", "")).is_empty()
-	assign_btn.disabled = is_assigned
+	var is_national := _format_leader_status(summary) == "National"
+	assign_btn.disabled = is_assigned or is_national
+	assign_btn.visible = not is_national
 	if is_assigned:
 		assign_btn.text = "Assigned"
+	if is_national:
+		assign_btn.text = "National"
+		assign_btn.tooltip_text = "This leader already holds a national post and cannot be assigned to a formation."
 	assign_btn.pressed.connect(_on_assign_pressed.bind(summary))
 	hbox.add_child(assign_btn)
 
@@ -951,9 +969,24 @@ func _format_leader_status(summary: Dictionary) -> String:
 		if posted != null and posted.leader_id == leader_id:
 			return "National"
 	var assigned := str(summary.get("assigned_army_id", ""))
-	if not assigned.is_empty():
-		return "Army"
-	return "Free"
+	if assigned.is_empty():
+		return "Free"
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+		var form: Formation = LeaderManager.get_formation(assigned)
+		if form != null:
+			var ftype := str(form.formation_type).strip_edges().to_lower()
+			match ftype:
+				Formation.TYPE_FLEET, Formation.TYPE_TASK_FORCE, Formation.TYPE_SHIP:
+					return "Fleet"
+				Formation.TYPE_AIR_WING, Formation.TYPE_AIR_SQUADRON, Formation.TYPE_AIR_GROUP:
+					return "Air"
+				Formation.TYPE_SPACE_WING, Formation.TYPE_ORBITAL_GROUP:
+					return "Space"
+				Formation.TYPE_GARRISON:
+					return "Garrison"
+				_:
+					return "Army"
+	return "Army"
 
 
 func _format_traits_row(summary: Dictionary) -> String:

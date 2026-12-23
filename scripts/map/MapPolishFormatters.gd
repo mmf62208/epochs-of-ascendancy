@@ -26624,13 +26624,13 @@ static func multi_party_peace_campaign_close_day(province_id: int = 1) -> Dictio
 static func historical_oob_content_product(province_id: int = 1) -> Dictionary:
 	var majors: Array = ["GER", "FRA", "ENG", "USA", "SOV", "ITA", "JAP"]
 	var designs := {
-		"GER": ["panzer_iii_j_medium", "infantry_k98_bolt_action"],
-		"FRA": ["somua_s35_medium", "infantry_k98_bolt_action"],
-		"ENG": ["m4_sherman_medium_tank", "infantry_m1_garand"],
-		"USA": ["m4_sherman_medium_tank", "infantry_m1_garand"],
-		"SOV": ["t34_medium_tank", "infantry_k98_bolt_action"],
-		"ITA": ["cv33_tankette", "infantry_k98_bolt_action"],
-		"JAP": ["jap_armor_1936", "infantry_k98_bolt_action"],
+		"GER": [StartingDesignPools.armor("GER"), StartingDesignPools.infantry("GER")],
+		"FRA": [StartingDesignPools.armor("FRA"), StartingDesignPools.infantry("FRA")],
+		"ENG": [StartingDesignPools.armor("ENG"), StartingDesignPools.infantry("ENG")],
+		"USA": [StartingDesignPools.armor("USA"), StartingDesignPools.infantry("USA")],
+		"SOV": [StartingDesignPools.armor("SOV"), StartingDesignPools.infantry("SOV")],
+		"ITA": [StartingDesignPools.armor("ITA"), StartingDesignPools.infantry("ITA")],
+		"JAP": [StartingDesignPools.armor("JAP"), StartingDesignPools.infantry("JAP")],
 	}
 	var line_n := 0
 	for t in majors:

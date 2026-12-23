@@ -46,9 +46,21 @@ func _ready() -> void:
 func _present_popup() -> void:
 	if not is_inside_tree():
 		return
-	var sz := RetrowaveTheme.configure_modal_window(self, 0.78, 0.78, 640, 480)
+	var longest := "Assign Italo Balbo to Formation"
 	if formation_list != null:
-		formation_list.add_theme_font_size_override("font_size", 14)
+		for i in formation_list.item_count:
+			var t := formation_list.get_item_text(i)
+			if t.length() > longest.length():
+				longest = t
+	var sz := RetrowaveTheme.configure_list_picker_window(
+		self,
+		formation_list,
+		longest,
+		maxi(formation_list.item_count if formation_list != null else 8, 6),
+		360,
+		320,
+		420,
+	)
 	if cancel_button != null:
 		cancel_button.text = "Close (Esc)"
 	popup_centered(sz)
@@ -76,6 +88,23 @@ func _is_naval_formation(formation: Dictionary) -> bool:
 	)
 
 
+func _is_air_formation(formation: Dictionary) -> bool:
+	var ftype := str(formation.get("type", "")).strip_edges().to_lower()
+	var cat := str(formation.get("category", "")).strip_edges().to_lower()
+	var domain := str(formation.get("domain", "")).strip_edges().to_lower()
+	return (
+		ftype in ["air_wing", "air_group", "air_army", "airforce", "air"]
+		or cat.contains("air")
+		or domain == "air"
+	)
+
+
+func _is_land_formation(formation: Dictionary) -> bool:
+	if _is_naval_formation(formation) or _is_air_formation(formation):
+		return false
+	return true
+
+
 func _load_available_formations() -> void:
 	var raw_formations: Array[Dictionary] = LeaderManager.get_available_formations(country_tag)
 	var leader_type := ""
@@ -84,13 +113,17 @@ func _load_available_formations() -> void:
 		if ldr != null:
 			leader_type = str(ldr.leader_type).strip_edges().to_lower()
 	var is_admiral := leader_type in ["admiral", "naval", "fleet_admiral", "grand_admiral"]
+	var is_air_cmd := leader_type in ["air_marshal", "air", "marshal_of_air"]
 	var is_land_cmd := leader_type in ["general", "field_marshal", "army", "land"]
 	available_formations = []
 	for f in raw_formations:
 		var naval := _is_naval_formation(f)
+		var air := _is_air_formation(f)
 		if is_admiral and not naval:
 			continue
-		if is_land_cmd and naval:
+		if is_air_cmd and not air:
+			continue
+		if is_land_cmd and (naval or air):
 			continue
 		available_formations.append(f)
 	filtered_formations = available_formations.duplicate()
@@ -110,9 +143,21 @@ func _refresh_list() -> void:
 		var display_name: String = str(formation.get("name", formation.get("formation_id", "")))
 		var formation_type: String = str(formation.get("type", "division"))
 		var category: String = str(formation.get("category", ""))
-		var suffix := " [%s]" % category if not category.is_empty() else ""
+		var pname := str(formation.get("province_name", "")).strip_edges()
+		if pname.is_empty() and int(formation.get("province_id", -1)) > 0:
+			pname = "#%d" % int(formation.get("province_id", -1))
+		var str_pct := int(round(float(formation.get("strength", 1.0)) * 100.0))
+		var bits: PackedStringArray = PackedStringArray()
+		bits.append(display_name)
+		if not formation_type.is_empty():
+			bits.append(formation_type)
+		if not category.is_empty() and category != formation_type:
+			bits.append(category)
+		if not pname.is_empty():
+			bits.append(pname)
+		bits.append("Str %d%%" % str_pct)
 		var idx := formation_list.item_count
-		formation_list.add_item("%s (%s)%s" % [display_name, formation_type, suffix])
+		formation_list.add_item(" · ".join(bits))
 		var tex: Texture2D = _UnitIcons.icon_for_formation_dict(formation as Dictionary, 32)
 		if tex != null:
 			formation_list.set_item_icon(idx, tex)
