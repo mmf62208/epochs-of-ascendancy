@@ -236,6 +236,9 @@ var _ocean_floor: Polygon2D = null
 const USSR_WEST_GAP_MASK_Z := -14
 const USSR_WEST_GAP_MASK_PATH := "res://assets/maps/layers/uncovered_land_ussr_west.json"
 var _ussr_west_gap_mask: Node2D = null
+## PR-C (#12): cosmetic warm desert-sand interior for uncovered Sahara/Arabia land gaps. Not a province.
+const AFRICA_ME_DESERT_MASK_PATH := "res://assets/maps/layers/uncovered_land_africa_me.json"
+var _africa_me_desert_mask: Node2D = null
 
 var _is_middle_dragging := false
 var _middle_drag_start := Vector2.ZERO
@@ -19690,6 +19693,7 @@ func _ensure_ussr_west_gap_mask() -> void:
 		_ussr_west_gap_mask.z_index = USSR_WEST_GAP_MASK_Z
 		_ussr_west_gap_mask.z_as_relative = false
 		_recolor_ussr_west_gap_mask()
+		_ensure_africa_me_desert_mask()
 		return
 	if not FileAccess.file_exists(USSR_WEST_GAP_MASK_PATH):
 		return
@@ -19712,6 +19716,7 @@ func _ensure_ussr_west_gap_mask() -> void:
 	container.add_child(root)
 	_ussr_west_gap_mask = root
 	_recolor_ussr_west_gap_mask()
+	_ensure_africa_me_desert_mask()
 
 
 func _add_ussr_west_gap_rings(root: Node2D, raw: Variant, kind: String, scale: float) -> void:
@@ -19785,6 +19790,63 @@ func _recolor_ussr_west_gap_mask() -> void:
 			poly.color = tint
 		elif gap_kind == "sea":
 			poly.color = sea
+
+
+## PR-C (#12): cosmetic Sahara / Arabian desert-sand interior cover. Canvas JSON x THEATER_SCALE.
+## Above WorldBackground (-20) and terrain stack (-15); strictly below province fills.
+func _ensure_africa_me_desert_mask() -> void:
+	if not _is_gis_board_active():
+		return
+	if container == null:
+		container = get_node_or_null("ProvinceContainers") as Node2D
+	if container == null:
+		return
+	if _africa_me_desert_mask != null and is_instance_valid(_africa_me_desert_mask):
+		if _africa_me_desert_mask.get_parent() != container:
+			_africa_me_desert_mask.reparent(container)
+		_africa_me_desert_mask.z_index = USSR_WEST_GAP_MASK_Z
+		_africa_me_desert_mask.z_as_relative = false
+		_recolor_africa_me_desert_mask()
+		return
+	if not FileAccess.file_exists(AFRICA_ME_DESERT_MASK_PATH):
+		return
+	var f := FileAccess.open(AFRICA_ME_DESERT_MASK_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return
+	var doc: Dictionary = parsed
+	var root := Node2D.new()
+	root.name = "AfricaMeDesertMask"
+	root.z_index = USSR_WEST_GAP_MASK_Z
+	root.z_as_relative = false
+	root.set_meta("gap_mask", true)
+	var scale := MapCanvasConfig.THEATER_SCALE
+	_add_ussr_west_gap_rings(root, doc.get("land", []), "land", scale)
+	container.add_child(root)
+	_africa_me_desert_mask = root
+	_recolor_africa_me_desert_mask()
+
+
+func _recolor_africa_me_desert_mask() -> void:
+	if _africa_me_desert_mask == null or not is_instance_valid(_africa_me_desert_mask):
+		return
+	var terrain := current_map_mode == "terrain"
+	# Warm cartographic desert sand (#C7B692) replacing ocean-navy interior desert holes.
+	var sand := Color(0.79, 0.73, 0.58, 1.0) if terrain else Color(0.78, 0.71, 0.57, 1.0)
+	for ch in _africa_me_desert_mask.get_children():
+		if not (ch is Polygon2D):
+			continue
+		var poly := ch as Polygon2D
+		var gap_kind := str(poly.get_meta("gap_kind", ""))
+		if gap_kind == "land_plate":
+			poly.color = sand
+		elif gap_kind == "land_tint":
+			var tint := sand
+			tint.a = 0.85
+			poly.color = tint
 
 
 ## Boot: build the one-time map-mode pieces. Fill colors for non-political
@@ -20026,6 +20088,21 @@ static func ice_ocean_fill_color() -> Color:
 	return Color(0.70, 0.82, 0.90, 1.0)
 
 
+## PR-C (#12): render-only cartographic saturation cap so pure RGB primaries (#FF0000/#0000CD)
+## read as harmonious grand-strategy hues without mutating scenario JSON or HeadlessJapChiColors1 pins.
+static func _cartographic_soften_political_color(col: Color) -> Color:
+	var h := col.h
+	var s := col.s
+	var v := col.v
+	if s > 0.56:
+		s = 0.56 + (s - 0.56) * 0.20
+	if v > 0.84:
+		v = 0.84 + (v - 0.84) * 0.35
+	var toned := Color.from_hsv(h, s, v, col.a)
+	var parchment := Color(0.72, 0.70, 0.64, col.a)
+	return toned.lerp(parchment, 0.08)
+
+
 func _political_province_base_color(province: Province) -> Color:
 	if _is_ice_ocean_visual(province):
 		return ice_ocean_fill_color()
@@ -20036,7 +20113,7 @@ func _political_province_base_color(province: Province) -> Color:
 	var nation: Variant = countries[province.owner_tag]
 	if nation is Country:
 		var c := nation as Country
-		var col := c.color
+		var col := c.color if province.is_sea else _cartographic_soften_political_color(c.color)
 		col.a = clampf(col.a if col.a > 0.05 else 0.85, 0.72, 0.93)
 		return col
 	if typeof(nation) == TYPE_DICTIONARY:
@@ -20048,6 +20125,8 @@ func _political_province_base_color(province: Province) -> Color:
 				cc = co as Color
 			else:
 				cc = Color(String(co))
+			if not province.is_sea:
+				cc = _cartographic_soften_political_color(cc)
 			cc.a = clampf(cc.a if cc.a > 0.05 else 0.85, 0.72, 0.93)
 			return cc
 	return land_fallback
