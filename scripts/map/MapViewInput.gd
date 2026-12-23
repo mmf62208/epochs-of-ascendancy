@@ -33,7 +33,7 @@ static var _left_rim_debug_msec: int = 0
 const _AUTOLOAD_NODE_NAMES: PackedStringArray = [
 	"GameData", "TimeManager", "SaveLoadManager", "ProductionManager", "LeaderManager",
 	"SupplyManager", "MapManager", "AgentManager", "BattleManager", "InfrastructureDevelopmentManager",
-	"SpecialSiteManager", "WeatherManager",
+	"SpecialSiteManager", "WeatherManager", "FirstSessionGuide",
 ]
 
 ## Use in _process camera movement: respects time scale when running, wall clock when paused.
@@ -541,6 +541,12 @@ static func _any_visible_blocking_popup(viewport: Viewport) -> bool:
 		for c in ui.get_children():
 			if _is_visible_blocking_node(c):
 				return true
+	# HistoryBriefingPanel lives under the FirstSessionGuide autoload (not a root child).
+	var guide: Node = root.get_node_or_null("FirstSessionGuide")
+	if guide != null:
+		var briefing: Node = guide.get_node_or_null("HistoryBriefingPanel")
+		if briefing != null and _history_briefing_blocks_map(briefing):
+			return true
 	return false
 
 static func _is_visible_blocking_node(n: Node) -> bool:
@@ -581,8 +587,13 @@ static func _is_visible_blocking_node(n: Node) -> bool:
 	# Only CanvasItem / Window nodes have .visible. Guard explicitly with separate statements so no expression can ever read .visible on a plain Node.
 	if not (n is CanvasItem or n is Window):
 		# CanvasLayer screens (other than MainMenu handled above)
-		if n is CanvasLayer and (nn.ends_with("Screen") or nn.ends_with("Popup") or "Picker" in nn):
-			return true
+		if n is CanvasLayer:
+			if nn.begins_with("EoaModalScrim") or nn == "HistoryBriefingPanel" or nn.begins_with("HistoryBriefingPanel"):
+				if nn.begins_with("EoaModalScrim"):
+					return n.visible
+				return _history_briefing_blocks_map(n)
+			if nn.ends_with("Screen") or nn.ends_with("Popup") or "Picker" in nn:
+				return true
 		return false
 	if not n.visible:
 		return false
@@ -596,7 +607,7 @@ static func _is_visible_blocking_node(n: Node) -> bool:
 		"AgentAssignmentScreen", "TechnologyScreen", "DiplomacyView", "TradeMarketView",
 		"MainMenu", "RetirementOfferPopup", "RetoolingWarningPopup", "DesignPickerPopup",
 		"MissionPickerPopup", "TrainingPathScreen", "FormationPickerPopup", "SaveManagerPopup",
-		"MainMenuPopup",
+		"MainMenuPopup", "DomainDesignPopup",
 	] or nn.ends_with("Screen") or nn.ends_with("Popup") or "Picker" in nn or nn.ends_with("View"):
 		return true
 	if n is Window:
@@ -604,4 +615,21 @@ static func _is_visible_blocking_node(n: Node) -> bool:
 	if n is Panel or n is PanelContainer:
 		if nn in ["SupplyMenuPanel", "SaveManagerPopup", "MainMenuPopup"]:
 			return true
+	return false
+
+
+static func _history_briefing_blocks_map(n: Node) -> bool:
+	if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+		return false
+	if str(n.name).ends_with("_dying"):
+		return false
+	if n.has_method("is_open") and bool(n.call("is_open")):
+		return true
+	if n.has_method("is_holding_close_release") and bool(n.call("is_holding_close_release")):
+		return true
+	var host: Node = n.get_node_or_null("BriefingHost")
+	if host == null:
+		host = n.find_child("BriefingHost", true, false)
+	if host is CanvasItem and (host as CanvasItem).is_visible_in_tree():
+		return true
 	return false
