@@ -26,7 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
-| **M1 RC v2 HUD** | Draft HOLD PR **#260** live-smoke r2: cyan tip strip stacked off Map: Political / selection banner; InfoPanel+VScrollBar consume (no Italy→Norway pan); Pause Settings scroll reaches NOTIFICATIONS; Queued vs Busy. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited. |
+| **M1 RC v2 HUD** | Draft HOLD PR **#260** live-smoke r3: `MarchSelectHint` stacked below Map: Political; cyan strip + NEXT below that; Airfield Build keeps `special_site_id` so Queued vs Busy is correct; SettingsPin 8px left pad. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited. |
 | **Human** | Not required for units. When you do open the map: Maginot chips sit on the hex (centroid), player is GER. M6 20d/60d still open. |
 | **Machine** | `--quick` **PASS** + `HeadlessWorldAccurateUnitOrderLoopTest` **RESULT=PASS** (organize/train/priority included). Soft 30fps still FAIL honest. |
 | **GitHub** | `origin/main` @ `26f9eb8f`. **ONBOARDING-P1a FIX r1** draft **HOLD** PR **#187** (`grok/onboarding-p1a`): step-12 idle hug lock, Got it consumes map click, visible don't-show checkbox, no DateTimeLabel pan, silent missing `tutorial_step`/`justify_ready`. Do not force-push. |

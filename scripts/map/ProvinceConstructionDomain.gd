@@ -145,10 +145,46 @@ static func _live_status(province: Province) -> Dictionary:
 static func _queued_site_id(status: Dictionary) -> String:
 	if status.is_empty() or not bool(status.get("active", false)):
 		return ""
+	for k in ["special_site_id", "site_id", "building"]:
+		var top := str(status.get(k, "")).strip_edges()
+		if not top.is_empty() and not _looks_like_axis_token(top):
+			return top
 	var mods_any: Variant = status.get("modifiers", {})
 	if mods_any is Dictionary:
-		return str((mods_any as Dictionary).get("special_site_id", ""))
+		var mods: Dictionary = mods_any
+		for k in ["special_site_id", "special_site", "upgrade_target_id", "site_id", "building"]:
+			var nested := str(mods.get(k, "")).strip_edges()
+			if not nested.is_empty() and not _looks_like_axis_token(nested):
+				return nested
+	var project_id := str(status.get("project_id", "")).strip_edges().to_lower()
+	for token in ["airfield", "factory", "port"]:
+		if token in project_id:
+			return token
 	return ""
+
+
+static func _looks_like_axis_token(value: String) -> bool:
+	var t := value.strip_edges().to_lower()
+	return t in ["infrastructure", "development", "special_site", "special_site_upgrade", "combined"]
+
+
+static func _queued_axis(status: Dictionary) -> String:
+	var axis := str(status.get("axis", "")).strip_edges().to_lower()
+	if axis.is_empty():
+		axis = str(status.get("kind", status.get("type", ""))).strip_edges().to_lower()
+	return axis
+
+
+static func _site_row_is_active(type_name: String, site_id: String, queued_site: String) -> bool:
+	if queued_site.is_empty():
+		return false
+	if queued_site == site_id:
+		return true
+	var q := queued_site.to_lower()
+	var t := type_name.strip_edges().to_lower()
+	if t.is_empty():
+		return false
+	return t in q or q in t
 
 
 static func _slot_button_text(can: bool, idle_text: String, queued: bool, this_row_active: bool) -> String:
@@ -163,8 +199,8 @@ static func _infra_row(province: Province, player: String, owned: bool, status: 
 	var level := int(province.infrastructure)
 	var queued := bool(status.get("active", false))
 	var queued_site := _queued_site_id(status)
-	var axis := str(status.get("axis", ""))
-	var this_active := queued and queued_site.is_empty() and axis != "special_site"
+	var axis := _queued_axis(status)
+	var this_active := queued and queued_site.is_empty() and not axis.begins_with("special_site")
 	var preview: Dictionary = {}
 	if typeof(InfrastructureDevelopmentManager) != TYPE_NIL and InfrastructureDevelopmentManager.has_method("can_start_project"):
 		preview = InfrastructureDevelopmentManager.can_start_project(province.id, "infrastructure", player)
@@ -212,7 +248,7 @@ static func _site_row(
 		level_text = "T%d" % int(have.tier)
 	var queued := bool(status.get("active", false))
 	var queued_site := _queued_site_id(status)
-	var this_active := queued and not queued_site.is_empty() and queued_site == site_id
+	var this_active := queued and _site_row_is_active(type_name, site_id, queued_site)
 	var def := site_definition(site_id)
 	var cons: Dictionary = def.get("construction", {}) if def.get("construction") is Dictionary else {}
 	var cost := int(cons.get("political_power_cost", 0))

@@ -100,6 +100,10 @@ func _test_source_needles() -> void:
 		_fail("NotificationSettingsMount does not wrap SettingsPin in a scroll")
 	else:
 		_pass("SettingsPin is wrapped in SettingsPinScroll for 1280×800 reachability")
+	if "SettingsPinPad" not in mount_src or "margin_left" not in mount_src:
+		_fail("SettingsPinScroll missing left pad for Idle pause / Missed items")
+	else:
+		_pass("SettingsPinScroll has left pad so settings copy is not clipped")
 	for path in FORBIDDEN:
 		if not ResourceLoader.exists(path):
 			_fail("forbidden-path missing (unexpected): " + path)
@@ -304,6 +308,11 @@ func _test_pause_settings_reachable() -> void:
 		_fail("SettingsPin is not inside SettingsPinScroll")
 	else:
 		_pass("SettingsPin lives inside SettingsPinScroll")
+	var pad := menu.find_child("SettingsPinPad", true, false) as MarginContainer
+	if pad == null or pad.get_theme_constant("margin_left") < 6:
+		_fail("SettingsPinPad missing or left margin < 6px")
+	else:
+		_pass("SettingsPinPad left margin keeps Idle pause / Missed items off the clip edge")
 	if hdr == null or slider == null or manual == null:
 		_fail("NOTIFICATIONS / Toast duration / manual-dismiss missing on real Pause panel")
 		menu.queue_free()

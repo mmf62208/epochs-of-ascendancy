@@ -25,7 +25,9 @@ static func apply_to_chip(chip: Control) -> void:
 	if tree == null:
 		return
 	var search := _hint_search_root(tree)
-	_place_tip_strip(search, _viewport_rect(chip))
+	var vp := _viewport_rect(chip)
+	_place_march_hint(search, vp)
+	_place_tip_strip(search, vp)
 	_place_chip(chip, search)
 
 
@@ -34,6 +36,8 @@ static func apply_in_tree(tree: SceneTree) -> void:
 		return
 	var search := _hint_search_root(tree)
 	var vp := _viewport_rect_from_tree(tree)
+	# MarchSelectHint first so the cyan strip and NEXT stack below it.
+	_place_march_hint(search, vp)
 	_place_tip_strip(search, vp)
 	var chip := _find_named(search, "PlayNextHookChip") as Control
 	if chip != null and chip.is_visible_in_tree():
@@ -63,7 +67,7 @@ static func _viewport_rect_from_tree(tree: SceneTree) -> Rect2:
 	return vp
 
 
-static func _collect_avoid(search: Node, skip_name: String) -> Array[Rect2]:
+static func _collect_avoid(search: Node, skip_names: PackedStringArray) -> Array[Rect2]:
 	var avoid: Array[Rect2] = []
 	for nm in [
 		"MapModeToolbar",
@@ -74,10 +78,51 @@ static func _collect_avoid(search: Node, skip_name: String) -> Array[Rect2]:
 		"PlayNextHookChip",
 		"TopInfoBar",
 	]:
-		if nm == skip_name:
+		if skip_names.has(nm):
 			continue
 		_append_named_rect(search, nm, avoid)
 	return avoid
+
+
+static func _place_march_hint(search: Node, vp: Rect2) -> void:
+	var march := _find_named(search, "MarchSelectHint") as Control
+	if march == null and search != null and search.get_tree() != null:
+		march = _find_named(search.get_tree().root, "MarchSelectHint") as Control
+	if march == null or not march.is_visible_in_tree():
+		return
+	_unlock_top_wide(march)
+	var size := march.size
+	if size.x < 8.0 or size.y < 8.0:
+		size = march.get_combined_minimum_size()
+	if size.x < 8.0:
+		size.x = 520.0
+	if size.y < 8.0:
+		size.y = 22.0
+	var avoid_root: Node = search
+	if search != null and search.get_tree() != null and search.get_tree().root != null:
+		avoid_root = search.get_tree().root
+	# Do not treat the cyan strip / NEXT as obstacles — those stack after this.
+	var avoid := _collect_avoid(
+		avoid_root,
+		PackedStringArray(["MarchSelectHint", "FirstSessionTipStrip", "PlayNextHookChip", "TutorialCard"])
+	)
+	var min_y := MIN_Y
+	for r in avoid:
+		if r.size.x < 2.0:
+			continue
+		if r.position.x < 520.0 and r.position.y < TOP_HUD_BAND:
+			min_y = maxf(min_y, r.end.y + GAP)
+	var x := 18.0
+	var y := min_y
+	if y + size.y > vp.size.y - GAP:
+		y = maxf(MIN_Y, vp.size.y - GAP - size.y)
+	march.position = Vector2(x, y)
+	march.size = size
+	march.custom_minimum_size = Vector2(size.x, size.y)
+	march.offset_left = x
+	march.offset_top = y
+	march.offset_right = x + size.x
+	march.offset_bottom = y + size.y
 
 
 static func _place_tip_strip(search: Node, vp: Rect2) -> void:
@@ -97,7 +142,7 @@ static func _place_tip_strip(search: Node, vp: Rect2) -> void:
 	var avoid_root: Node = search
 	if search != null and search.get_tree() != null and search.get_tree().root != null:
 		avoid_root = search.get_tree().root
-	var avoid := _collect_avoid(avoid_root, "FirstSessionTipStrip")
+	var avoid := _collect_avoid(avoid_root, PackedStringArray(["FirstSessionTipStrip"]))
 	var min_y := MIN_Y
 	for r in avoid:
 		if r.size.x < 2.0:
@@ -170,7 +215,7 @@ static func _place_chip(chip: Control, search: Node) -> void:
 	var avoid_root: Node = search
 	if search != null and search.get_tree() != null and search.get_tree().root != null:
 		avoid_root = search.get_tree().root
-	var avoid := _collect_avoid(avoid_root, "PlayNextHookChip")
+	var avoid := _collect_avoid(avoid_root, PackedStringArray(["PlayNextHookChip"]))
 	var vp := _viewport_rect(chip)
 	var pos := chip.position
 	var size := chip.size
@@ -178,29 +223,21 @@ static func _place_chip(chip: Control, search: Node) -> void:
 		size = chip.get_combined_minimum_size()
 	if size.x < 8.0:
 		size = Vector2(420, 28)
-	var box := Rect2(pos, size)
-	var hit := false
 	var min_y := MIN_Y
-	var min_x := 180.0
 	for r in avoid:
 		if r.size.x < 2.0:
 			continue
-		if r.position.y < TOP_HUD_BAND:
+		# Stack NEXT below Map: Political, MarchSelectHint, and the cyan strip.
+		if r.position.x < 640.0 and r.position.y < TOP_HUD_BAND + 80.0:
 			min_y = maxf(min_y, r.end.y + GAP)
-		if r.position.x < 400.0:
-			min_x = maxf(min_x, r.end.x + GAP)
-		if box.intersects(r.grow(2.0)):
-			hit = true
-	if pos.y + 0.5 < MIN_Y:
-		hit = true
-	if not hit and pos.y + 0.5 >= min_y:
-		return
-	var x := clampf(pos.x, min_x, maxf(min_x, vp.size.x - size.x - GAP))
+	var x := 18.0
 	if x + size.x > vp.size.x - GAP:
 		x = maxf(GAP, vp.size.x - GAP - size.x)
 	var y := maxf(min_y, MIN_Y)
 	if y + size.y > vp.size.y - GAP:
 		y = maxf(MIN_Y, vp.size.y - GAP - size.y)
+	if is_equal_approx(pos.x, x) and is_equal_approx(pos.y, y):
+		return
 	chip.position = Vector2(x, y)
 
 

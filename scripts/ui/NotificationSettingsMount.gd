@@ -29,9 +29,16 @@ static func _wrap_pin_in_scroll(pin: Control) -> void:
 	var parent := pin.get_parent()
 	if parent == null:
 		return
+	if parent is MarginContainer and parent.get_parent() is ScrollContainer:
+		var existing_scroll := parent.get_parent() as ScrollContainer
+		existing_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		existing_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_ensure_left_pad(existing_scroll, pin)
+		return
 	if parent is ScrollContainer:
 		parent.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		parent.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_ensure_left_pad(parent as ScrollContainer, pin)
 		return
 	var wrap := parent.get_node_or_null("SettingsPinScroll") as ScrollContainer
 	if wrap == null:
@@ -48,11 +55,36 @@ static func _wrap_pin_in_scroll(pin: Control) -> void:
 		var idx := pin.get_index()
 		parent.add_child(wrap)
 		parent.move_child(wrap, idx)
-	if pin.get_parent() != wrap:
+	if pin.get_parent() != wrap and not (pin.get_parent() is MarginContainer and pin.get_parent().get_parent() == wrap):
 		var old: Node = pin.get_parent()
 		if old != null:
 			old.remove_child(pin)
 		wrap.add_child(pin)
+	pin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ensure_left_pad(wrap, pin)
+
+
+static func _ensure_left_pad(scroll: ScrollContainer, pin: Control) -> void:
+	if scroll == null or pin == null:
+		return
+	var pad := scroll.get_node_or_null("SettingsPinPad") as MarginContainer
+	if pad == null and pin.get_parent() is MarginContainer:
+		pad = pin.get_parent() as MarginContainer
+	if pad == null:
+		pad = MarginContainer.new()
+		pad.name = "SettingsPinPad"
+		pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var host: Node = pin.get_parent()
+		var idx := pin.get_index()
+		if host != null:
+			host.remove_child(pin)
+			host.add_child(pad)
+			host.move_child(pad, idx)
+		pad.add_child(pin)
+	pad.add_theme_constant_override("margin_left", 8)
+	pad.add_theme_constant_override("margin_right", 4)
+	pad.add_theme_constant_override("margin_top", 2)
+	pad.add_theme_constant_override("margin_bottom", 4)
 	pin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
