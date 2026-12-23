@@ -62,6 +62,7 @@ func _run() -> void:
 	_test_fence_and_seed_needles()
 	await _test_ui_actions_and_layout()
 	await _test_ui_skip_dismiss()
+	await _test_dismiss_does_not_open_12_step()
 	await _test_loading_visibility_guard()
 	_test_sim_state_untouched()
 	_finish()
@@ -281,6 +282,8 @@ func _test_source_needles() -> void:
 		"Walkthrough4CoreCard",
 		"_apply_loading_visibility_guard",
 		"_overlay_blocks_guide",
+		"_suppress_legacy_12_step_after_4core",
+		"func is_legacy_12_step_visible",
 	]:
 		if guide.find(needle) < 0:
 			_fail("FirstSessionGuide missing %s" % needle)
@@ -413,7 +416,158 @@ func _test_ui_skip_dismiss() -> void:
 	if bool(guide.call("is_4core_walkthrough_visible")):
 		_fail("Dismiss Guide left the card up")
 		return
+	if bool(guide.call("is_legacy_12_step_visible")):
+		_fail("Dismiss Guide opened the legacy 12-step card")
+		return
 	_pass("Skip Step and Dismiss Guide work on the live card")
+
+
+func _live_like_snap() -> Dictionary:
+	# Harness `should_auto_start` is false in headless. Overlay makes `_eval_now`
+	# behave like the 1280×800 Germany 1936 live session Play used.
+	return {
+		"headless": false,
+		"qa_run": false,
+		"world_map_present": true,
+		"title_closed": true,
+		"title_open": false,
+		"loaded_save": false,
+		"campaign_end_open": false,
+		"loading_overlay": false,
+		"player_tag": "GER",
+		"start_year": 1936,
+		"dad_build": false,
+	}
+
+
+func _legacy_would_auto_start(guide: Node) -> bool:
+	var progress_v: Variant = guide.get("_progress")
+	if typeof(progress_v) != TYPE_DICTIONARY:
+		return false
+	return TutorialGuideDomain.should_auto_start(_live_like_snap(), progress_v as Dictionary)
+
+
+func _walk_would_auto_start(guide: Node) -> bool:
+	var progress_v: Variant = guide.get("_walk_progress")
+	if typeof(progress_v) != TYPE_DICTIONARY:
+		return false
+	return FirstSessionWalkthroughDomain.should_auto_start(_live_like_snap(), progress_v as Dictionary)
+
+
+func _both_guides_off(guide: Node) -> String:
+	if bool(guide.call("is_4core_walkthrough_visible")):
+		return "4C walkthrough still visible"
+	if bool(guide.call("is_legacy_12_step_visible")):
+		return "legacy 12-step card still visible"
+	var progress_v: Variant = guide.get("_progress")
+	if typeof(progress_v) != TYPE_DICTIONARY:
+		return "12-step progress missing"
+	var progress: Dictionary = progress_v as Dictionary
+	if bool(progress.get("enabled", false)):
+		return "12-step enabled leftover after dismiss"
+	if not bool(progress.get("answered", false)):
+		return "12-step answered not persisted after dismiss"
+	if not bool(progress.get("completed", false)):
+		return "12-step completed not persisted after dismiss"
+	if _legacy_would_auto_start(guide):
+		return "12-step should_auto_start still true on live-like snap"
+	if _walk_would_auto_start(guide):
+		return "4C should_auto_start still true after dismiss"
+	var step := str(guide.get("_active_step"))
+	if step == "welcome":
+		return "12-step active_step is welcome"
+	return ""
+
+
+func _emit_dismiss_guide(guide: Node) -> void:
+	var card: Control = guide.get("_walk_card") as Control
+	if card != null:
+		var btn_n := card.find_child("BtnWalkthroughDismiss", true, false)
+		if btn_n is BaseButton:
+			(btn_n as BaseButton).emit_signal("pressed")
+			return
+	guide.call("dismiss_4core_walkthrough")
+
+
+func _send_esc(guide: Node) -> void:
+	var ev := InputEventKey.new()
+	ev.pressed = true
+	ev.keycode = KEY_ESCAPE
+	ev.physical_keycode = KEY_ESCAPE
+	ev.key_label = KEY_ESCAPE
+	guide.call("_input", ev)
+
+
+func _test_dismiss_does_not_open_12_step() -> void:
+	var guide := _guide()
+	if guide == null:
+		_fail("dismiss-12: FirstSessionGuide missing")
+		return
+	_prep_guide(guide)
+	guide.call("set_test_snapshot_overlay", _live_like_snap())
+	guide.call("start_4core_walkthrough")
+	await process_frame
+	# Play leftover: Show basics used mark_answered(..., true), so enabled=true
+	# while 4C is up. Dismiss must clear that, not fall through to STEP 1/12.
+	var leftover: Dictionary = TutorialGuideDomain.mark_answered(
+		TutorialGuideDomain.empty_progress(), true
+	)
+	leftover["completed"] = false
+	leftover["reshow_welcome"] = false
+	guide.set("_progress", leftover)
+	TutorialGuideDomain.save_cfg(leftover)
+	if not bool(guide.call("is_4core_walkthrough_visible")):
+		_fail("dismiss-12: 4C card not up before Dismiss Guide")
+		guide.call("clear_test_snapshot_overlay")
+		return
+	_emit_dismiss_guide(guide)
+	await process_frame
+	guide.call("_eval_now")
+	await process_frame
+	var err := _both_guides_off(guide)
+	if not err.is_empty():
+		_fail("after Dismiss Guide + _eval_now: %s" % err)
+		guide.call("clear_test_snapshot_overlay")
+		return
+	await process_frame
+	await process_frame
+	await process_frame
+	await process_frame
+	err = _both_guides_off(guide)
+	if not err.is_empty():
+		_fail("after idle frames: %s" % err)
+		guide.call("clear_test_snapshot_overlay")
+		return
+	_send_esc(guide)
+	await process_frame
+	guide.call("_eval_now")
+	await process_frame
+	err = _both_guides_off(guide)
+	if not err.is_empty():
+		_fail("after Esc: %s" % err)
+		guide.call("clear_test_snapshot_overlay")
+		return
+	guide.call("reset_session_for_new_game")
+	await process_frame
+	guide.call("set_test_snapshot_overlay", _live_like_snap())
+	guide.set("_title_closed", true)
+	guide.call("_apply_guide_layer_visible", true)
+	guide.call("_on_boot_closed", {"mode": "new"})
+	await process_frame
+	if bool(guide.get("_briefing_active")):
+		guide.call("_on_briefing_closed")
+		await process_frame
+	guide.call("_eval_now")
+	await process_frame
+	guide.call("_handoff_after_briefing")
+	await process_frame
+	err = _both_guides_off(guide)
+	if not err.is_empty():
+		_fail("after RTT → New Game: %s" % err)
+		guide.call("clear_test_snapshot_overlay")
+		return
+	guide.call("clear_test_snapshot_overlay")
+	_pass("Dismiss Guide leaves 4C and 12-step hidden (idle / Esc / RTT → New Game)")
 
 
 func _make_loading() -> CanvasLayer:

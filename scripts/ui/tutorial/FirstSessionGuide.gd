@@ -73,6 +73,9 @@ var _walk_factory_fp: String = ""
 var _walk_agent_screen: bool = false
 var _guide_surfaces_forced_hidden: bool = false
 var _boot_closed_pending: bool = false
+## Headless tests only. Merged last into `_snapshot_now` so a live-like
+## overlay can prove 12-step auto-start would fire without the dismiss fix.
+var _test_snapshot_overlay: Dictionary = {}
 
 
 func _ready() -> void:
@@ -406,6 +409,17 @@ func _eval_now() -> void:
 		return
 	if FirstSessionWalkthroughDomain.should_auto_start(_walkthrough_snapshot(), _walk_progress):
 		start_4core_walkthrough()
+		return
+	# Dismiss / complete of the 4C walkthrough must not fall through to
+	# STEP 1/12 WELCOME. Settings replay (`_force_start` / enabled=true) still
+	# starts the 12-step guide.
+	if (
+		bool(_walk_progress.get("completed", false))
+		and not _force_start
+		and not bool(_progress.get("enabled", false))
+	):
+		_hide_card()
+		_hide_prompt()
 		return
 	var snap := _snapshot_now()
 	if TutorialGuideDomain.should_show_prompt(snap, _progress) and not _prompt.visible and not _force_start:
@@ -788,10 +802,12 @@ func _has_map_focus_target(result: Dictionary) -> bool:
 
 
 func _on_show_basics() -> void:
-	_progress = TutorialGuideDomain.mark_answered(_progress, true)
+	# Option 1: compact 4-core walkthrough. Do not enable the 12-step GER guide
+	# (mark_answered(true) was leaving enabled=true so Dismiss Guide fell through
+	# to STEP 1/12 WELCOME). Replay / Settings still start the 12-step guide.
+	_progress = TutorialGuideDomain.mark_answered(_progress, false)
 	_progress["reshow_welcome"] = false
 	TutorialGuideDomain.save_cfg(_progress)
-	# Option 1: compact 4-core walkthrough. The 12-step GER guide stays on Replay.
 	_force_start = false
 	_hide_prompt()
 	start_4core_walkthrough()
@@ -951,7 +967,7 @@ func _snapshot_now() -> Dictionary:
 	if _begin_msec > 0:
 		minutes = float(Time.get_ticks_msec() - _begin_msec) / 60000.0
 	var mode := _current_map_mode()
-	return {
+	var out := {
 		"guide_active": bool(_progress.get("enabled", false)) or _force_start or TutorialGuideDomain.env_tutorial() == 1,
 		"world_map_present": _find_named("WorldMap") != null,
 		"title_open": _title_is_open(),
@@ -995,6 +1011,9 @@ func _snapshot_now() -> Dictionary:
 		"campaign_end_open": _end_screen_open(),
 		"dad_build": _dad_on(),
 	}
+	for k in _test_snapshot_overlay.keys():
+		out[k] = _test_snapshot_overlay[k]
+	return out
 
 
 func _watch_owner_flips() -> void:
@@ -2009,6 +2028,44 @@ func dismiss_4core_walkthrough() -> void:
 	_walk_active = false
 	_hide_walkthrough()
 	_reset_walkthrough_runtime()
+	_suppress_legacy_12_step_after_4core()
+
+
+func set_test_snapshot_overlay(overlay: Dictionary) -> void:
+	_test_snapshot_overlay = overlay.duplicate(true)
+
+
+func clear_test_snapshot_overlay() -> void:
+	_test_snapshot_overlay.clear()
+
+
+func is_legacy_12_step_visible() -> bool:
+	if _overlay_blocks_guide():
+		return false
+	if _layer != null and not _layer.visible:
+		return false
+	if _host != null and not _host.visible:
+		return false
+	return (
+		_card != null
+		and is_instance_valid(_card)
+		and _card.visible
+		and _card.is_visible_in_tree()
+	)
+
+
+func _suppress_legacy_12_step_after_4core() -> void:
+	# Persist so Esc, map clicks, the next `_eval_now` tick, and
+	# Return-to-Title → New Game cannot reopen STEP 1/12. Settings replay
+	# (`replay` / `set_guide_enabled(true)`) still clears these flags.
+	_progress["answered"] = true
+	_progress["enabled"] = false
+	_progress["completed"] = true
+	_progress["reshow_welcome"] = false
+	_force_start = false
+	TutorialGuideDomain.save_cfg(_progress)
+	_hide_card()
+	_hide_prompt()
 
 
 func is_4core_walkthrough_visible() -> bool:
@@ -2187,6 +2244,7 @@ func _eval_walkthrough() -> void:
 	if not bool(result.get("visible", false)):
 		if bool(_walk_progress.get("completed", false)):
 			_walk_active = false
+			_suppress_legacy_12_step_after_4core()
 		_hide_walkthrough()
 		return
 	var sid := str(result.get("step_id", ""))
@@ -2198,6 +2256,7 @@ func _eval_walkthrough() -> void:
 		if bool(_walk_progress.get("completed", false)):
 			_walk_active = false
 			_hide_walkthrough()
+			_suppress_legacy_12_step_after_4core()
 			return
 		result = FirstSessionWalkthroughDomain.evaluate(_walkthrough_snapshot(), _walk_progress)
 		if not bool(result.get("visible", false)):
@@ -2463,6 +2522,14 @@ func _finish_boot_closed_start() -> void:
 	if FirstSessionWalkthroughDomain.should_auto_start(_walkthrough_snapshot(), _walk_progress):
 		start_4core_walkthrough()
 		return
+	if (
+		bool(_walk_progress.get("completed", false))
+		and not _force_start
+		and not bool(_progress.get("enabled", false))
+	):
+		_hide_card()
+		_hide_prompt()
+		return
 	if TutorialGuideDomain.should_auto_start(_snapshot_now(), _progress) or _force_start:
 		_eval_now()
 
@@ -2590,6 +2657,19 @@ func _handoff_after_briefing() -> void:
 	var snap := _snapshot_now()
 	var tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
 	var has := TutorialGuideDomain.has_guide_for(tag, bool(snap.get("dad_build", false)))
+	if (
+		bool(_walk_progress.get("completed", false))
+		and not _force_start
+		and not bool(_progress.get("enabled", false))
+	):
+		_hide_card()
+		_hide_prompt()
+		if _clock_is_paused():
+			_toast_paused_ready()
+		return
+	if FirstSessionWalkthroughDomain.should_auto_start(_walkthrough_snapshot(), _walk_progress):
+		start_4core_walkthrough()
+		return
 	# Dedupe P1 #13: Italy already received its 1936 opening briefing; if the guide auto-starts, go straight to it with no redundant pause notice.
 	if has and (TutorialGuideDomain.should_auto_start(snap, _progress) or _force_start):
 		_eval_now()
