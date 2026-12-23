@@ -5,8 +5,8 @@ extends Node
 
 signal news_posted(entry: Dictionary)
 
-const MAX_NEWS_ITEMS := 40
-const TOAST_DURATION_SEC := 6.0
+const MAX_NEWS_ITEMS := 80
+const TOAST_DURATION_SEC := 12.0
 const TOAST_LAYER_DEFAULT := 90
 ## Above FirstSessionGuide (118), below the campaign end screen (125).
 const READY_NOTICE_LAYER := 119
@@ -44,10 +44,12 @@ var force_toast_ui: bool = false
 var force_live_f5_toast_path: bool = false
 ## After campaign_end latches: no new event windows (retirement, replacement).
 var _campaign_end_hold: bool = false
+var _playtest_hud_host: Node = null
 
 
 func _ready() -> void:
 	_ensure_toast_layer()
+	_ensure_playtest_hud()
 	_connect_leader_signals()
 	if _riot_crowd_icon == null:
 		_riot_crowd_icon = load("res://assets/graphics/icons/events/riot_crowd_64.png") as Texture2D
@@ -69,6 +71,40 @@ func _ready() -> void:
 		_versailles_icon = load("res://assets/graphics/icons/peace/versailles_alt_1919_peace_64.png") as Texture2D
 		if _versailles_icon == null:
 			_versailles_icon = load("res://assets/graphics/icons/peace/versailles_treaty.png") as Texture2D
+
+
+func _ensure_playtest_hud() -> void:
+	if _playtest_hud_host != null and is_instance_valid(_playtest_hud_host):
+		return
+	var scr: GDScript = load("res://scripts/ui/PlaytestHudHost.gd") as GDScript
+	if scr == null:
+		return
+	_playtest_hud_host = scr.new()
+	_playtest_hud_host.name = "PlaytestHudHost"
+	add_child(_playtest_hud_host)
+
+
+func toggle_notification_log() -> void:
+	_ensure_playtest_hud()
+	if _playtest_hud_host != null and _playtest_hud_host.has_method("toggle_log"):
+		_playtest_hud_host.call("toggle_log")
+
+
+func open_notification_log() -> void:
+	_ensure_playtest_hud()
+	if _playtest_hud_host != null and _playtest_hud_host.has_method("open_log"):
+		_playtest_hud_host.call("open_log")
+
+
+func close_notification_log() -> void:
+	if _playtest_hud_host != null and _playtest_hud_host.has_method("close_log"):
+		_playtest_hud_host.call("close_log")
+
+
+func notification_log_is_open() -> bool:
+	if _playtest_hud_host != null and _playtest_hud_host.has_method("is_log_open"):
+		return bool(_playtest_hud_host.call("is_log_open"))
+	return false
 
 
 func _connect_leader_signals() -> void:
@@ -137,11 +173,15 @@ func _eoa_flush(msg: String) -> void:
 		OS.call("flush_stdout")
 
 
-func show_toast(message: String, duration_sec: float = 3.0, is_error: bool = false, is_important: bool = false, on_respond: Callable = Callable()) -> void:
+func show_toast(message: String, duration_sec: float = 6.0, is_error: bool = false, is_important: bool = false, on_respond: Callable = Callable()) -> void:
 	# Same skip as post_news: headless -s toast timers + CanvasLayer hung
 	# CompleteTest after spine 91% (and Maginot after RESULT=PASS).
 	_play_toast_sfx(is_error)
 	_eoa_flush("EOA_SMOKE_SPINE_BISECT who=LeaderEventUI.show_toast.enter")
+	_record_simple_notice(message, is_error)
+	if not NotificationFilter.should_toast_simple(message, is_error):
+		_eoa_flush("EOA_SMOKE_SPINE_BISECT who=LeaderEventUI.show_toast.filtered")
+		return
 	if _should_skip_toast_ui():
 		_eoa_flush("EOA_SMOKE_SPINE_BISECT who=LeaderEventUI.show_toast.skip")
 		return
@@ -298,7 +338,7 @@ func show_toast(message: String, duration_sec: float = 3.0, is_error: bool = fal
 		)
 	_trim_toast_stack_to(4)
 
-	_arm_toast_timeout(panel, duration_sec)
+	_arm_toast_timeout(panel, NotificationPreferences.effective_simple_duration(duration_sec))
 	_eoa_flush("EOA_SMOKE_SPINE_BISECT who=LeaderEventUI.show_toast.exit")
 
 
@@ -379,9 +419,7 @@ func post_news(title: String, body: String, category: String = "general", always
 		"time": Time.get_unix_time_from_system(),
 		"always_show": always_show,
 	}
-	news_history.append(entry)
-	if news_history.size() > MAX_NEWS_ITEMS:
-		news_history.pop_front()
+	_append_news_history(entry)
 	news_posted.emit(entry)
 	if str(title).strip_edges() == "Province captured" or "Province captured" in str(body):
 		print(
@@ -398,6 +436,8 @@ func post_news(title: String, body: String, category: String = "general", always
 	if _should_skip_toast_ui():
 		return
 	if _should_coalesce_live_f5_combat_toast(category, always_show):
+		return
+	if not NotificationFilter.should_toast(entry):
 		return
 	_show_toast(entry)
 
@@ -638,15 +678,42 @@ func _show_toast(entry: Dictionary) -> void:
 	_trim_live_f5_toast_stack()
 	_trim_toast_stack_to(4)
 
-	_arm_toast_timeout(panel, TOAST_DURATION_SEC)
+	_arm_toast_timeout(panel, NotificationPreferences.effective_news_duration())
 	dismiss_button.button_down.connect(_on_notice_close_button_down)
 	dismiss_button.pressed.connect(_user_close_toast.bind(weakref(panel)))
+
+
+func _append_news_history(entry: Dictionary) -> void:
+	news_history.append(entry)
+	if news_history.size() > MAX_NEWS_ITEMS:
+		news_history.pop_front()
+
+
+func _record_simple_notice(message: String, is_error: bool) -> void:
+	var msg := message.strip_edges()
+	if msg.is_empty():
+		return
+	var year := 1936
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_current_year"):
+		year = LeaderManager.get_current_year()
+	var entry := {
+		"title": "Error" if is_error else "Notice",
+		"body": msg,
+		"category": "error" if is_error else "system",
+		"year": year,
+		"time": Time.get_unix_time_from_system(),
+		"always_show": is_error,
+	}
+	_append_news_history(entry)
+	news_posted.emit(entry)
 
 
 func _arm_toast_timeout(panel: PanelContainer, duration_sec: float) -> void:
 	# Bind WeakRef, never the Control itself. A typed PanelContainer callback
 	# on a freed toast is Godot "Cannot convert argument 1 from Object to Object".
 	if panel == null or not is_instance_valid(panel):
+		return
+	if duration_sec < 0.0:
 		return
 	var wr: WeakRef = weakref(panel)
 	var tree: SceneTree = get_tree()
