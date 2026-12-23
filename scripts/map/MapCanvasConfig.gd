@@ -195,20 +195,20 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(20.0, 4067.19, 665.71),  # 711486 Shetland Islands
 	Vector3(6.0, 2566.10, 1908.60),  # 800625 Puerto Rico West
 	Vector3(34.0, 2604.66, 1908.62),  # 800696 Puerto Rico East
-	Vector3(36.0, 3728.16, 2118.74),  # 901949 Bolama
+	Vector3(64.0, 3728.44, 2117.98),  # 901949 Bolama
 	Vector3(19.0, 4293.31, 2342.33),  # 902122 Equatorial Guinea North
-	Vector3(60.0, 4865.59, 1405.60),  # 902130 Northern Cyprus
-	Vector3(36.0, 2525.97, 2085.87),  # 902301 Curaçao
+	Vector3(81.0, 4865.65, 1405.56),  # 902130 Northern Cyprus
+	Vector3(55.0, 2526.21, 2085.97),  # 902301 Curaçao
 	Vector3(25.0, 2503.39, 2076.46),  # 902302 Aruba
 	Vector3(36.0, 2814.09, 1061.99),  # 902388 Miquelon-Langlade
 	Vector3(36.0, 696.07, 2965.65),  # 902395 Windward Islands
 	Vector3(36.0, 932.30, 2733.10),  # 902396 Marquesas Islands
 	Vector3(32.0, 515.09, 2390.66),  # 902397 Kiribati
-	Vector3(18.0, 2700.83, 2138.64),  # 902398 Trinidad and Tobago South
+	Vector3(63.0, 2700.62, 2138.25),  # 902398 Trinidad and Tobago South
 	Vector3(31.0, 2716.59, 2113.00),  # 902405 Eastern Tobago
 	Vector3(8.0, 2699.50, 1987.50),  # 902406 Saint Andrew
 	Vector3(25.0, 2621.97, 1922.61),  # 902407 Saint Croix
-	Vector3(76.0, 2582.89, 1908.37),  # 902408 Puerto Rico
+	Vector3(200.0, 2582.84, 1908.32),  # 902408 Puerto Rico
 	Vector3(57.0, 2246.80, 1876.09),  # 902422 Cayman Islands
 	Vector3(53.0, 5767.95, 4009.23),  # 902423 Heard Island and McDonald Islands
 	Vector3(20.0, 5273.12, 3812.06),  # 902425 Archipel des Crozet
@@ -216,7 +216,7 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(24.0, 5404.34, 3045.03),  # 902428 Mauritius South
 	Vector3(12.0, 5092.87, 2799.21),  # 902434 Comoros
 	Vector3(36.0, 4246.65, 2438.92),  # 902437 São Tomé
-	Vector3(19.0, 3561.11, 1990.11),  # 902438 Cape Verde South
+	Vector3(59.0, 3561.14, 1990.29),  # 902438 Cape Verde South
 	Vector3(21.0, 3546.19, 1949.73),  # 902442 Cape Verde North
 	Vector3(46.0, 4047.10, 995.14),  # 902447 Jersey
 	Vector3(62.0, 3992.35, 847.60),  # 902448 Isle of Man
@@ -224,7 +224,7 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(53.0, 4548.62, 673.77),  # 902450 Jomala
 	Vector3(23.0, 4553.69, 676.40),  # 902451 Lemland
 	Vector3(36.0, 3940.39, 612.28),  # 902452 Eysturoyar
-	Vector3(16.0, 6455.15, 2406.10),  # 902453 South West
+	Vector3(122.0, 6454.25, 2403.75),  # 902453 South West
 	Vector3(19.0, 172.76, 2847.07),  # 902458 Samoa West
 	Vector3(26.0, 191.69, 2857.15),  # 902462 Atua
 	Vector3(16.0, 185.94, 2855.42),  # 902463 Samoa East
@@ -235,51 +235,51 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(11.0, 7934.60, 2982.76),  # 902478 Vanuatu South
 	Vector3(35.0, 230.50, 3006.41),  # 902484 Niue
 	Vector3(26.0, 7389.44, 2048.86),  # 902485 Guam
-	Vector3(11.0, 6206.99, 2076.42),  # 902716 Andaman and Nicobar Islands
-	Vector3(24.0, 6229.90, 2238.10),  # 902718 Nicobars
+	Vector3(80.0, 6207.11, 2076.05),  # 902716 Andaman and Nicobar Islands
+	Vector3(64.0, 6229.83, 2238.10),  # 902718 Nicobars
 	Vector3(26.0, 5734.89, 2116.58),  # 902746 Lakshadweep
-	Vector3(30.0, 6310.60, 2406.59),  # 902787 Nias Utara
+	Vector3(149.0, 6315.62, 2413.61),  # 902787 Nias Utara
 	Vector3(24.0, 6933.52, 2689.18),  # 902791 Alor
 	Vector3(34.0, 6934.16, 2498.75),  # 902798 Pulau Taliabu
-	Vector3(52.0, 6553.83, 2531.00),  # 902807 Belitung Timur
+	Vector3(133.0, 6550.87, 2530.38),  # 902807 Belitung Timur
 	Vector3(46.0, 7189.56, 2474.20),  # 902814 Biak Numfor
-	Vector3(26.0, 6472.55, 2414.31),  # 902816 Bintan
+	Vector3(81.0, 6472.75, 2414.61),  # 902816 Bintan
 	Vector3(52.0, 6978.79, 2542.54),  # 902822 Buru
 	Vector3(62.0, 6974.70, 2550.34),  # 902823 Buru Selatan
 	Vector3(48.0, 6892.32, 2601.71),  # 902824 Buton
 	Vector3(18.0, 6881.48, 2601.04),  # 902825 Buton Tengah
 	Vector3(42.0, 6894.30, 2583.52),  # 902826 Buton Utara
 	Vector3(52.0, 6997.90, 2462.62),  # 902834 Halmahera Selatan
-	Vector3(34.0, 6437.09, 2415.50),  # 902841 Kepulauan Meranti
-	Vector3(12.0, 6501.77, 2359.14),  # 902844 Kepulauan Anambas
+	Vector3(154.0, 6434.11, 2417.45),  # 902841 Kepulauan Meranti
+	Vector3(39.0, 6501.63, 2358.74),  # 902844 Kepulauan Anambas
 	Vector3(44.0, 7150.29, 2639.02),  # 902845 Kepulauan Aru
-	Vector3(56.0, 6346.46, 2485.64),  # 902846 Kepulauan Mentawai
+	Vector3(164.0, 6346.51, 2485.68),  # 902846 Kepulauan Mentawai
 	Vector3(20.0, 6952.11, 2340.56),  # 902847 Kepulauan Sangihe
 	Vector3(30.0, 6980.20, 2319.20),  # 902848 Kepulauan Talaud
 	Vector3(16.0, 7012.86, 2553.68),  # 902852 Kota Ambon
 	Vector3(14.0, 7123.83, 2606.26),  # 902863 Maluku Tenggara
-	Vector3(38.0, 6476.98, 2450.27),  # 902865 Lingga
+	Vector3(71.0, 6477.14, 2450.21),  # 902865 Lingga
 	Vector3(56.0, 6969.30, 2674.38),  # 902869 Maluku Barat Daya
 	Vector3(62.0, 7085.39, 2668.67),  # 902871 Maluku Tenggara Barat
-	Vector3(46.0, 6557.43, 2329.96),  # 902874 Natuna
+	Vector3(95.0, 6557.48, 2329.60),  # 902874 Natuna
 	Vector3(38.0, 7018.23, 2377.03),  # 902877 Pulau Morotai
 	Vector3(18.0, 6868.42, 2755.29),  # 902879 Sabu Raijua
 	Vector3(46.0, 6720.17, 2648.79),  # 902883 Sumenep
 	Vector3(114.0, 2656.20, 1078.44),  # 903016 Prince Edward Island / Île-du
 	Vector3(70.0, 6499.02, 2754.12),  # 903137 Christmas Island
 	Vector3(36.0, 1607.34, 3244.17),  # 903789 Easter Island Province
-	Vector3(33.0, 6972.67, 1334.84),  # 903942 Ganghwa-gun
-	Vector3(28.0, 6974.45, 1460.19),  # 903943 Jeju-si
+	Vector3(90.0, 6978.25, 1338.44),  # 903942 Ganghwa-gun
+	Vector3(76.0, 6975.06, 1461.61),  # 903943 Jeju-si
 	Vector3(44.0, 6932.20, 1327.07),  # 903944 Ongjin-gun
-	Vector3(19.0, 7072.84, 1340.58),  # 903946 Ulleung-gun
+	Vector3(22.0, 7072.92, 1340.48),  # 903946 Ulleung-gun
 	Vector3(55.0, 6789.04, 1724.79),  # 903981 Jinhu
 	Vector3(62.0, 7006.79, 1664.73),  # 904030 Okinawa Prefecture
 	Vector3(18.0, 79.13, 3742.00),  # 904041 Chatham Islands Territory
-	Vector3(77.0, 6521.18, 2188.91),  # 904617 Con Dao
+	Vector3(65.0, 6521.18, 2188.75),  # 904617 Con Dao
 	Vector3(49.0, 6643.81, 1963.58),  # 904626 Hoang Sa
-	Vector3(26.0, 6461.74, 2142.68),  # 904631 Phu Quoc
+	Vector3(51.0, 6461.77, 2142.72),  # 904631 Phu Quoc
 	Vector3(39.0, 6674.39, 2203.03),  # 904632 Truong Sa
-	Vector3(18.0, 6540.44, 1821.68),  # 904633 Van Don
+	Vector3(121.0, 6537.29, 1822.84),  # 904633 Van Don
 	Vector3(144.0, 6872.48, 2251.76),  # 904642 Basilan
 	Vector3(67.0, 6867.61, 1833.62),  # 904644 Batanes
 	Vector3(16.0, 6927.93, 2103.75),  # 904647 Biliran
@@ -298,7 +298,7 @@ const SMALL_TRUE_ISLAND_SIGNATURES: Array[Vector3] = [
 	Vector3(40.0, 6940.42, 2141.08),  # 904709 Southern Leyte
 	Vector3(20.0, 6851.63, 2269.01),  # 904711 Sulu
 	Vector3(30.0, 6827.08, 2292.25),  # 904715 Tawi-Tawi
-	Vector3(37.0, 5323.82, 2077.29),  # 905086 Hadibu
+	Vector3(85.0, 5321.35, 2076.74),  # 905086 Hadibu
 	Vector3(46.0, 23.41, 2952.98),  # 905790 Lau
 	Vector3(6.0, 2739.21, 2059.29),  # 905845 Barbados
 	Vector3(6.0, 2707.58, 2032.47),  # 905846 Saint Lucia

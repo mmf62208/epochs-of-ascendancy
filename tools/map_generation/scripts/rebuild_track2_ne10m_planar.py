@@ -869,11 +869,298 @@ def global_uncovered_land_fill(
         "receivers": len(changed),
     }
 
+
+# Stage 8: Regional never-covered NE10m land fill + Kharkiv 906002 + Canada residual faces
+STAGE8_REGIONS: List[Tuple[str, Tuple[float, float, float, float]]] = [
+    ("india_south",    (5580.0, 1450.0, 6260.0, 2360.0)),
+    ("siam_indochina", (6190.0, 1680.0, 6700.0, 2560.0)),
+    ("korea",          (6850.0, 1160.0, 7150.0, 1520.0)),
+    ("caribbean",      (2110.0, 1700.0, 2650.0, 2000.0)),
+    ("central_am",     (2050.0, 1850.0, 2750.0, 2360.0)),
+    ("arabia_yemen",   (4780.0, 1460.0, 5580.0, 2140.0)),
+    ("nw_africa",      (3550.0, 1340.0, 4950.0, 2360.0)),
+]
+
+FEED6_CARIB_IDS: Set[int] = {
+    902405, 902406, 902410, 902411, 902412, 902413, 902414, 902415, 902416,
+    905844, 905845, 905846, 905847, 905848,  # Hong Kong (feed5) + Lesser Antilles (feed6)
+}
+KHARKIV_ID = 906002
+DONETSK_ID = 906102
+KHARKIV_PROBE = (4952.2, 1025.2)
+
+
+def _raster_partition_piece(
+    pc: Polygon,
+    nb_ids: Sequence[int],
+    g_map: Dict[int, Polygon],
+    max_dim: int = 650,
+) -> Dict[int, List[Polygon]]:
+    """Partition an uncovered NE10m polygon among touching neighbor provinces via fast EDT."""
+    from scipy.ndimage import distance_transform_edt
+    import rasterio.features
+    from rasterio.transform import from_bounds
+
+    bx0, by0, bx1, by1 = pc.bounds
+    pad = 2.0
+    bx0 -= pad
+    by0 -= pad
+    bx1 += pad
+    by1 += pad
+    w_u = bx1 - bx0
+    h_u = by1 - by0
+    res = max(0.5, max(w_u, h_u) / float(max_dim))
+    cols = max(4, int(math.ceil(w_u / res)))
+    rows = max(4, int(math.ceil(h_u / res)))
+    transform = from_bounds(bx0, by0, bx1, by1, cols, rows)
+    clip_box = sh_box(bx0, by0, bx1, by1)
+    shapes_in = []
+    for k, pid in enumerate(nb_ids, start=1):
+        g = g_map[pid].intersection(clip_box)
+        if not g.is_empty:
+            shapes_in.append((g, k))
+    if not shapes_in:
+        return {}
+    labels = rasterio.features.rasterize(
+        shapes_in,
+        out_shape=(rows, cols),
+        transform=transform,
+        fill=0,
+        dtype=np.int32,
+        all_touched=True,
+    )
+    if np.all(labels == 0):
+        return {}
+    idx = distance_transform_edt(labels == 0, return_distances=False, return_indices=True)
+    nearest = labels[idx[0], idx[1]]
+    out: Dict[int, List[Polygon]] = defaultdict(list)
+    for geom_dict, val in rasterio.features.shapes(nearest.astype(np.int32), transform=transform):
+        k = int(val)
+        if k <= 0 or k > len(nb_ids):
+            continue
+        zone = make_valid(shape(geom_dict))
+        part = make_valid(pc.intersection(zone))
+        for p in extract_polygons(part):
+            if p.area >= 0.05:
+                out[nb_ids[k - 1]].append(p)
+    return out
+
+
+def stage8_regional_never_covered_fill_and_fix1(
+    rings: Dict[int, List[List[float]]],
+    land_ids: List[int],
+    sea_ids: List[int],
+    sources: Dict[int, str],
+    ne_polys: List[Polygon],
+) -> Dict[str, object]:
+    """Fix Round 1: fill never-covered NE10m land in 7 target regions, restore Kharkiv 906002,
+    and close the 2 enclosed Canadian residual faces >= 5 px^2."""
+    t_s8 = time.time()
+    protected: Set[int] = (
+        set(STRAIT_PROTECTED_IDS)
+        | {711520}
+        | FEED6_CARIB_IDS
+        | {pid for pid in land_ids if sources.get(pid) == NUTS_SOURCE}
+    )
+    ne_tree = STRtree(ne_polys)
+    g_map: Dict[int, Polygon] = {pid: make_valid(Polygon(rings[pid])) for pid in land_ids}
+    changed: Set[int] = set()
+    region_stats: Dict[str, Dict[str, float]] = {}
+
+    for rname, bx in STAGE8_REGIONS:
+        w = sh_box(*bx)
+        ne_r = unary_union([make_valid(ne_polys[int(i)].intersection(w)) for i in ne_tree.query(w)])
+        arr = [g_map[i] for i in land_ids]
+        tr = STRtree(arr)
+        land_r = unary_union([make_valid(arr[int(i)].intersection(w)) for i in tr.query(w)])
+        unc = make_valid(ne_r.difference(land_r))
+        unc_before = float(unc.area)
+        pcs = [p for p in extract_polygons(unc) if p.area >= 0.5]
+
+        adds: Dict[int, List[Polygon]] = defaultdict(list)
+        deferred: List[Polygon] = []
+        for pc in pcs:
+            nb = [
+                land_ids[int(j)]
+                for j in tr.query(pc.buffer(0.5))
+                if land_ids[int(j)] not in protected and arr[int(j)].distance(pc) <= 0.5
+            ]
+            if not nb:
+                continue  # skip detached non-touching islands (no corridors over water)
+            if len(nb) == 1:
+                adds[nb[0]].append(pc)
+            else:
+                parts = _raster_partition_piece(pc, nb, g_map)
+                for pid, plist in parts.items():
+                    for p in plist:
+                        if p.distance(g_map[pid]) <= 0.5:
+                            adds[pid].append(p)
+                        else:
+                            deferred.append(p)
+
+        for _it in range(6):
+            if not deferred:
+                break
+            cur_ids = sorted(adds.keys())
+            if not cur_ids:
+                break
+            cur_arr = [make_valid(unary_union([g_map[i]] + adds[i])) for i in cur_ids]
+            cur_tr = STRtree(cur_arr)
+            nxt: List[Polygon] = []
+            for p in deferred:
+                touch = [
+                    cur_ids[int(j)]
+                    for j in cur_tr.query(p.buffer(0.5))
+                    if cur_arr[int(j)].distance(p) <= 0.5
+                ]
+                if touch:
+                    best_n = max(
+                        touch,
+                        key=lambda n: cur_arr[cur_ids.index(n)].buffer(0.3).intersection(p.buffer(0.3)).area,
+                    )
+                    adds[best_n].append(p)
+                else:
+                    nxt.append(p)
+            if len(nxt) == len(deferred):
+                break
+            deferred = nxt
+
+        for pid, plist in adds.items():
+            g = make_valid(unary_union([g_map[pid]] + [a.buffer(0.03, join_style=2) for a in plist]))
+            g = make_valid(g.intersection(unary_union([g_map[pid], ne_r])))
+            best = pick_best_polygon(g)
+            if best is not None and best.area > g_map[pid].area:
+                g_map[pid] = best
+                changed.add(pid)
+
+        region_stats[rname] = {
+            "ne_area": round(float(ne_r.area), 1),
+            "unc_before": round(unc_before, 1),
+            "provs_updated": len(adds),
+        }
+
+    # Kharkiv 906002 restoration for headless_b4_dark_gaps1 (sov_38e_45n)
+    pt = Point(*KHARKIV_PROBE)
+    if not g_map[KHARKIV_ID].contains(pt) and g_map[DONETSK_ID].contains(pt):
+        p_kh, _ = nearest_points(g_map[KHARKIV_ID], pt)
+        corridor = LineString([p_kh, pt]).buffer(7.0, cap_style=1, join_style=1)
+        claim = make_valid(corridor.intersection(g_map[DONETSK_ID]))
+        if not claim.is_empty:
+            g_map[KHARKIV_ID] = pick_best_polygon(make_valid(g_map[KHARKIV_ID].union(claim.buffer(0.05))))
+            g_map[DONETSK_ID] = pick_best_polygon(
+                make_valid(g_map[DONETSK_ID].difference(g_map[KHARKIV_ID].buffer(0.02)))
+            )
+            changed.add(KHARKIV_ID)
+            changed.add(DONETSK_ID)
+
+    # Canada enclosed residual gaps >= 5.0 px^2 (test_canada_residual_faces)
+    can_win = sh_box(1850.0, 950.0, 2600.0, 1250.0)
+    can_land = [pid for pid in land_ids if g_map[pid].intersects(can_win)]
+    can_sea = [Polygon(rings[pid]) for pid in sea_ids if Polygon(rings[pid]).intersects(can_win)]
+    canada_holes_closed = 0
+    for _can_pass in range(2):
+        can_u = unary_union([g_map[pid] for pid in can_land] + can_sea)
+        closed_this = 0
+        for poly in extract_polygons(can_u):
+            for interior in poly.interiors:
+                hpoly = make_valid(Polygon(interior))
+                if hpoly.area < 4.9:
+                    continue
+                surr = [
+                    pid
+                    for pid in can_land
+                    if g_map[pid].distance(hpoly) <= 0.35
+                ]
+                if not surr:
+                    continue
+                if len(surr) == 1:
+                    parts = {surr[0]: [hpoly]}
+                else:
+                    parts = _raster_partition_piece(hpoly, surr, g_map, max_dim=500)
+                for target, plist in parts.items():
+                    if not plist:
+                        continue
+                    g_map[target] = pick_best_polygon(
+                        make_valid(unary_union([g_map[target]] + [q.buffer(0.05, join_style=2) for q in plist]))
+                    )
+                    changed.add(target)
+                closed_this += 1
+                canada_holes_closed += 1
+        if closed_this == 0:
+            break
+
+    # Overlap cleanup on changed provinces before rounding
+    for _rnd in range(5):
+        arr = [g_map[i] for i in land_ids]
+        tr = STRtree(arr)
+        bad = 0
+        for pid in sorted(changed):
+            pa = g_map[pid]
+            for j in tr.query(pa):
+                nid = land_ids[int(j)]
+                if nid == pid:
+                    continue
+                pb = g_map[nid]
+                if pa.intersects(pb) and pa.intersection(pb).area > 0.0005:
+                    bad += 1
+                    ps = extract_polygons(make_valid(pa.difference(pb.buffer(0.015))))
+                    if ps:
+                        g_map[pid] = max(ps, key=lambda p: p.area)
+                        pa = g_map[pid]
+        if bad == 0:
+            break
+
+    # Serialize rounded rings (preserving non-placeholder vertex count)
+    for pid in sorted(changed):
+        p = eliminate_holes_with_slit(pick_best_polygon(make_valid(g_map[pid])))
+        pts = round_ring(p.exterior.coords, decimals=2)
+        if not (len(pts) >= 3 and Polygon(pts).is_valid and Polygon(pts).area > 0.01):
+            pts = clean_rounded_ring(g_map[pid], preserve_exact=True)
+        if len(pts) in (36, 72) and len(rings[pid]) not in (36, 72):
+            k = max(
+                range(len(pts)),
+                key=lambda i: (pts[i][0] - pts[(i + 1) % len(pts)][0]) ** 2
+                + (pts[i][1] - pts[(i + 1) % len(pts)][1]) ** 2,
+            )
+            a, b = pts[k], pts[(k + 1) % len(pts)]
+            mid = [round((a[0] + b[0]) / 2, 2), round((a[1] + b[1]) / 2, 2)]
+            cand = pts[: k + 1] + [mid] + pts[k + 1:]
+            if Polygon(cand).is_valid:
+                pts = cand
+        rings[pid] = pts
+
+    # Post-round overlap cleanup on exact serialized rings
+    post_round_overlap_cleanup(rings, land_ids, STRAIT_PROTECTED_IDS, max_rounds=6)
+
+    # Measure final regional coverage
+    g_final = {pid: Polygon(rings[pid]) for pid in land_ids}
+    arr_f = [g_final[i] for i in land_ids]
+    tr_f = STRtree(arr_f)
+    for rname, bx in STAGE8_REGIONS:
+        w = sh_box(*bx)
+        ne_r = unary_union([make_valid(ne_polys[int(i)].intersection(w)) for i in ne_tree.query(w)])
+        land_r = unary_union([make_valid(arr_f[int(i)].intersection(w)) for i in tr_f.query(w)])
+        unc_after = float(make_valid(ne_r.difference(land_r)).area)
+        region_stats[rname]["unc_after"] = round(unc_after, 1)
+        ne_a = max(float(ne_r.area), 1.0)
+        region_stats[rname]["pct_before"] = round(100.0 * region_stats[rname]["unc_before"] / ne_a, 2)
+        region_stats[rname]["pct_after"] = round(100.0 * unc_after / ne_a, 2)
+
+    return {
+        "changed_provs": len(changed),
+        "canada_holes_closed": canada_holes_closed,
+        "kharkiv_contains_probe": bool(g_final[KHARKIV_ID].contains(pt)),
+        "elapsed_s": round(time.time() - t_s8, 2),
+        "regions": region_stats,
+    }
+
+
 def run_rebuild(
     geom_in: Path = GEOM_PATH,
     geom_out: Path = GEOM_PATH,
     ne_path: Optional[Path] = None,
     dry_run: bool = False,
+    stage8_only: bool = False,
 ) -> Dict[str, object]:
     t0 = time.time()
     if ne_path is None:
@@ -904,6 +1191,73 @@ def run_rebuild(
     # Reference coverage of the input board (before any rebuild stage), used by
     # the stage 7 global uncovered-land fill.
     ref_land_polys: Dict[int, Polygon] = {}
+
+    if stage8_only:
+        rings = {}
+        for p in provs:
+            pid = int(p["id"])
+            b = base_by_id.get(pid, {})
+            is_sea = bool(
+                b.get("is_sea") or b.get("domain") == "sea" or b.get("terrain") == "ocean" or pid >= 950000
+            )
+            sources[pid] = str(p.get("meta", {}).get("source", ""))
+            rings[pid] = p["points"]
+            if is_sea:
+                sea_ids.append(pid)
+            else:
+                land_ids.append(pid)
+        stage8_stats = stage8_regional_never_covered_fill_and_fix1(rings, land_ids, sea_ids, sources, ne_polys)
+        print(f"[Track2] Stage 8 (only) Fix Round 1: {stage8_stats}")
+        inv_cnt = sum(1 for pid in land_ids + sea_ids if not Polygon(rings[pid]).is_valid)
+        l_polys = [Polygon(rings[pid]) for pid in land_ids]
+        l_tree = STRtree(l_polys)
+        ov_pairs = 0
+        ov_area = 0.0
+        for i, pid_a in enumerate(land_ids):
+            pa = l_polys[i]
+            for j in l_tree.query(pa):
+                if j <= i:
+                    continue
+                pb = l_polys[j]
+                if pa.intersects(pb):
+                    ia = pa.intersection(pb).area
+                    if ia > 0.01:
+                        ov_pairs += 1
+                        ov_area += ia
+        messina_d = inflate_poly(rings[710907]).distance(inflate_poly(rings[710910]))
+        bonifacio_w = inflate_poly(rings[710801]).distance(inflate_poly(rings[710917])) * THEATER_SCALE
+        dard_w = inflate_poly(rings[711255]).distance(inflate_poly(rings[711259])) * THEATER_SCALE
+        if inv_cnt != 0:
+            raise AssertionError(f"Expected 0 invalid polygons, got {inv_cnt}")
+        if ov_pairs != 0:
+            raise AssertionError(f"Expected 0 pairwise overlaps > 0.01 u2, got {ov_pairs} (area={ov_area:.4f})")
+        updated_anchors = 0
+        for p in provs:
+            pid = int(p["id"])
+            p["points"] = rings[pid]
+            poly = Polygon(rings[pid])
+            anc = p.get("label_anchor")
+            if isinstance(anc, (list, tuple)) and len(anc) >= 2:
+                if not poly.contains(Point(float(anc[0]), float(anc[1]))):
+                    rp = poly.representative_point()
+                    p["label_anchor"] = [round(rp.x, 2), round(rp.y, 2)]
+                    updated_anchors += 1
+        if not dry_run:
+            with open(geom_out, "w", encoding="utf-8") as f:
+                json.dump(geom_doc, f, separators=(",", ":"))
+            print(f"[Track2] Wrote {geom_out} (updated {updated_anchors} label_anchors) in {time.time()-t0:.1f}s.")
+        return {
+            "total_provinces": len(provs),
+            "invalid": inv_cnt,
+            "raw_overlap_pairs": ov_pairs,
+            "raw_overlap_area": ov_area,
+            "messina_canvas_dist": round(messina_d, 3),
+            "bonifacio_world_px": round(bonifacio_w, 3),
+            "dardanelles_world_px": round(dard_w, 3),
+            "updated_anchors": updated_anchors,
+            "stage8": stage8_stats,
+            "total_vertices": sum(len(p["points"]) for p in provs),
+        }
 
     # Stage 1: Classify & repair all invalid polygons (land & sea)
     for p in provs:
@@ -1103,6 +1457,10 @@ def run_rebuild(
     fill_stats = global_uncovered_land_fill(ref_land_polys, rings, land_ids, ne_polys)
     print(f"[Track2] Stage 7 global uncovered-land fill: {fill_stats}")
 
+    # Stage 8: regional never-covered NE10m land fill + Kharkiv 906002 + Canada residual faces
+    stage8_stats = stage8_regional_never_covered_fill_and_fix1(rings, land_ids, sea_ids, sources, ne_polys)
+    print(f"[Track2] Stage 8 Fix Round 1: {stage8_stats}")
+
     # Stage 6: Update provinces payload & label anchors if needed
     updated_anchors = 0
     for p in provs:
@@ -1131,6 +1489,7 @@ def run_rebuild(
         "dardanelles_world_px": round(dard_w, 3),
         "updated_anchors": updated_anchors,
         "global_fill": fill_stats,
+        "stage8": stage8_stats,
         "total_vertices": sum(len(p["points"]) for p in provs),
     }
 
@@ -1141,12 +1500,14 @@ def main() -> None:
     ap.add_argument("--geom-out", type=Path, default=GEOM_PATH)
     ap.add_argument("--ne-land", type=Path, default=None)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--stage8-only", action="store_true")
     args = ap.parse_args()
     stats = run_rebuild(
         geom_in=args.geom_in,
         geom_out=args.geom_out,
         ne_path=args.ne_land,
         dry_run=args.dry_run,
+        stage8_only=args.stage8_only,
     )
     print(json.dumps(stats, indent=2))
 

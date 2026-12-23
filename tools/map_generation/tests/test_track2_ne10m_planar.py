@@ -183,6 +183,52 @@ def _metrics(pts):
     return n, ext, area, c
 
 
+
+    def test_stage8_regional_ne10m_coverage_and_kharkiv_probe(self) -> None:
+        from rebuild_track2_ne10m_planar import KHARKIV_ID, KHARKIV_PROBE, STAGE8_REGIONS
+
+        # Kharkiv 906002 probe (headless_b4_dark_gaps1 sov_38e_45n)
+        pt = Point(*KHARKIV_PROBE)
+        self.assertTrue(self.polys[KHARKIV_ID].contains(pt))
+        self.assertFalse(self.polys[906102].contains(pt))
+
+        # 0 duplicate consecutive vertices worldwide
+        dup = 0
+        for p in self.provs:
+            pts = p["points"]
+            for i in range(len(pts)):
+                a, b = pts[i], pts[(i + 1) % len(pts)]
+                if a[0] == b[0] and a[1] == b[1]:
+                    dup += 1
+        self.assertEqual(dup, 0)
+
+        # Regional NE10m uncovered land thresholds (Fix Round 1)
+        if not DEFAULT_BOX_NE_LAND.is_file():
+            self.skipTest("NE10m GeoJSON not available on this host")
+        ne_polys, ne_tree = load_ne_land_canvas(DEFAULT_BOX_NE_LAND)
+        l_polys = [self.polys[pid] for pid in self.land_ids]
+        l_tree = STRtree(l_polys)
+        max_unc_pct = {
+            "india_south": 1.0,
+            "siam_indochina": 2.5,
+            "korea": 3.0,
+            "caribbean": 5.0,
+            "central_am": 1.5,
+            "arabia_yemen": 1.0,
+            "nw_africa": 1.0,
+        }
+        for rname, bx in STAGE8_REGIONS:
+            w = sh_box(*bx)
+            ne_r = unary_union([ne_polys[int(i)].intersection(w) for i in ne_tree.query(w)])
+            land_r = unary_union([l_polys[int(i)].intersection(w) for i in l_tree.query(w)])
+            unc_pct = 100.0 * ne_r.difference(land_r).area / max(ne_r.area, 1.0)
+            self.assertLessEqual(
+                unc_pct,
+                max_unc_pct[rname],
+                f"Region {rname} uncovered NE10m land {unc_pct:.2f}% > {max_unc_pct[rname]}%",
+            )
+
+
 class Track2IslandOnlyInflationTest(unittest.TestCase):
     """Mirror of MapCanvasConfig.island_inflation_factor() scoped to small true islands."""
 
