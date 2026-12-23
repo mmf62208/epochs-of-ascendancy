@@ -443,6 +443,7 @@ func _apply_responsive_layout() -> void:
 	if menu_button and is_instance_valid(menu_button):
 		menu_button.text = "Menu" if not narrow else "M"
 		menu_button.custom_minimum_size = Vector2(40 if narrow else 56, 28)
+		menu_button.clip_text = false
 		menu_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 		menu_button.tooltip_text = "Command Center\nSave, load, settings, help, policies.\n[Esc] · [Ctrl+S] save · [Ctrl+L] load · [Ctrl+Shift+S] save list"
 
@@ -780,6 +781,7 @@ func _setup_compact_menu() -> void:
 		mb = MenuButton.new()
 		mb.text = "Menu"
 		mb.custom_minimum_size = Vector2(70, 28)
+		mb.clip_text = false
 		menu_container.add_child(mb)
 		menu_button = mb
 	else:
@@ -2247,6 +2249,11 @@ func _apply_search_width(search_w: float) -> void:
 			_shrink_button_box(go, go_w, 28.0, 2.0)
 	if search.has_method("ensure_chrome_visible"):
 		search.call("ensure_chrome_visible", w)
+	# Keep typed Search text from widening the field and squeezing Menu.
+	var hosted_line := search.get_node_or_null("SearchLineEdit") as LineEdit
+	if hosted_line != null and is_instance_valid(hosted_line):
+		hosted_line.expand_to_text_length = false
+		hosted_line.custom_minimum_size.x = maxf(hosted_line.custom_minimum_size.x, 80.0)
 
 
 func _shrink_button_box(btn: BaseButton, w: float, h: float, margin: float) -> void:
@@ -2341,7 +2348,9 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 		_shrink_nav_to(44.0, 26.0)
 		_shrink_clock_buttons()
 		if menu_button != null and is_instance_valid(menu_button):
-			_shrink_button_box(menu_button, 44.0, 26.0, 2.0)
+			# 1280 (below WIDTH_COMPACT but not narrow) keeps "Menu" readable at 56.
+			_shrink_button_box(menu_button, 44.0 if vp_w < WIDTH_NARROW else 56.0, 26.0, 2.0)
+			menu_button.clip_text = false
 			menu_button.add_theme_font_size_override("font_size", 12)
 		_tighten_date_padding()
 	elif vp_w < 1700.0:
@@ -2358,9 +2367,16 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 		_shrink_clock_buttons()
 		_tighten_date_padding()
 		if menu_button != null and is_instance_valid(menu_button):
-			if vp_w < WIDTH_COMPACT:
+			if vp_w < WIDTH_NARROW:
 				menu_button.text = "M"
-			_shrink_button_box(menu_button, 36.0 if vp_w < WIDTH_COMPACT else 48.0, 26.0, 2.0)
+				_shrink_button_box(menu_button, 36.0, 26.0, 2.0)
+			elif vp_w < WIDTH_COMPACT:
+				# Keep the full "Menu" label at 1280 instead of collapsing it.
+				menu_button.text = "Menu"
+				_shrink_button_box(menu_button, 56.0, 26.0, 2.0)
+			else:
+				_shrink_button_box(menu_button, 48.0, 26.0, 2.0)
+			menu_button.clip_text = false
 		guard = 0
 		while _row_min_x() > budget + 0.5 and search_w > SEARCH_WIDTH_FLOOR + 0.5 and guard < 8:
 			search_w = maxf(SEARCH_WIDTH_FLOOR, search_w - 8.0)
