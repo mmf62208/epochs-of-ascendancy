@@ -1,0 +1,121 @@
+{
+  "_comment": "Track 4C Option 1: compact non-blocking first-session walkthrough of the 4 core first-turn actions, plus unpause and save. Separate from data/tutorial/first_session_1936.json (must stay byte-identical). Auto-advances on the real game action. Skip Step / Dismiss Guide never trap the player. UI is a corner card at 1280x800; outer hosts stay MOUSE_FILTER_IGNORE.",
+  "version": 1,
+  "id": "first_session_walkthrough_4core",
+  "option": 1,
+  "label": "First-turn actions",
+  "scenario": {
+    "start_year": 1936
+  },
+  "layout": {
+    "anchor": "bottom_right",
+    "viewport": "1280x800",
+    "card_width": 300,
+    "avoid_map_center": true,
+    "mouse_filter_host": "ignore"
+  },
+  "steps": [
+    {
+      "id": "unit_order",
+      "n": 1,
+      "kind": "action",
+      "accent": "cyan",
+      "category": "Army",
+      "title": "Order a division",
+      "body": "Click one of your division counters, then issue a march or move. The guide advances when the order lands.",
+      "keys": [
+        "Left-click",
+        "March"
+      ],
+      "status": "Waiting: select a unit and give an order",
+      "target": {
+        "kind": "own_unit_chip",
+        "nearest_to": "player_capital"
+      },
+      "trigger": "walkthrough_active",
+      "complete": "unit_ordered OR cue:order_move OR cue:order_attack",
+      "p1_anchor": "bottom_right"
+    },
+    {
+      "id": "factory_production",
+      "n": 2,
+      "kind": "action",
+      "accent": "cyan",
+      "category": "Industry",
+      "title": "Assign a factory",
+      "body": "Open Prod and assign a free factory to a production line. The step completes on the assignment.",
+      "keys": [
+        "Prod"
+      ],
+      "status": "Waiting: assign a factory or production line",
+      "target": {
+        "kind": "node",
+        "path": "TopInfoBar/ContentRow/CenterContainer/ProductionButton"
+      },
+      "trigger": "step_done:unit_order",
+      "complete": "factory_assigned",
+      "p1_anchor": "bottom_right"
+    },
+    {
+      "id": "first_tech",
+      "n": 3,
+      "kind": "action",
+      "accent": "cyan",
+      "category": "Research",
+      "title": "Start a technology",
+      "body": "Open Tech and queue your first research item. The step completes when research starts.",
+      "keys": [
+        "Tech"
+      ],
+      "status": "Waiting: start or queue a technology",
+      "target": {
+        "kind": "node",
+        "path": "TopInfoBar/ContentRow/CenterContainer/TechnologyButton"
+      },
+      "trigger": "step_done:factory_production",
+      "complete": "research_started",
+      "p1_anchor": "bottom_right"
+    },
+    {
+      "id": "assign_agent",
+      "n": 4,
+      "kind": "action",
+      "accent": "cyan",
+      "category": "Agents",
+      "title": "Assign an agent",
+      "body": "Open Agents, select an agent, and assign a mission. The step completes on the assignment.",
+      "keys": [
+        "Agents"
+      ],
+      "status": "Waiting: select an agent and assign a mission",
+      "target": {
+        "kind": "node",
+        "path": "TopInfoBar/ContentRow/CenterContainer/AgentsButton"
+      },
+      "trigger": "step_done:first_tech",
+      "complete": "agent_assigned",
+      "p1_anchor": "bottom_right"
+    },
+    {
+      "id": "unpause_save",
+      "n": 5,
+      "kind": "action",
+      "accent": "cyan",
+      "category": "Clock",
+      "title": "Unpause and save",
+      "body": "Press Space to start the clock, then Ctrl+S to save. Both actions are required.",
+      "keys": [
+        "Space",
+        "Ctrl+S"
+      ],
+      "status": "Waiting: unpause, then save",
+      "target": {
+        "kind": "node",
+        "path": "TopInfoBar/ContentRow/LeftContainer/TimeSpeedContainer"
+      },
+      "trigger": "step_done:assign_agent",
+      "complete": "clock_unpaused AND cue:save_ok",
+      "p1_anchor": "bottom_right"
+    }
+  ]
+}

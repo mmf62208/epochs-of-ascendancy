@@ -8,6 +8,21 @@
 
 ## Recommended Testing Approach
 
+### 0-4c. Track 4C hands-on 4-core walkthrough + loading-screen guard
+
+Option 1 first-session walkthrough: compact bottom-right card at 1280×800 that auto-advances through unit order, factory assignment, first tech, first agent assignment, then unpause+save. Outer hosts stay `MOUSE_FILTER_IGNORE`. Spec lives in `data/tutorial/first_session_walkthrough_4core.json` — **do not edit** `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Return-to-Title → New Game hides the welcome / walkthrough while the loading overlay is up (layer 118 must not paint over layer 80). Auto-start is suppressed in headless / QA / AI-vs-AI (`EOA_WALKTHROUGH_4CORE=1` to force). PR #258 `reset_session_for_new_game` / `_briefing_is_holding_map` / `is_holding_escape` stay. `MapRenderer.gd` unedited. Seed `20fe9063de285f19d4f9b8a105abfd31` untouched.
+
+`HeadlessFirstSessionWalkthrough4cTest` covers domain progression, skip/dismiss, mouse-filter / centre-avoid layout, loading-screen visibility guard, GER json md5, and state_hash stability. Wired on `--quick` after `headless_history_briefing1`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessFirstSessionWalkthrough4cTest.gd
+```
+
+Ship (`cachyos-miniH1`): same command, then `tools/eoa_full_test_gates.sh --quick`. Stay DRAFT / HOLD.
+
 ### 0-p0-rtt-input. P0 Return-to-Title and unit-selection input lockup
 
 M1 RC v2 playtest: after Italy 1936 → Return to Title → Begin as ITA again, WASD / wheel zoom / map clicks were dead. During play around the March 1 autosave, unit selection could stick so neither Esc nor the Units toggle cleared it.

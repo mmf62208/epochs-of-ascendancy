@@ -5,6 +5,7 @@ extends Node
 const LAYER := 118
 const _HistoryBriefingDomain: GDScript = preload("res://scripts/core/HistoryBriefingDomain.gd")
 const _HistoryBriefingPanel: GDScript = preload("res://scripts/ui/tutorial/HistoryBriefingPanel.gd")
+const _CloseReleaseSwallow: GDScript = preload("res://scripts/ui/CloseReleaseSwallow.gd")
 const TICK_S := 0.25
 const FLASH_S := 0.6
 const TOP_CHROME := 56.0
@@ -54,11 +55,30 @@ var _briefing_active: bool = false
 var _briefing_panel: Node = null
 var _briefing_restore_unpause: bool = false
 var _production_opened: bool = false
+var _walk_progress: Dictionary = {}
+var _walk_card: PanelContainer
+var _walk_title: Label
+var _walk_body: Label
+var _walk_status: Label
+var _walk_step_chip: Label
+var _walk_active: bool = false
+var _walk_unit_ordered: bool = false
+var _walk_factory_assigned: bool = false
+var _walk_research_started: bool = false
+var _walk_agent_selected: bool = false
+var _walk_agent_assigned: bool = false
+var _walk_unpaused: bool = false
+var _walk_saved: bool = false
+var _walk_factory_fp: String = ""
+var _walk_agent_screen: bool = false
+var _guide_surfaces_forced_hidden: bool = false
+var _boot_closed_pending: bool = false
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_progress = TutorialGuideDomain.load_cfg()
+	_walk_progress = FirstSessionWalkthroughDomain.load_cfg()
 	_build_layer()
 	var tree := get_tree()
 	if tree != null:
@@ -193,6 +213,7 @@ func _build_layer() -> void:
 	_prompt.show_basics.connect(_on_show_basics)
 	_prompt.know_game.connect(_on_know_game)
 	_host.add_child(_prompt)
+	_build_walkthrough_card()
 
 
 func _connect_signals() -> void:
@@ -206,6 +227,12 @@ func _connect_signals() -> void:
 	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_signal("battle_started"):
 		if not BattleManager.battle_started.is_connected(_on_battle):
 			BattleManager.battle_started.connect(_on_battle)
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_signal("research_started"):
+		if not TechnologyManager.research_started.is_connected(_on_walk_research_started):
+			TechnologyManager.research_started.connect(_on_walk_research_started)
+	if typeof(AgentManager) != TYPE_NIL and AgentManager.has_signal("agent_assigned_to_mission"):
+		if not AgentManager.agent_assigned_to_mission.is_connected(_on_walk_agent_assigned):
+			AgentManager.agent_assigned_to_mission.connect(_on_walk_agent_assigned)
 	_watch_owner_flips()
 
 
@@ -219,6 +246,13 @@ func _on_node_added(n: Node) -> void:
 		call_deferred("_eval_now")
 	elif nm == "ProductionAssignmentScreen":
 		_production_opened = true
+		call_deferred("_eval_now")
+	elif nm == "AgentAssignmentScreen":
+		_walk_agent_screen = true
+		_walk_agent_selected = true
+		note_core_action("agent_selected")
+	elif nm == "LoadingScreen" or n.is_in_group("loading_screen"):
+		_apply_loading_visibility_guard()
 		call_deferred("_eval_now")
 
 
@@ -248,24 +282,17 @@ func _on_boot_closed(result: Dictionary) -> void:
 	else:
 		_progress["reshow_welcome"] = true
 	_reset_runtime_flags()
-	var snap := _snapshot_now()
-	_progress = TutorialGuideDomain.dad_autostart_progress(snap, _progress)
-	var boot_tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
-	var boot_has_guide := TutorialGuideDomain.has_guide_for(boot_tag, true)
-	if bool(snap.get("dad_build", false)) and boot_has_guide and bool(_progress.get("enabled", false)) and not bool(_progress.get("completed", false)):
-		_progress["done_steps"] = []
-		_progress["skipped_steps"] = []
-		_progress["reshow_welcome"] = true
-		_target_tag = _spec_default_target()
-	TutorialGuideDomain.save_cfg(_progress)
-	# M1-B2 history briefing. Additive. Runs before the tutorial prompt.
-	if _try_start_briefing_on_boot():
+	# Return-to-Title → New Game: loading overlay is still up. Keep dad-autostart
+	# / prompt decisions, but do not paint the welcome / walkthrough over it.
+	if _overlay_blocks_guide():
+		_hide_card()
+		_hide_prompt()
+		_hide_walkthrough()
+		_apply_guide_layer_visible(false)
+		_boot_closed_pending = true
+		_prepare_boot_closed_progress()
 		return
-	if TutorialGuideDomain.should_show_prompt(_snapshot_now(), _progress):
-		_show_prompt()
-		return
-	if TutorialGuideDomain.should_auto_start(_snapshot_now(), _progress) or _force_start:
-		_eval_now()
+	_finish_boot_closed_start()
 
 
 func reset_session_for_new_game() -> void:
@@ -274,9 +301,14 @@ func reset_session_for_new_game() -> void:
 	_dismiss_briefing_for_session_reset()
 	_hide_prompt()
 	_hide_card()
+	_hide_walkthrough()
+	_reset_walkthrough_runtime()
+	_walk_active = false
+	_boot_closed_pending = false
 	_reset_session(false)
 	_title_closed = false
 	_loaded_save = false
+	_apply_guide_layer_visible(false)
 
 
 func _reset_session(keep_force: bool) -> void:
@@ -310,9 +342,22 @@ func _process(delta: float) -> void:
 	# `visible` stays true under a hidden host. Only a prompt the player can
 	# see may keep the map deaf. A dismiss click's release stays gated until
 	# the button is up so that release cannot still-click the map.
+	# 4-core walkthrough never uses a full-screen blocker; gate only while the
+	# pointer is on the compact card (same class as the 12-step TutorialCard).
+	if _overlay_blocks_guide():
+		_apply_loading_visibility_guard()
+		_release_map_after_prompt()
+		return
+	if _guide_surfaces_forced_hidden:
+		_apply_guide_layer_visible(true)
+		if _boot_closed_pending:
+			_finish_boot_closed_start()
+		else:
+			_eval_now()
 	var prompt_up := _prompt != null and is_instance_valid(_prompt) and _prompt.is_visible_in_tree()
 	var card_owns := _card_owns_pointer()
-	if prompt_up or card_owns or _briefing_is_holding_map():
+	var walk_owns := _walk_card_owns_pointer()
+	if prompt_up or card_owns or walk_owns or _briefing_is_holding_map():
 		_gate_map_input(true)
 	else:
 		_release_map_after_prompt()
@@ -333,13 +378,34 @@ func _process(delta: float) -> void:
 
 
 func _eval_now() -> void:
+	if _overlay_blocks_guide():
+		_hide_card()
+		_hide_walkthrough()
+		if _title_is_open() or _loading_overlay_active():
+			_hide_prompt()
+			if _title_is_open():
+				_dismiss_briefing_for_session_reset()
+		_apply_guide_layer_visible(false)
+		return
+	if _guide_surfaces_forced_hidden:
+		_apply_guide_layer_visible(true)
+	if _boot_closed_pending:
+		_finish_boot_closed_start()
+		return
 	if _end_screen_open() or _title_is_open():
 		_hide_card()
 		if _title_is_open():
 			_hide_prompt()
+			_hide_walkthrough()
 			_dismiss_briefing_for_session_reset()
 		return
 	if _briefing_is_holding_map():
+		return
+	if _walk_active:
+		_eval_walkthrough()
+		return
+	if FirstSessionWalkthroughDomain.should_auto_start(_walkthrough_snapshot(), _walk_progress):
+		start_4core_walkthrough()
 		return
 	var snap := _snapshot_now()
 	if TutorialGuideDomain.should_show_prompt(snap, _progress) and not _prompt.visible and not _force_start:
@@ -483,6 +549,10 @@ func _hide_card() -> void:
 
 
 func _show_prompt() -> void:
+	if _overlay_blocks_guide():
+		_hide_prompt()
+		_apply_guide_layer_visible(false)
+		return
 	_hide_card()
 	if _blocker != null:
 		_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -568,7 +638,7 @@ func _input(event: InputEvent) -> void:
 			_mark_input_handled()
 		return
 	if event is InputEventMouseButton or event is InputEventMouseMotion:
-		if _card_owns_event(event):
+		if _card_owns_event(event) or _walk_card_owns_event(event):
 			# Gate the map for this press. Do not mark handled: Got it still
 			# needs the GUI click. MapRenderer._input is what falls through.
 			_gate_map_input(true)
@@ -719,19 +789,24 @@ func _has_map_focus_target(result: Dictionary) -> bool:
 
 func _on_show_basics() -> void:
 	_progress = TutorialGuideDomain.mark_answered(_progress, true)
-	_progress["reshow_welcome"] = true
+	_progress["reshow_welcome"] = false
 	TutorialGuideDomain.save_cfg(_progress)
-	_force_start = true
+	# Option 1: compact 4-core walkthrough. The 12-step GER guide stays on Replay.
+	_force_start = false
 	_hide_prompt()
-	_eval_now()
+	start_4core_walkthrough()
 
 
 func _on_know_game() -> void:
 	_progress = TutorialGuideDomain.mark_answered(_progress, false)
 	TutorialGuideDomain.save_cfg(_progress)
+	_walk_progress = FirstSessionWalkthroughDomain.mark_dismissed(_walk_progress)
+	FirstSessionWalkthroughDomain.save_cfg(_walk_progress)
 	_force_start = false
 	_hide_prompt()
 	_hide_card()
+	_hide_walkthrough()
+	_walk_active = false
 
 
 func _on_got_it() -> void:
@@ -820,6 +895,8 @@ func _on_day(_y: int, _m: int, _d: int) -> void:
 		paused = bool(TimeManager.is_paused())
 	if not paused:
 		_saw_day_unpaused = true
+		if _walk_active:
+			note_core_action("unpause")
 
 
 func _on_battle(context: Dictionary) -> void:
@@ -1389,6 +1466,8 @@ func _on_card_reflow() -> void:
 
 func _on_host_resized() -> void:
 	_on_card_reflow()
+	if _walk_card != null and _walk_card.visible:
+		_place_walkthrough_card()
 
 
 func _place_card(result: Dictionary) -> void:
@@ -1889,6 +1968,503 @@ func _redraw_chrome() -> void:
 		_highlight.queue_redraw()
 	if _leader != null and _leader.visible:
 		_leader.queue_redraw()
+
+
+# --- Track 4C: compact 4-core walkthrough + loading-screen guard -------------
+
+func start_4core_walkthrough() -> void:
+	_walk_progress = FirstSessionWalkthroughDomain.mark_enabled(_walk_progress)
+	FirstSessionWalkthroughDomain.save_cfg(_walk_progress)
+	_reset_walkthrough_runtime()
+	_walk_active = true
+	_force_start = false
+	_hide_card()
+	_hide_prompt()
+	_step_log_copy = _log_copy()
+	_walk_factory_fp = _player_factory_lines_fingerprint()
+	if _overlay_blocks_guide():
+		_hide_walkthrough()
+		_apply_guide_layer_visible(false)
+		return
+	_eval_walkthrough()
+
+
+func skip_4core_step() -> void:
+	if not _walk_active:
+		return
+	var sid := str(_walk_card_step_id())
+	if sid.is_empty():
+		return
+	_walk_progress = FirstSessionWalkthroughDomain.mark_step_done(_walk_progress, sid, true)
+	FirstSessionWalkthroughDomain.save_cfg(_walk_progress)
+	if bool(_walk_progress.get("completed", false)):
+		dismiss_4core_walkthrough()
+		return
+	_eval_walkthrough()
+
+
+func dismiss_4core_walkthrough() -> void:
+	_walk_progress = FirstSessionWalkthroughDomain.mark_dismissed(_walk_progress)
+	FirstSessionWalkthroughDomain.save_cfg(_walk_progress)
+	_walk_active = false
+	_hide_walkthrough()
+	_reset_walkthrough_runtime()
+
+
+func is_4core_walkthrough_visible() -> bool:
+	if _overlay_blocks_guide():
+		return false
+	if _layer != null and not _layer.visible:
+		return false
+	if _host != null and not _host.visible:
+		return false
+	return (
+		_walk_card != null
+		and is_instance_valid(_walk_card)
+		and _walk_card.visible
+		and _walk_card.is_visible_in_tree()
+	)
+
+
+func is_welcome_prompt_visible() -> bool:
+	if _overlay_blocks_guide():
+		return false
+	if _layer != null and not _layer.visible:
+		return false
+	return _prompt != null and is_instance_valid(_prompt) and _prompt.is_visible_in_tree()
+
+
+func is_guide_layer_shown() -> bool:
+	if _overlay_blocks_guide():
+		return false
+	return _layer != null and _layer.visible and _host != null and _host.visible
+
+
+func current_4core_step_id() -> String:
+	return _walk_card_step_id()
+
+
+func note_core_action(kind: String) -> void:
+	var k := kind.strip_edges().to_lower()
+	match k:
+		"unit_order", "order_move", "order_attack":
+			_walk_unit_ordered = true
+		"factory", "factory_assigned", "production":
+			_walk_factory_assigned = true
+		"research", "research_started", "tech":
+			_walk_research_started = true
+		"agent_selected":
+			_walk_agent_selected = true
+		"agent", "agent_assigned":
+			_walk_agent_selected = true
+			_walk_agent_assigned = true
+		"unpause", "clock_unpaused":
+			_walk_unpaused = true
+		"save", "save_ok":
+			_walk_saved = true
+		_:
+			return
+	if _walk_active:
+		_eval_walkthrough()
+
+
+func _build_walkthrough_card() -> void:
+	_walk_card = PanelContainer.new()
+	_walk_card.name = "Walkthrough4CoreCard"
+	_walk_card.visible = false
+	_walk_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	_walk_card.focus_mode = Control.FOCUS_NONE
+	_walk_card.custom_minimum_size = Vector2(300, 0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = RetrowaveTheme.BG_PANEL
+	sb.border_color = RetrowaveTheme.CYAN
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	_walk_card.add_theme_stylebox_override("panel", sb)
+	var margin := MarginContainer.new()
+	margin.name = "WalkthroughMargin"
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 12)
+	margin.add_theme_constant_override("margin_right", 12)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	_walk_card.add_child(margin)
+	var col := VBoxContainer.new()
+	col.name = "WalkthroughCol"
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 6)
+	margin.add_child(col)
+	var header := HBoxContainer.new()
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_theme_constant_override("separation", 8)
+	col.add_child(header)
+	_walk_step_chip = Label.new()
+	_walk_step_chip.name = "WalkthroughStepChip"
+	_walk_step_chip.focus_mode = Control.FOCUS_NONE
+	_walk_step_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_walk_step_chip.add_theme_font_size_override("font_size", 11)
+	_walk_step_chip.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
+	header.add_child(_walk_step_chip)
+	var cat := Label.new()
+	cat.name = "WalkthroughCategory"
+	cat.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cat.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cat.add_theme_font_size_override("font_size", 11)
+	cat.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
+	header.add_child(cat)
+	_walk_title = Label.new()
+	_walk_title.name = "WalkthroughTitle"
+	_walk_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_walk_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_walk_title.add_theme_font_size_override("font_size", 15)
+	_walk_title.add_theme_color_override("font_color", RetrowaveTheme.TEXT_PRIMARY)
+	col.add_child(_walk_title)
+	_walk_body = Label.new()
+	_walk_body.name = "WalkthroughBody"
+	_walk_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_walk_body.custom_minimum_size = Vector2(276, 0)
+	_walk_body.max_lines_visible = 3
+	_walk_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_walk_body.add_theme_font_size_override("font_size", 12)
+	_walk_body.add_theme_color_override("font_color", RetrowaveTheme.TEXT_PRIMARY)
+	col.add_child(_walk_body)
+	_walk_status = Label.new()
+	_walk_status.name = "WalkthroughStatus"
+	_walk_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_walk_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_walk_status.add_theme_font_size_override("font_size", 12)
+	_walk_status.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
+	col.add_child(_walk_status)
+	var footer := HBoxContainer.new()
+	footer.name = "WalkthroughFooter"
+	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	footer.add_theme_constant_override("separation", 8)
+	col.add_child(footer)
+	var dismiss := _make_walk_btn("Dismiss Guide")
+	dismiss.name = "BtnWalkthroughDismiss"
+	dismiss.pressed.connect(dismiss_4core_walkthrough)
+	footer.add_child(dismiss)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	footer.add_child(spacer)
+	var skip := _make_walk_btn("Skip Step")
+	skip.name = "BtnWalkthroughSkip"
+	skip.pressed.connect(skip_4core_step)
+	footer.add_child(skip)
+	_walk_card.set_meta("category_label", cat)
+	_host.add_child(_walk_card)
+
+
+func _make_walk_btn(text: String) -> Button:
+	var btn := Button.new()
+	btn.text = text
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	btn.custom_minimum_size = Vector2(0, 28)
+	btn.button_down.connect(func() -> void:
+		_CloseReleaseSwallow.arm_from(btn)
+	)
+	RetrowaveTheme.style_secondary_button(btn)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	return btn
+
+
+func _eval_walkthrough() -> void:
+	if not _walk_active:
+		_hide_walkthrough()
+		return
+	if _overlay_blocks_guide():
+		_hide_walkthrough()
+		_apply_guide_layer_visible(false)
+		return
+	_refresh_walkthrough_cues()
+	var snap := _walkthrough_snapshot()
+	snap["walkthrough_active"] = true
+	var result: Dictionary = FirstSessionWalkthroughDomain.evaluate(snap, _walk_progress)
+	if not bool(result.get("visible", false)):
+		if bool(_walk_progress.get("completed", false)):
+			_walk_active = false
+		_hide_walkthrough()
+		return
+	var sid := str(result.get("step_id", ""))
+	var state := str(result.get("state", "active"))
+	if state == "done":
+		_present_walkthrough(result)
+		_walk_progress = FirstSessionWalkthroughDomain.mark_step_done(_walk_progress, sid, false)
+		FirstSessionWalkthroughDomain.save_cfg(_walk_progress)
+		if bool(_walk_progress.get("completed", false)):
+			_walk_active = false
+			_hide_walkthrough()
+			return
+		result = FirstSessionWalkthroughDomain.evaluate(_walkthrough_snapshot(), _walk_progress)
+		if not bool(result.get("visible", false)):
+			_hide_walkthrough()
+			return
+	_present_walkthrough(result)
+
+
+func _present_walkthrough(result: Dictionary) -> void:
+	if _walk_card == null or _host == null:
+		return
+	if _overlay_blocks_guide():
+		_hide_walkthrough()
+		return
+	var n := int(result.get("n", 0))
+	var total := int(result.get("step_total", FirstSessionWalkthroughDomain.STEP_COUNT))
+	_walk_step_chip.text = "STEP %d / %d" % [n, total]
+	var cat: Label = _walk_card.get_meta("category_label") as Label
+	if cat != null:
+		cat.text = str(result.get("category", "")).to_upper()
+	_walk_title.text = str(result.get("title", ""))
+	_walk_body.text = str(result.get("body", ""))
+	_walk_status.text = str(result.get("status_text", ""))
+	_walk_status.visible = not _walk_status.text.is_empty()
+	_walk_card.set_meta("step_id", str(result.get("step_id", "")))
+	_walk_card.visible = true
+	_walk_card.reset_size()
+	_place_walkthrough_card()
+
+
+func _place_walkthrough_card() -> void:
+	if _walk_card == null or _host == null:
+		return
+	var host_size := _host.size
+	if host_size.x < 8.0:
+		host_size = Vector2(1280, 800)
+	_walk_card.reset_size()
+	var cs := _walk_card.get_combined_minimum_size()
+	cs.x = maxf(cs.x, 300.0)
+	if cs.y < 8.0:
+		cs.y = 132.0
+	_walk_card.size = cs
+	# Bottom-right corner. Never cover the map centre at 1280×800.
+	var pos := Vector2(host_size.x - cs.x - 16.0, host_size.y - cs.y - 16.0)
+	pos.x = clampf(pos.x, 16.0, host_size.x - cs.x - 8.0)
+	pos.y = clampf(pos.y, TOP_CHROME, host_size.y - cs.y - 8.0)
+	var center := Vector2(host_size.x * 0.5, host_size.y * 0.5)
+	var card_r := Rect2(pos, cs)
+	if card_r.has_point(center):
+		pos = Vector2(host_size.x - cs.x - 16.0, host_size.y - cs.y - 16.0)
+	_walk_card.position = pos
+
+
+func _hide_walkthrough() -> void:
+	if _walk_card != null and is_instance_valid(_walk_card):
+		_walk_card.visible = false
+
+
+func _walk_card_step_id() -> String:
+	if _walk_card == null or not is_instance_valid(_walk_card):
+		return ""
+	return str(_walk_card.get_meta("step_id", ""))
+
+
+func _reset_walkthrough_runtime() -> void:
+	_walk_unit_ordered = false
+	_walk_factory_assigned = false
+	_walk_research_started = false
+	_walk_agent_selected = false
+	_walk_agent_assigned = false
+	_walk_unpaused = false
+	_walk_saved = false
+	_walk_factory_fp = ""
+	_walk_agent_screen = false
+
+
+func _refresh_walkthrough_cues() -> void:
+	var log_new := _log_new_keys(_step_log_copy)
+	if log_new.has("order_move") or log_new.has("order_attack"):
+		_walk_unit_ordered = true
+	if log_new.has("save_ok"):
+		_walk_saved = true
+	if not _clock_is_paused():
+		_walk_unpaused = true
+	if _factory_fingerprint_changed():
+		_walk_factory_assigned = true
+	if _agent_screen_visible():
+		_walk_agent_selected = true
+
+
+func _walkthrough_snapshot() -> Dictionary:
+	var base := _snapshot_now()
+	base["walkthrough_active"] = _walk_active
+	base["loading_overlay"] = _loading_overlay_active()
+	base["unit_ordered"] = _walk_unit_ordered
+	base["factory_assigned"] = _walk_factory_assigned
+	base["research_started"] = _walk_research_started
+	base["agent_selected"] = _walk_agent_selected or _walk_agent_screen
+	base["agent_assigned"] = _walk_agent_assigned
+	base["clock_unpaused"] = _walk_unpaused or not bool(base.get("time_paused", true))
+	base["agent_screen_visible"] = _agent_screen_visible()
+	base["cue_save_ok"] = bool(base.get("cue_save_ok", false)) or _walk_saved
+	base["cue_order_move"] = bool(base.get("cue_order_move", false)) or _walk_unit_ordered
+	return base
+
+
+func _factory_fingerprint_changed() -> bool:
+	if _walk_factory_fp.is_empty():
+		_walk_factory_fp = _player_factory_lines_fingerprint()
+		return false
+	var now := _player_factory_lines_fingerprint()
+	if now.is_empty() or now == _walk_factory_fp:
+		return false
+	return true
+
+
+func _player_factory_lines_fingerprint() -> String:
+	if typeof(FactoryManager) == TYPE_NIL:
+		return ""
+	var facts: Variant = FactoryManager.get("factories")
+	if not (facts is Dictionary):
+		return ""
+	var player := _player_tag()
+	var parts: PackedStringArray = PackedStringArray()
+	for key in (facts as Dictionary).keys():
+		var f: Variant = (facts as Dictionary)[key]
+		if f == null or not (f is Object):
+			continue
+		var owner := str((f as Object).get("owner_tag")).strip_edges().to_upper()
+		if owner != player:
+			continue
+		var fid := str((f as Object).get("factory_id"))
+		var lines: Variant = (f as Object).get("assigned_lines")
+		var line_s := ""
+		if lines is Array:
+			for lid in lines:
+				line_s += str(lid) + ","
+		parts.append("%s:%s" % [fid, line_s])
+	parts.sort()
+	return ",".join(parts)
+
+
+func _agent_screen_visible() -> bool:
+	if _walk_agent_screen:
+		return true
+	var screen := _find_named("AgentAssignmentScreen")
+	return screen != null and _node_visible_in_tree(screen)
+
+
+func _on_walk_research_started(_country_tag: String, _tech_id: String) -> void:
+	note_core_action("research_started")
+
+
+func _on_walk_agent_assigned(_agent_id: String, _mission_id: String) -> void:
+	note_core_action("agent_assigned")
+
+
+func _walk_card_owns_pointer() -> bool:
+	if _walk_card == null or not is_instance_valid(_walk_card) or not _walk_card.is_visible_in_tree():
+		return false
+	var vp := get_viewport()
+	if vp == null:
+		return false
+	var pos := vp.get_mouse_position()
+	if _walk_card.get_global_rect().grow(2.0).has_point(pos):
+		return true
+	var hov: Control = vp.gui_get_hovered_control()
+	var n: Node = hov
+	while n != null:
+		if n == _walk_card:
+			return true
+		n = n.get_parent()
+	return false
+
+
+func _walk_card_owns_event(event: InputEvent) -> bool:
+	if _walk_card == null or not is_instance_valid(_walk_card) or not _walk_card.is_visible_in_tree():
+		return false
+	if not (event is InputEventMouse):
+		return _walk_card_owns_pointer()
+	var pos := (event as InputEventMouse).position
+	return _walk_card.get_global_rect().grow(2.0).has_point(pos)
+
+
+func _overlay_blocks_guide() -> bool:
+	if _title_is_open():
+		return true
+	if _loading_overlay_active():
+		return true
+	return false
+
+
+func _loading_overlay_active() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for n in tree.get_nodes_in_group("loading_screen"):
+		if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+			continue
+		if str(n.name).ends_with("_dying"):
+			continue
+		if n is CanvasLayer:
+			if (n as CanvasLayer).visible:
+				return true
+		elif n is CanvasItem:
+			if (n as CanvasItem).visible:
+				return true
+		else:
+			return true
+	return false
+
+
+func _apply_guide_layer_visible(on: bool) -> void:
+	_guide_surfaces_forced_hidden = not on
+	if _layer != null:
+		_layer.visible = on
+	if _host != null:
+		_host.visible = on
+
+
+func _apply_loading_visibility_guard() -> void:
+	if not _overlay_blocks_guide():
+		if _guide_surfaces_forced_hidden:
+			_apply_guide_layer_visible(true)
+		return
+	_hide_card()
+	_hide_prompt()
+	_hide_walkthrough()
+	_apply_guide_layer_visible(false)
+
+
+func _prepare_boot_closed_progress() -> void:
+	var snap := _snapshot_now()
+	_progress = TutorialGuideDomain.dad_autostart_progress(snap, _progress)
+	var boot_tag := str(snap.get("player_tag", "")).strip_edges().to_upper()
+	var boot_has_guide := TutorialGuideDomain.has_guide_for(boot_tag, true)
+	if bool(snap.get("dad_build", false)) and boot_has_guide and bool(_progress.get("enabled", false)) and not bool(_progress.get("completed", false)):
+		_progress["done_steps"] = []
+		_progress["skipped_steps"] = []
+		_progress["reshow_welcome"] = true
+		_target_tag = _spec_default_target()
+	TutorialGuideDomain.save_cfg(_progress)
+
+
+func _finish_boot_closed_start() -> void:
+	_boot_closed_pending = false
+	if _overlay_blocks_guide():
+		_boot_closed_pending = true
+		_hide_card()
+		_hide_prompt()
+		_hide_walkthrough()
+		_apply_guide_layer_visible(false)
+		return
+	_prepare_boot_closed_progress()
+	if _walk_active:
+		_eval_walkthrough()
+		return
+	if _try_start_briefing_on_boot():
+		return
+	if TutorialGuideDomain.should_show_prompt(_snapshot_now(), _progress):
+		_show_prompt()
+		return
+	if FirstSessionWalkthroughDomain.should_auto_start(_walkthrough_snapshot(), _walk_progress):
+		start_4core_walkthrough()
+		return
+	if TutorialGuideDomain.should_auto_start(_snapshot_now(), _progress) or _force_start:
+		_eval_now()
 
 
 ## True while Esc belongs to the guide (visible prompt or live briefing).
