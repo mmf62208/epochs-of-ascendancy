@@ -490,3 +490,96 @@ class Track2FixRound2GlobalCoverageAndSimplicityTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CaribbeanCubaHispaniolaSeamsTest(unittest.TestCase):
+    """SE-46: Cuba and Hispaniola mainland provinces tile their NE10m island with no ocean seams."""
+
+    ISLANDS = {
+        "cuba": ([904488, 904487, 904482], (-85.5, 19.4, -73.8, 23.6)),
+        "hispaniola": ([905419, 905415, 905412, 904899, 904898, 904907], (-74.8, 17.4, -68.0, 20.2)),
+    }
+    # Border pairs that showed hairline ocean seams in the live gate on c7b0c901.
+    SEAM_PAIRS = [
+        (904488, 904487),  # Pinar del Rio | Cienfuegos
+        (904487, 904482),  # Cienfuegos | Granma
+        (905415, 904899),  # Artibonite | Santiago (Haiti | DR)
+        (905412, 904899),  # Ouest | Santiago (Haiti | DR)
+        (905412, 904898),  # Ouest | Azua (Haiti | DR)
+    ]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from shapely import make_valid
+        from ne_full_geometry_align import DEFAULT_NE_LAND
+        from rebuild_track2_ne10m_planar import DEFAULT_BOX_NE_LAND, load_ne_land_canvas
+
+        ne_path = DEFAULT_BOX_NE_LAND if DEFAULT_BOX_NE_LAND.is_file() else DEFAULT_NE_LAND
+        if not ne_path.is_file():
+            raise unittest.SkipTest(f"NE10m land GeoJSON not found: {ne_path}")
+        cls.ne_polys, cls.ne_tree = load_ne_land_canvas(ne_path)
+        geom = json.loads(GEOM_PATH.read_text(encoding="utf-8"))
+        cls.by_id = {int(p["id"]): p for p in geom["provinces"]}
+        cls.polys = {pid: make_valid(Polygon(p["points"])) for pid, p in cls.by_id.items()}
+        cls.make_valid = staticmethod(make_valid)
+
+    def _mainland(self, ll):
+        from rebuild_track2_ne10m_planar import _ll_box_canvas, extract_polygons
+
+        w = sh_box(*_ll_box_canvas(*ll))
+        ne_sub = unary_union(
+            [self.make_valid(self.ne_polys[int(i)].intersection(w)) for i in self.ne_tree.query(w)]
+        )
+        return max(extract_polygons(ne_sub), key=lambda p: p.area)
+
+    def test_islands_form_single_contiguous_union(self) -> None:
+        from rebuild_track2_ne10m_planar import extract_polygons
+
+        for name, (pids, _ll) in self.ISLANDS.items():
+            u = unary_union([self.polys[pid] for pid in pids])
+            pieces = extract_polygons(u)
+            self.assertEqual(len(pieces), 1, f"{name} provinces are split into {len(pieces)} pieces")
+
+    def test_shared_borders_have_no_interior_seam_gap(self) -> None:
+        for a, b in self.SEAM_PAIRS:
+            pa, pb = self.polys[a], self.polys[b]
+            self.assertLessEqual(pa.distance(pb), 1e-9, f"{a}|{b} are not touching")
+            shared = pa.boundary.intersection(pb.boundary)
+            self.assertGreater(shared.length, 1.0, f"{a}|{b} share only {shared.length:.3f} of border")
+
+    def test_mainland_coverage_above_98pct_and_no_overlaps(self) -> None:
+        for name, (pids, ll) in self.ISLANDS.items():
+            main = self._mainland(ll)
+            u = unary_union([self.polys[pid] for pid in pids])
+            cov = u.intersection(main).area / main.area
+            self.assertGreater(cov, 0.98, f"{name} NE10m mainland coverage {cov:.4f} <= 0.98")
+            for pid in pids:
+                on_land = self.polys[pid].intersection(main).area / self.polys[pid].area
+                self.assertGreaterEqual(on_land, 0.99, f"{name} pid {pid} spills into ocean: {on_land:.4f}")
+            for i, a in enumerate(pids):
+                for b in pids[i + 1 :]:
+                    ov = self.polys[a].intersection(self.polys[b]).area
+                    self.assertLessEqual(ov, 0.01, f"{name} overlap {a}|{b} = {ov:.4f}")
+
+    def test_no_hairline_keyhole_slits_inside_provinces(self) -> None:
+        from shapely.geometry import LineString, Point
+
+        for _name, (pids, _ll) in self.ISLANDS.items():
+            for pid in pids:
+                pts = [tuple(p) for p in self.by_id[pid]["points"]]
+                if pts[0] == pts[-1]:
+                    pts = pts[:-1]
+                n = len(pts)
+                edges = [LineString([pts[j], pts[(j + 1) % n]]) for j in range(n)]
+                slit_vertices = []
+                for i in range(n):
+                    pi = Point(pts[i])
+                    for j in range(n):
+                        if min((i - j) % n, (j - i) % n) <= 1:
+                            continue
+                        if min((i - j - 1) % n, (j + 1 - i) % n) <= 1:
+                            continue
+                        if pi.distance(edges[j]) < 0.06:
+                            slit_vertices.append(i)
+                            break
+                self.assertEqual(slit_vertices, [], f"pid {pid} has hairline slit vertices {slit_vertices[:5]}")
