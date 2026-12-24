@@ -724,6 +724,90 @@ func _create_airfield_special_site_from_record(rec: Dictionary, p: Province) -> 
 			site.construction_state = SpecialSite.ConstructionState.COMPLETED
 	return site
 
+
+## T1-1: 1936 starting ports / airfields from province_economy_layer.json.
+## FAC-1a project_sites airfields win when a type is already present.
+func _apply_economy_facilities_to_province(p: Province, economy_data: Dictionary) -> void:
+	if p == null or p.is_sea:
+		return
+	var port_lv: int = _economy_port_level(economy_data)
+	var air_lv: int = _economy_airfield_level(economy_data)
+	if port_lv > 0:
+		p.has_port = true
+		if not p.special_features.has("port"):
+			p.special_features["port"] = port_lv
+		if not _province_has_site_type(p, SpecialSite.SiteType.PORT):
+			var port_id: String = "port_tier_3" if port_lv >= 3 else "port_tier_2"
+			var port_site: SpecialSite = _create_completed_economy_site(
+				port_id, p, SpecialSite.SiteType.PORT, port_lv
+			)
+			if port_site != null:
+				p.add_special_site(port_site)
+	if air_lv > 0:
+		if not p.special_features.has("airfield"):
+			p.special_features["airfield"] = air_lv
+		if not p.special_features.has("airport"):
+			p.special_features["airport"] = air_lv
+		if not _province_has_site_type(p, SpecialSite.SiteType.AIRFIELD):
+			var air_id: String = "airfield_tier_%d" % clampi(air_lv, 1, 4)
+			var air_site: SpecialSite = _create_completed_economy_site(
+				air_id, p, SpecialSite.SiteType.AIRFIELD, air_lv
+			)
+			if air_site != null:
+				p.add_special_site(air_site)
+
+
+func _economy_port_level(economy_data: Dictionary) -> int:
+	var lv: int = int(economy_data.get("port_level", economy_data.get("ports", 0)))
+	if lv <= 0:
+		return 0
+	return clampi(lv, 2, 3)
+
+
+func _economy_airfield_level(economy_data: Dictionary) -> int:
+	var lv: int = int(
+		economy_data.get(
+			"airfield_level",
+			economy_data.get("airport_level", economy_data.get("airfields", 0))
+		)
+	)
+	if lv <= 0:
+		return 0
+	return clampi(lv, 1, 4)
+
+
+func _province_has_site_type(p: Province, site_type: SpecialSite.SiteType) -> bool:
+	if p == null:
+		return false
+	for site in p.special_sites:
+		if site != null and site.site_type == site_type:
+			return true
+	return false
+
+
+func _create_completed_economy_site(
+	site_id: String,
+	p: Province,
+	site_type: SpecialSite.SiteType,
+	tier: int
+) -> SpecialSite:
+	var owner: String = str(p.owner_tag).strip_edges()
+	var site: SpecialSite = null
+	if typeof(SpecialSiteManager) != TYPE_NIL and SpecialSiteManager.has_method("create_special_site"):
+		site = SpecialSiteManager.create_special_site(site_id, p.id, owner)
+	if site == null:
+		site = SpecialSite.new()
+		site.id = site_id
+		site.province_id = p.id
+		site.owner_tag = owner
+		site.site_type = site_type
+		site.complete_construction()
+	site.site_type = site_type
+	site.tier = clampi(tier, 1, 4)
+	if site.construction_state != SpecialSite.ConstructionState.COMPLETED:
+		site.complete_construction()
+	return site
+
 func load_base_provinces(data_dir: String = ""):
 	if data_dir.is_empty():
 		data_dir = current_province_data_dir
@@ -4422,10 +4506,16 @@ func _apply_layer_data_to_province(p: Province):
 		p.development_level = int(round(float(economy_data.get("development_level", p.development_level))))
 		if economy_data.has("resources"):
 			p.resources = _normalize_province_resources(economy_data)
+		_apply_seeded_special_sites_to_province(p)
+		_apply_economy_facilities_to_province(p, economy_data)
+	else:
+		if province_region_by_id.has(p.id):
+			p.strategic_region_id = int(province_region_by_id[p.id])
+		_apply_seeded_special_sites_to_province(p)
+		return
 
 	if province_region_by_id.has(p.id):
 		p.strategic_region_id = int(province_region_by_id[p.id])
-	_apply_seeded_special_sites_to_province(p)
 
 func _print_phase11_depth_evidence() -> void:
 	var al_ticks := 0

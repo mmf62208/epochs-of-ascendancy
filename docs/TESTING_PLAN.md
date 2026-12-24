@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-t1-1. T1-1 1936 starting ports and airfields
+
+`HeadlessT11StartingPortsAirfieldsTest` parses `province_economy_layer.json` (no WorldMap load): global ports/airfields > 0; ITA named ports (Taranto, La Spezia, Naples, Genoa, Venice, Trieste) and airfields (Rome, Milan, Turin, Sicily, Libya); GER/FRA/ENG/USA/SOV/JAP each > 0 ports and airfields; 0 landlocked ports; levels within port 2–3 / airfield 1–4; FAC-1a `project_sites` still exactly 4. Pure: `test_t11_starting_ports_airfields`. Wired on `--quick` after `headless_t02_ui_input_z_order`. Does not edit `MapRenderer.gd` or `data/tutorial/first_session_1936.json`.
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_t11_starting_ports_airfields -v
+tools/run_godot.sh --headless --path . \
+  -s res://scripts/core/HeadlessT11StartingPortsAirfieldsTest.gd
+md5sum data/tutorial/first_session_1936.json   # expect 1435ed36498cb4fb41dcca67043e124a
+```
+
 ### 0-t0-2. M1 RC v4 T0-2 mouse input, clock bar, modal z-order, camera
 
 `HeadlessT02UiInputZOrderTest` at 1280×800: Pause/1x–4x fully inside the viewport with no overlay steal; clicks toggle pause and set 1x–4x; Production/Tech/Agents/Diplomacy (scroll + resize grip) block map wheel; Declare War confirm layer **125** above UILayer **110**, card centered, scrim STOP; Agents/Production/Tech title bars move in both X and Y from real `root.push_input` mouse press+motion+release (camera target 0 drift). WASD blocked only for LineEdit/TextEdit focus and never sticks after unfocus. Wired on `--quick` after `headless_t04_agents_province_panel`.
