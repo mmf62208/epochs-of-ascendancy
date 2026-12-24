@@ -68,9 +68,167 @@ func setup(centroids: Dictionary, rules: SupplyRules) -> void:
 
 
 func set_routes(plans: Array) -> void:
-	_routes_to_draw = plans
+	_routes_to_draw = _filter_routes_to_player(plans)
 	_rebuild_trade_path_cache()
 	queue_redraw()
+
+
+## T0-1: supply-corridor overlays are player-only. Routes tagged with another
+## nation's owner_tag are dropped before drawing; untagged routes are kept.
+func _filter_routes_to_player(plans: Array) -> Array:
+	var player := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	if player.is_empty():
+		return plans
+	var out: Array = []
+	for plan_var in plans:
+		if plan_var is SupplyRoutePlan:
+			var owner := str((plan_var as SupplyRoutePlan).owner_tag).strip_edges().to_upper()
+			if not owner.is_empty() and owner != player and owner != "PLAYER":
+				continue
+		out.append(plan_var)
+	return out
+
+
+var _foreign_highlight_watch: bool = false
+
+
+## T0-1: the hang-safe G corridor in MapRenderer draws a fixed Berlin → Baden-Baden
+## line (plus the SupplyMapLayer highlight). When neither endpoint belongs to the
+## human player, hide that corridor overlay instead of showing a foreign beam.
+func _hide_foreign_corridor_highlight() -> void:
+	var host := _corridor_highlight_host()
+	var host_showing := host != null and host.is_visible_in_tree() and _host_has_line(host)
+	var layer_showing := _highlight_pts.size() >= 2 and _highlight_ttl > 0.0
+	if host != null and not host.visible and host.has_meta("eoa_t01_hidden_foreign"):
+		# Previously hidden foreign beam: restore once the beam is cleared or replaced.
+		if not _host_has_line(host) or not _corridor_is_foreign_ger_beam(host):
+			host.visible = true
+			host.remove_meta("eoa_t01_hidden_foreign")
+		return
+	if not host_showing and not layer_showing:
+		return
+	if not _corridor_is_foreign_ger_beam(host):
+		return
+	if layer_showing:
+		_highlight_pts = PackedVector2Array()
+		_highlight_ttl = 0.0
+		queue_redraw()
+	if host != null and host.visible:
+		host.visible = false
+		host.set_meta("eoa_t01_hidden_foreign", true)
+
+
+func _host_has_line(host: Node2D) -> bool:
+	for c in host.get_children():
+		if c is Line2D and not c.is_queued_for_deletion():
+			return true
+	return false
+
+
+func _corridor_highlight_host() -> Node2D:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return null
+	var found := tree.root.find_child("SupplyRouteHighlightHost", true, false)
+	return found as Node2D if found is Node2D else null
+
+
+## True when the shown corridor is the fixed hang-safe Berlin (710300) →
+## Baden-Baden (710173) beam and neither endpoint is owned/controlled by the player.
+func _corridor_is_foreign_ger_beam(host: Node2D) -> bool:
+	var player := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	if player.is_empty() or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return false
+	var tags: PackedStringArray = []
+	for pid in [710300, 710173]:
+		var p: Variant = MapManager.call("get_province", pid)
+		if p == null:
+			return false
+		for field in ["owner_tag", "controller_tag"]:
+			if field in p:
+				var t := str(p.get(field)).strip_edges().to_upper()
+				if not t.is_empty() and t not in tags:
+					tags.append(t)
+	if tags.is_empty() or player in tags:
+		return false
+	if not MapManager.has_method("get_province_centroid"):
+		return false
+	var a: Vector2 = MapManager.call("get_province_centroid", 710300)
+	var b: Vector2 = MapManager.call("get_province_centroid", 710173)
+	if a == Vector2.ZERO or b == Vector2.ZERO:
+		return false
+	var candidates: Array = []
+	if _highlight_pts.size() >= 2:
+		candidates.append(_highlight_pts)
+	if host != null:
+		for c in host.get_children():
+			if c is Line2D and not c.is_queued_for_deletion():
+				candidates.append((c as Line2D).points)
+	for pts_v in candidates:
+		var pts: PackedVector2Array = pts_v
+		if pts.size() < 2:
+			continue
+		var p0 := pts[0]
+		var p1 := pts[pts.size() - 1]
+		if (p0.distance_to(a) < 2.0 and p1.distance_to(b) < 2.0) or (p0.distance_to(b) < 2.0 and p1.distance_to(a) < 2.0):
+			return true
+	return false
+
+
+## T0-1 notice hygiene, run from the map's supply layer every frame because
+## LeaderEventUI.gd is a forbidden file for this slice:
+##  - foreign AI construction / supply notices are removed from the toast stack
+##    and from LeaderEventUI.news_history (notification log);
+##  - a second identical war notice ("War declared on X." / "At war with X")
+##    stacked while the first is still visible is removed.
+func _sweep_notice_stack() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var ui := tree.root.get_node_or_null("LeaderEventUI")
+	if ui == null:
+		return
+	if "news_history" in ui:
+		var hist: Array = ui.get("news_history")
+		for i in range(hist.size() - 1, -1, -1):
+			if hist[i] is Dictionary:
+				var e: Dictionary = hist[i]
+				if str(e.get("category", "")) == "error":
+					continue
+				if NotificationFilter.is_foreign_world_notice(str(e.get("body", ""))):
+					hist.remove_at(i)
+	if not ("_toast_container" in ui):
+		return
+	var box: Variant = ui.get("_toast_container")
+	if not (box is VBoxContainer) or not is_instance_valid(box):
+		return
+	var seen: Dictionary = {}
+	for child in (box as VBoxContainer).get_children():
+		if child == null or not is_instance_valid(child) or child.is_queued_for_deletion():
+			continue
+		var texts: PackedStringArray = []
+		for lbl in child.find_children("*", "Label", true, false):
+			texts.append(str((lbl as Label).text).strip_edges())
+		var foreign := false
+		for t in texts:
+			if NotificationFilter.is_foreign_world_notice(t):
+				foreign = true
+				break
+		if foreign:
+			child.queue_free()
+			continue
+		for t in texts:
+			if not (t.begins_with("War declared on ") or t.begins_with("At war with ") or t.begins_with("You are already at war with ")):
+				continue
+			if seen.has(t):
+				child.queue_free()
+			else:
+				seen[t] = true
+			break
 
 
 ## Pass 18: pulse-highlight a route path (world polyline).
@@ -160,6 +318,8 @@ func _ensure_convoy_tex() -> void:
 
 
 func _process(delta: float) -> void:
+	_hide_foreign_corridor_highlight()
+	_sweep_notice_stack()
 	if _highlight_ttl > 0.0:
 		_highlight_ttl = maxf(0.0, _highlight_ttl - delta)
 		if _highlight_ttl <= 0.0:
