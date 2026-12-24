@@ -8,9 +8,24 @@
 
 ## Recommended Testing Approach
 
+### 0-4c. Track 4C hands-on 4-core walkthrough + loading-screen guard
+
+Option 1 first-session walkthrough: compact bottom-right card at 1280×800 that auto-advances through unit order, factory assignment, first tech, first agent assignment, then unpause+save. Outer hosts stay `MOUSE_FILTER_IGNORE`. Spec lives in `data/tutorial/first_session_walkthrough_4core.json` — **do not edit** `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Return-to-Title → New Game hides the welcome / walkthrough while the loading overlay is up (layer 118 must not paint over layer 80). Auto-start is suppressed in headless / QA / AI-vs-AI (`EOA_WALKTHROUGH_4CORE=1` to force). PR #258 `reset_session_for_new_game` / `_briefing_is_holding_map` / `is_holding_escape` stay. While `opening_decisions_panel` is open, both the 4C card and the top-right guide stay hidden (Track 4B). `MapRenderer.gd` unedited. Seed `20fe9063de285f19d4f9b8a105abfd31` untouched.
+
+`HeadlessFirstSessionWalkthrough4cTest` covers domain progression, skip/dismiss, mouse-filter / centre-avoid layout, loading-screen visibility guard, GER json md5, state_hash stability, **Fix Round 1** Dismiss Guide (4C + legacy 12-step both stay hidden after idle / `_eval_now` / Esc / RTT → New Game, using a live-like snapshot so headless `should_auto_start` cannot mask the fallthrough), and **Fix Round 2** Italy 1936 dad-build: FirstSessionGuide is initialized on the default/GER tag, then `_on_boot_closed` / `_handoff_after_briefing` / `_eval_now` with live-like overlay (`headless=false`, `world_map_present=true`) after `player_tag` becomes `ITA` — 4C stays hidden, the active spec is the 9-step Italy guide (`STEP 1 / 9` / ITALY, not GERMANY / 12). Wired on `--quick` after `headless_history_briefing1`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessFirstSessionWalkthrough4cTest.gd
+```
+
+Ship (`cachyos-miniH1`): same command, then `tools/eoa_full_test_gates.sh --quick`. Stay DRAFT / HOLD.
+
 ### 0-4b. Track 4B Day-1 opening postures (ITA / GER / JAP)
 
-`HeadlessOpeningDecisions4bTest` loads `data/decisions/opening_1936.json`, checks three choices per major (industry / military / diplomacy) with real NMM / pillar / equipment / relations effects, one-time apply + save round-trip without double-apply, no GER mutation when ITA picks, headless/AI `should_show=false`, panel Decide Later input release + reopen chip, ITA auto-present waiting on briefing (no Decide-Later chip), dimmer click-through grace, tooltip placement near the choice inside 1280×800 (not `(0,0)`), apply confirmation toast `MOUSE_FILTER_IGNORE`, **1280×800 ITA/GER guide overlap** (guide hidden or zero intersection while the opening card is up on auto-present and chip-reopen; guide can display after Decide Later / apply), and `data/tutorial/first_session_1936.json` md5 `1435ed36498cb4fb41dcca67043e124a`. Pure `test_opening_decisions_product` validates the JSON. Wired on `--quick` after `headless_history_briefing1`.
+`HeadlessOpeningDecisions4bTest` loads `data/decisions/opening_1936.json`, checks three choices per major (industry / military / diplomacy) with real NMM / pillar / equipment / relations effects, one-time apply + save round-trip without double-apply, no GER mutation when ITA picks, headless/AI `should_show=false`, panel Decide Later input release + reopen chip, ITA auto-present waiting on briefing (no Decide-Later chip), dimmer click-through grace, tooltip placement near the choice inside 1280×800 (not `(0,0)`), apply confirmation toast `MOUSE_FILTER_IGNORE`, **1280×800 ITA/GER guide overlap** (guide hidden or zero intersection while the opening card is up on auto-present and chip-reopen; guide can display after Decide Later / apply; 4C walkthrough card also hidden while opening is up), and `data/tutorial/first_session_1936.json` md5 `1435ed36498cb4fb41dcca67043e124a`. Pure `test_opening_decisions_product` validates the JSON. Wired on `--quick` after `headless_history_briefing1`.
 
 ```bash
 python3 -m unittest tools.map_generation.tests.test_opening_decisions_product -v
