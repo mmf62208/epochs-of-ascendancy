@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-t1-1. T1-1 1936 starting ports and airfields
+
+`HeadlessT11StartingPortsAirfieldsTest` parses `province_economy_layer.json` (no WorldMap load): global ports/airfields > 0; ITA named ports (Taranto, La Spezia, Naples, Genoa, Venice, Trieste) and airfields (Rome, Milan, Turin, Sicily, Libya); GER/FRA/ENG/USA/SOV/JAP each > 0 ports and airfields; 0 landlocked ports; levels within port 2–3 / airfield 1–4; FAC-1a `project_sites` still exactly 4. Pure: `test_t11_starting_ports_airfields`. Wired on `--quick` after `headless_t05_unit_card_march_supply`. Does not edit `MapRenderer.gd` or `data/tutorial/first_session_1936.json`.
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_t11_starting_ports_airfields -v
+tools/run_godot.sh --headless --path . \
+  -s res://scripts/core/HeadlessT11StartingPortsAirfieldsTest.gd
+md5sum data/tutorial/first_session_1936.json   # expect 1435ed36498cb4fb41dcca67043e124a
+```
+
 ### 0-t0-5. Unit cards, leader exclusivity, undefended march, supply badges
 
 `HeadlessT05UnitCardMarchSupplyTest` covers (a) Land/Air/Naval branch-filtered quick-assign (admiral rejected for Land and Air), (b) Officer Training vs field command mutual exclusivity, (c) frame-1 Fill% initialized `>0%` via `ProductionManager.initialize_starting_unit_equipment_fill`, (d) direct march into an adjacent undefended enemy province flipping control on arrival, (e) encircled unit `ENCIRCLED / OUT OF SUPPLY` plus blocked reinforcement. Wired on `--quick` after `headless_t02_ui_input_z_order`. Does not edit `data/tutorial/first_session_1936.json` or soundtrack.
