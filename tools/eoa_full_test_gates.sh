@@ -188,6 +188,7 @@ run_step unit_board_play_path \
     tools.map_generation.tests.test_map_nation_label_landmass_product \
     tools.map_generation.tests.test_map_live_border_fronts_surface_product \
     tools.map_generation.tests.test_map_supply_corridor_product \
+    tools.map_generation.tests.test_map_t0_3_render_clamp_product \
     tools.map_generation.tests.test_map_supply_hub_brief_product \
     tools.map_generation.tests.test_hoi_full_test_gap_matrix_product \
     tools.map_generation.tests.test_first_session_play_surface_product \
@@ -307,6 +308,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     log "FAIL headless_first_session_walkthrough_4c GODOT_BUSY"
     log "FAIL headless_b4_dark_gaps1 GODOT_BUSY"
     log "FAIL headless_m1_rc2_ui_polish GODOT_BUSY"
+    log "FAIL headless_t0_3_map_render_clamp GODOT_BUSY"
     FAILED=1
   else
     run_step headless_garrison1 env \
@@ -1034,6 +1036,24 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_t0_3_map_render_clamp bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessT03MapRenderClampTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_t0_3_map_render_clamp SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessT03MapRenderClampTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_t0_3_map_render_clamp missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
   fi
   if [[ "$FAILED" -eq 0 ]]; then
     log "ALL PASSED (quick)"
@@ -1714,6 +1734,25 @@ else
     fi
     if ! grep -q "HeadlessM1Rc2UiPolishTest: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_m1_rc2_ui_polish missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_t0_3_map_render_clamp bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessT03MapRenderClampTest.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_t0_3_map_render_clamp SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessT03MapRenderClampTest: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_t0_3_map_render_clamp missing RESULT=PASS"
       exit 1
     fi
     exit "$code"

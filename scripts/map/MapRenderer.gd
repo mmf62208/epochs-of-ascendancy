@@ -566,6 +566,14 @@ var _btn_attack: Button = null
 var _btn_open_fight: Button = null
 var border_layer: Node2D = null
 var _border_lod_tier_built: int = -999  # last tier used when frontiers were rebuilt
+## T0-3: static shared-edge geometry (keys / endpoints / pids). Classification
+## rebuilds on owner/controller flip without re-walking every polygon.
+var _border_geom_cache: Dictionary = {}
+var _border_geom_ready: bool = false
+var _border_pid_keys: Dictionary = {}
+var _border_line_by_key: Dictionary = {}
+var _border_kind_by_key: Dictionary = {}
+var _border_rebuild_pids: Array = []
 var _political_labels_layer: Node2D = null
 var _political_labels_rebuild_pending: bool = false
 var _region_highlight_layer: Node2D = null
@@ -1001,10 +1009,9 @@ func _on_map_province_data_changed(province_id: int, what: String) -> void:
 			if live != null and provinces.has(province_id):
 				provinces[province_id].owner_tag = live.owner_tag
 				provinces[province_id].controller_tag = live.controller_tag
-		# Hang-class: capture/resolve used to rebuild the whole 3520-board
-		# (borders + mesh + labels) on this signal and freeze F5 after
-		# "open land battles resolved". Pid fill is enough; LOD/mode still
-		# redraws frontiers.
+		# T0-3: capture must redraw country frontiers (controller, not legal owner).
+		# Geometry is cached; only edges touching this pid are reclassified (deferred).
+		invalidate_country_borders([province_id])
 		return
 	# Remote AI infrastructure_project must not walk riot markers on F5.
 	if what == "infrastructure_project" and province_id != selected_province_id:
@@ -4638,14 +4645,47 @@ func _process(delta: float) -> void:
 			_clamp_camera_to_theater()
 		_sync_peak_snow_overlay()
 	else:
-		# Paused: light hover only (camera already handled above every frame).
+		# Paused: light hover + pan/zoom overlay cull (fills/borders still transform
+		# every frame — hiding off-screen Line2Ds/icons is what keeps scroll smooth).
 		if use_spatial_picking and Engine.get_process_frames() % 4 == 0:
 			_update_spatial_hover()
+		_sync_paused_map_draw()
 	_tick_supply_ring_idle_prebuild()
 	if _perf != null and _perf.enabled:
 		_perf.end("process_total")
 		var frame_ms := float(Time.get_ticks_usec() - _perf_frame_start_usec) / 1000.0
 		_perf.mark_frame(frame_ms)
+
+
+func _sync_paused_map_draw() -> void:
+	var cam := get_viewport().get_camera_2d() if get_viewport() else null
+	if cam == null:
+		return
+	var z := _get_camera_zoom()
+	var pos := cam.global_position
+	var moved := pos.distance_squared_to(_last_viewport_cull_pos) > 64.0
+	var zoomed := absf(z - _last_viewport_cull_zoom) > 0.008
+	if not moved and not zoomed:
+		return
+	_sync_viewport_culling()
+	if zoomed:
+		var tier: int = MapZoomLODScript.tier_for_zoom(z)
+		if tier != _map_lod_tier:
+			_map_lod_tier = tier
+		_sync_border_lod(_map_lod_tier)
+		_refresh_visible_supply_route_polyline_width()
+		_sync_unit_counter_paint(z)
+		if selected_province_id >= 0:
+			_set_selection_outline(selected_province_id, true)
+		if _land_battle_bubble_layer != null and is_instance_valid(_land_battle_bubble_layer):
+			if _land_battle_bubble_layer.has_method("sync_camera_zoom"):
+				_land_battle_bubble_layer.call("sync_camera_zoom", z)
+	else:
+		_sync_unit_counter_visibility(z)
+		_cull_border_segments(_get_camera_world_rect(0.14))
+		if _land_battle_bubble_layer != null and is_instance_valid(_land_battle_bubble_layer):
+			if _land_battle_bubble_layer.has_method("cull_to_rect"):
+				_land_battle_bubble_layer.call("cull_to_rect", _get_camera_world_rect(0.14), true)
 
 
 func _mount_peak_snow_overlay() -> void:
@@ -5702,13 +5742,13 @@ func highlight_supply_route_path(province_path: Array, seconds: float = 4.5) -> 
 		DebugOverlay.toast_map_debug("Route highlight · %d provinces" % province_path.size())
 
 
-## Camera-space width: ~26 screen px at Europe Home (chips are 48–58px; PR 37 12/z floor 10 vanished).
+## T0-3: camera-space G stroke — clamped in screen pixels (thin at close zoom).
 func _supply_route_polyline_width() -> float:
 	var z := 1.0
 	var cam := get_viewport().get_camera_2d() if get_viewport() else null
 	if cam != null:
 		z = maxf(absf(cam.zoom.x), 0.045)
-	return clampf(26.0 / z, 24.0, 480.0)
+	return MapZoomLODScript.supply_corridor_world_width(z)
 
 
 func _ensure_supply_route_highlight_host() -> Node2D:
@@ -5781,7 +5821,7 @@ func _refresh_visible_supply_route_polyline_width() -> void:
 	_supply_corridor_line.width = w
 	if _supply_corridor_spine != null and is_instance_valid(_supply_corridor_spine):
 		_supply_corridor_spine.width = maxf(4.0, w * 0.30)
-	var gem_r := maxf(12.0, w * 0.55)
+	var gem_r := maxf(w * 0.55, w * 0.9)
 	if _supply_corridor_gem_a != null and is_instance_valid(_supply_corridor_gem_a):
 		_supply_corridor_gem_a.scale = Vector2.ONE * (gem_r / 12.0)
 	if _supply_corridor_gem_b != null and is_instance_valid(_supply_corridor_gem_b):
@@ -5835,7 +5875,7 @@ func _apply_visible_supply_route_polyline(pts: PackedVector2Array) -> void:
 	spine.z_index = 2
 	host.add_child(spine)
 	_supply_corridor_spine = spine
-	var gem_r := maxf(12.0, w * 0.55)
+	var gem_r := maxf(w * 0.55, w * 0.9)
 	var gem_a := _make_supply_route_endpoint_gem(12.0, Color(1.0, 0.98, 0.55, 1.0))
 	gem_a.name = "SupplyCorridorGemA"
 	gem_a.position = local_pts[0]
@@ -17266,10 +17306,11 @@ func _sync_border_lod(tier: int) -> void:
 	if _border_lod_tier_built < 0 or want_internal != had_internal or border_layer.get_child_count() == 0:
 		_update_country_borders()
 		_border_lod_tier_built = tier
-	var w: float = MapZoomLODScript.country_border_width(tier)
+	var z := _get_camera_zoom()
+	var w: float = MapZoomLODScript.country_border_world_width(tier, z)
 	var a: float = MapZoomLODScript.country_border_alpha(tier)
-	var cw: float = MapZoomLODScript.coast_border_width(tier)
-	var iw: float = MapZoomLODScript.province_internal_border_width(tier)
+	var cw: float = MapZoomLODScript.coast_border_world_width(z)
+	var iw: float = MapZoomLODScript.province_internal_border_world_width(tier, z)
 	for child in border_layer.get_children():
 		if not (child is Line2D):
 			continue
@@ -17314,18 +17355,29 @@ func _sync_viewport_culling(force: bool = false) -> void:
 	var prov_count := province_nodes.size()
 	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province_count"):
 		prov_count = maxi(prov_count, int(MapManager.get_province_count()))
-	# Accurate GIS board: never hide province fill nodes (Play: Close/cull blanked Europe).
+	# Accurate GIS board: never hide fills at Home/operational (Close/cull blanked
+	# Europe). Always cull off-screen borders / unit icons / overlays. Cull fills
+	# only at close/tactical zoom where pan hitch is worst.
+	var zoom_now := _get_camera_zoom()
 	var never_cull_fills := (
-		prov_count >= MapZoomLODScript.ACCURATE_BOARD_CULL_THRESHOLD
-		or _is_gis_board_active()
+		(
+			prov_count >= MapZoomLODScript.ACCURATE_BOARD_CULL_THRESHOLD
+			or _is_gis_board_active()
+		)
+		and not MapZoomLODScript.cull_fills_on_accurate_board(_map_lod_tier, zoom_now)
 	)
+	var overlay_rect := _get_camera_world_rect(0.14)
+	_cull_overlay_draw(overlay_rect)
 	if never_cull_fills:
 		if _viewport_culling_active:
-			_clear_viewport_culling()
-		var labels_rect := _get_camera_world_rect(0.14)
+			_restore_fill_visibility_only()
+		var hold_cam2 := get_viewport().get_camera_2d() if get_viewport() else null
+		if hold_cam2 != null:
+			_last_viewport_cull_pos = hold_cam2.global_position
+			_last_viewport_cull_zoom = zoom_now
 		if _political_labels_layer != null and is_instance_valid(_political_labels_layer):
 			if _political_labels_layer.has_method("sync_viewport"):
-				_political_labels_layer.call("sync_viewport", labels_rect, true)
+				_political_labels_layer.call("sync_viewport", overlay_rect, true)
 		_pin_asia_end_china_label()
 		return
 	var use_cull := MapZoomLODScript.use_viewport_culling_for_board(_map_lod_tier, prov_count)
@@ -17389,13 +17441,69 @@ func _clear_viewport_culling() -> void:
 	_viewport_culling_active = false
 	_last_viewport_cull_pos = Vector2(-99999, -99999)
 	_last_viewport_cull_zoom = -1.0
+	_restore_fill_visibility_only()
+	_show_all_border_segments()
+	if _political_labels_layer != null and is_instance_valid(_political_labels_layer):
+		if _political_labels_layer.has_method("sync_viewport"):
+			_political_labels_layer.call("sync_viewport", Rect2(), false)
+	if _land_battle_bubble_layer != null and is_instance_valid(_land_battle_bubble_layer):
+		if _land_battle_bubble_layer.has_method("cull_to_rect"):
+			_land_battle_bubble_layer.call("cull_to_rect", Rect2(), false)
+
+
+func _restore_fill_visibility_only() -> void:
+	_viewport_culling_active = false
 	for pid_var in province_nodes.keys():
 		var node: Node2D = province_nodes[pid_var] as Node2D
 		if node != null and is_instance_valid(node):
 			node.visible = true
-	if _political_labels_layer != null and is_instance_valid(_political_labels_layer):
-		if _political_labels_layer.has_method("sync_viewport"):
-			_political_labels_layer.call("sync_viewport", Rect2(), false)
+
+
+func _cull_overlay_draw(world_rect: Rect2) -> void:
+	_cull_border_segments(world_rect)
+	if _land_battle_bubble_layer != null and is_instance_valid(_land_battle_bubble_layer):
+		if _land_battle_bubble_layer.has_method("cull_to_rect"):
+			_land_battle_bubble_layer.call("cull_to_rect", world_rect, true)
+		if _land_battle_bubble_layer.has_method("sync_camera_zoom"):
+			_land_battle_bubble_layer.call("sync_camera_zoom", _get_camera_zoom())
+
+
+func _cull_border_segments(world_rect: Rect2) -> void:
+	if border_layer == null or not is_instance_valid(border_layer):
+		return
+	if world_rect.size.x < 1.0 or world_rect.size.y < 1.0:
+		_show_all_border_segments()
+		return
+	var grown := world_rect.grow(64.0)
+	var want_internal := MapZoomLODScript.show_province_internal_borders(_map_lod_tier)
+	for child in border_layer.get_children():
+		if not (child is Line2D):
+			continue
+		var seg := child as Line2D
+		var pts: PackedVector2Array = seg.points
+		if pts.size() < 2:
+			continue
+		var in_view := MapZoomLODScript.segment_aabb_intersects_rect(pts[0], pts[1], grown)
+		var nm := str(seg.name)
+		if nm.begins_with(PROVINCE_EDGE_PREFIX):
+			seg.visible = in_view and want_internal
+		else:
+			seg.visible = in_view
+
+
+func _show_all_border_segments() -> void:
+	if border_layer == null or not is_instance_valid(border_layer):
+		return
+	var want_internal := MapZoomLODScript.show_province_internal_borders(_map_lod_tier)
+	for child in border_layer.get_children():
+		if not (child is Line2D):
+			continue
+		var seg := child as Line2D
+		var nm := str(seg.name)
+		if nm.begins_with(PROVINCE_EDGE_PREFIX):
+			seg.visible = want_internal
+		else:
+			seg.visible = true
 
 
 func _should_use_batched_mesh_fills() -> bool:
@@ -31850,26 +31958,22 @@ func _sync_unit_counter_scales(z: float = -1.0) -> void:
 	var g_alpha := _garrison_alpha_for_zoom(zz_scale)
 	for id_v in _demo_unit_icon_pids:
 		var id := int(id_v)
-		if not province_nodes.has(id):
-			continue
-		var node: Node2D = province_nodes[id] as Node2D
-		if node == null:
-			continue
-		for c in node.get_children():
-			if c is Node2D and str(c.name).begins_with("DemoUnitIcon_"):
-				if bool((c as Node2D).get_meta("sea_nation_disk", false)):
-					continue
-				var icon := c as Node2D
-				if bool(icon.get_meta("garrison_1936_chip", false)):
-					icon.scale = gsv
-					icon.modulate = Color(1, 1, 1, g_alpha)
-					icon.z_index = 22
-					icon.z_as_relative = false
-				else:
-					icon.scale = sv
-					icon.modulate = Color.WHITE
-					icon.z_index = 28
-					icon.z_as_relative = false
+		for c_v in _iter_demo_unit_icons_at_pid(id):
+			if not (c_v is Node2D):
+				continue
+			if bool((c_v as Node2D).get_meta("sea_nation_disk", false)):
+				continue
+			var icon := c_v as Node2D
+			if bool(icon.get_meta("garrison_1936_chip", false)):
+				icon.scale = gsv
+				icon.modulate = Color(1, 1, 1, g_alpha)
+				icon.z_index = 22
+				icon.z_as_relative = false
+			else:
+				icon.scale = sv
+				icon.modulate = Color.WHITE
+				icon.z_index = 28
+				icon.z_as_relative = false
 	var zz: float = z
 	if zz < 0.0:
 		zz = _get_camera_zoom() if has_method("_get_camera_zoom") else 1.0
@@ -32134,7 +32238,13 @@ func _sync_unit_counter_visibility(z: float = -1.0) -> void:
 		sea_layer.visible = true
 		for sc in sea_layer.get_children():
 			if sc is Node2D and str(sc.name).begins_with("DemoUnitIcon_"):
-				(sc as Node2D).visible = vis
+				var sea_icon := sc as Node2D
+				var sea_lod := vis
+				sea_icon.set_meta("eoa_lod_visible", sea_lod)
+				var sea_in_view := true
+				if _unit_icon_cull_active() and sea_icon.is_inside_tree():
+					sea_in_view = _unit_icon_world_in_view(sea_icon.global_position)
+				sea_icon.visible = sea_lod and sea_in_view
 	if not _demo_unit_icon_pids.is_empty():
 		for id_v in _demo_unit_icon_pids:
 			var id := int(id_v)
@@ -32143,16 +32253,22 @@ func _sync_unit_counter_visibility(z: float = -1.0) -> void:
 			var node: Node2D = province_nodes[id] as Node2D
 			if node == null:
 				continue
-			# Host must stay on when chips want paint (leftover cull must not eat GER).
-			if vis:
-				node.visible = true
+			var any_in_view := false
 			for c in node.get_children():
 				if c is Node2D and str(c.name).begins_with("DemoUnitIcon_"):
 					var icon := c as Node2D
-					if bool(icon.get_meta("garrison_1936_chip", false)):
-						icon.visible = gvis
-					else:
-						icon.visible = vis
+					var lod_ok := gvis if bool(icon.get_meta("garrison_1936_chip", false)) else vis
+					icon.set_meta("eoa_lod_visible", lod_ok)
+					var in_view := true
+					if _unit_icon_cull_active() and icon.is_inside_tree():
+						in_view = _unit_icon_world_in_view(icon.global_position)
+					icon.visible = lod_ok and in_view
+					if icon.visible:
+						any_in_view = true
+			# Host must stay on when an on-screen chip wants paint (leftover cull
+			# must not eat GER). Off-screen hosts stay under fill culling.
+			if any_in_view:
+				node.visible = true
 	_sync_unit_overlay_visibility(vis)
 	_notify_units_view_hud()
 
@@ -32830,12 +32946,8 @@ func _ensure_select_outline_layer() -> void:
 
 
 func _selection_outline_width() -> float:
-	# Keep ~3–5 screen px across zoom so shape stays obvious when zoomed out.
-	var z := 1.0
-	var cam := get_viewport().get_camera_2d() if get_viewport() else null
-	if cam != null:
-		z = maxf(absf(cam.zoom.x), 0.08)
-	return clampf(4.5 / z, 2.5, 48.0)
+	# T0-3: clamp in screen pixels so close zoom is a thin ring, not a fat halo.
+	return MapZoomLODScript.selection_highlight_world_width(_get_camera_zoom())
 
 
 func _map_space_province_polygon(province_id: int) -> PackedVector2Array:
@@ -33585,7 +33697,9 @@ func _update_outline_pulse() -> void:
 	if _hover_outline_province_id >= 0:
 		var node := _province_node(_hover_outline_province_id)
 		if node != null:
-			var hover_w := 3.0 if hover_on_selection else 2.5
+			var hover_w := MapZoomLODScript.selection_highlight_world_width(_get_camera_zoom())
+			if not hover_on_selection:
+				hover_w *= 0.85
 			var pulse_amp := 0.4 if hover_on_selection else 0.35
 			var pulse_speed := (5.5 if hover_on_selection else 4.5) * _map_overlay_pulse_speed_scale()
 			if supply_mode:
@@ -36901,7 +37015,9 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 				spr.texture = tex
 				spr.centered = true
 				spr.position = Vector2(0, -3)
-				spr.scale = Vector2(0.54, 0.54)
+				var tex_px := maxf(float(tex.get_width()), float(tex.get_height()))
+				var spr_s := MapZoomLODScript.unit_sprite_local_scale_for_tex_px(tex_px)
+				spr.scale = Vector2(spr_s, spr_s)
 				spr.z_index = 1
 				spr.modulate = Color(0.92, 0.95, 1.0, 0.92)
 				counter.add_child(spr)
@@ -37484,8 +37600,19 @@ func force_border_update() -> void:
 	call_deferred("_force_border_update_deferred")
 
 
+## T0-3: invalidate country frontiers for these pids (controller/owner flip).
+func invalidate_country_borders(pids: Array = []) -> void:
+	for v in pids:
+		var pid := int(v)
+		if pid >= 0 and not _border_rebuild_pids.has(pid):
+			_border_rebuild_pids.append(pid)
+	force_border_update()
+
+
 func _force_border_update_deferred() -> void:
-	_update_country_borders()
+	var pids: Array = _border_rebuild_pids.duplicate()
+	_border_rebuild_pids.clear()
+	_update_country_borders(pids)
 	_border_rebuild_busy = false
 	if _border_rebuild_pending:
 		_border_rebuild_pending = false
@@ -37502,6 +37629,7 @@ func refresh_after_capture_light(province_id: int = -1, from_province_id: int = 
 			pids.append(pid)
 	_refresh_province_fill_pids(pids)
 	_update_unit_icons_for_pids(pids)
+	invalidate_country_borders(pids)
 
 
 func _ensure_border_layer() -> void:
@@ -37519,121 +37647,173 @@ func _update_country_borders(_affected_pids: Array = []) -> void:
 	_ensure_border_layer()
 	if border_layer == null or province_nodes.is_empty():
 		return
-	_sync_shared_edge_frontiers(province_nodes.keys())
+	_sync_shared_edge_frontiers(_affected_pids)
 	_border_lod_tier_built = _map_lod_tier
 
 
 func _sync_shared_edge_frontiers(_scan_pids: Array) -> void:
-	for child in border_layer.get_children():
-		var cname := str(child.name)
-		if (
-			cname.begins_with(COUNTRY_FRONTIER_PREFIX)
-			or cname.begins_with(COAST_FRONTIER_PREFIX)
-			or cname.begins_with(PROVINCE_EDGE_PREFIX)
-		):
-			child.queue_free()
+	if not _border_geom_ready:
+		_rebuild_border_geometry_cache()
+	var keys: Array = []
+	if _scan_pids.is_empty():
+		keys = _border_geom_cache.keys()
+	else:
+		var seen: Dictionary = {}
+		for pid_v in _scan_pids:
+			var pid := int(pid_v)
+			var arr: Array = _border_pid_keys.get(pid, [])
+			for k in arr:
+				var ks := str(k)
+				if not seen.has(ks):
+					seen[ks] = true
+					keys.append(ks)
+		if keys.is_empty():
+			keys = _border_geom_cache.keys()
+	_reclassify_border_keys(keys)
 
-	# Build edge map including sea as "__SEA__" so coasts resolve without painting every GIS edge.
-	var edge_map: Dictionary = {}
+
+func _rebuild_border_geometry_cache() -> void:
+	_border_geom_cache.clear()
+	_border_pid_keys.clear()
+	_border_line_by_key.clear()
+	_border_kind_by_key.clear()
+	if border_layer != null and is_instance_valid(border_layer):
+		for child in border_layer.get_children():
+			var cname := str(child.name)
+			if (
+				cname.begins_with(COUNTRY_FRONTIER_PREFIX)
+				or cname.begins_with(COAST_FRONTIER_PREFIX)
+				or cname.begins_with(PROVINCE_EDGE_PREFIX)
+			):
+				child.queue_free()
 	for pid_var in province_nodes.keys():
 		var pid := int(pid_var)
-		var owner := _live_owner_tag(pid)
-		var is_sea := false
-		if provinces.has(pid):
-			var pv: Province = provinces[pid] as Province
-			if pv != null:
-				is_sea = bool(pv.is_sea)
-		if owner.is_empty() and not is_sea:
-			continue
-		if is_sea:
-			owner = "__SEA__"
+		var is_sea := _pid_is_sea(pid)
 		var pts := _province_polygon_points(pid)
 		if pts.size() < 3:
 			continue
+		var keys: Array = _border_pid_keys.get(pid, [])
 		for i in pts.size():
 			var a: Vector2 = pts[i]
 			var b: Vector2 = pts[(i + 1) % pts.size()]
 			var key := _canonical_edge_key(a, b)
-			if not edge_map.has(key):
-				edge_map[key] = {"a": a, "b": b, "owners": {}, "count": 0, "has_sea": false, "has_land": false}
-			var rec: Dictionary = edge_map[key]
-			rec["owners"][owner] = true
+			if not _border_geom_cache.has(key):
+				_border_geom_cache[key] = {
+					"a": a, "b": b, "pids": [], "count": 0, "has_sea": false, "has_land": false
+				}
+			var rec: Dictionary = _border_geom_cache[key]
 			rec["count"] = int(rec.get("count", 0)) + 1
+			var rec_pids: Array = rec.get("pids", [])
+			if not rec_pids.has(pid):
+				rec_pids.append(pid)
+			rec["pids"] = rec_pids
 			if is_sea:
 				rec["has_sea"] = true
 			else:
 				rec["has_land"] = true
+			if not keys.has(key):
+				keys.append(key)
+		_border_pid_keys[pid] = keys
+	_border_geom_ready = true
 
+
+func _pid_is_sea(pid: int) -> bool:
+	if pid >= 950000:
+		return true
+	if provinces.has(pid):
+		var pv: Province = provinces[pid] as Province
+		if pv != null:
+			return bool(pv.is_sea)
+	return false
+
+
+func _edge_kind_from_rec(rec: Dictionary) -> String:
+	var pids: Array = rec.get("pids", [])
+	var has_sea := bool(rec.get("has_sea", false))
+	var has_land := bool(rec.get("has_land", false))
+	var land_tags: Dictionary = {}
+	for pid_v in pids:
+		var pid := int(pid_v)
+		if _pid_is_sea(pid):
+			continue
+		var tag := _live_owner_tag(pid)
+		if not tag.is_empty():
+			land_tags[tag] = true
+	if has_land and has_sea:
+		return "coast"
+	if land_tags.size() >= 2:
+		return "intl"
+	if land_tags.size() == 1 and not has_sea and int(rec.get("count", 0)) >= 2:
+		return "internal"
+	return ""
+
+
+func _reclassify_border_keys(keys: Array) -> void:
+	if border_layer == null:
+		return
 	var show_internal := MapZoomLODScript.show_province_internal_borders(_map_lod_tier)
-	var intl_w: float = MapZoomLODScript.country_border_width(_map_lod_tier)
+	var z := _get_camera_zoom()
+	var intl_w: float = MapZoomLODScript.country_border_world_width(_map_lod_tier, z)
 	var intl_a: float = MapZoomLODScript.country_border_alpha(_map_lod_tier)
-	var coast_w: float = MapZoomLODScript.coast_border_width(_map_lod_tier)
-	var internal_w: float = MapZoomLODScript.province_internal_border_width(_map_lod_tier)
-	var seg_idx := 0
-	var coast_idx := 0
-	var internal_idx := 0
-	for key in edge_map.keys():
-		var rec: Dictionary = edge_map[key]
-		var owners: Dictionary = rec.get("owners", {})
-		var has_sea: bool = bool(rec.get("has_sea", false))
-		var has_land: bool = bool(rec.get("has_land", false))
-		# Land owners only (exclude synthetic sea tag)
-		var land_owners: Array = []
-		for o in owners.keys():
-			if str(o) != "__SEA__":
-				land_owners.append(str(o))
-		var is_international := land_owners.size() >= 2
-		var is_coast := has_land and has_sea
-		var is_internal_same := land_owners.size() == 1 and not has_sea and int(rec.get("count", 0)) >= 2
-		# Unmatched GIS edges (count=1, land only): never draw as country color
-		# (that was the Germany spiderweb). Coasts = land↔sea shared edges only.
-
+	var coast_w: float = MapZoomLODScript.coast_border_world_width(z)
+	var internal_w: float = MapZoomLODScript.province_internal_border_world_width(_map_lod_tier, z)
+	var idx := border_layer.get_child_count()
+	for key_v in keys:
+		var key := str(key_v)
+		if not _border_geom_cache.has(key):
+			continue
+		var rec: Dictionary = _border_geom_cache[key]
+		var kind := _edge_kind_from_rec(rec)
+		if kind == "internal" and not show_internal:
+			kind = ""
+		var old: Line2D = null
+		if _border_line_by_key.has(key) and _border_line_by_key[key] is Line2D:
+			old = _border_line_by_key[key] as Line2D
+			if old != null and not is_instance_valid(old):
+				old = null
+		var old_kind := str(_border_kind_by_key.get(key, ""))
+		if kind.is_empty():
+			if old != null:
+				old.queue_free()
+			_border_line_by_key.erase(key)
+			_border_kind_by_key.erase(key)
+			continue
+		if old != null and old_kind == kind:
+			continue
+		if old != null:
+			old.queue_free()
 		var a: Vector2 = rec.get("a", Vector2.ZERO)
 		var b: Vector2 = rec.get("b", Vector2.ZERO)
-		if is_international:
-			var seg := Line2D.new()
-			seg.name = COUNTRY_FRONTIER_PREFIX + str(seg_idx)
-			seg.points = PackedVector2Array([a, b])
-			# Dark frontier (fills = nation color). Slight owner-tint kept tiny for readability.
-			var use_color := COUNTRY_BORDER_COLOR
-			use_color.a = intl_a
-			seg.default_color = use_color
-			seg.width = intl_w
-			seg.antialiased = true
-			seg.joint_mode = Line2D.LINE_JOINT_ROUND
-			seg.begin_cap_mode = Line2D.LINE_CAP_ROUND
-			seg.end_cap_mode = Line2D.LINE_CAP_ROUND
-			seg.z_index = 2
-			border_layer.add_child(seg)
-			seg_idx += 1
-		elif is_coast:
-			var cseg := Line2D.new()
-			cseg.name = COAST_FRONTIER_PREFIX + str(coast_idx)
-			cseg.points = PackedVector2Array([a, b])
-			var cc := COAST_BORDER_COLOR
-			cseg.default_color = cc
-			cseg.width = coast_w
-			cseg.antialiased = true
-			cseg.joint_mode = Line2D.LINE_JOINT_ROUND
-			cseg.begin_cap_mode = Line2D.LINE_CAP_ROUND
-			cseg.end_cap_mode = Line2D.LINE_CAP_ROUND
-			cseg.z_index = 1
-			border_layer.add_child(cseg)
-			coast_idx += 1
-		elif show_internal and is_internal_same:
-			var iseg := Line2D.new()
-			iseg.name = PROVINCE_EDGE_PREFIX + str(internal_idx)
-			iseg.points = PackedVector2Array([a, b])
-			iseg.default_color = PROVINCE_INTERNAL_BORDER_COLOR
-			iseg.width = internal_w
-			iseg.antialiased = true
-			iseg.joint_mode = Line2D.LINE_JOINT_ROUND
-			iseg.begin_cap_mode = Line2D.LINE_CAP_ROUND
-			iseg.end_cap_mode = Line2D.LINE_CAP_ROUND
-			iseg.z_index = 0
-			border_layer.add_child(iseg)
-			internal_idx += 1
-
+		var seg := Line2D.new()
+		match kind:
+			"intl":
+				seg.name = COUNTRY_FRONTIER_PREFIX + str(idx)
+				var use_color := COUNTRY_BORDER_COLOR
+				use_color.a = intl_a
+				seg.default_color = use_color
+				seg.width = intl_w
+				seg.z_index = 2
+			"coast":
+				seg.name = COAST_FRONTIER_PREFIX + str(idx)
+				seg.default_color = COAST_BORDER_COLOR
+				seg.width = coast_w
+				seg.z_index = 1
+			_:
+				seg.name = PROVINCE_EDGE_PREFIX + str(idx)
+				seg.default_color = PROVINCE_INTERNAL_BORDER_COLOR
+				seg.width = internal_w
+				seg.z_index = 0
+		seg.points = PackedVector2Array([a, b])
+		seg.antialiased = true
+		seg.joint_mode = Line2D.LINE_JOINT_ROUND
+		seg.begin_cap_mode = Line2D.LINE_CAP_ROUND
+		seg.end_cap_mode = Line2D.LINE_CAP_ROUND
+		seg.set_meta("eoa_edge_key", key)
+		seg.set_meta("eoa_edge_kind", kind)
+		border_layer.add_child(seg)
+		_border_line_by_key[key] = seg
+		_border_kind_by_key[key] = kind
+		idx += 1
 
 
 func _live_owner_tag(province_id: int) -> String:
@@ -37644,7 +37824,13 @@ func _live_owner_tag(province_id: int) -> String:
 		live = provinces.get(province_id)
 	if live == null:
 		return ""
-	return live.owner_tag.strip_edges().to_upper()
+	var ctrl := ""
+	if "controller_tag" in live:
+		ctrl = str(live.controller_tag)
+	var owner := ""
+	if "owner_tag" in live:
+		owner = str(live.owner_tag)
+	return MapZoomLODScript.live_frontier_tag(ctrl, owner)
 
 
 func _province_polygon_points(province_id: int) -> PackedVector2Array:

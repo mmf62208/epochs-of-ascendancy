@@ -1,6 +1,8 @@
 class_name SupplyMapLayer
 extends Node2D
 
+const _MapZoomLOD := preload("res://scripts/map/MapZoomLOD.gd")
+
 ## Draws land / sea / air supply routes on the map.
 ## Canvas `z_index` is driven from `MapRenderer.supply_route_layer_z_order` — keep polylines below
 ## floating province name Labels and above raw `Polygon2D` fills. Per-province supply/engineer rings
@@ -250,14 +252,14 @@ func _draw() -> void:
 
 
 func _highlight_polyline_width() -> float:
-	# Camera-space: ~26 screen px at Europe Home (matches MapRenderer G overlay).
+	# T0-3: clamp in screen pixels so close zoom is a thin corridor, not a neon beam.
 	var z := 1.0
 	var vp := get_viewport()
 	if vp != null:
 		var cam := vp.get_camera_2d()
 		if cam != null:
 			z = maxf(absf(cam.zoom.x), 0.045)
-	return clampf(26.0 / z, 24.0, 480.0)
+	return _MapZoomLOD.supply_corridor_world_width(z)
 
 
 func _draw_route_highlight() -> void:
@@ -271,8 +273,8 @@ func _draw_route_highlight() -> void:
 	draw_polyline(_highlight_pts, Color(0.08, 0.75, 0.95, 0.50 * t), w * 1.6, true)
 	draw_polyline(_highlight_pts, col, w, true)
 	draw_polyline(_highlight_pts, Color(1.0, 1.0, 0.96, 0.95), maxf(4.0, w * 0.30), true)
-	# Endpoint gems
-	var gem_r := maxf(12.0, w * 0.55)
+	# Endpoint gems — screen-space, not a 12-world-unit floor that balloons at close zoom.
+	var gem_r := maxf(w * 0.55, w * 0.9)
 	draw_circle(_highlight_pts[0], gem_r, Color(1.0, 0.98, 0.55, 0.95))
 	draw_circle(_highlight_pts[_highlight_pts.size() - 1], gem_r * 1.1, Color(0.20, 1.0, 0.75, 1.0))
 
