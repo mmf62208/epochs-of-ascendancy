@@ -84,6 +84,10 @@ func _ready() -> void:
 		if not TimeManager.game_year_advanced.is_connected(_on_game_year_advanced):
 			TimeManager.game_year_advanced.connect(_on_game_year_advanced)
 
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
+		if not TimeManager.game_day_advanced.is_connected(_on_game_day_advanced_research):
+			TimeManager.game_day_advanced.connect(_on_game_day_advanced_research)
+
 	# Backward-compat listener during transition
 	if typeof(LeaderManager) != TYPE_NIL:
 		if not LeaderManager.game_year_advanced.is_connected(_on_game_year_advanced):
@@ -104,7 +108,8 @@ func _on_game_year_advanced(year: int) -> void:
 		return
 	_last_year_ticked = year
 	set_current_year(year)
-	advance_research(DAYS_PER_YEAR)
+	# T0-1: research now advances one day at a time (daily tick below) instead of
+	# a single +365 lump on 1 January, which left live research at 0% all year.
 
 
 func set_current_year(year: int) -> void:
@@ -902,6 +907,28 @@ func cancel_research(country_tag: String, tech_id: String) -> bool:
 			research_state_changed.emit(tag)
 			return true
 	return false
+
+
+## T0-1: daily research. Headless sync path and the live F5 day_emit flush both
+## emit game_day_advanced; the live light path also ticks research on the
+## calendar roll (TimeManager._tick_live_construction_on_calendar_day) so
+## research keeps moving when stay-alive drops the queued day_emit. The meta
+## guard stops the same elapsed day from being counted twice.
+var _last_daily_research_elapsed: int = -1
+
+
+func tick_daily_research() -> void:
+	var elapsed := -1
+	if typeof(TimeManager) != TYPE_NIL and "total_days_elapsed" in TimeManager:
+		elapsed = int(TimeManager.total_days_elapsed)
+	if elapsed >= 0 and elapsed == _last_daily_research_elapsed:
+		return
+	_last_daily_research_elapsed = elapsed
+	advance_research(1.0)
+
+
+func _on_game_day_advanced_research(_year: int, _month: int, _day: int) -> void:
+	tick_daily_research()
 
 
 func advance_research(days: float) -> void:
