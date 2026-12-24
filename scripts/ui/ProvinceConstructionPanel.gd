@@ -52,7 +52,7 @@ func _on_project_progress(_pid: int = -1, _proj: Variant = null, _delta: float =
 func _build_chrome() -> void:
 	var hdr := Label.new()
 	hdr.name = "ConstructionHeader"
-	hdr.text = "Province Construction"
+	hdr.text = ProvincePanelLayout.PLAYER_ACTIONS_HEADER
 	hdr.add_theme_font_size_override("font_size", 14)
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		hdr.add_theme_color_override("font_color", RetrowaveTheme.CYAN)

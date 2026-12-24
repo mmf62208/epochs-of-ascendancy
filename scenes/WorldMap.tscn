@@ -116,12 +116,18 @@ custom_minimum_size = Vector2(0, 0)
 layout_mode = 2
 autowrap_mode = 3
 
-[node name="LabelPopulation" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=1757176493]
+[node name="LabelTerrain" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=605035102]
 custom_minimum_size = Vector2(0, 0)
 layout_mode = 2
 autowrap_mode = 3
 
-[node name="LabelTerrain" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=605035102]
+[node name="LabelLogistics" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent"]
+custom_minimum_size = Vector2(0, 0)
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+autowrap_mode = 3
+
+[node name="LabelDev" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=164803705]
 custom_minimum_size = Vector2(0, 0)
 layout_mode = 2
 autowrap_mode = 3
@@ -131,7 +137,12 @@ custom_minimum_size = Vector2(0, 0)
 layout_mode = 2
 autowrap_mode = 3
 
-[node name="LabelDev" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=164803705]
+[node name="LabelSpecial" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=1151884655]
+custom_minimum_size = Vector2(0, 0)
+layout_mode = 2
+autowrap_mode = 3
+
+[node name="LabelPopulation" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=1757176493]
 custom_minimum_size = Vector2(0, 0)
 layout_mode = 2
 autowrap_mode = 3
@@ -144,17 +155,6 @@ autowrap_mode = 3
 [node name="LabelCore" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=1127494955]
 custom_minimum_size = Vector2(0, 0)
 layout_mode = 2
-autowrap_mode = 3
-
-[node name="LabelSpecial" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent" unique_id=1151884655]
-custom_minimum_size = Vector2(0, 0)
-layout_mode = 2
-autowrap_mode = 3
-
-[node name="LabelLogistics" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent"]
-custom_minimum_size = Vector2(0, 0)
-layout_mode = 2
-theme_override_font_sizes/font_size = 13
 autowrap_mode = 3
 
 [node name="LabelCombat" type="Label" parent="UI/InfoPanel/InfoScroll/InfoContentMargin/InfoContent"]
