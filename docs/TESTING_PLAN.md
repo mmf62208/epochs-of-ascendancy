@@ -1,5 +1,15 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-t0-4. M1 RC v4 T0-4 Agents 1-click Assign + Province 3-tier panel
+
+`HeadlessT04AgentsProvincePanelTest` covers: (a) per-card `Assign` deploys without `MissionPickerPopup`; (b) selected agent row `Selected` + cyan highlight and name/level in the right pane; stale `"Choose a target country…"` hint clears (no `..`); national effects remain after a month tick while agents stay on the roster; (c) Province AI planner telemetry (`Fleet campaign` / `COMBAT SOFTEN` / `DEPLOY FLEET`) is OFF by default; Player Actions sit above secondary info and fit without scrolling. Wired on `--quick` after `headless_m1_rc2_ui_polish`. Does not load WorldMap / 3520 polygons. Does not edit `MapRenderer.gd` or `data/tutorial/first_session_1936.json`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessT04AgentsProvincePanelTest.gd
+```
+
 ### 0-m1-rc2. M1 RC v2 production / tech / agents / leaders / diplomacy UI polish
 
 `HeadlessM1Rc2UiPolishTest` checks 1936 ITA/USA production picker catalogs (no Ju 87, Kar98k, Sherman, P-51), `country_may_use_design` nation gates, StartingDesignPools for ITA/ENG/FRA/SOV/JAP, OOB bootstrap refusal of ITA Kar98k and USA Sherman, unique `cyber_enhanced_infantry` ids, compact list-picker sizing (420/560, min 360×320), UI text scale ≥12px, dead Open Agents / Open Technology Screen buttons gone, Technology Available filter + prerequisite lines, merged Diplomacy missions, Biotech hidden in 1936, Italian cadet/agent names, National Assign hidden, Fleet vs Army status, admiral/garrison branch match, formation rows with strength, and alliance proposals in All/Sent/Received plus `alliance_resolved` listeners. **Fix Round 2** also instantiates `"Select Production Design"` and `LeaderAssignmentScreen` at 1280×800: picker `size.y ≤ 700`, design-list `ScrollContainer.size.y ≥ 200`, footer inside the dialog; Leaders inner `get_combined_minimum_size().x ≤ panel.size.x` with no negative left offset / right overflow, and the resize grip updates `panel.size`. **Fix Round 3** asserts the picker Window is visible with non-zero inner rects + panel stylebox; National Spirits `clip_text == false` and `size.x ≥ 110`; Leaders `get_combined_minimum_size().y ≤ 520` and shrink via the grip to 560. Wired on `--quick` after `headless_province_construction1`. Does not load WorldMap / 3520 polygons. Does not edit `ProvinceInsight.gd`.

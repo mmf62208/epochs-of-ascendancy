@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **M1 RC v4 T0-4** | Agents 1-click Assign (no clipped mission popup) · selected roster cyan/`Selected` · Province 3-tier (glance → Player Actions → secondary) · AI planner dumps gated OFF. Guard `HeadlessT04AgentsProvincePanelTest`. `MapRenderer.gd` unedited. |
 | **M1 RC v2 HUD** | Draft HOLD PR **#260** live-smoke r3: `MarchSelectHint` stacked below Map: Political; cyan strip + NEXT below that; Airfield Build keeps `special_site_id` so Queued vs Busy is correct; SettingsPin 8px left pad. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited. |
 | **Human** | Not required for units. When you do open the map: Maginot chips sit on the hex (centroid), player is GER. M6 20d/60d still open. |
 | **Machine** | `--quick` **PASS** + `HeadlessWorldAccurateUnitOrderLoopTest` **RESULT=PASS** (organize/train/priority included). Soft 30fps still FAIL honest. |

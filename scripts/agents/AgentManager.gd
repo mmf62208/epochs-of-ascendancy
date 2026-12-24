@@ -57,6 +57,8 @@ func _ready() -> void:
 			TimeManager.game_year_advanced.connect(_on_game_year_advanced)
 		if not TimeManager.game_day_advanced.is_connected(_on_game_day_advanced):
 			TimeManager.game_day_advanced.connect(_on_game_day_advanced)
+		if TimeManager.has_signal("game_month_advanced") and not TimeManager.game_month_advanced.is_connected(_on_game_month_advanced):
+			TimeManager.game_month_advanced.connect(_on_game_month_advanced)
 
 	# Agent polish note (high-value remaining): lobby_domestic_law (and future welfare/social) missions use duration_months from JSON (8mo example). Agent unavailable during (enforced by advance_missions). Real assign via AgentAssignmentScreen + Time advance triggers signal -> GameData.resolve. Test without demo button for full trade-off feel. Expand specific missions (e.g. "lobby_welfare_optimization") next if prioritized.
 
@@ -77,6 +79,13 @@ func _on_game_year_advanced(year: int) -> void:
 	advance_missions(12)
 	# Yearly passive agent national impacts (in addition to daily for cumulative nation effects).
 	apply_agent_national_impacts()
+
+
+func _on_game_month_advanced(_year: int, _month: int) -> void:
+	# Re-apply after NMM monthly decay so 1-month presence effects do not vanish
+	# while agents remain on the roster.
+	call_deferred("apply_agent_national_impacts")
+
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
 	# Daily updates for persistent agent networks + real sabotage effects (supply/infra).
@@ -142,6 +151,7 @@ func recruit_agent(country_tag: String) -> Agent:
 	invalidate_agent_cache(tag)
 	agent_recruited.emit(new_agent.agent_id, tag)
 	print("AgentManager: Recruited %s for %s" % [new_agent.name, tag])
+	apply_agent_national_impacts()
 	return new_agent
 
 
@@ -1260,6 +1270,7 @@ func apply_agent_national_impacts() -> void:
 			if a.is_available() or a.is_on_mission():  # active if not captured/killed
 				active_agents.append(a)
 		if active_agents.is_empty():
+			_clear_agent_presence_effects(tag)
 			continue
 		# Aggregate impacts
 		var ascend_bonus: float = 0.0
@@ -1281,8 +1292,8 @@ func apply_agent_national_impacts() -> void:
 				"source": "agent_national_influence",
 				"source_detail": "Active agents' influence attributes",
 				"modifiers": {"ascendancy": ascend_bonus * daily_scale, "prestige": ascend_bonus * daily_scale * 0.5},
-				"duration_months": 1,
-				"remaining_months": 1
+				"duration_months": 2,
+				"remaining_months": 2
 			})
 		if prod_bonus > 0.001:
 			NationalModifierManager.apply_national_effect(tag, {
@@ -1290,8 +1301,8 @@ func apply_agent_national_impacts() -> void:
 				"source": "agent_industrial_support",
 				"source_detail": "Active agents' industrial traits/skills",
 				"modifiers": {"output_multiplier": prod_bonus * daily_scale},
-				"duration_months": 1,
-				"remaining_months": 1
+				"duration_months": 2,
+				"remaining_months": 2
 			})
 		if res_bonus > 0.001:
 			NationalModifierManager.apply_national_effect(tag, {
@@ -1299,8 +1310,8 @@ func apply_agent_national_impacts() -> void:
 				"source": "agent_resource_influence",
 				"source_detail": "Active agents' exploration/resource traits",
 				"modifiers": {"resource_output_multiplier": res_bonus * daily_scale},
-				"duration_months": 1,
-				"remaining_months": 1
+				"duration_months": 2,
+				"remaining_months": 2
 			})
 		if research_bonus > 0.001:
 			# Boost research via tech or direct (could feed to TM)
@@ -1312,9 +1323,34 @@ func apply_agent_national_impacts() -> void:
 				"source": "agent_military_influence",
 				"source_detail": "Active agents' military attributes",
 				"modifiers": {"army_org_factor": mil_bonus * daily_scale * 0.5},
-				"duration_months": 1,
-				"remaining_months": 1
+				"duration_months": 2,
+				"remaining_months": 2
 			})
+		var names: PackedStringArray = []
+		for a in active_agents:
+			names.append(a.name)
+		NationalModifierManager.apply_national_effect(tag, {
+			"effect_id": "%s_agent_presence" % tag,
+			"source": "agent_presence",
+			"source_detail": "%d active agents (%s)" % [active_agents.size(), ", ".join(names)],
+			"modifiers": {"reconnaissance": 0.02 * float(active_agents.size())},
+			"duration_months": 2,
+			"remaining_months": 2,
+		})
+
+
+func _clear_agent_presence_effects(country_tag: String) -> void:
+	if typeof(NationalModifierManager) == TYPE_NIL:
+		return
+	var tag := country_tag.strip_edges().to_upper()
+	for eid in [
+		"%s_agent_presence" % tag,
+		"%s_agent_national_influence" % tag,
+		"%s_agent_industrial_support" % tag,
+		"%s_agent_resource_influence" % tag,
+		"%s_agent_military_influence" % tag,
+	]:
+		NationalModifierManager.remove_effect(tag, eid)
 
 
 func get_recent_operations(country_tag: String, limit: int = RECENT_OPERATIONS_UI_LIMIT) -> Array[Dictionary]:
