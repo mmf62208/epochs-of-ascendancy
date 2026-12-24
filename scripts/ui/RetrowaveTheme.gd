@@ -790,11 +790,15 @@ static func configure_list_picker_window(
 		hug_w = maxi(hug_w, default_w)
 	var target_w := clampi(hug_w, min_w, mini(host_size.x - 64, maxi(min_w, int(host_size.x * 0.52))))
 	var row_h := font_size + 10
-	var list_h := clampi(maxi(row_count, 4) * row_h + 24, 160, int(host_size.y * 0.55))
-	var target_h := clampi(list_h + 220, min_h, host_size.y - 48)
+	# Default height must fit 1280×800 with the top bar visible (max 640).
+	var max_h := mini(640, maxi(min_h, host_size.y - 160))
+	var list_h := clampi(maxi(row_count, 4) * row_h + 24, 160, maxi(160, max_h - 220))
+	var target_h := clampi(list_h + 200, min_h, max_h)
 	win.min_size = Vector2i(min_w, min_h)
-	win.max_size = Vector2i(maxi(host_size.x - 32, min_w), maxi(host_size.y - 32, min_h))
+	win.max_size = Vector2i(maxi(host_size.x - 32, min_w), maxi(host_size.y - 80, min_h))
 	win.size = Vector2i(target_w, target_h)
+	win.unresizable = false
+	win.wrap_controls = false
 	return win.size
 
 

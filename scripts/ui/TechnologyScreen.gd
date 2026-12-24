@@ -683,25 +683,7 @@ func _populate_active_bar() -> void:
 func _filter_available_entries() -> void:
 	if current_data == null:
 		return
-	var kept: Array = []
-	for entry in current_data.research_entries:
-		if typeof(entry) != TYPE_DICTIONARY:
-			continue
-		var st := str((entry as Dictionary).get("status", ""))
-		if st in ["available", "in_progress"]:
-			kept.append(entry)
-	current_data.research_entries = kept
-	current_data.available_count = 0
-	current_data.in_progress_count = 0
-	for entry in kept:
-		match str((entry as Dictionary).get("status", "")):
-			"available":
-				current_data.available_count += 1
-			"in_progress":
-				current_data.in_progress_count += 1
-	current_data.locked_count = 0
-	current_data.completed_count = 0
-	current_data.compromised_count = 0
+	current_data.filter_available_entries()
 
 
 func _populate_research_list() -> void:

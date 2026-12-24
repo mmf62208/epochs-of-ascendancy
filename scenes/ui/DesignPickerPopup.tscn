@@ -3,12 +3,13 @@
 [ext_resource type="Script" path="res://scripts/ui/DesignPickerPopup.gd" id="1_picker"]
 
 [node name="DesignPickerPopup" type="Window"]
-transparent_bg = true
+transparent_bg = false
 title = "Select Production Design"
 initial_position = 1
-size = Vector2i(760, 560)
+size = Vector2i(560, 560)
 wrap_controls = false
 unresizable = false
+always_on_top = true
 script = ExtResource("1_picker")
 
 [node name="Background" type="ColorRect" parent="."]
@@ -71,7 +72,8 @@ text = "Legend"
 [node name="ListScroll" type="ScrollContainer" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
 size_flags_vertical = 3
-custom_minimum_size = Vector2(0, 280)
+custom_minimum_size = Vector2(0, 160)
+clip_contents = true
 
 [node name="DesignList" type="ItemList" parent="MarginContainer/VBoxContainer/ListScroll"]
 layout_mode = 2
@@ -86,6 +88,7 @@ text = "Locked designs require completed research (Technology screen)."
 
 [node name="HBoxContainer" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
+size_flags_vertical = 0
 alignment = 2
 theme_override_constants/separation = 10
 

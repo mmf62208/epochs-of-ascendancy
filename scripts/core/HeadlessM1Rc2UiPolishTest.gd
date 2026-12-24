@@ -65,6 +65,8 @@ func _run() -> void:
 	_test_compact_picker_helper()
 	_test_national_assign_and_branch()
 	_test_tech_prereqs()
+	_test_available_filter_runtime()
+	_test_1280_layout_guards()
 
 
 func _test_source_needles() -> void:
@@ -505,3 +507,87 @@ func _test_tech_prereqs() -> void:
 		_fail("Technology screen missing Available filter or Requires: row")
 	else:
 		_pass("Technology Available filter and Requires: rows are wired")
+
+
+func _test_available_filter_runtime() -> void:
+	var data := TechnologyScreenData.new()
+	var seed_rows: Array[Dictionary] = [
+		{"tech_id": "avail_a", "status": "available", "name": "Avail A"},
+		{"tech_id": "lock_b", "status": "locked", "name": "Locked B"},
+		{"tech_id": "done_c", "status": "completed", "name": "Done C"},
+		{"tech_id": "prog_d", "status": "in_progress", "name": "Prog D"},
+		{"tech_id": "comp_e", "status": "compromised", "name": "Comp E"},
+	]
+	data.research_entries.assign(seed_rows)
+	data.available_count = 1
+	data.locked_count = 1
+	data.completed_count = 1
+	data.in_progress_count = 1
+	data.compromised_count = 1
+	data.filter_available_entries()
+	var kept_n := data.research_entries.size()
+	var locked_left := false
+	for entry in data.research_entries:
+		var st := str(entry.get("status", ""))
+		if st not in ["available", "in_progress"]:
+			locked_left = true
+			break
+	var tech_gd := _read("res://scripts/ui/TechnologyScreen.gd")
+	var wired := (
+		"current_data.filter_available_entries()" in tech_gd
+		and "_filter_available_entries" in tech_gd
+	)
+	if kept_n != 2:
+		_fail("Available filter kept %d entries, want 2 researchable" % kept_n)
+	elif locked_left:
+		_fail("Available filter still includes locked/completed techs")
+	elif data.available_count != 1 or data.in_progress_count != 1:
+		_fail(
+			"Available filter counts available=%d in_progress=%d"
+			% [data.available_count, data.in_progress_count]
+		)
+	elif data.locked_count != 0 or data.completed_count != 0 or data.compromised_count != 0:
+		_fail("Available filter did not zero locked/completed/compromised counts")
+	elif not wired:
+		_fail("TechnologyScreen._filter_available_entries does not call typed filter_available_entries")
+	else:
+		_pass("Available filter keeps 2 researchable techs, excludes locked, typed Array assign ok")
+
+
+func _test_1280_layout_guards() -> void:
+	var win := Window.new()
+	root.add_child(win)
+	var list := ItemList.new()
+	win.add_child(list)
+	for i in 80:
+		list.add_item("Design row %d — long production name" % i)
+	var sz := RetrowaveTheme.configure_list_picker_window(
+		win, list, "Select Production Design", 80, 360, 320, 560
+	)
+	if sz.y > 640:
+		_fail("design picker default height %d exceeds 640px (1280x800)" % sz.y)
+	elif win.unresizable:
+		_fail("design picker window is not resizable")
+	else:
+		_pass("Design picker default height %d <= 640 and resizable" % sz.y)
+	win.queue_free()
+	var picker_gd := _read("res://scripts/ui/DesignPickerPopup.gd")
+	if "MAX_WINDOW_SIZE := Vector2i(600, 640)" not in picker_gd:
+		_fail("DesignPickerPopup MAX_WINDOW_SIZE is not 600x640")
+	elif "_raise_and_center" not in picker_gd or "always_on_top" not in picker_gd:
+		_fail("DesignPickerPopup missing raise-to-front on open")
+	else:
+		_pass("Design picker clamps to 640px and raises above Production")
+	var agents_gd := _read("res://scripts/ui/AgentAssignmentScreen.gd")
+	if "_layout_lists_column" not in agents_gd:
+		_fail("AgentAssignmentScreen missing left-column layout split")
+	else:
+		_pass("Agents roster and Target Countries are stacked non-overlapping sections")
+	var lead_gd := _read("res://scripts/ui/LeaderAssignmentScreen.gd")
+	var drag_gd := _read("res://scripts/ui/DraggablePanel.gd")
+	if "_ensure_resize_grip" not in drag_gd:
+		_fail("DraggablePanel missing resize grip")
+	elif "user_placed" not in lead_gd or "_layout_leader_columns" not in lead_gd:
+		_fail("LeaderAssignmentScreen missing fit/clip layout guards")
+	else:
+		_pass("Leaders panel has resize grip and 1280x800 clip guards")

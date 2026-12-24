@@ -54,21 +54,21 @@ const NATIONAL_POSITIONS: Array[Dictionary] = [
 ]
 
 const HEADER_SPECS: Array[Dictionary] = [
-	{"text": "", "width": 28},  # portrait icon col
-	{"text": "Name", "width": 140},
-	{"text": "Status", "width": 88},
-	{"text": "Type", "width": 72},
-	{"text": "Skills", "width": 128},
-	{"text": "Traits", "width": 150},
-	{"text": "XP", "width": 48},
+	{"text": "", "width": 24},  # portrait icon col
+	{"text": "Name", "width": 110},
+	{"text": "Status", "width": 70},
+	{"text": "Type", "width": 56},
+	{"text": "Skills", "width": 96},
+	{"text": "Traits", "width": 90},
+	{"text": "XP", "width": 36},
 	{"text": "", "width": 0, "expand": true},
-	{"text": "Assign", "width": 80},
-	{"text": "Details", "width": 80},
+	{"text": "Assign", "width": 64},
+	{"text": "Details", "width": 64},
 ]
 const ROW_HEIGHT := 36
-const PANEL_DESIGN_SIZE := Vector2(1440, 800)
+const PANEL_DESIGN_SIZE := Vector2(1024, 700)
 const VIEWPORT_MARGIN := 16.0
-const TOP_BAR_CLEARANCE := 44.0
+const TOP_BAR_CLEARANCE := 48.0
 
 
 func _ready() -> void:
@@ -104,10 +104,14 @@ func _wire_close_button() -> void:
 
 
 func _on_viewport_size_changed() -> void:
+	if user_placed:
+		return
 	_fit_to_viewport()
 
 
 func _notification(what: int) -> void:
+	if user_placed:
+		return
 	if what == NOTIFICATION_WM_SIZE_CHANGED or what == NOTIFICATION_RESIZED:
 		_fit_to_viewport()
 	if what == NOTIFICATION_VISIBILITY_CHANGED and visible:
@@ -115,6 +119,8 @@ func _notification(what: int) -> void:
 
 
 func _fit_to_viewport() -> void:
+	if user_placed:
+		return
 	if _fitting_viewport:
 		return
 	var vp := get_viewport()
@@ -127,27 +133,25 @@ func _fit_to_viewport() -> void:
 		return
 	const MINIMAP_LEFT := 220.0
 	const MINIMAP_BOTTOM := 168.0
-	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN - MINIMAP_LEFT, 320.0)
-	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN, 240.0)
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
+	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN - MINIMAP_LEFT, 360.0)
+	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN, 320.0)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
-	custom_minimum_size = Vector2(w, h)
-	size = Vector2(w, h)
+	if TOP_BAR_CLEARANCE + h > avail.y - MINIMAP_BOTTOM:
+		h = maxf(320.0, avail.y - MINIMAP_BOTTOM - TOP_BAR_CLEARANCE)
 	var left_x: float = maxf(MINIMAP_LEFT, (avail.x - w) * 0.5)
 	if left_x + w > avail.x - VIEWPORT_MARGIN:
 		left_x = maxf(MINIMAP_LEFT, avail.x - w - VIEWPORT_MARGIN)
-	var top_y: float = maxf(TOP_BAR_CLEARANCE, (avail.y - h) * 0.5)
-	if top_y + h > avail.y - MINIMAP_BOTTOM:
-		h = maxf(240.0, avail.y - MINIMAP_BOTTOM - TOP_BAR_CLEARANCE)
-		custom_minimum_size = Vector2(w, h)
-		size = Vector2(w, h)
+		w = minf(w, avail.x - left_x - VIEWPORT_MARGIN)
+	var top_y: float = TOP_BAR_CLEARANCE
 	if top_y + h > avail.y - 8.0:
 		top_y = maxf(TOP_BAR_CLEARANCE, avail.y - h - 8.0)
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
-	offset_left = left_x
-	offset_top = top_y
-	offset_right = left_x + w
-	offset_bottom = top_y + h
+	custom_minimum_size = Vector2(w, h)
+	size = Vector2(w, h)
+	global_position = Vector2(left_x, top_y)
 	clip_contents = true
 	# Keep Close pinned to the fitted panel's top-right (always inside the panel).
 	if close_button != null:
@@ -158,6 +162,7 @@ func _fit_to_viewport() -> void:
 		close_button.offset_bottom = 34.0
 		close_button.z_index = 8
 	_fitting_viewport = false
+	_layout_leader_columns()
 
 
 func close_screen() -> void:
@@ -225,19 +230,87 @@ func _apply_content_margins() -> void:
 	var margin := get_node_or_null("MarginContainer") as MarginContainer
 	if margin == null:
 		return
-	margin.add_theme_constant_override("margin_left", 20)
-	margin.add_theme_constant_override("margin_right", 20)
-	margin.add_theme_constant_override("margin_top", 12)
-	margin.add_theme_constant_override("margin_bottom", 12)
+	margin.add_theme_constant_override("margin_left", 16)
+	margin.add_theme_constant_override("margin_right", 16)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	margin.clip_contents = false
 	# Nudge Chief of Army/Navy/Air/Space + Officer Training block up ~1px.
 	var root_vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
 	if root_vbox != null:
-		root_vbox.add_theme_constant_override("separation", 9)
+		root_vbox.add_theme_constant_override("separation", 8)
+		root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var nat_section := get_node_or_null(
 		"MarginContainer/VBoxContainer/NationalPositionsSection"
 	) as VBoxContainer
 	if nat_section != null:
-		nat_section.add_theme_constant_override("separation", 7)
+		nat_section.add_theme_constant_override("separation", 6)
+		nat_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_layout_leader_columns()
+
+
+func _layout_leader_columns() -> void:
+	var title_bar := get_node_or_null("TitleBar") as Control
+	if title_bar != null:
+		title_bar.offset_left = 0.0
+		title_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if title_label != null:
+		title_label.clip_text = false
+		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if total_leaders_label != null:
+		total_leaders_label.clip_text = false
+		total_leaders_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if available_leaders_label != null:
+		available_leaders_label.clip_text = false
+	if injured_leaders_label != null:
+		injured_leaders_label.clip_text = false
+	if captured_leaders_label != null:
+		captured_leaders_label.clip_text = false
+	var lists := get_node_or_null("MarginContainer/VBoxContainer/MainArea/ListsColumn") as Control
+	if lists != null:
+		lists.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lists.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		lists.clip_contents = true
+	var leaders_col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn"
+	) as Control
+	if leaders_col != null:
+		leaders_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		leaders_col.clip_contents = true
+	var formations := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader"
+	) as Control
+	if formations != null:
+		formations.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		formations.clip_contents = true
+	var formations_title := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsTitle"
+	) as Label
+	if formations_title != null:
+		formations_title.clip_text = false
+		formations_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var leaders_title := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersTitle"
+	) as Label
+	if leaders_title != null:
+		leaders_title.clip_text = false
+		leaders_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var nat_title := get_node_or_null(
+		"MarginContainer/VBoxContainer/NationalPositionsSection/SectionTitle"
+	) as Label
+	if nat_title != null:
+		nat_title.clip_text = false
+	if national_positions_container != null:
+		national_positions_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if detail_panel != null:
+		detail_panel.custom_minimum_size = Vector2(240, 0)
+		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_panel.clip_contents = true
+	if detail_label != null:
+		detail_label.clip_text = false
+		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 func _on_close_pressed() -> void:
@@ -263,7 +336,7 @@ func _apply_screen_theme() -> void:
 	# Flat detail chrome; expand content margins ~2px so text fits cleanly inside the blue outline.
 	RetrowaveTheme.style_detail_panel_flat(detail_panel)
 	if detail_panel != null:
-		detail_panel.custom_minimum_size = Vector2(320, 0)
+		detail_panel.custom_minimum_size = Vector2(240, 0)
 		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var flat := StyleBoxFlat.new()
 		flat.bg_color = RetrowaveTheme.BG_PANEL
@@ -287,8 +360,9 @@ func _apply_screen_theme() -> void:
 		detail_margin.add_theme_constant_override("margin_bottom", 12)
 	RetrowaveTheme.style_detail_label(detail_label)
 	if detail_label != null:
-		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail_label.clip_text = false
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
@@ -519,7 +593,8 @@ func _create_officer_training_card() -> Control:
 	var cadet_cost := LeaderManager.get_officer_training_cadet_prestige_cost()
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(185, 155)  # Increased height to fit debuff info
+	panel.custom_minimum_size = Vector2(150, 155)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_detail_panel_flat(panel)
 
 	var vbox := VBoxContainer.new()
@@ -627,7 +702,8 @@ func _create_national_position_card(
 	leader: Leader,
 ) -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(180, 96)
+	panel.custom_minimum_size = Vector2(140, 96)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_detail_panel_flat(panel)
 
 	var vbox := VBoxContainer.new()
@@ -637,6 +713,9 @@ func _create_national_position_card(
 	var title := Label.new()
 	title.text = display_name
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.clip_text = false
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_column_header(title)
 	vbox.add_child(title)
 
@@ -823,9 +902,9 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	name_btn.text = leader_name
 	name_btn.flat = true
 	name_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	name_btn.custom_minimum_size = Vector2(140, 0)
+	name_btn.custom_minimum_size = Vector2(96, 0)
 	name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_btn.clip_text = true
+	name_btn.clip_text = false
 	_style_leader_name_button(name_btn)
 	name_btn.pressed.connect(_on_leader_name_pressed.bind(summary))
 	hbox.add_child(name_btn)

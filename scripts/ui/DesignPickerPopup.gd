@@ -4,10 +4,11 @@ extends Window
 
 const _UnitIcons = preload("res://scripts/ui/UnitIconLibrary.gd")
 
-const MAX_WINDOW_SIZE := Vector2i(600, 680)
+const MAX_WINDOW_SIZE := Vector2i(600, 640)
 const ROW_DOMESTIC := Color("#d8f4ff")
-const MIN_LIST_HEIGHT := 200
-const MAX_LIST_HEIGHT := 400
+const MIN_LIST_HEIGHT := 160
+const MAX_LIST_HEIGHT := 360
+const TOP_BAR_CLEARANCE := 56
 const ROW_INDENT := "    "
 const DISPLAY_NAME_MAX_LEN := 36
 const DESIGN_LIST_LABEL_MAX_LEN := 64
@@ -60,10 +61,15 @@ var _relocate_target_name: String = ""
 var _idle_count_spin: SpinBox = null
 var _idle_count_label: Label = null
 var extra_idle_count: int = 0
+var _window_resizing := false
 
 
 func _ready() -> void:
 	title = "Select Production Design"
+	transparent_bg = false
+	unresizable = false
+	wrap_controls = false
+	always_on_top = true
 	close_requested.connect(_on_cancel_pressed)
 	_clamp_window_to_viewport()
 
@@ -115,7 +121,8 @@ func _ready() -> void:
 	_update_legend_visibility()
 	search_edit.call_deferred("grab_focus")
 	_clamp_window_to_viewport()
-	popup_centered(size)
+	_ensure_window_resize_grip()
+	_raise_and_center()
 	RetrowaveTheme.attach_modal_scrim(self)
 
 
@@ -138,16 +145,25 @@ func _update_legend_visibility() -> void:
 
 
 func _clamp_window_to_viewport() -> void:
+	unresizable = false
+	wrap_controls = false
+	always_on_top = true
 	var longest := "ACTIVE — BUILDABLE  ·  🏠 DOMESTIC  ·  previously used"
-	var rows := design_list.get_item_count() if design_list != null else 8
 	var modal_sz := RetrowaveTheme.configure_list_picker_window(
-		self, design_list, longest, maxi(rows, 8), 360, 320, 560
+		self, design_list, longest, 8, 360, 320, 560
 	)
+	var cap_h := mini(MAX_WINDOW_SIZE.y, _host_size().y - TOP_BAR_CLEARANCE - 24)
+	size = Vector2i(modal_sz.x, mini(modal_sz.y, cap_h))
+	min_size = Vector2i(360, 320)
+	max_size = Vector2i(maxi(_host_size().x - 32, 360), maxi(_host_size().y - TOP_BAR_CLEARANCE - 8, 320))
 	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	list_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
-	list_scroll.custom_minimum_size = Vector2(0, maxi(220, int(modal_sz.y * 0.50)))
+	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	list_scroll.custom_minimum_size = Vector2(0, MIN_LIST_HEIGHT)
 	if design_list != null:
 		design_list.add_theme_font_size_override("font_size", RetrowaveTheme.font_px(16))
+		design_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		design_list.custom_minimum_size.y = 0
 	if cancel_button != null:
 		cancel_button.text = "Close (Esc)"
 	RetrowaveTheme.attach_modal_scrim(self)
@@ -156,12 +172,83 @@ func _clamp_window_to_viewport() -> void:
 	)
 
 
+func _host_size() -> Vector2i:
+	if DisplayServer.get_name() != "headless":
+		var ds_sz := DisplayServer.window_get_size(0)
+		if ds_sz.x >= 320 and ds_sz.y >= 240:
+			return ds_sz
+	if get_tree() != null and get_tree().root != null:
+		var root_sz := get_tree().root.size
+		if root_sz.x >= 320 and root_sz.y >= 240:
+			return root_sz
+	return Vector2i(1280, 800)
+
+
+func _raise_and_center() -> void:
+	always_on_top = true
+	unresizable = false
+	wrap_controls = false
+	exclusive = false
+	var host := _host_size()
+	var cap_h := mini(MAX_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
+	size = Vector2i(mini(size.x, MAX_WINDOW_SIZE.x), mini(size.y, cap_h))
+	popup_centered(size)
+	var pos := position
+	pos.y = maxi(pos.y, TOP_BAR_CLEARANCE)
+	if pos.y + size.y > host.y - 8:
+		pos.y = maxi(TOP_BAR_CLEARANCE, host.y - size.y - 8)
+	position = pos
+	var p := get_parent()
+	if p != null:
+		p.move_child(self, p.get_child_count() - 1)
+
+
+func _ensure_window_resize_grip() -> void:
+	if has_node("ResizeGrip"):
+		return
+	var grip := Control.new()
+	grip.name = "ResizeGrip"
+	grip.mouse_filter = Control.MOUSE_FILTER_STOP
+	grip.mouse_default_cursor_shape = Control.CURSOR_FDIAGSIZE
+	grip.tooltip_text = "Drag to resize"
+	grip.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	grip.offset_left = -18
+	grip.offset_top = -18
+	grip.offset_right = -2
+	grip.offset_bottom = -2
+	var mark := Label.new()
+	mark.text = "⤡"
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mark.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	grip.add_child(mark)
+	grip.gui_input.connect(_on_window_resize_grip)
+	add_child(grip)
+
+
+func _on_window_resize_grip(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_window_resizing = mb.pressed
+	elif event is InputEventMouseMotion and _window_resizing:
+		var mm := event as InputEventMouseMotion
+		var host := _host_size()
+		var next := size + Vector2i(mm.relative)
+		next.x = clampi(next.x, min_size.x, mini(max_size.x, host.x - 16))
+		next.y = clampi(next.y, min_size.y, mini(max_size.y, host.y - TOP_BAR_CLEARANCE - 8))
+		size = next
+
+
 func _setup_idle_count_row() -> void:
 	if _idle_count_spin != null or confirm_button == null:
 		return
 	var row := confirm_button.get_parent()
 	if row == null:
 		return
+	if row is Control:
+		(row as Control).size_flags_vertical = Control.SIZE_SHRINK_END
 	_idle_count_label = Label.new()
 	_idle_count_label.text = "Idle factories:"
 	RetrowaveTheme.style_body_label(_idle_count_label)
@@ -1196,12 +1283,15 @@ func _apply_row_color(
 
 
 func _sync_list_scroll_size() -> void:
-	var row_h := float(design_list.get_theme_constant("v_separation", "ItemList")) + 22.0
-	var content_h := float(maxi(design_list.get_item_count(), 1)) * row_h
-	var vp_size := get_viewport().get_visible_rect().size
-	var viewport_budget := clampf(float(vp_size.y) * 0.85 - 320.0, float(MIN_LIST_HEIGHT), float(MAX_LIST_HEIGHT))
-	design_list.custom_minimum_size.y = content_h
-	list_scroll.custom_minimum_size.y = clampf(content_h, float(MIN_LIST_HEIGHT), viewport_budget)
+	# Keep the ItemList filling the ScrollContainer. Setting min height to the
+	# full item count made wrap/content hug blow the window past 800px.
+	if design_list != null:
+		design_list.custom_minimum_size.y = 0
+		design_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var chrome := 280.0
+	var list_h := clampf(float(size.y) - chrome, float(MIN_LIST_HEIGHT), float(MAX_LIST_HEIGHT))
+	list_scroll.custom_minimum_size.y = list_h
+	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 
 func _scroll_list_to_top() -> void:

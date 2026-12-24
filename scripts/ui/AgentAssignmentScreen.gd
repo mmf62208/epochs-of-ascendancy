@@ -175,6 +175,51 @@ func _apply_content_margins() -> void:
 	if intel != null:
 		intel.clip_contents = true
 		intel.custom_minimum_size = Vector2(180.0, 0.0)
+	_layout_lists_column()
+
+
+func _layout_lists_column() -> void:
+	## Roster ScrollContainer + Target Countries as stacked non-overlapping sections.
+	var lists := get_node_or_null("MarginContainer/VBoxContainer/MainArea/ListsColumn") as VBoxContainer
+	if lists != null:
+		lists.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		lists.clip_contents = true
+		lists.add_theme_constant_override("separation", 10)
+	var agents_col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AgentsColumn"
+	) as VBoxContainer
+	if agents_col != null:
+		agents_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		agents_col.size_flags_stretch_ratio = 2.4
+		agents_col.clip_contents = true
+		agents_col.custom_minimum_size.y = 160.0
+	var agents_list := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AgentsColumn/AgentsList"
+	) as ScrollContainer
+	if agents_list != null:
+		agents_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		agents_list.clip_contents = true
+		agents_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		agents_list.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	if agents_content != null:
+		agents_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		agents_content.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var targets_col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn"
+	) as VBoxContainer
+	if targets_col != null:
+		targets_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		targets_col.size_flags_stretch_ratio = 1.0
+		targets_col.clip_contents = true
+		targets_col.custom_minimum_size.y = 140.0
+	var targets_list := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn/TargetsList"
+	) as ScrollContainer
+	if targets_list != null:
+		targets_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		targets_list.clip_contents = true
+		targets_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		targets_list.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 
 
 func _raise_title_chrome() -> void:

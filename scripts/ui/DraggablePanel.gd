@@ -6,10 +6,16 @@ extends Control
 ## Clicking any part of the panel raises it above other open screens.
 
 @export var drag_handle: Control = null
+@export var panel_resizable: bool = true
+@export var min_panel_size: Vector2 = Vector2(360, 320)
 
 var _dragging := false
 var _drag_offset := Vector2.ZERO
 var user_placed := false
+var _resizing := false
+var _resize_start_mouse := Vector2.ZERO
+var _resize_start_size := Vector2.ZERO
+var _resize_grip: Control = null
 
 ## Shared stacking so each bring-to-front lands above the last.
 static var _stack_z: int = 100
@@ -32,6 +38,8 @@ func _ready() -> void:
 	if bg != null:
 		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_process_unhandled_input(true)
+	if panel_resizable:
+		_ensure_resize_grip()
 
 
 func bring_to_front() -> void:
@@ -90,6 +98,70 @@ func _on_drag_input(event: InputEvent) -> void:
 				s = custom_minimum_size
 			global_position.x = clampf(global_position.x, r.position.x + 4.0, r.end.x - maxf(s.x, 80.0) - 4.0)
 			global_position.y = clampf(global_position.y, r.position.y + 48.0, r.end.y - maxf(s.y, 80.0) - 4.0)
+		accept_event()
+
+
+func _ensure_resize_grip() -> void:
+	if _resize_grip != null and is_instance_valid(_resize_grip):
+		_update_resize_grip_position()
+		return
+	_resize_grip = Control.new()
+	_resize_grip.name = "ResizeGrip"
+	_resize_grip.custom_minimum_size = Vector2(18, 18)
+	_resize_grip.size = Vector2(18, 18)
+	_resize_grip.mouse_filter = Control.MOUSE_FILTER_STOP
+	_resize_grip.mouse_default_cursor_shape = Control.CURSOR_FDIAGSIZE
+	_resize_grip.tooltip_text = "Drag to resize"
+	_resize_grip.z_index = 30
+	var grip_label := Label.new()
+	grip_label.text = "⤡"
+	grip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	grip_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	grip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grip_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_resize_grip.add_child(grip_label)
+	_resize_grip.gui_input.connect(_on_resize_grip_input)
+	add_child(_resize_grip)
+	_update_resize_grip_position()
+	if not resized.is_connected(_update_resize_grip_position):
+		resized.connect(_update_resize_grip_position)
+
+
+func _update_resize_grip_position() -> void:
+	if _resize_grip == null or not is_instance_valid(_resize_grip):
+		return
+	_resize_grip.position = Vector2(size.x - 18.0, size.y - 18.0)
+
+
+func _on_resize_grip_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				bring_to_front()
+				_resizing = true
+				user_placed = true
+				_resize_start_mouse = get_global_mouse_position()
+				_resize_start_size = size
+				accept_event()
+			else:
+				_resizing = false
+				accept_event()
+	elif event is InputEventMouseMotion and _resizing:
+		var delta := get_global_mouse_position() - _resize_start_mouse
+		var next := _resize_start_size + delta
+		var vp := get_viewport()
+		var max_w := 1600.0
+		var max_h := 900.0
+		if vp != null:
+			var r := vp.get_visible_rect()
+			max_w = maxf(min_panel_size.x, r.size.x - global_position.x - 8.0)
+			max_h = maxf(min_panel_size.y, r.size.y - global_position.y - 8.0)
+		next.x = clampf(next.x, min_panel_size.x, max_w)
+		next.y = clampf(next.y, min_panel_size.y, max_h)
+		custom_minimum_size = next
+		size = next
+		_update_resize_grip_position()
 		accept_event()
 
 
