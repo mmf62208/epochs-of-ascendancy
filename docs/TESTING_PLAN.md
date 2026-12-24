@@ -11,6 +11,15 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
     tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessT03MapRenderClampTest.gd
 ```
 
+### 0-t0-2. M1 RC v4 T0-2 mouse input, clock bar, modal z-order, camera
+
+`HeadlessT02UiInputZOrderTest` at 1280×800: Pause/1x–4x fully inside the viewport with no overlay steal; clicks toggle pause and set 1x–4x; Production/Tech/Agents/Diplomacy (scroll + resize grip) block map wheel; Declare War confirm layer **125** above UILayer **110**, card centered, scrim STOP; Agents/Production/Tech title bars move in both X and Y from real `root.push_input` mouse press+motion+release (camera target 0 drift). WASD blocked only for LineEdit/TextEdit focus and never sticks after unfocus. Wired on `--quick` after `headless_t04_agents_province_panel`.
+
+```bash
+tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessT02UiInputZOrderTest.gd
+```
+
 ### 0-t0-4. M1 RC v4 T0-4 Agents 1-click Assign + Province 3-tier panel
 
 `HeadlessT04AgentsProvincePanelTest` covers: (a) per-card `Assign` deploys without `MissionPickerPopup`; (b) selected agent row `Selected` + cyan highlight and name/level in the right pane; stale `"Choose a target country…"` hint clears (no `..`); national effects remain after a month tick while agents stay on the roster; (c) Province AI planner telemetry (`Fleet campaign` / `COMBAT SOFTEN` / `DEPLOY FLEET`) is OFF by default; Player Actions sit above secondary info and fit without scrolling. Wired on `--quick` after `headless_m1_rc2_ui_polish`. Does not load WorldMap / 3520 polygons. Does not edit `MapRenderer.gd` or `data/tutorial/first_session_1936.json`.

@@ -39,11 +39,9 @@ SCEN = ROOT / "data" / "scenarios" / "world_accurate.json"
 # clamps / capture border redraw) and later map-draw slices must edit it.
 FORBIDDEN_SUFFIXES = (
     "data/tutorial/first_session_1936.json",
-    "scripts/ui/TopInfoBar.gd",
     "data/briefing/1936_ITA.json",
     "FirstSessionGuide.gd",
     "MainMenu.gd",
-    "MapViewInput.gd",
     "LeaderEventUI.gd",
     "DesignPickerPopup.gd",
     "provinces_geometry.json",
