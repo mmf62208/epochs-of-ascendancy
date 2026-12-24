@@ -129,6 +129,9 @@ func _ready() -> void:
 	_clamp_window_to_viewport()
 	_ensure_window_resize_grip()
 	_raise_and_center()
+	# Scrim once, after the Window is shown. Do not re-attach from
+	# _clamp / _raise_and_center — duplicate layers steal z-order on
+	# Godot 4.7 embedded subwindows and the picker draws invisible.
 	RetrowaveTheme.attach_modal_scrim(self)
 
 
@@ -152,30 +155,27 @@ func _clamp_window_to_viewport() -> void:
 	unresizable = false
 	wrap_controls = false
 	always_on_top = true
+	transparent_bg = false
+	var longest := "ACTIVE — BUILDABLE  ·  🏠 DOMESTIC  ·  previously used"
+	var modal_sz := RetrowaveTheme.configure_list_picker_window(
+		self, design_list, longest, 8, 520, 420, 680
+	)
 	var host := _host_size()
-	var cap_h := mini(MAX_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
-	var cap_w := mini(MAX_WINDOW_SIZE.x, host.x - 32)
-	size = Vector2i(mini(DEFAULT_WINDOW_SIZE.x, cap_w), mini(DEFAULT_WINDOW_SIZE.y, cap_h))
+	var cap_h := mini(DEFAULT_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
+	var cap_w := mini(DEFAULT_WINDOW_SIZE.x, host.x - 32)
+	size = Vector2i(maxi(mini(modal_sz.x, cap_w), mini(680, cap_w)), mini(DEFAULT_WINDOW_SIZE.y, cap_h))
 	min_size = Vector2i(520, 420)
-	max_size = Vector2i(maxi(host.x - 24, 520), maxi(cap_h, 420))
+	max_size = Vector2i(maxi(host.x - 32, 520), maxi(host.y - TOP_BAR_CLEARANCE - 8, 420))
 	_apply_three_band_layout()
 	if cancel_button != null:
 		cancel_button.text = "Cancel"
-	RetrowaveTheme.attach_modal_scrim(self)
 
 
 func _apply_three_band_layout() -> void:
 	## Compact top + expanding design list + pinned footer. Intro/legend are
 	## collapsed by default so the list and Factories/Continue stay on-screen.
-	var margin := get_node_or_null("MarginContainer") as MarginContainer
-	if margin != null:
-		margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-		margin.offset_left = 12
-		margin.offset_top = 8
-		margin.offset_right = -12
-		margin.offset_bottom = -12
-		margin.grow_horizontal = Control.GROW_DIRECTION_BOTH
-		margin.grow_vertical = Control.GROW_DIRECTION_BOTH
+	## Do not reset MarginContainer anchors here — that collapses the embedded
+	## Window draw rect after popup_centered (R2 invisible-picker regression).
 	var vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
 	if vbox != null:
 		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -232,9 +232,15 @@ func _raise_and_center() -> void:
 	unresizable = false
 	wrap_controls = false
 	exclusive = false
-	_clamp_window_to_viewport()
-	popup_centered(size)
+	transparent_bg = false
 	var host := _host_size()
+	var cap_h := mini(MAX_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
+	size = Vector2i(mini(size.x, MAX_WINDOW_SIZE.x), mini(size.y, cap_h))
+	if size.x < 520:
+		size.x = mini(DEFAULT_WINDOW_SIZE.x, host.x - 32)
+	if size.y < 420:
+		size.y = mini(DEFAULT_WINDOW_SIZE.y, cap_h)
+	popup_centered(size)
 	var pos := position
 	pos.y = maxi(pos.y, TOP_BAR_CLEARANCE)
 	if pos.y + size.y > host.y - 8:

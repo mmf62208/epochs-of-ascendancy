@@ -53,6 +53,17 @@ func _n(name: String) -> Variant:
 	return root.get_node_or_null(name)
 
 
+func _slice_func(src: String, func_name: String) -> String:
+	var needle := "func %s" % func_name
+	var i := src.find(needle)
+	if i < 0:
+		return ""
+	var j := src.find("\nfunc ", i + needle.length())
+	if j < 0:
+		return src.substr(i)
+	return src.substr(i, j - i)
+
+
 func _run() -> void:
 	_test_source_needles()
 	_test_ui_labels()
@@ -568,7 +579,14 @@ func _test_1280_layout_guards() -> void:
 	elif "_raise_and_center" not in picker_gd or "always_on_top" not in picker_gd:
 		_fail("DesignPickerPopup missing raise-to-front on open")
 	else:
-		_pass("Design picker three-band 680x620, list min 260, Info/Legend collapsed")
+		var raise_fn := _slice_func(picker_gd, "_raise_and_center")
+		var clamp_fn := _slice_func(picker_gd, "_clamp_window_to_viewport")
+		if "attach_modal_scrim" in raise_fn or "attach_modal_scrim" in clamp_fn:
+			_fail("DesignPickerPopup re-attaches modal scrim in clamp/raise (hides Window)")
+		elif "configure_list_picker_window" not in clamp_fn:
+			_fail("DesignPickerPopup clamp dropped configure_list_picker_window")
+		else:
+			_pass("Design picker three-band 680x620, list min 260, Info/Legend collapsed")
 	var agents_gd := _read("res://scripts/ui/AgentAssignmentScreen.gd")
 	if "_layout_lists_column" not in agents_gd:
 		_fail("AgentAssignmentScreen missing left-column layout split")
@@ -639,6 +657,11 @@ func _assert_design_picker_1280() -> void:
 	var spin_inside := idle_spin == null
 	if idle_spin != null and idle_spin.size.y > 1.0:
 		spin_inside = win_rect.encloses(Rect2(idle_spin.global_position, idle_spin.size))
+	var margin: Control = picker.get_node_or_null("MarginContainer") as Control
+	var vbox: Control = picker.get_node_or_null("MarginContainer/VBoxContainer") as Control
+	var has_panel_sb := picker.has_theme_stylebox_override("panel")
+	var margin_ok := margin != null and margin.size.x > 8.0 and margin.size.y > 8.0
+	var vbox_ok := vbox != null and vbox.size.x > 8.0 and vbox.size.y > 8.0
 	if picker.size.y > 700:
 		_fail("Select Production Design height %d exceeds 700 at 1280x800" % picker.size.y)
 	elif list_scroll == null:
@@ -647,9 +670,15 @@ func _assert_design_picker_1280() -> void:
 		_fail("Select Production Design list height %.0f want >= 200" % list_h)
 	elif not footer_inside or not confirm_inside or not spin_inside:
 		_fail("Select Production Design footer (Continue / Factories) is outside the dialog")
+	elif not picker.visible or not picker.always_on_top:
+		_fail("Select Production Design Window is not visible/always_on_top")
+	elif not margin_ok or not vbox_ok:
+		_fail("Select Production Design inner Margin/VBox rect is zero (invisible chrome)")
+	elif not has_panel_sb:
+		_fail("Select Production Design missing panel stylebox")
 	else:
 		_pass(
-			"Select Production Design 1280: h=%d list=%.0f footer inside"
+			"Select Production Design 1280: h=%d list=%.0f footer inside, visible"
 			% [picker.size.y, list_h]
 		)
 	picker.queue_free()
@@ -695,6 +724,20 @@ func _assert_leaders_panel_1280() -> void:
 			"Leaders 1280: panel=%.0fx%.0f inner_min.x=%.0f no L/R overflow"
 			% [panel.size.x, panel.size.y, inner_min.x]
 		)
+	var spirits: Button = panel.get("_national_spirits_button") as Button
+	var min_sz: Vector2 = panel.get_combined_minimum_size()
+	if spirits == null:
+		_fail("Leaders missing National Spirits button")
+	elif spirits.clip_text:
+		_fail("National Spirits button clip_text is true (collapses to empty box)")
+	elif spirits.size.x < 110.0:
+		_fail("National Spirits button width %.0f want >= 110" % spirits.size.x)
+	else:
+		_pass("National Spirits button clip_text=false width=%.0f" % spirits.size.x)
+	if min_sz.y > 520.0:
+		_fail("Leaders combined min height %.0f exceeds 520" % min_sz.y)
+	else:
+		_pass("Leaders combined min height %.0f <= 520" % min_sz.y)
 	if panel.has_method("_apply_live_size"):
 		panel.set("user_placed", true)
 		panel.call("_apply_live_size", Vector2(1100, 560))
@@ -702,6 +745,6 @@ func _assert_leaders_panel_1280() -> void:
 		if absf(panel.size.x - 1100.0) > 2.0 or absf(panel.size.y - 560.0) > 2.0:
 			_fail("Leaders resize grip size stuck at %s want 1100x560" % str(panel.size))
 		else:
-			_pass("Leaders resize grip updates panel.size to 1100x560")
+			_pass("Leaders resize grip shrinks panel.size to 1100x560")
 	panel.queue_free()
 	await process_frame

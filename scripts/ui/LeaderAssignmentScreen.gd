@@ -323,6 +323,22 @@ func _layout_leader_columns() -> void:
 	if formations != null:
 		formations.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		formations.clip_contents = false
+	var leaders_scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersList"
+	) as ScrollContainer
+	if leaders_scroll != null:
+		leaders_scroll.custom_minimum_size = Vector2(0, 80)
+		leaders_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		leaders_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+		leaders_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var formations_scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsList"
+	) as ScrollContainer
+	if formations_scroll != null:
+		formations_scroll.custom_minimum_size = Vector2(0, 80)
+		formations_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		formations_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+		formations_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var formations_title := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsTitle"
 	) as Label
@@ -459,7 +475,8 @@ func _setup_national_spirits_button() -> void:
 
 	_national_spirits_button = Button.new()
 	_national_spirits_button.text = "National Spirits"
-	_national_spirits_button.clip_text = true
+	_national_spirits_button.clip_text = false
+	_national_spirits_button.custom_minimum_size = Vector2(132, 0)
 	_national_spirits_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_national_spirits_button.tooltip_text = "View national spirits and temporary modifiers."
 	RetrowaveTheme.style_secondary_button(_national_spirits_button)

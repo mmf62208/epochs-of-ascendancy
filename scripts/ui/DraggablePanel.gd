@@ -167,9 +167,13 @@ func _on_resize_grip_input(event: InputEvent) -> void:
 func _apply_live_size(next: Vector2) -> void:
 	## Keep top-left anchors so `size` is authoritative. Never lock
 	## custom_minimum_size to the current size (that blocks shrink).
-	set_anchors_preset(Control.PRESET_TOP_LEFT, false)
-	grow_horizontal = Control.GROW_DIRECTION_END
-	grow_vertical = Control.GROW_DIRECTION_END
+	## Do not reset anchors on every drag tick — that snaps size.y up to
+	## get_combined_minimum_size() and the grip cannot shrink.
+	if not is_zero_approx(anchor_left) or not is_zero_approx(anchor_top) \
+			or not is_zero_approx(anchor_right) or not is_zero_approx(anchor_bottom):
+		set_anchors_preset(Control.PRESET_TOP_LEFT, false)
+		grow_horizontal = Control.GROW_DIRECTION_END
+		grow_vertical = Control.GROW_DIRECTION_END
 	custom_minimum_size = min_panel_size
 	size = next
 
