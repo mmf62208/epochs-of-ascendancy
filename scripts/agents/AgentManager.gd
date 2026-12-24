@@ -74,11 +74,15 @@ func _on_game_year_advanced(year: int) -> void:
 	_release_expired_compromised_agents()
 	# Advance missions by 12 months per year for MVP (research/mission cadence is still yearly-batched).
 	# Daily network growth + sabotage is handled separately via game_day_advanced (preferred path).
-	advance_missions(12)
+	# T0-1: mission progress now advances daily (advance_missions_days) instead of
+	# a single +12-month lump each 1 January, which left live missions at 0%.
+	advance_networks(12)
 	# Yearly passive agent national impacts (in addition to daily for cumulative nation effects).
 	apply_agent_national_impacts()
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
+	# T0-1: mission progress is cheap and must run on live F5 too.
+	tick_daily_missions()
 	# Daily updates for persistent agent networks + real sabotage effects (supply/infra).
 	# Live F5 / softpipe: skip entirely (day-6 %3 pulse stacked with day-+5 harvest
 	# and capture toasts and wedged the hour clock at 6 Jan 20:00).
@@ -225,6 +229,36 @@ func assign_agent_to_mission(
 
 func _mission_allows_home_target(mission: Dictionary) -> bool:
 	return bool(mission.get("allow_self_target", false))
+
+
+## T0-1: daily mission progress. One day = 1/365 of the old yearly +1.0 step, so a
+## mission still completes after ~12 months of mission time, but the Agents panel
+## now shows progress moving every day. Guarded per elapsed day because the live
+## light path ticks on the calendar roll and the day_emit flush may follow.
+var _last_daily_mission_elapsed: int = -1
+
+
+func advance_missions_days(days: float = 1.0) -> void:
+	if days <= 0.0:
+		return
+	for country_tag in agents.keys():
+		var country_agents: Array = agents[country_tag]
+		for agent in country_agents as Array[Agent]:
+			if not agent.is_on_mission():
+				continue
+			agent.mission_progress += days / 365.0
+			if agent.mission_progress >= 1.0:
+				_resolve_mission(agent)
+
+
+func tick_daily_missions() -> void:
+	var elapsed := -1
+	if typeof(TimeManager) != TYPE_NIL and "total_days_elapsed" in TimeManager:
+		elapsed = int(TimeManager.total_days_elapsed)
+	if elapsed >= 0 and elapsed == _last_daily_mission_elapsed:
+		return
+	_last_daily_mission_elapsed = elapsed
+	advance_missions_days(1.0)
 
 
 func advance_missions(months: int = 1) -> void:

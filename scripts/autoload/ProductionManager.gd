@@ -3972,6 +3972,17 @@ func _harvest_unlocks_for_tag(tag: String) -> Dictionary:
 
 ## Listener for central TimeManager daily tick (wired in _ready).
 ## Keeps production in sync with the rest of the daily simulation loop (Supply/Agents/Repair).
+var _last_calendar_production_elapsed: int = -1
+
+
+## T0-1: live light path ticks production lines on the calendar roll so factories
+## and shipyards keep advancing when stay-alive drops the queued day_emit.
+func tick_live_calendar_production() -> void:
+	var day_n := int(TimeManager.total_days_elapsed) if typeof(TimeManager) != TYPE_NIL and "total_days_elapsed" in TimeManager else -1
+	_last_calendar_production_elapsed = day_n
+	advance_days(1.0)
+
+
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
 	var light := (
 		typeof(TimeManager) != TYPE_NIL
@@ -3988,7 +3999,8 @@ func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
 	# (Daily harvest + reinforce scans were still heavy enough to stall 1x near Feb→Mar.)
 	# Live F5: same cadence, but reinforce stays player-capped (day +5 hitch).
 	if light:
-		advance_days(1.0)
+		if not (day_n >= 0 and day_n == _last_calendar_production_elapsed):
+			advance_days(1.0)
 		# PERF-6: same 5-day cadence, split so one 1x day never runs both.
 		var do_harvest := day_n % 5 == 0
 		var do_reinforce := day_n % 5 == 2

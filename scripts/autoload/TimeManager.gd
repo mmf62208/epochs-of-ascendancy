@@ -1190,6 +1190,7 @@ func advance_days(days: float) -> void:
 			_begin_day_tick_profile()
 			var t_con := Time.get_ticks_usec()
 			_tick_live_construction_on_calendar_day(current_year, current_month, current_day)
+			_tick_live_player_systems_on_calendar_day()
 			_note_day_tick_phase("calendar_construction", float(Time.get_ticks_usec() - t_con) / 1000.0)
 			if crossed_month:
 				_pending_sim_events.append({
@@ -1414,6 +1415,19 @@ func _tick_live_construction_on_calendar_day(year: int, month: int, day: int) ->
 		return
 	InfrastructureDevelopmentManager.call("advance_daily_projects", year, month, day)
 	set_meta("eoa_idm_calendar_tick_elapsed", total_days_elapsed)
+
+
+## T0-1: the live light path queues day_emit; smoke stay-alive can drop that queue,
+## and even when flushed it lands frames later. Tick research, agent missions and
+## production lines with the calendar the player sees. Each system guards against
+## a second tick for the same elapsed day when day_emit is flushed.
+func _tick_live_player_systems_on_calendar_day() -> void:
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("tick_daily_research"):
+		TechnologyManager.call("tick_daily_research")
+	if typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("tick_daily_missions"):
+		AgentManager.call("tick_daily_missions")
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("tick_live_calendar_production"):
+		ProductionManager.call("tick_live_calendar_production")
 
 
 func _schedule_sim_flush() -> void:
