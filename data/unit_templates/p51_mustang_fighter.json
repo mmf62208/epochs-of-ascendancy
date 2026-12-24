@@ -1,6 +1,9 @@
 {
   "id": "p51_mustang_fighter",
   "name": "P-51 Mustang Fighter",
+  "design_nation": "USA",
+  "owner_countries": ["USA"],
+  "unlock_year": 1943,
   "base_type": "Air",
   "size_category": "Fighter",
   "visual_archetype": "prop_fighter",

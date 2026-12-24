@@ -2799,11 +2799,7 @@ func _bootstrap_oob_line(lid: String, design: String, fid: int) -> bool:
 
 
 func _major_infantry_design(tag: String) -> String:
-	match tag:
-		"USA", "ENG":
-			return "infantry_m1_garand"
-		_:
-			return "infantry_k98_bolt_action"
+	return StartingDesignPools.infantry(tag)
 
 
 ## Second consumer line on the same factory (max_lines bumped) — ~14d rifles finish inside 20d evidence.

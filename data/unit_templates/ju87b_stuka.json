@@ -1,6 +1,9 @@
 {
   "id": "ju87b_stuka",
   "name": "Ju 87B-2 Stuka",
+  "design_nation": "GER",
+  "owner_countries": ["GER"],
+  "unlock_year": 1938,
   "design_family": "german_air_ww2",
   "base_type": "Air",
   "size_category": "Medium",

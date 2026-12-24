@@ -113,10 +113,6 @@ size_flags_horizontal = 3
 autowrap_mode = 3
 text = "Espionage: —"
 
-[node name="OpenAgentsButton" type="Button" parent="MarginContainer/VBoxContainer/AgentBar"]
-layout_mode = 2
-text = "Open Agents"
-
 [node name="ToolRow" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 10
@@ -147,6 +143,10 @@ ticks_on_borders = true
 layout_mode = 2
 custom_minimum_size = Vector2(120, 0)
 text = "All eras"
+
+[node name="AvailableFilter" type="CheckButton" parent="MarginContainer/VBoxContainer/ToolRow"]
+layout_mode = 2
+text = "Available"
 
 [node name="ResetViewButton" type="Button" parent="MarginContainer/VBoxContainer/ToolRow"]
 layout_mode = 2

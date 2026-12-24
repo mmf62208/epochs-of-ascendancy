@@ -17,6 +17,10 @@ var _rules: Dictionary = {}
 var _pairs: Dictionary = {}
 ## Pass 25: pending alliance proposals key "FROM>TO" -> {from, to, day, crs, status}.
 var _alliance_proposals: Dictionary = {}
+## Recent accepted/rejected/expired alliance outcomes so the Diplomacy tabs can show them.
+var _alliance_history: Array = []
+const ALLIANCE_HISTORY_MAX := 24
+const ALLIANCE_EXPIRE_DAYS := 14
 ## Pass 30: campaign-shared counter templates (persist with save; not only user://).
 var campaign_counter_templates: Array = []
 const CAMPAIGN_TEMPLATE_MAX := 12
@@ -32,6 +36,7 @@ func _ready() -> void:
 func reset_for_new_scenario() -> void:
 	_pairs.clear()
 	_alliance_proposals.clear()
+	_alliance_history.clear()
 	campaign_counter_templates.clear()
 	_load_rules()
 
@@ -308,6 +313,7 @@ func _accept_alliance_impl(accepter_tag: String, proposer_tag: String) -> Dictio
 		return {"ok": false, "reason": "crs_below_counter_min", "min_crs": min_crs, "proposal": prop}
 	prop["status"] = "accepted"
 	_alliance_proposals.erase(key)
+	_record_alliance_history(prop, "accepted")
 	var snap := set_alliance(prop_tag, acc, true)
 	if bool(prop.get("require_guarantee", false)):
 		# Accepter grants guarantee to proposer (or mutual if already allied).
@@ -325,6 +331,7 @@ func decline_alliance(decliner_tag: String, proposer_tag: String) -> Dictionary:
 	var prop: Dictionary = (_alliance_proposals[key] as Dictionary).duplicate(true)
 	prop["status"] = "declined"
 	_alliance_proposals.erase(key)
+	_record_alliance_history(prop, "rejected")
 	apply_vector_delta(prop_tag, dec, {"public": -1, "trust": -2, "elite": -1}, "alliance_declined")
 	alliance_resolved.emit(prop_tag, dec, false, prop)
 	return {"ok": true, "reason": "declined", "proposal": prop}
@@ -333,7 +340,10 @@ func decline_alliance(decliner_tag: String, proposer_tag: String) -> Dictionary:
 func cancel_alliance_proposal(from_tag: String, to_tag: String) -> bool:
 	var key := "%s>%s" % [from_tag.strip_edges().to_upper(), to_tag.strip_edges().to_upper()]
 	if _alliance_proposals.has(key):
+		var prop: Dictionary = (_alliance_proposals[key] as Dictionary).duplicate(true)
+		prop["status"] = "cancelled"
 		_alliance_proposals.erase(key)
+		_record_alliance_history(prop, "cancelled")
 		return true
 	return false
 
@@ -420,7 +430,80 @@ func has_pending_alliance(from_tag: String, to_tag: String) -> bool:
 
 
 ## AI auto-resolve pending proposals aimed at non-player tags (and optional player auto if CRS very high).
+func _record_alliance_history(prop: Dictionary, status: String) -> void:
+	var row := prop.duplicate(true)
+	row["status"] = status
+	row["kind"] = "alliance"
+	var now := 0
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_total_days_elapsed"):
+		now = int(TimeManager.get_total_days_elapsed())
+	row["resolved_day"] = now
+	_alliance_history.append(row)
+	while _alliance_history.size() > ALLIANCE_HISTORY_MAX:
+		_alliance_history.remove_at(0)
+
+
+func get_alliance_history_between(a: String, b: String) -> Array:
+	var x := a.strip_edges().to_upper()
+	var y := b.strip_edges().to_upper()
+	var out: Array = []
+	for raw in _alliance_history:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var p: Dictionary = raw
+		var fr := str(p.get("from", "")).to_upper()
+		var to := str(p.get("to", "")).to_upper()
+		if (fr == x and to == y) or (fr == y and to == x):
+			out.append(p.duplicate(true))
+	return out
+
+
+func get_alliance_offers_display_data(player_tag: String, other_tag: String) -> Array:
+	var player := player_tag.strip_edges().to_upper()
+	var other := other_tag.strip_edges().to_upper()
+	var rows: Array = []
+	for raw in get_pending_alliance_proposals():
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var p: Dictionary = raw
+		var fr := str(p.get("from", "")).to_upper()
+		var to := str(p.get("to", "")).to_upper()
+		if not ((fr == player and to == other) or (fr == other and to == player)):
+			continue
+		rows.append({
+			"kind": "alliance",
+			"from_tag": fr,
+			"to_tag": to,
+			"status": "PROPOSED",
+			"offer_id": "alliance_%s>%s" % [fr, to],
+			"summary": "Alliance proposal · pending",
+			"offered": [{"name": "Alliance treaty"}],
+			"requested": [{"name": "Mutual defense"}],
+			"day": int(p.get("day", 0)),
+		})
+	for raw in get_alliance_history_between(player, other):
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var p2: Dictionary = raw
+		var st := str(p2.get("status", "")).to_upper()
+		if st == "DECLINED":
+			st = "REJECTED"
+		rows.append({
+			"kind": "alliance",
+			"from_tag": str(p2.get("from", "")).to_upper(),
+			"to_tag": str(p2.get("to", "")).to_upper(),
+			"status": st,
+			"offer_id": "alliance_hist_%s_%s_%s" % [p2.get("from", ""), p2.get("to", ""), st],
+			"summary": "Alliance proposal · %s" % st.capitalize(),
+			"offered": [{"name": "Alliance treaty"}],
+			"requested": [{"name": st.capitalize()}],
+			"day": int(p2.get("resolved_day", p2.get("day", 0))),
+		})
+	return rows
+
+
 func _on_game_day_alliance_ai(_y: int = 0, _m: int = 0, _d: int = 0) -> void:
+	_expire_stale_alliance_proposals()
 	if _alliance_proposals.is_empty():
 		return
 	var player := ""
@@ -455,7 +538,10 @@ func _on_game_day_alliance_ai(_y: int = 0, _m: int = 0, _d: int = 0) -> void:
 			# Pass 26: mid-band AI may counter with a guarantee requirement.
 			counter = true
 		elif crs < 10.0 or bid in ["hostile", "cold"]:
-			accept = false
+			if from_tag == player:
+				# Keep the player's outgoing offer pending so Diplomacy can show it
+				# until accept, withdraw, or expiry — do not silently auto-decline.
+				continue
 			decline_alliance(to_tag, from_tag)
 			continue
 		else:
@@ -473,6 +559,25 @@ func _on_game_day_alliance_ai(_y: int = 0, _m: int = 0, _d: int = 0) -> void:
 			continue
 		if accept:
 			accept_alliance(to_tag, from_tag)
+
+
+func _expire_stale_alliance_proposals() -> void:
+	var now := 0
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_total_days_elapsed"):
+		now = int(TimeManager.get_total_days_elapsed())
+	var keys: Array = _alliance_proposals.keys().duplicate()
+	for k in keys:
+		if not _alliance_proposals.has(k):
+			continue
+		var prop: Dictionary = _alliance_proposals[k]
+		var day0 := int(prop.get("day", 0))
+		if now - day0 < ALLIANCE_EXPIRE_DAYS:
+			continue
+		var expired: Dictionary = prop.duplicate(true)
+		expired["status"] = "expired"
+		_alliance_proposals.erase(k)
+		_record_alliance_history(expired, "expired")
+		alliance_resolved.emit(str(expired.get("from", "")), str(expired.get("to", "")), false, expired)
 
 
 func _clear_proposals_between(a: String, b: String) -> void:
@@ -721,6 +826,7 @@ func get_save_data() -> Dictionary:
 	return {
 		"pairs": _pairs.duplicate(true),
 		"alliance_proposals": _alliance_proposals.duplicate(true),
+		"alliance_history": _alliance_history.duplicate(true),
 		"campaign_counter_templates": tpls,
 	}
 
@@ -730,6 +836,8 @@ func apply_save_data(data: Dictionary) -> void:
 		_pairs = (data["pairs"] as Dictionary).duplicate(true)
 	if data.has("alliance_proposals") and data["alliance_proposals"] is Dictionary:
 		_alliance_proposals = (data["alliance_proposals"] as Dictionary).duplicate(true)
+	if data.has("alliance_history") and data["alliance_history"] is Array:
+		_alliance_history = (data["alliance_history"] as Array).duplicate(true)
 	if data.has("campaign_counter_templates") and data["campaign_counter_templates"] is Array:
 		campaign_counter_templates = []
 		for t in data["campaign_counter_templates"]:

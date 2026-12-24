@@ -104,6 +104,11 @@ func _ready() -> void:
 	if typeof(TradeManager) != TYPE_NIL:
 		if not TradeManager.trade_deal_outcome.is_connected(_on_trade_outcome):
 			TradeManager.trade_deal_outcome.connect(_on_trade_outcome)
+	if typeof(RelationsManager) != TYPE_NIL:
+		if RelationsManager.has_signal("alliance_resolved") and not RelationsManager.alliance_resolved.is_connected(_on_alliance_resolved):
+			RelationsManager.alliance_resolved.connect(_on_alliance_resolved)
+		if RelationsManager.has_signal("alliance_proposed") and not RelationsManager.alliance_proposed.is_connected(_on_alliance_proposed):
+			RelationsManager.alliance_proposed.connect(_on_alliance_proposed)
 
 	refresh_btn.pressed.connect(_refresh_view)
 	trade_btn.pressed.connect(_open_trade_market_filtered)
@@ -1049,7 +1054,7 @@ func _refresh_alliance_negotiation_ui(status_lbl: Label = null, row: HBoxContain
 		status_lbl.text = "No RelationsManager — negotiation offline."
 		return
 	if RelationsManager.has_method("is_allied") and bool(RelationsManager.is_allied(player, other)):
-		status_lbl.text = "Formal alliance active with %s." % other
+		status_lbl.text = "Formal alliance active with %s." % UiLabels.nation(other)
 		if row:
 			for c in row.get_children():
 				c.queue_free()
@@ -1075,7 +1080,15 @@ func _refresh_alliance_negotiation_ui(status_lbl: Label = null, row: HBoxContain
 			var cnote2 := " · COUNTER" if bool(p.get("is_counter", false)) else ""
 			lines.append("Outgoing to %s · day %d (awaiting reply)%s" % [other, int(p.get("day", 0)), cnote2])
 	if lines.is_empty():
-		lines.append("No pending proposal with %s. Propose Alliance to open negotiation." % other)
+		var hist: Array = []
+		if RelationsManager.has_method("get_alliance_history_between"):
+			hist = RelationsManager.get_alliance_history_between(player, other)
+		if not hist.is_empty():
+			var last: Dictionary = hist[hist.size() - 1] as Dictionary
+			var st := str(last.get("status", "")).capitalize()
+			lines.append("Last alliance proposal with %s: %s. Propose Alliance to open a new negotiation." % [UiLabels.nation(other), st])
+		else:
+			lines.append("No pending proposal with %s. Propose Alliance to open negotiation." % UiLabels.nation(other))
 	# Also summarize other pending not with selected.
 	var other_in := 0
 	for p in incoming:
@@ -1177,6 +1190,9 @@ func _refresh_view() -> void:
 			_selected_country,
 			_player_country
 		)
+	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("get_alliance_offers_display_data"):
+		for row in RelationsManager.get_alliance_offers_display_data(_player_country, _selected_country):
+			offers.append(row)
 
 	# Apply lightweight bilateral filter
 	if _bilateral_filter != "ALL":
@@ -1197,7 +1213,7 @@ func _refresh_view() -> void:
 			lower_scroll.custom_minimum_size.y = 0
 		var empty := Label.new()
 		empty.name = "EmptyOffers"
-		empty.text = "No active offers with %s" % _selected_country
+		empty.text = "No active trade or alliance offers with %s" % UiLabels.nation(_selected_country)
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		empty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		RetrowaveTheme.style_body_label(empty)
@@ -1596,6 +1612,28 @@ func _on_trade_outcome(offer_id: String, from: String, to: String, _status: int,
 		return
 	if from == _selected_country or to == _selected_country or from == _player_country or to == _player_country:
 		_refresh_view()
+
+
+func _on_alliance_proposed(from_tag: String, to_tag: String, _proposal: Dictionary) -> void:
+	if _touches_diplomacy_pair(from_tag, to_tag):
+		_refresh_view()
+
+
+func _on_alliance_resolved(from_tag: String, to_tag: String, _accepted: bool, _proposal: Dictionary) -> void:
+	if _touches_diplomacy_pair(from_tag, to_tag):
+		_refresh_view()
+
+
+func _touches_diplomacy_pair(from_tag: String, to_tag: String) -> bool:
+	var fr := from_tag.strip_edges().to_upper()
+	var to := to_tag.strip_edges().to_upper()
+	var player := str(_player_country).to_upper()
+	var other := str(_selected_country).to_upper()
+	if fr.is_empty() and to.is_empty():
+		return false
+	if player.is_empty():
+		return true
+	return fr == player or to == player or fr == other or to == other
 
 func _on_close_pressed() -> void:
 	close_screen()

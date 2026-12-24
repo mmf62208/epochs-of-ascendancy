@@ -68,9 +68,6 @@ const _CloseReleaseSwallow := preload("res://scripts/ui/CloseReleaseSwallow.gd")
 @onready var assign_mission_button: Button = (
 	$MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox/AssignMissionButton
 )
-@onready var open_technology_button: Button = (
-	$MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox/OpenTechnologyButton
-)
 
 var current_data: AgentScreenData
 var _selected_agent_id: String = ""
@@ -144,9 +141,6 @@ func _ready() -> void:
 	recruit_button.tooltip_text = "Recruit a new operative into your intelligence service."
 	assign_mission_button.pressed.connect(_on_assign_mission_pressed)
 	assign_mission_button.tooltip_text = "Open the mission picker for the selected agent and target."
-	open_technology_button.pressed.connect(_on_open_technology_pressed)
-	open_technology_button.tooltip_text = "Review research trees, theft targets, and compromised projects."
-	RetrowaveTheme.style_secondary_button(open_technology_button)
 	roster_filter.item_selected.connect(_on_roster_filter_changed)
 	mission_category_filter.item_selected.connect(_on_mission_category_changed)
 	_connect_agent_signals()
@@ -181,6 +175,51 @@ func _apply_content_margins() -> void:
 	if intel != null:
 		intel.clip_contents = true
 		intel.custom_minimum_size = Vector2(180.0, 0.0)
+	_layout_lists_column()
+
+
+func _layout_lists_column() -> void:
+	## Roster ScrollContainer + Target Countries as stacked non-overlapping sections.
+	var lists := get_node_or_null("MarginContainer/VBoxContainer/MainArea/ListsColumn") as VBoxContainer
+	if lists != null:
+		lists.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		lists.clip_contents = true
+		lists.add_theme_constant_override("separation", 10)
+	var agents_col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AgentsColumn"
+	) as VBoxContainer
+	if agents_col != null:
+		agents_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		agents_col.size_flags_stretch_ratio = 2.4
+		agents_col.clip_contents = true
+		agents_col.custom_minimum_size.y = 160.0
+	var agents_list := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AgentsColumn/AgentsList"
+	) as ScrollContainer
+	if agents_list != null:
+		agents_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		agents_list.clip_contents = true
+		agents_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		agents_list.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	if agents_content != null:
+		agents_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		agents_content.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var targets_col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn"
+	) as VBoxContainer
+	if targets_col != null:
+		targets_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		targets_col.size_flags_stretch_ratio = 1.0
+		targets_col.clip_contents = true
+		targets_col.custom_minimum_size.y = 140.0
+	var targets_list := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn/TargetsList"
+	) as ScrollContainer
+	if targets_list != null:
+		targets_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		targets_list.clip_contents = true
+		targets_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		targets_list.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 
 
 func _raise_title_chrome() -> void:
@@ -206,10 +245,14 @@ func _raise_title_chrome() -> void:
 
 
 func _on_viewport_size_changed() -> void:
+	if user_placed:
+		return
 	_center_on_viewport()
 
 
 func _notification(what: int) -> void:
+	if user_placed:
+		return
 	if what == NOTIFICATION_WM_SIZE_CHANGED or what == NOTIFICATION_RESIZED:
 		_center_on_viewport()
 	if what == NOTIFICATION_VISIBILITY_CHANGED and visible:
@@ -219,6 +262,8 @@ func _notification(what: int) -> void:
 func _center_on_viewport() -> void:
 	## Clamp the 1440×780 design panel into the live viewport so Close stays on-screen
 	## at 1280×800 (playtester) and larger sizes. Left/top-only centering overflowed right.
+	if user_placed:
+		return
 	if _fitting_viewport:
 		return
 	var vp := get_viewport()
@@ -425,8 +470,13 @@ func _sync_mission_category_filter() -> void:
 
 	mission_category_filter.clear()
 	mission_category_filter.add_item("All Categories")
+	var seen: Dictionary = {}
 	for cat in current_data.mission_categories:
-		mission_category_filter.add_item(cat.capitalize())
+		var canon := UiLabels.canonical_mission_category(str(cat))
+		if canon.is_empty() or seen.has(canon):
+			continue
+		seen[canon] = true
+		mission_category_filter.add_item(UiLabels.category(canon))
 
 	if not _mission_filters_initialized:
 		mission_category_filter.select(0)
@@ -445,7 +495,7 @@ func _selected_mission_category_filter() -> String:
 	if mission_category_filter.selected <= 0:
 		return ""
 	var label := mission_category_filter.get_item_text(mission_category_filter.selected)
-	return label.to_lower()
+	return UiLabels.canonical_mission_category(label)
 
 
 func _update_summary_bar() -> void:
@@ -742,7 +792,7 @@ func _populate_targets() -> void:
 		col.add_theme_constant_override("separation", 2)
 		row.add_child(col)
 		var title := Label.new()
-		title.text = str(target_tag)
+		title.text = UiLabels.nation(str(target_tag))
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		RetrowaveTheme.style_detail_label(title)
 		col.add_child(title)
@@ -754,7 +804,7 @@ func _populate_targets() -> void:
 		var btn := Button.new()
 		btn.text = "Use"
 		btn.custom_minimum_size = Vector2(64, 28)
-		btn.tooltip_text = "Set %s as the mission target. Eligible missions appear in the detail panel." % target_tag
+		btn.tooltip_text = "Set %s as the mission target. Eligible missions appear in the detail panel." % UiLabels.nation(str(target_tag))
 		if str(target_tag) == _selected_target_tag:
 			RetrowaveTheme.style_primary_button(btn)
 		else:
@@ -1141,7 +1191,7 @@ func _update_detail_panel() -> void:
 		assign_mission_button.disabled = true
 		return
 
-	detail_label.text += "\n\nTarget: %s" % _selected_target_tag
+	detail_label.text += "\n\nTarget: %s" % UiLabels.nation(_selected_target_tag)
 	if not str(summary.get("assigned_target_tech_name", "")).is_empty():
 		detail_label.text += "\nTech target: %s" % summary.get("assigned_target_tech_name", "")
 	if typeof(TechnologyManager) != TYPE_NIL:
@@ -1183,7 +1233,7 @@ func _update_detail_panel() -> void:
 		missions_list.add_child(_create_mission_preview(mission_row as Dictionary))
 
 	assign_mission_button.disabled = false
-	assign_mission_button.text = "Assign Mission to %s..." % _selected_target_tag
+	assign_mission_button.text = "Assign Mission to %s..." % UiLabels.nation(_selected_target_tag)
 
 
 func _clear_detail_progress_bar() -> void:
@@ -1396,7 +1446,7 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 	var title := Label.new()
 	title.text = "%s (%s) — %d%% success · %d mo" % [
 		mission_row.get("name", ""),
-		mission_row.get("category", ""),
+		UiLabels.category(str(mission_row.get("category", ""))),
 		chance_pct,
 		int(mission_row.get("duration_months", 0)),
 	]
@@ -1405,6 +1455,14 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 	RetrowaveTheme.style_body_label(title)
 	header.add_child(title)
 	header.add_child(risk_label)
+	var desc := str(mission_row.get("description", "")).strip_edges()
+	if not desc.is_empty():
+		var desc_lbl := Label.new()
+		desc_lbl.text = desc
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		RetrowaveTheme.style_body_label(desc_lbl)
+		desc_lbl.add_theme_color_override("font_color", RetrowaveTheme.TEXT_PRIMARY)
+		box.add_child(desc_lbl)
 
 	for outcome_key in ["success", "partial", "failure"]:
 		var impact_key := "impact_%s" % outcome_key
@@ -1476,24 +1534,6 @@ func _on_recruit_pressed() -> void:
 			"espionage",
 		)
 	refresh_screen()
-
-
-func _on_open_technology_pressed() -> void:
-	var tree := get_tree()
-	if tree == null:
-		return
-	for node in tree.get_nodes_in_group("technology_screen"):
-		node.queue_free()
-	var scene: PackedScene = load("res://scenes/ui/TechnologyScreen.tscn")
-	if scene == null:
-		return
-	var screen: TechnologyScreen = scene.instantiate() as TechnologyScreen
-	if screen == null:
-		return
-	screen.country_tag = country_tag
-	screen.z_index = z_index
-	tree.root.add_child(screen)
-	screen.refresh_screen()
 
 
 func _on_assign_mission_pressed() -> void:

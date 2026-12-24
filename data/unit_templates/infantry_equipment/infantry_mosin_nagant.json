@@ -1,0 +1,22 @@
+{
+  "id": "infantry_mosin_nagant",
+  "template_id": "infantry_mosin_nagant",
+  "name": "Mosin-Nagant M1891/30",
+  "design_nation": "SOV",
+  "owner_countries": ["SOV"],
+  "infantry_equipment_type": "rifle",
+  "infantry_equipment_generation": 1,
+  "soft_attack": 0.86,
+  "hard_attack": 0.03,
+  "supply_consumption": 1.0,
+  "reliability": 0.93,
+  "infantry_equipment_per_soldier": 1.0,
+  "sustainment_equipment_per_soldier": 1.0,
+  "era": "interwar",
+  "unlock_year": 1891,
+  "production_category": "infantry_equipment",
+  "base_production_days": 14,
+  "production_cost": 11.0,
+  "daily_resource_cost": { "steel": 0.36, "rubber": 0.16 },
+  "description": "Soviet bolt-action rifle. Rugged and long-ranged; the Red Army's 1936 small-arms issue."
+}

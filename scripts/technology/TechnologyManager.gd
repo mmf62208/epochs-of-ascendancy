@@ -415,6 +415,16 @@ func get_design_availability(country_tag: String, template_id: String) -> Dictio
 	if tid.is_empty():
 		return {"available": false, "reason": "Invalid design", "tech_id": "", "tech_name": ""}
 
+	if typeof(DesignManager) != TYPE_NIL and DesignManager.has_method("get_unlock_year"):
+		var unlock_year := int(DesignManager.get_unlock_year(tid))
+		var cur_year := _current_year
+		if unlock_year > cur_year:
+			return {
+				"available": false,
+				"reason": "Enters service in %d" % unlock_year,
+				"tech_id": "",
+				"tech_name": "",
+			}
 	if not _gated_unit_designs.has(tid) and not _is_category_gated_for_template(tag, tid):
 		return {"available": true, "reason": "", "tech_id": "", "tech_name": ""}
 
@@ -1276,6 +1286,7 @@ func _node_to_summary(tag: String, tech_id: String, node: Dictionary) -> Diction
 		"short_effect": str(ui.get("short_effect", "")),
 		"flavor": str(ui.get("flavor", "")),
 		"prerequisites": (node.get("prerequisites", []) as Array).duplicate(),
+		"prerequisite_lines": _prerequisite_lines_for(tag, node),
 	}
 
 
@@ -1289,12 +1300,7 @@ func _build_inspector(tag: String, tech_id: String) -> Dictionary:
 		if typeof(raw) != TYPE_DICTIONARY:
 			continue
 		unlock_lines.append(_format_unlock_line(raw as Dictionary))
-	var prereq_lines: PackedStringArray = []
-	for prereq in node.get("prerequisites", []) as Array:
-		var pid := str(prereq)
-		var pname := str((technology_nodes.get(pid, {}) as Dictionary).get("name", pid))
-		var done := is_tech_completed(tag, pid)
-		prereq_lines.append("%s%s" % [pname, " ✓" if done else " ✗"])
+	var prereq_lines := _prerequisite_lines_for(tag, node)
 	var progress_days := 0.0
 	var total_days := float(get_effective_cost_days(node, _current_year, tag))
 	if status == "in_progress":
@@ -1332,6 +1338,16 @@ func _build_inspector(tag: String, tech_id: String) -> Dictionary:
 		"prerequisite_lines": prereq_lines,
 		"agent_lines": get_tech_agent_inspector_lines(tag, tech_id),
 	}
+
+
+func _prerequisite_lines_for(tag: String, node: Dictionary) -> PackedStringArray:
+	var prereq_lines: PackedStringArray = []
+	for prereq in node.get("prerequisites", []) as Array:
+		var pid := str(prereq)
+		var pname := str((technology_nodes.get(pid, {}) as Dictionary).get("name", pid))
+		var done := is_tech_completed(tag, pid)
+		prereq_lines.append("%s%s" % [pname, " ✓" if done else " (locked)"])
+	return prereq_lines
 
 
 func _format_unlock_line(unlock: Dictionary) -> String:

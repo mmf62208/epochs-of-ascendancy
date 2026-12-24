@@ -41,3 +41,28 @@ extends Resource
 @export var map_build_target_label: String = ""
 @export var map_eligible_province_count: int = -1
 @export var map_legend_bbcode: String = ""
+
+
+func filter_available_entries() -> void:
+	## Keep currently researchable rows. Must assign a typed Array[Dictionary]
+	## (an untyped Array assignment is a runtime SCRIPT ERROR in Godot 4).
+	var kept: Array[Dictionary] = []
+	for entry in research_entries:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = entry as Dictionary
+		var st := str(row.get("status", ""))
+		if st in ["available", "in_progress"]:
+			kept.append(row)
+	research_entries.assign(kept)
+	available_count = 0
+	in_progress_count = 0
+	for row in kept:
+		match str(row.get("status", "")):
+			"available":
+				available_count += 1
+			"in_progress":
+				in_progress_count += 1
+	locked_count = 0
+	completed_count = 0
+	compromised_count = 0

@@ -268,6 +268,8 @@ func get_designs_for_picker(
 	for design_id in _catalog_design_ids(tag, factory):
 		if not _matches_domain(design_id, domain):
 			continue
+		if not _is_picker_era_visible(design_id):
+			continue
 		if not _is_tech_buildable(tag, design_id):
 			if include_locked:
 				_push_locked_design(buckets, tag, design_id)
@@ -320,9 +322,18 @@ func get_unlock_year(design_id: String) -> int:
 	var template: UnitTemplate = GameData.design_data.get_template(design_id)
 	if template == null:
 		return _year_from_id(design_id)
+	var year := 0
 	if template.unlock_year > 0:
-		return template.unlock_year
-	return _era_to_year(template.get_inferred_production_era(), design_id)
+		year = template.unlock_year
+	else:
+		var era := str(template.production_era).strip_edges()
+		if era.is_empty():
+			era = template.get_inferred_production_era()
+		year = _era_to_year(era, design_id)
+	for tech in template.unlock_tech:
+		year = maxi(year, _year_from_id(str(tech)))
+	year = maxi(year, _year_from_id(design_id))
+	return year if year > 0 else 1936
 
 
 func get_lifecycle_role(design_id: String) -> String:
@@ -363,14 +374,31 @@ func is_only_design_in_role(country_tag: String, design_id: String) -> bool:
 
 func get_design_nation_tag(design_id: String) -> String:
 	if GameData.design_data == null:
-		return ""
+		return _infer_nation_from_id(design_id)
 	var template: UnitTemplate = GameData.design_data.get_template(design_id)
 	if template == null:
 		return _infer_nation_from_id(design_id)
 	var explicit := template.design_nation.strip_edges().to_upper()
-	if not explicit.is_empty():
+	if not explicit.is_empty() and explicit != "ALL":
 		return explicit
-	return _infer_nation_from_template(template, design_id)
+	var owners: PackedStringArray = PackedStringArray()
+	for raw in template.owner_countries:
+		var ot := str(raw).strip_edges().to_upper()
+		if ot.is_empty() or ot == "ALL":
+			continue
+		if ot not in owners:
+			owners.append(ot)
+	if owners.size() == 1:
+		return owners[0]
+	var inferred := _infer_nation_from_template(template, design_id)
+	if inferred.is_empty():
+		inferred = _infer_nation_from_id(str(template.display_name))
+	if inferred.is_empty():
+		for tech in template.unlock_tech:
+			inferred = _infer_nation_from_id(str(tech))
+			if not inferred.is_empty():
+				break
+	return inferred
 
 
 func get_design_ownership(country_tag: String, design_id: String) -> DesignOwnership:
@@ -386,12 +414,17 @@ func get_design_ownership(country_tag: String, design_id: String) -> DesignOwner
 
 
 func is_design_domestic_for(country_tag: String, design_id: String) -> bool:
-	var o := get_design_ownership(country_tag, design_id)
-	return o == DesignOwnership.DOMESTIC or o == DesignOwnership.UNIVERSAL
+	var tag := _norm_tag(country_tag)
+	var nation := get_design_nation_tag(design_id)
+	return nation.is_empty() or nation == tag
 
 
 func is_design_foreign_for(country_tag: String, design_id: String) -> bool:
-	return get_design_ownership(country_tag, design_id) == DesignOwnership.FOREIGN_ACQUIRED
+	var tag := _norm_tag(country_tag)
+	var nation := get_design_nation_tag(design_id)
+	if nation.is_empty() or nation == tag:
+		return has_acquired_design(tag, design_id) and nation != tag and not nation.is_empty()
+	return true
 
 
 func country_may_use_design(country_tag: String, design_id: String) -> bool:
@@ -1354,12 +1387,32 @@ func _catalog_design_ids(country_tag: String, factory: Factory = null) -> Array[
 
 func _country_may_use_design(country_tag: String, design_id: String) -> bool:
 	var tag := _norm_tag(country_tag)
+	if tag.is_empty() or design_id.strip_edges().is_empty():
+		return false
+	if has_acquired_design(tag, design_id):
+		return true
+	if GameData.design_data != null:
+		var template: UnitTemplate = GameData.design_data.get_template(design_id)
+		if template != null and not template.owner_countries.is_empty():
+			var owners: Array[String] = []
+			for raw in template.owner_countries:
+				var ot := str(raw).strip_edges().to_upper()
+				if ot.is_empty() or ot == "ALL":
+					continue
+				owners.append(ot)
+			if not owners.is_empty() and tag not in owners:
+				return false
+			if tag in owners:
+				return true
 	var nation := get_design_nation_tag(design_id)
 	if nation.is_empty():
+		nation = _infer_nation_from_id(design_id)
+	if nation.is_empty():
+		# Untagged generic (mountain, marine, support) — era/tech still gate visibility.
 		return true
 	if nation == tag:
 		return true
-	return has_acquired_design(tag, design_id)
+	return false
 
 
 func _ownership_bucket_key(country_tag: String, design_id: String) -> String:
@@ -1415,8 +1468,11 @@ func _infer_nation_from_id(design_id: String) -> String:
 	const PREFIX_TAGS: Array[Dictionary] = [
 		{"prefix": "german_", "tag": "GER"},
 		{"prefix": "ger_", "tag": "GER"},
+		{"prefix": "usa_", "tag": "USA"},
 		{"prefix": "us_", "tag": "USA"},
+		{"prefix": "american_", "tag": "USA"},
 		{"prefix": "sov_", "tag": "SOV"},
+		{"prefix": "soviet_", "tag": "SOV"},
 		{"prefix": "russian_", "tag": "SOV"},
 		{"prefix": "fra_", "tag": "FRA"},
 		{"prefix": "french_", "tag": "FRA"},
@@ -1429,11 +1485,91 @@ func _infer_nation_from_id(design_id: String) -> String:
 		{"prefix": "japanese_", "tag": "JAP"},
 		{"prefix": "chinese_", "tag": "CHN"},
 		{"prefix": "chn_", "tag": "CHN"},
+		{"prefix": "chi_", "tag": "CHN"},
+		{"prefix": "pol_", "tag": "POL"},
+		{"prefix": "polish_", "tag": "POL"},
+		{"prefix": "hun_", "tag": "HUN"},
+		{"prefix": "rom_", "tag": "ROM"},
+		{"prefix": "spa_", "tag": "SPA"},
 		{"prefix": "ottoman_", "tag": "TUR"},
+		{"prefix": "tur_", "tag": "TUR"},
 		{"prefix": "swedish_", "tag": "SWE"},
+		{"prefix": "swe_", "tag": "SWE"},
+		{"prefix": "fin_", "tag": "FIN"},
+		{"prefix": "hol_", "tag": "HOL"},
+		{"prefix": "bel_", "tag": "BEL"},
+		{"prefix": "gre_", "tag": "GRE"},
+		{"prefix": "yug_", "tag": "YUG"},
+		{"prefix": "cze_", "tag": "CZE"},
+		{"prefix": "can_", "tag": "CAN"},
+		{"prefix": "ast_", "tag": "AST"},
+		{"prefix": "bra_", "tag": "BRA"},
+		{"prefix": "mex_", "tag": "MEX"},
 	]
 	for entry in PREFIX_TAGS:
 		if id_lower.begins_with(str(entry.get("prefix", ""))):
+			return str(entry.get("tag", ""))
+	const TOKEN_TAGS: Array[Dictionary] = [
+		{"need": "ju87", "tag": "GER"},
+		{"need": "stuka", "tag": "GER"},
+		{"need": "bf109", "tag": "GER"},
+		{"need": "me109", "tag": "GER"},
+		{"need": "bf110", "tag": "GER"},
+		{"need": "fw190", "tag": "GER"},
+		{"need": "he111", "tag": "GER"},
+		{"need": "he177", "tag": "GER"},
+		{"need": "ju88", "tag": "GER"},
+		{"need": "panzer", "tag": "GER"},
+		{"need": "panther", "tag": "GER"},
+		{"need": "kar98", "tag": "GER"},
+		{"need": "k98", "tag": "GER"},
+		{"need": "tiger", "tag": "GER"},
+		{"need": "stg44", "tag": "GER"},
+		{"need": "mg42", "tag": "GER"},
+		{"need": "bismarck", "tag": "GER"},
+		{"need": "p51", "tag": "USA"},
+		{"need": "mustang", "tag": "USA"},
+		{"need": "sherman", "tag": "USA"},
+		{"need": "garand", "tag": "USA"},
+		{"need": "b17", "tag": "USA"},
+		{"need": "b24", "tag": "USA"},
+		{"need": "b29", "tag": "USA"},
+		{"need": "p47", "tag": "USA"},
+		{"need": "p38", "tag": "USA"},
+		{"need": "fletcher", "tag": "USA"},
+		{"need": "essex", "tag": "USA"},
+		{"need": "spitfire", "tag": "ENG"},
+		{"need": "hurricane", "tag": "ENG"},
+		{"need": "lancaster", "tag": "ENG"},
+		{"need": "enfield", "tag": "ENG"},
+		{"need": "matilda", "tag": "ENG"},
+		{"need": "churchill", "tag": "ENG"},
+		{"need": "carcano", "tag": "ITA"},
+		{"need": "cv33", "tag": "ITA"},
+		{"need": "cv35", "tag": "ITA"},
+		{"need": "semovente", "tag": "ITA"},
+		{"need": "littorio", "tag": "ITA"},
+		{"need": "macchi", "tag": "ITA"},
+		{"need": "fiat_cr", "tag": "ITA"},
+		{"need": "t34", "tag": "SOV"},
+		{"need": "t-34", "tag": "SOV"},
+		{"need": "kv1", "tag": "SOV"},
+		{"need": "kv-1", "tag": "SOV"},
+		{"need": "yak_", "tag": "SOV"},
+		{"need": "il2", "tag": "SOV"},
+		{"need": "mosin", "tag": "SOV"},
+		{"need": "somua", "tag": "FRA"},
+		{"need": "char_b", "tag": "FRA"},
+		{"need": "mas36", "tag": "FRA"},
+		{"need": "lebel", "tag": "FRA"},
+		{"need": "zero", "tag": "JAP"},
+		{"need": "a6m", "tag": "JAP"},
+		{"need": "arisaka", "tag": "JAP"},
+		{"need": "chi_ha", "tag": "JAP"},
+		{"need": "yamato", "tag": "JAP"},
+	]
+	for entry in TOKEN_TAGS:
+		if str(entry.get("need", "")) in id_lower:
 			return str(entry.get("tag", ""))
 	return _nation_from_family_token(id_lower)
 
@@ -1481,7 +1617,31 @@ func _is_design_in_active_production(country_tag: String, design_id: String) -> 
 	return false
 
 
+func _is_picker_era_visible(design_id: String) -> bool:
+	var year := get_unlock_year(design_id)
+	var cur := get_current_year()
+	if year > cur:
+		return false
+	return true
+
+
 func _is_tech_buildable(country_tag: String, design_id: String) -> bool:
+	if not _is_picker_era_visible(design_id):
+		return false
+	if GameData.design_data != null and typeof(TechnologyManager) != TYPE_NIL:
+		var template: UnitTemplate = GameData.design_data.get_template(design_id)
+		if template != null:
+			var nodes: Dictionary = {}
+			if TechnologyManager.get("technology_nodes") is Dictionary:
+				nodes = TechnologyManager.technology_nodes
+			for tech in template.unlock_tech:
+				var tid := str(tech).strip_edges()
+				if tid.is_empty() or not nodes.has(tid):
+					continue
+				if TechnologyManager.has_method("is_tech_completed") and not bool(
+					TechnologyManager.is_tech_completed(country_tag, tid)
+				):
+					return false
 	if typeof(TechnologyManager) == TYPE_NIL:
 		return true
 	return TechnologyManager.is_unit_design_available(country_tag, design_id)

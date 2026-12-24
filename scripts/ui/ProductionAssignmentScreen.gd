@@ -710,7 +710,11 @@ func _on_change_pressed(summary: Dictionary) -> void:
 
 	picker.factory_id = int(summary.get("factory_id", 0))
 	picker.country_tag = country_tag
+	picker.always_on_top = true
+	picker.unresizable = false
 	get_tree().root.add_child(picker)
+	if picker.has_method("_raise_and_center"):
+		picker.call_deferred("_raise_and_center")
 
 
 

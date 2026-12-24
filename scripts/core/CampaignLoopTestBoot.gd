@@ -209,7 +209,7 @@ static func boot_ai_production(skip_tag: String = "") -> Dictionary:
 		var ids: Array = [lid]
 		var is_major := bool(entry.get("major_power", false)) or tag in AI_PROD_MAJORS
 		if is_major and fid > 0:
-			var infantry := "infantry_m1_garand" if (tag == "USA" or tag == "ENG") else "infantry_k98_bolt_action"
+			var infantry := StartingDesignPools.infantry(tag)
 			var ilid := "oob_%s_%s" % [tag, infantry]
 			if ProductionManager.has_line(ilid):
 				ids.append(ilid)

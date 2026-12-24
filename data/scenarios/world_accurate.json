@@ -111,10 +111,10 @@
       "initial_factories": 72,
       "starting_oob": {
         "land_designs": [
-          "m4_sherman_medium_tank"
+          "eng_armor_1936"
         ],
         "air_designs": [
-          "spitfire_mk9_fighter"
+          "eng_fighter_1936"
         ],
         "naval_designs": [
           "king_george_v_class_bb",
@@ -122,8 +122,8 @@
         ]
       },
       "starting_equipment_stockpile": {
-        "m4_sherman_medium_tank": 1500,
-        "spitfire_mk9_fighter": 1800,
+        "eng_armor_1936": 1500,
+        "eng_fighter_1936": 1800,
         "king_george_v_class_bb": 8,
         "fletcher_class_destroyer": 60
       },
@@ -153,22 +153,18 @@
       "initial_factories": 140,
       "starting_oob": {
         "land_designs": [
-          "m4_sherman_medium_tank",
-          "m4a3e8_sherman_medium"
+          "usa_armor_1936"
         ],
         "air_designs": [
-          "p51d_mustang",
-          "b17g_fortress"
+          "usa_fighter_1936"
         ],
         "naval_designs": [
           "fletcher_class_destroyer"
         ]
       },
       "starting_equipment_stockpile": {
-        "m4_sherman_medium_tank": 2500,
-        "m4a3e8_sherman_medium": 800,
-        "p51d_mustang": 3000,
-        "b17g_fortress": 1200,
+        "usa_armor_1936": 2500,
+        "usa_fighter_1936": 3000,
         "fletcher_class_destroyer": 80
       },
       "starting_agents": 6

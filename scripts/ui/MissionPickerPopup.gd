@@ -67,14 +67,24 @@ func _update_title() -> void:
 
 	var agent_summary := AgentManager.get_agent_summary(agent_id)
 	var agent_name := str(agent_summary.get("name", agent_id))
-	context_label.text = "%s operating against %s" % [agent_name, target_tag]
+	context_label.text = "%s operating against %s" % [agent_name, UiLabels.nation(target_tag)]
 
 
 func _present_popup() -> void:
 	if not is_inside_tree():
 		return
-	popup_centered()
+	var longest := "Assign Mission — United Kingdom"
+	if mission_list != null:
+		for i in mission_list.item_count:
+			var t := mission_list.get_item_text(i)
+			if t.length() > longest.length():
+				longest = t
+	var sz := RetrowaveTheme.configure_list_picker_window(
+		self, mission_list, longest, maxi(mission_list.item_count if mission_list != null else 6, 6), 360, 320, 420
+	)
+	popup_centered(sz)
 	visible = true
+	RetrowaveTheme.attach_modal_scrim(self)
 
 
 static func open_picker(configure: Callable) -> MissionPickerPopup:
@@ -100,7 +110,7 @@ func _setup_category_filter() -> void:
 	category_filter_option.clear()
 	category_filter_option.add_item("All Categories")
 	for cat in AgentManager.get_mission_categories():
-		category_filter_option.add_item(cat.capitalize())
+		category_filter_option.add_item(UiLabels.category(str(cat)))
 
 	var pick := 0
 	var needle := category_filter.strip_edges().to_lower()
@@ -118,7 +128,9 @@ func _setup_category_filter() -> void:
 func _active_category_filter() -> String:
 	if category_filter_option.selected <= 0:
 		return ""
-	return category_filter_option.get_item_text(category_filter_option.selected).to_lower()
+	return UiLabels.canonical_mission_category(
+		category_filter_option.get_item_text(category_filter_option.selected)
+	)
 
 
 func _load_missions() -> void:
@@ -161,7 +173,7 @@ func _populate_list(search_text: String) -> void:
 		var chance_pct := int(float(mission_row.get("success_chance", 0.0)) * 100.0)
 		var item_text := "%s (%s) — %d%%" % [
 			name,
-			mission_row.get("category", ""),
+			UiLabels.category(str(mission_row.get("category", ""))),
 			chance_pct,
 		]
 		var item_index := mission_list.add_item(item_text)
@@ -233,7 +245,7 @@ func _update_detail_for_mission(mission_id: String) -> void:
 		% [
 			mission.get("name", mission_id),
 			mission.get("description", ""),
-			mission.get("category", ""),
+			UiLabels.category(str(mission.get("category", ""))),
 			int(mission.get("duration_months", 0)),
 			chance_pct,
 			float(mission.get("detection_risk", 0.3)) * 100.0,

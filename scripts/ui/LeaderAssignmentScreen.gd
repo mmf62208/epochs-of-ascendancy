@@ -54,21 +54,21 @@ const NATIONAL_POSITIONS: Array[Dictionary] = [
 ]
 
 const HEADER_SPECS: Array[Dictionary] = [
-	{"text": "", "width": 28},  # portrait icon col
-	{"text": "Name", "width": 140},
-	{"text": "Status", "width": 88},
-	{"text": "Type", "width": 72},
-	{"text": "Skills", "width": 128},
-	{"text": "Traits", "width": 150},
-	{"text": "XP", "width": 48},
-	{"text": "", "width": 0, "expand": true},
-	{"text": "Assign", "width": 80},
-	{"text": "Details", "width": 80},
+	{"text": "", "width": 24},  # portrait icon col
+	{"text": "Name", "width": 0, "expand": true},
+	{"text": "Status", "width": 64},
+	{"text": "Type", "width": 48},
+	{"text": "Skills", "width": 0, "expand": true},
+	{"text": "Traits", "width": 0, "expand": true},
+	{"text": "XP", "width": 32},
+	{"text": "Assign", "width": 64},
+	{"text": "Details", "width": 64},
 ]
 const ROW_HEIGHT := 36
-const PANEL_DESIGN_SIZE := Vector2(1440, 800)
+const PANEL_DESIGN_SIZE := Vector2(1200, 660)
+const PANEL_ORIGIN := Vector2(40, 52)
 const VIEWPORT_MARGIN := 16.0
-const TOP_BAR_CLEARANCE := 44.0
+const TOP_BAR_CLEARANCE := 52.0
 
 
 func _ready() -> void:
@@ -78,6 +78,8 @@ func _ready() -> void:
 	set_meta("eoa_open_seq", Time.get_ticks_msec())
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_process_input(true)
+	min_panel_size = Vector2(800, 480)
+	custom_minimum_size = min_panel_size
 	_apply_content_margins()
 	_setup_detail_panel()
 	_apply_screen_theme()
@@ -104,10 +106,14 @@ func _wire_close_button() -> void:
 
 
 func _on_viewport_size_changed() -> void:
+	if user_placed:
+		return
 	_fit_to_viewport()
 
 
 func _notification(what: int) -> void:
+	if user_placed or _resizing:
+		return
 	if what == NOTIFICATION_WM_SIZE_CHANGED or what == NOTIFICATION_RESIZED:
 		_fit_to_viewport()
 	if what == NOTIFICATION_VISIBILITY_CHANGED and visible:
@@ -115,6 +121,8 @@ func _notification(what: int) -> void:
 
 
 func _fit_to_viewport() -> void:
+	if user_placed:
+		return
 	if _fitting_viewport:
 		return
 	var vp := get_viewport()
@@ -125,23 +133,25 @@ func _fit_to_viewport() -> void:
 	if avail.x < 8.0 or avail.y < 8.0:
 		_fitting_viewport = false
 		return
-	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0, 320.0)
-	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN, 240.0)
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
+	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0, min_panel_size.x)
+	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN, min_panel_size.y)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
-	custom_minimum_size = Vector2(w, h)
-	size = Vector2(w, h)
-	var left_x: float = maxf(VIEWPORT_MARGIN, (avail.x - w) * 0.5)
-	var top_y: float = maxf(TOP_BAR_CLEARANCE, (avail.y - h) * 0.5)
+	var left_x: float = PANEL_ORIGIN.x
+	if left_x + w > avail.x - VIEWPORT_MARGIN:
+		left_x = maxf(8.0, avail.x - w - VIEWPORT_MARGIN)
+		w = minf(w, avail.x - left_x - VIEWPORT_MARGIN)
+	var top_y: float = PANEL_ORIGIN.y
 	if top_y + h > avail.y - 8.0:
 		top_y = maxf(TOP_BAR_CLEARANCE, avail.y - h - 8.0)
+		h = minf(h, avail.y - top_y - 8.0)
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
-	offset_left = left_x
-	offset_top = top_y
-	offset_right = left_x + w
-	offset_bottom = top_y + h
+	custom_minimum_size = min_panel_size
+	size = Vector2(w, h)
+	global_position = Vector2(left_x, top_y)
 	clip_contents = true
-	# Keep Close pinned to the fitted panel's top-right (always inside the panel).
 	if close_button != null:
 		close_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 		close_button.offset_left = -88.0
@@ -149,7 +159,45 @@ func _fit_to_viewport() -> void:
 		close_button.offset_right = -8.0
 		close_button.offset_bottom = 34.0
 		close_button.z_index = 8
+	_pin_inner_full_rect()
 	_fitting_viewport = false
+	_layout_leader_columns()
+
+
+func _pin_inner_full_rect() -> void:
+	## Inner root fills the panel with padding only — never a negative left
+	## offset or grow-both overflow that clips the first/last letters.
+	var margin := get_node_or_null("MarginContainer") as MarginContainer
+	if margin != null:
+		margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+		margin.offset_left = 0.0
+		margin.offset_top = 40.0
+		margin.offset_right = 0.0
+		margin.offset_bottom = 0.0
+		margin.grow_horizontal = Control.GROW_DIRECTION_END
+		margin.grow_vertical = Control.GROW_DIRECTION_END
+		margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		margin.clip_contents = false
+	var bg := get_node_or_null("Background") as Control
+	if bg != null:
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg.offset_left = 0.0
+		bg.offset_top = 0.0
+		bg.offset_right = 0.0
+		bg.offset_bottom = 0.0
+	var title_bar := get_node_or_null("TitleBar") as Control
+	if title_bar != null:
+		title_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		title_bar.offset_left = 12.0
+		title_bar.offset_top = 0.0
+		title_bar.offset_right = -96.0
+		title_bar.offset_bottom = 40.0
+		title_bar.grow_horizontal = Control.GROW_DIRECTION_END
+	var root_vbox := get_node_or_null("MarginContainer/VBoxContainer") as Control
+	if root_vbox != null:
+		root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 
 func close_screen() -> void:
@@ -217,19 +265,111 @@ func _apply_content_margins() -> void:
 	var margin := get_node_or_null("MarginContainer") as MarginContainer
 	if margin == null:
 		return
-	margin.add_theme_constant_override("margin_left", 20)
-	margin.add_theme_constant_override("margin_right", 20)
-	margin.add_theme_constant_override("margin_top", 12)
-	margin.add_theme_constant_override("margin_bottom", 12)
+	margin.add_theme_constant_override("margin_left", 16)
+	margin.add_theme_constant_override("margin_right", 16)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 14)
+	margin.clip_contents = false
 	# Nudge Chief of Army/Navy/Air/Space + Officer Training block up ~1px.
 	var root_vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
 	if root_vbox != null:
-		root_vbox.add_theme_constant_override("separation", 9)
+		root_vbox.add_theme_constant_override("separation", 8)
+		root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var nat_section := get_node_or_null(
 		"MarginContainer/VBoxContainer/NationalPositionsSection"
 	) as VBoxContainer
 	if nat_section != null:
-		nat_section.add_theme_constant_override("separation", 7)
+		nat_section.add_theme_constant_override("separation", 6)
+		nat_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pin_inner_full_rect()
+	_layout_leader_columns()
+
+
+func _layout_leader_columns() -> void:
+	var title_bar := get_node_or_null("TitleBar") as Control
+	if title_bar != null:
+		title_bar.offset_left = 0.0
+		title_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if title_label != null:
+		title_label.clip_text = false
+		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if total_leaders_label != null:
+		total_leaders_label.clip_text = false
+		total_leaders_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if available_leaders_label != null:
+		available_leaders_label.clip_text = false
+	if injured_leaders_label != null:
+		injured_leaders_label.clip_text = false
+	if captured_leaders_label != null:
+		captured_leaders_label.clip_text = false
+	var summary := get_node_or_null("MarginContainer/VBoxContainer/TopSummaryBar") as Control
+	if summary != null:
+		summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		summary.clip_contents = false
+	var lists := get_node_or_null("MarginContainer/VBoxContainer/MainArea/ListsColumn") as Control
+	if lists != null:
+		lists.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lists.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		lists.clip_contents = false
+	var leaders_col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn"
+	) as Control
+	if leaders_col != null:
+		leaders_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		leaders_col.clip_contents = false
+	var formations := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader"
+	) as Control
+	if formations != null:
+		formations.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		formations.clip_contents = false
+	var leaders_scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersList"
+	) as ScrollContainer
+	if leaders_scroll != null:
+		leaders_scroll.custom_minimum_size = Vector2(0, 80)
+		leaders_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		leaders_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+		leaders_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var formations_scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsList"
+	) as ScrollContainer
+	if formations_scroll != null:
+		formations_scroll.custom_minimum_size = Vector2(0, 80)
+		formations_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		formations_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+		formations_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var formations_title := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsTitle"
+	) as Label
+	if formations_title != null:
+		formations_title.clip_text = false
+		formations_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var leaders_title := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersTitle"
+	) as Label
+	if leaders_title != null:
+		leaders_title.clip_text = false
+		leaders_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var nat_title := get_node_or_null(
+		"MarginContainer/VBoxContainer/NationalPositionsSection/SectionTitle"
+	) as Label
+	if nat_title != null:
+		nat_title.clip_text = false
+		nat_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if national_positions_container != null:
+		national_positions_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		national_positions_container.clip_contents = false
+	if detail_panel != null:
+		detail_panel.custom_minimum_size = Vector2(200, 0)
+		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_panel.size_flags_stretch_ratio = 1.0
+		detail_panel.clip_contents = true
+	if detail_label != null:
+		detail_label.clip_text = false
+		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 func _on_close_pressed() -> void:
@@ -255,7 +395,7 @@ func _apply_screen_theme() -> void:
 	# Flat detail chrome; expand content margins ~2px so text fits cleanly inside the blue outline.
 	RetrowaveTheme.style_detail_panel_flat(detail_panel)
 	if detail_panel != null:
-		detail_panel.custom_minimum_size = Vector2(320, 0)
+		detail_panel.custom_minimum_size = Vector2(240, 0)
 		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var flat := StyleBoxFlat.new()
 		flat.bg_color = RetrowaveTheme.BG_PANEL
@@ -279,8 +419,9 @@ func _apply_screen_theme() -> void:
 		detail_margin.add_theme_constant_override("margin_bottom", 12)
 	RetrowaveTheme.style_detail_label(detail_label)
 	if detail_label != null:
-		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		detail_label.clip_text = false
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
@@ -306,17 +447,14 @@ func _setup_headers() -> void:
 		child.queue_free()
 
 	for spec in HEADER_SPECS:
-		if bool(spec.get("expand", false)):
-			var spacer := Control.new()
-			spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			available_header_row.add_child(spacer)
-			continue
-
 		var label := Label.new()
 		label.text = str(spec.get("text", ""))
+		label.clip_text = true
 		var width := int(spec.get("width", 100))
 		if width > 0:
 			label.custom_minimum_size = Vector2(width, 0)
+		if bool(spec.get("expand", false)) or width <= 0:
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		RetrowaveTheme.style_column_header(label)
 		available_header_row.add_child(label)
 
@@ -337,6 +475,9 @@ func _setup_national_spirits_button() -> void:
 
 	_national_spirits_button = Button.new()
 	_national_spirits_button.text = "National Spirits"
+	_national_spirits_button.clip_text = false
+	_national_spirits_button.custom_minimum_size = Vector2(132, 0)
+	_national_spirits_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_national_spirits_button.tooltip_text = "View national spirits and temporary modifiers."
 	RetrowaveTheme.style_secondary_button(_national_spirits_button)
 	_national_spirits_button.pressed.connect(_on_national_spirits_pressed)
@@ -511,7 +652,9 @@ func _create_officer_training_card() -> Control:
 	var cadet_cost := LeaderManager.get_officer_training_cadet_prestige_cost()
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(185, 155)  # Increased height to fit debuff info
+	panel.custom_minimum_size = Vector2(160, 155)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.size_flags_stretch_ratio = 1.35
 	RetrowaveTheme.style_detail_panel_flat(panel)
 
 	var vbox := VBoxContainer.new()
@@ -578,7 +721,10 @@ func _create_officer_training_card() -> Control:
 	var generate_btn := Button.new()
 	# Show the Prestige cost directly on the button
 	generate_btn.text = "Generate Cadet (-%d Prestige)" % int(cadet_cost)
-	generate_btn.custom_minimum_size = Vector2(140, 24)
+	generate_btn.clip_text = true
+	generate_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	generate_btn.custom_minimum_size = Vector2(0, 24)
+	generate_btn.tooltip_text = generate_btn.text
 	RetrowaveTheme.style_primary_button(generate_btn)
 	generate_btn.pressed.connect(_on_generate_cadet_pressed)
 	hbox.add_child(generate_btn)
@@ -619,7 +765,8 @@ func _create_national_position_card(
 	leader: Leader,
 ) -> PanelContainer:
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(180, 96)
+	panel.custom_minimum_size = Vector2(120, 96)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_detail_panel_flat(panel)
 
 	var vbox := VBoxContainer.new()
@@ -629,6 +776,9 @@ func _create_national_position_card(
 	var title := Label.new()
 	title.text = display_name
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.clip_text = false
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_column_header(title)
 	vbox.add_child(title)
 
@@ -796,10 +946,15 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	p_rect.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
 	p_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	var ppath := str(summary.get("portrait_path", ""))
+	if ppath.is_empty() or not ResourceLoader.exists(ppath):
+		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("_fallback_leader_portrait"):
+			ppath = str(LeaderManager._fallback_leader_portrait(country_tag, str(summary.get("leader_type", ""))))
 	if ppath != "" and ResourceLoader.exists(ppath):
 		var tex := load(ppath) as Texture2D
 		if tex:
 			p_rect.texture = tex
+	if p_rect.texture == null and ResourceLoader.exists("res://assets/graphics/portraits/leaders/usa_general.png"):
+		p_rect.texture = load("res://assets/graphics/portraits/leaders/usa_general.png") as Texture2D
 	p_rect.visible = p_rect.texture != null
 	hbox.add_child(p_rect)
 
@@ -810,17 +965,17 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	name_btn.text = leader_name
 	name_btn.flat = true
 	name_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	name_btn.custom_minimum_size = Vector2(140, 0)
+	name_btn.custom_minimum_size = Vector2(64, 0)
 	name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_btn.clip_text = true
 	_style_leader_name_button(name_btn)
 	name_btn.pressed.connect(_on_leader_name_pressed.bind(summary))
 	hbox.add_child(name_btn)
 
-	hbox.add_child(_row_label(_format_leader_status(summary), 88))
+	hbox.add_child(_row_label(_format_leader_status(summary), 56, false))
 
 	var type_name: String = str(summary.get("leader_type_name", summary.get("leader_type", "")))
-	hbox.add_child(_row_label(type_name.capitalize(), 72))
+	hbox.add_child(_row_label(type_name.capitalize(), 48, false))
 	hbox.add_child(
 		_row_label(
 			"A:%d  D:%d  L:%d  P:%d" % [
@@ -829,10 +984,11 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 				int(summary.get("logistics_skill", 0)),
 				int(summary.get("planning_skill", 0)),
 			],
-			128,
+			72,
+			true,
 		)
 	)
-	hbox.add_child(_row_label(_format_traits_row(summary), 150))
+	hbox.add_child(_row_label(_format_traits_row(summary), 64, true))
 
 	var xp_label := Label.new()
 	xp_label.text = str(int(summary.get("experience", 0)))
@@ -848,18 +1004,25 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 
 	var assign_btn := Button.new()
 	assign_btn.text = "Assign"
-	assign_btn.custom_minimum_size = Vector2(80, 0)
+	assign_btn.clip_text = false
+	assign_btn.custom_minimum_size = Vector2(64, 0)
 	RetrowaveTheme.style_primary_button(assign_btn)
 	var is_assigned := not str(summary.get("assigned_army_id", "")).is_empty()
-	assign_btn.disabled = is_assigned
+	var is_national := _format_leader_status(summary) == "National"
+	assign_btn.disabled = is_assigned or is_national
+	assign_btn.visible = not is_national
 	if is_assigned:
 		assign_btn.text = "Assigned"
+	if is_national:
+		assign_btn.text = "National"
+		assign_btn.tooltip_text = "This leader already holds a national post and cannot be assigned to a formation."
 	assign_btn.pressed.connect(_on_assign_pressed.bind(summary))
 	hbox.add_child(assign_btn)
 
 	var details_btn := Button.new()
 	details_btn.text = "Details"
-	details_btn.custom_minimum_size = Vector2(80, 0)
+	details_btn.clip_text = false
+	details_btn.custom_minimum_size = Vector2(64, 0)
 	RetrowaveTheme.style_secondary_button(details_btn)
 	details_btn.pressed.connect(_on_details_pressed.bind(summary))
 	hbox.add_child(details_btn)
@@ -932,11 +1095,16 @@ func _open_leader_detail_screen(summary: Dictionary) -> void:
 		LeaderDetailScreen.open(self, leader_id)
 
 
-func _row_label(text: String, min_width: int) -> Label:
+func _row_label(text: String, min_width: int, expand: bool = false) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.custom_minimum_size = Vector2(min_width, 0)
+	## clip_text keeps combined min at custom_minimum_size so the panel can
+	## fit 1280×800; expand-fill still shows the full string at 1200px width.
 	label.clip_text = true
+	label.tooltip_text = text
+	if expand:
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_row_label(label)
 	return label
 
@@ -951,9 +1119,24 @@ func _format_leader_status(summary: Dictionary) -> String:
 		if posted != null and posted.leader_id == leader_id:
 			return "National"
 	var assigned := str(summary.get("assigned_army_id", ""))
-	if not assigned.is_empty():
-		return "Army"
-	return "Free"
+	if assigned.is_empty():
+		return "Free"
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+		var form: Formation = LeaderManager.get_formation(assigned)
+		if form != null:
+			var ftype := str(form.formation_type).strip_edges().to_lower()
+			match ftype:
+				Formation.TYPE_FLEET, Formation.TYPE_TASK_FORCE, Formation.TYPE_SHIP:
+					return "Fleet"
+				Formation.TYPE_AIR_WING, Formation.TYPE_AIR_SQUADRON, Formation.TYPE_AIR_GROUP:
+					return "Air"
+				Formation.TYPE_SPACE_WING, Formation.TYPE_ORBITAL_GROUP:
+					return "Space"
+				Formation.TYPE_GARRISON:
+					return "Garrison"
+				_:
+					return "Army"
+	return "Army"
 
 
 func _format_traits_row(summary: Dictionary) -> String:

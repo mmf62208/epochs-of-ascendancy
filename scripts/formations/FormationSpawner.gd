@@ -214,8 +214,10 @@ func spawn_test_formations_for_country(
 				formation.mission_intensity = 0.8 + (i % 3) * 0.3
 				if tag == "GER":
 					formation.design_id = "panzer_iii_j_medium" if i % 2 == 0 else "tiger_i_heavy_tank"
-				elif tag == "ENG" or tag == "USA":
-					formation.design_id = "m4_sherman_medium_tank" if i % 2 == 0 else "m4a3e8_sherman_medium"
+				elif tag == "ENG":
+					formation.design_id = StartingDesignPools.armor("ENG")
+				elif tag == "USA":
+					formation.design_id = StartingDesignPools.armor("USA")
 				elif tag == "FRA":
 					formation.design_id = "somua_s35_medium" if i % 2 == 0 else "tiger_i_heavy_tank"
 				elif tag == "SOV":

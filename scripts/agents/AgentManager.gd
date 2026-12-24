@@ -909,10 +909,17 @@ func get_target_countries_for(country_tag: String) -> Array[String]:
 
 func get_mission_categories() -> Array[String]:
 	var categories: Dictionary = {}
+	var year := 1936
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_current_year"):
+		year = int(TimeManager.get_current_year())
 	for mission in mission_definitions.values():
 		if typeof(mission) != TYPE_DICTIONARY:
 			continue
-		var cat: String = str((mission as Dictionary).get("category", "")).strip_edges().to_lower()
+		if not _mission_in_calendar_era(mission as Dictionary, year):
+			continue
+		var cat: String = UiLabels.canonical_mission_category(
+			str((mission as Dictionary).get("category", ""))
+		)
 		if not cat.is_empty():
 			categories[cat] = true
 	var result: Array[String] = []
@@ -920,6 +927,19 @@ func get_mission_categories() -> Array[String]:
 		result.append(str(cat))
 	result.sort()
 	return result
+
+
+func _mission_in_calendar_era(mission: Dictionary, year: int) -> bool:
+	var ymin := int(mission.get("era_min", 0))
+	var ymax := int(mission.get("era_max", 9999))
+	if ymin > 0 and year < ymin:
+		return false
+	if ymax < 9999 and year > ymax:
+		return false
+	var cat := UiLabels.canonical_mission_category(str(mission.get("category", "")))
+	if cat == "biotech" and year < 1970:
+		return false
+	return true
 
 
 func get_eligible_missions_for_agent(
@@ -930,11 +950,16 @@ func get_eligible_missions_for_agent(
 	if agent == null:
 		return []
 
-	var category_needle := category_filter.strip_edges().to_lower()
+	var category_needle := UiLabels.canonical_mission_category(category_filter)
+	var year := 1936
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_current_year"):
+		year = int(TimeManager.get_current_year())
 	var rows: Array[Dictionary] = []
 	for mission_id in mission_definitions.keys():
 		var mission: Dictionary = mission_definitions[mission_id] as Dictionary
-		var mission_category := str(mission.get("category", "")).to_lower()
+		if not _mission_in_calendar_era(mission, year):
+			continue
+		var mission_category := UiLabels.canonical_mission_category(str(mission.get("category", "")))
 		if not category_needle.is_empty() and mission_category != category_needle:
 			continue
 		var skill_req := str(mission.get("skill_requirement", "intelligence"))
@@ -1104,7 +1129,7 @@ func _mission_row_for_agent(agent: Agent, mission_id: String, mission: Dictionar
 	return {
 		"mission_id": mission_id,
 		"name": str(mission.get("name", mission_id)),
-		"category": str(mission.get("category", "")),
+		"category": UiLabels.canonical_mission_category(str(mission.get("category", ""))),
 		"description": str(mission.get("description", "")),
 		"duration_months": int(mission.get("duration_months", 3)),
 		"detection_risk": float(mission.get("detection_risk", 0.3)),

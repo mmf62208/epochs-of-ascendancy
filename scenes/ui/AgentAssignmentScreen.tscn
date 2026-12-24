@@ -93,12 +93,15 @@ layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 size_flags_stretch_ratio = 2.0
+clip_contents = true
 theme_override_constants/separation = 10
 
 [node name="AgentsColumn" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn"]
 layout_mode = 2
 size_flags_vertical = 3
-size_flags_stretch_ratio = 1.2
+size_flags_stretch_ratio = 2.4
+clip_contents = true
+custom_minimum_size = Vector2(0, 160)
 theme_override_constants/separation = 6
 
 [node name="AgentsTitle" type="Label" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/AgentsColumn"]
@@ -135,6 +138,9 @@ theme_override_constants/separation = 4
 [node name="TargetsColumn" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn"]
 layout_mode = 2
 size_flags_vertical = 3
+size_flags_stretch_ratio = 1.0
+clip_contents = true
+custom_minimum_size = Vector2(0, 140)
 theme_override_constants/separation = 6
 
 [node name="TargetsTitle" type="Label" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn"]
@@ -286,10 +292,6 @@ theme_override_constants/separation = 4
 [node name="AssignMissionButton" type="Button" parent="MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"]
 layout_mode = 2
 text = "Assign Mission..."
-
-[node name="OpenTechnologyButton" type="Button" parent="MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"]
-layout_mode = 2
-text = "Open Technology Screen"
 
 [node name="TitleBar" type="HBoxContainer" parent="."]
 z_index = 20
