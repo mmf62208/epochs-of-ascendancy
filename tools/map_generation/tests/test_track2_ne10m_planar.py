@@ -562,14 +562,31 @@ class CaribbeanCubaHispaniolaSeamsTest(unittest.TestCase):
                     self.assertLessEqual(ov, 0.01, f"{name} overlap {a}|{b} = {ov:.4f}")
 
     def test_no_hairline_keyhole_slits_inside_provinces(self) -> None:
+        """Flag hairline water gaps only: a ring vertex closer than 0.06 u to a
+        non-adjacent edge of the same ring, where the gap between them is open
+        water (outside the province and outside every other province of the same
+        island).
+
+        Two look-alikes are deliberately NOT flagged:
+        - a narrow NE10m land neck, e.g. the neck of the Hicacos peninsula
+          (Varadero) on Cuba's north coast in 904487 near (-81.23, 23.17): the
+          midpoint between the vertex and the nearby edge is inside the province;
+        - a vertex sitting on a shared border with a neighbouring province of the
+          same island (e.g. 904898 next to 905412): the midpoint is inside the
+          neighbour.
+        The previous vertex-to-edge-only check false-positived on the Hicacos neck.
+        """
         from shapely.geometry import LineString, Point
+        from shapely.ops import nearest_points
 
         for _name, (pids, _ll) in self.ISLANDS.items():
+            island = {pid: self.make_valid(Polygon(self.by_id[pid]["points"])) for pid in pids}
             for pid in pids:
                 pts = [tuple(p) for p in self.by_id[pid]["points"]]
                 if pts[0] == pts[-1]:
                     pts = pts[:-1]
                 n = len(pts)
+                poly = island[pid]
                 edges = [LineString([pts[j], pts[(j + 1) % n]]) for j in range(n)]
                 slit_vertices = []
                 for i in range(n):
@@ -579,7 +596,14 @@ class CaribbeanCubaHispaniolaSeamsTest(unittest.TestCase):
                             continue
                         if min((i - j - 1) % n, (j + 1 - i) % n) <= 1:
                             continue
-                        if pi.distance(edges[j]) < 0.06:
-                            slit_vertices.append(i)
-                            break
+                        if pi.distance(edges[j]) >= 0.06:
+                            continue
+                        q = nearest_points(pi, edges[j])[1]
+                        mid = Point((pi.x + q.x) / 2.0, (pi.y + q.y) / 2.0)
+                        if poly.contains(mid):
+                            continue  # narrow land neck, real coastline
+                        if any(island[o].covers(mid) for o in pids if o != pid):
+                            continue  # shared border with an island neighbour
+                        slit_vertices.append(i)
+                        break
                 self.assertEqual(slit_vertices, [], f"pid {pid} has hairline slit vertices {slit_vertices[:5]}")
