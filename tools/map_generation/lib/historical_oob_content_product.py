@@ -16,13 +16,13 @@ except Exception:  # pragma: no cover
 
 PRODUCT_STEPS = ("catalog", "seed", "equip")
 NATIONAL_OOBS = {
-    "GER": ["panzer_iii_j_medium", "infantry_k98_bolt_action"],
-    "FRA": ["somua_s35_medium", "infantry_k98_bolt_action"],
-    "ENG": ["m4_sherman_medium_tank", "infantry_m1_garand"],
-    "USA": ["m4_sherman_medium_tank", "infantry_m1_garand"],
-    "SOV": ["t34_medium_tank", "infantry_k98_bolt_action"],
-    "ITA": ["cv33_tankette", "infantry_k98_bolt_action"],
-    "JAP": ["jap_armor_1936", "infantry_k98_bolt_action"],
+    "GER": ["ger_armor_1936", "infantry_k98_bolt_action"],
+    "FRA": ["fra_armor_1936", "infantry_mas36"],
+    "ENG": ["eng_armor_1936", "infantry_lee_enfield"],
+    "USA": ["usa_armor_1936", "infantry_m1903_springfield"],
+    "SOV": ["sov_armor_1936", "infantry_mosin_nagant"],
+    "ITA": ["cv33_tankette", "infantry_carcano_m91"],
+    "JAP": ["jap_armor_1936", "infantry_arisaka_type38"],
 }
 _STEP_META = {
     "catalog": {"action_id": "historical_oob_catalog", "leaf": "apply_focus", "label": "Step 0 — historical OOB catalog"},
