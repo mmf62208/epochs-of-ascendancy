@@ -112,6 +112,7 @@ func _on_viewport_size_changed() -> void:
 
 
 func _notification(what: int) -> void:
+	super._notification(what)
 	if user_placed or _resizing:
 		return
 	if what == NOTIFICATION_WM_SIZE_CHANGED or what == NOTIFICATION_RESIZED:
@@ -206,7 +207,7 @@ func close_screen() -> void:
 	_CloseReleaseSwallow.arm_from(self)
 	var vp := get_viewport()
 	if vp != null:
-		vp.gui_release_focus()
+		MapViewInput.release_gui_focus(vp)
 	queue_free()
 
 
