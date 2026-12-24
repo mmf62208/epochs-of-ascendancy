@@ -42,7 +42,13 @@ def build_unit_card_assign_product(*, check_wiring: bool = True) -> Dict[str, An
     wiring["withdraw_visible_state"] = wd_vis
     (passes if wd_vis else fails).append("withdraw_visible_state")
 
-    as_ok = "Assign" in popup and "get_available_leaders" in popup
+    as_ok = (
+        "Assign" in popup
+        and "get_available_leaders" in popup
+        and "get_available_leaders_for_formation" in popup
+        and "assign_leader_to_formation" in popup
+        and "No free" in popup
+    )
     wiring["assign_leader"] = as_ok
     (passes if as_ok else fails).append("assign_leader")
 
