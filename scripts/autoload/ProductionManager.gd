@@ -2621,9 +2621,10 @@ func evaluate_line_resources(line_id: String, days: float) -> Dictionary:
 	var needed := get_line_resource_cost_for_days(line_id, days)
 	# Apply agent resource discovery / output multiplier to reduce effective resource consumption (more efficient extraction/gathering)
 	var line_owner := ""
-	var l := get_line(line_id)
-	if l:
-		line_owner = l.owner_tag
+	if factory_manager != null and line.factory_id > 0:
+		var fac: Factory = factory_manager.get_factory(line.factory_id)
+		if fac != null:
+			line_owner = fac.owner_tag
 	var national_mods := _get_national_production_modifiers(line_owner) if line_owner else {"resource_output_multiplier": 1.0}
 	var res_eff := float(national_mods.get("resource_output_multiplier", 1.0))
 	if res_eff > 1.0:
@@ -3200,7 +3201,7 @@ func get_factory_summary(factory_id: int) -> Dictionary:
 	if f == null:
 		return {}
 
-	return {
+	var summary: Dictionary = {
 		"factory_id": factory_id,
 		"province_id": f.province_id,
 		"owner_tag": f.owner_tag,
@@ -3218,6 +3219,199 @@ func get_factory_summary(factory_id: int) -> Dictionary:
 		"current_damage": f.current_damage,
 		"line_layers": _get_line_layers_for_factory(f),
 	}
+	var view: Dictionary = build_factory_output_view(f)
+	for k in view.keys():
+		summary[k] = view[k]
+	return summary
+
+
+## Player-facing production readout: units/day for equipment, hull % + ETA for
+## shipyards, Idle (no raw IC) for unassigned factories.
+func build_factory_output_view(factory: Factory) -> Dictionary:
+	var view: Dictionary = {
+		"output_kind": "idle",
+		"is_idle": true,
+		"units_per_day": 0.0,
+		"unit_noun": "units",
+		"hull_label": "",
+		"progress_pct": 0.0,
+		"eta_days": -1.0,
+		"retooling_eff_pct": 0.0,
+		"retooling_pct": 0.0,
+		"output_label": "Idle",
+		"roster_metrics": "Idle",
+		"hides_raw_ic": true,
+	}
+	if factory == null:
+		return view
+
+	var ftype := _get_factory_type(factory).replace("_", " ")
+	var status := _get_factory_status(factory).replace("_", " ")
+	var efficiency := get_factory_efficiency(factory.factory_id)
+	var eff_pct := efficiency * 100.0
+	var retool := factory.is_retooling
+	var retool_req := maxf(factory.retooling_required, 0.0)
+	var retool_pct := 0.0
+	if retool_req > 0.0:
+		retool_pct = clampf(factory.retooling_progress / retool_req, 0.0, 1.0) * 100.0
+	elif retool:
+		var rec_req := maxf(factory.retooling_recovery_required, 0.0)
+		if rec_req > 0.0:
+			retool_pct = clampf(factory.retooling_recovery_progress / rec_req, 0.0, 1.0) * 100.0
+	view["retooling_eff_pct"] = factory.get_current_efficiency() * 100.0
+	view["retooling_pct"] = retool_pct
+
+	var design := str(factory.current_production_design).strip_edges()
+	var is_idle := status == "idle" or design.is_empty()
+	var is_yard := _factory_is_shipyard(factory, design)
+	view["is_idle"] = is_idle
+	if is_idle:
+		view["output_kind"] = "idle"
+		view["output_label"] = "Idle"
+		view["roster_metrics"] = "%s  ·  Idle" % ftype.capitalize()
+		return view
+
+	var line: ProductionLine = _primary_line_for_factory(factory)
+	var daily_pp := factory.get_daily_output_estimate()
+	var cost := 0.0
+	var progress := 0.0
+	if line != null:
+		if line.design_production_cost <= 0.0 and line.has_method("refresh_design_production_cost"):
+			line.refresh_design_production_cost()
+		cost = maxf(line.design_production_cost, 0.0)
+		progress = maxf(line.progress, 0.0)
+		if daily_pp <= 0.0:
+			daily_pp = _get_base_daily_points() * maxf(line.get_factory_efficiency(), 0.01)
+	if cost <= 0.0 and not design.is_empty() and typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var tpl: UnitTemplate = GameData.design_data.get_template(design)
+		if tpl != null:
+			cost = ProductionCostCalculator.resolve_cost(tpl, GameData.design_data, {})
+	if cost <= 0.0:
+		cost = 100.0
+	if daily_pp <= 0.0:
+		daily_pp = _get_base_daily_points() * maxf(efficiency, 0.01)
+
+	var remaining := maxf(cost - progress, 0.0)
+	var eta := ProductionCostCalculator.estimate_build_days(remaining, daily_pp)
+	var pct := clampf(progress / cost, 0.0, 1.0) * 100.0
+	view["progress_pct"] = pct
+	view["eta_days"] = eta
+
+	var retool_bit := ""
+	if retool:
+		retool_bit = "  ·  Retooling · eff %.0f%%" % float(view["retooling_eff_pct"])
+		if retool_pct > 0.0:
+			retool_bit = "  ·  Retooling · %.0f%% · eff %.0f%%" % [retool_pct, float(view["retooling_eff_pct"])]
+
+	if is_yard:
+		view["output_kind"] = "shipyard"
+		view["hull_label"] = "Hull 1"
+		view["unit_noun"] = "hulls"
+		var eta_txt := "ETA —"
+		if eta >= 0.0 and is_finite(eta):
+			eta_txt = "~%dd" % int(ceili(eta))
+		view["output_label"] = "Hull 1  ·  %.0f%% · %s" % [pct, eta_txt]
+		view["roster_metrics"] = "%s  ·  %s  ·  Hull 1  ·  %.0f%% · %s%s" % [
+			ftype.capitalize(),
+			status.capitalize() if not status.is_empty() else "Producing",
+			pct,
+			eta_txt,
+			retool_bit,
+		]
+		return view
+
+	var noun := unit_noun_for_design(design)
+	var units := daily_pp / cost
+	view["output_kind"] = "equipment"
+	view["unit_noun"] = noun
+	view["units_per_day"] = units
+	view["output_label"] = "%.1f %s/day" % [units, noun]
+	view["roster_metrics"] = "%s  ·  %s  ·  %.1f %s/day  ·  eff %.0f%%%s" % [
+		ftype.capitalize(),
+		status.capitalize() if not status.is_empty() else "Producing",
+		units,
+		noun,
+		eff_pct,
+		retool_bit,
+	]
+	return view
+
+
+func format_factory_roster_metrics(summary: Dictionary) -> String:
+	var existing := str(summary.get("roster_metrics", "")).strip_edges()
+	if not existing.is_empty():
+		return existing
+	var fid := int(summary.get("factory_id", 0))
+	if fid > 0 and factory_manager != null:
+		var f: Factory = factory_manager.get_factory(fid)
+		if f != null:
+			return str(build_factory_output_view(f).get("roster_metrics", ""))
+	return "Idle"
+
+
+func unit_noun_for_design(design_id: String) -> String:
+	var did := design_id.strip_edges().to_lower()
+	if did.is_empty():
+		return "units"
+	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var template: UnitTemplate = GameData.design_data.get_template(design_id)
+		if template != null:
+			# Infantry first: ProductionNavalRules treats "_ca" in carcano as cruiser.
+			var eq := str(template.infantry_equipment_type).strip_edges().to_lower()
+			if eq == "rifle" or "rifle" in eq or eq == "bolt":
+				return "rifles"
+			if "lmg" in eq or "machine" in eq:
+				return "machine guns"
+			if template.is_infantry_equipment() or str(template.production_category) == "infantry_equipment":
+				return "rifles"
+			var cat := str(template.production_category).strip_edges().to_lower()
+			var bt := str(template.base_type).strip_edges().to_lower()
+			var vis := str(template.visual_archetype).strip_edges().to_lower()
+			if "tank" in cat or "tank" in vis or "armor" in bt or "armour" in bt or "tankette" in did:
+				return "tanks"
+			if (
+				"fighter" in cat
+				or "bomber" in cat
+				or "aircraft" in cat
+				or "air" in bt
+				or "fighter" in vis
+			):
+				return "aircraft"
+			if "artillery" in cat or "howitzer" in cat:
+				return "guns"
+			if "truck" in cat or "truck" in vis:
+				return "trucks"
+			if cat == "infantry_equipment" or "infantry" in did:
+				return "rifles"
+			if ProductionNavalRules.is_naval_template(template):
+				return "hulls"
+	if "rifle" in did or "infantry" in did or "carcano" in did or "enfield" in did or "mosin" in did:
+		return "rifles"
+	if "tank" in did or "panzer" in did or "tankette" in did:
+		return "tanks"
+	if "fighter" in did or "bomber" in did:
+		return "aircraft"
+	return "units"
+
+
+func _factory_is_shipyard(factory: Factory, _design_id: String) -> bool:
+	# Hull %/ETA is a shipyard readout. Do not use is_naval_design() here:
+	# ProductionNavalRules treats "_ca" as cruiser, which matches infantry_carcano_*.
+	if factory == null:
+		return false
+	if str(factory.factory_type).strip_edges().to_lower() == "shipyard":
+		return true
+	return _get_factory_type(factory) == "shipyard"
+
+
+func _primary_line_for_factory(factory: Factory) -> ProductionLine:
+	if factory == null:
+		return null
+	for lid in factory.assigned_lines:
+		var line: ProductionLine = get_line(str(lid))
+		if line != null:
+			return line
+	return null
 
 
 
@@ -4072,6 +4266,7 @@ func advance_production(days: float) -> void:
 		var cost := line.design_production_cost
 		while cost > 0.0 and line.progress >= cost:
 			_complete_item(line, line_id)
+	day_advanced.emit({"days_advanced": days, "source": "advance_production"})
 
 
 func _complete_item(line: ProductionLine, line_id: String) -> void:

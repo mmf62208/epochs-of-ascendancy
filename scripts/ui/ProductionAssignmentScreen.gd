@@ -343,9 +343,11 @@ func _on_day_advanced(_report: Dictionary) -> void:
 		return
 	if _is_design_picker_open():
 		return
-	# Update summary bar in place without destroying factory row buttons while player clicks "Change design".
+	# Update summary + per-row output (units/day, hull %/ETA, retooling) without
+	# destroying factory row buttons while the player clicks "Change design".
 	current_data = ProductionManager.get_production_screen_data(country_tag, false)
 	_update_summary_bar()
+	_refresh_live_factory_metrics()
 
 
 func refresh_screen() -> void:
@@ -432,6 +434,7 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 	panel.custom_minimum_size = Vector2(0, ROW_HEIGHT)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var fid := str(summary.get("factory_id", ""))
+	panel.set_meta("factory_id", fid)
 	if fid == _selected_factory_id:
 		panel.modulate = Color(0.9, 0.97, 1.05)
 
@@ -460,8 +463,6 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 	else:
 		design_text = _format_design_label(design_text)
 	var prov_label := _province_display_name(summary.get("province_id", "?"))
-	var ftype := str(summary.get("factory_type", "factory")).replace("_", " ")
-	var status := str(summary.get("status", "")).replace("_", " ")
 
 	var title := Label.new()
 	title.text = "%s  ·  %s" % [prov_label, design_text]
@@ -471,16 +472,9 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 	text_box.add_child(title)
 
 	var efficiency := float(summary.get("efficiency", 0.0))
-	var daily := float(summary.get("daily_output_estimate", 0.0))
-	var retool := bool(summary.get("is_retooling", false))
 	var metrics := Label.new()
-	metrics.text = "%s  ·  %s  ·  eff %.0f%%  ·  out %.1f/day%s" % [
-		ftype.capitalize(),
-		status.capitalize() if not status.is_empty() else "—",
-		efficiency * 100.0,
-		daily,
-		"  ·  retooling" if retool else "",
-	]
+	metrics.name = "OutputMetrics"
+	metrics.text = _format_roster_metrics(summary)
 	metrics.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	metrics.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_body_label(metrics)
@@ -533,15 +527,50 @@ func _add_line_hint_text(summary: Dictionary) -> String:
 	var design := str(summary.get("current_design", "")).strip_edges()
 	var assigned := int(summary.get("assigned_lines", 0))
 	var max_lines := int(summary.get("max_lines", 1))
-	var is_idle := raw_status == "idle" or design.is_empty()
+	var is_idle := raw_status == "idle" or design.is_empty() or bool(summary.get("is_idle", false))
+	var ftype_key := str(summary.get("factory_type", "")).strip_edges().to_lower()
+	var is_yard := ftype_key == "shipyard" or str(summary.get("output_kind", "")) == "shipyard"
 	if is_idle:
-		return "Idle: nothing is being built here. Use Change design to start a line."
+		if is_yard:
+			return "Idle shipyard · 1 hull. Use Change design to lay down a hull."
+		return "Unassigned: nothing is being built here. Use Change design to start a line."
+	if is_yard:
+		return "1 hull per shipyard"
 	if assigned < max_lines:
 		var free_n := maxi(max_lines - assigned, 0)
 		if free_n == 1:
 			return "1 free line"
 		return "%d free lines" % free_n
 	return ""
+
+
+func _format_roster_metrics(summary: Dictionary) -> String:
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("format_factory_roster_metrics"):
+		var formatted := str(ProductionManager.format_factory_roster_metrics(summary)).strip_edges()
+		if not formatted.is_empty():
+			return formatted
+	var ftype := str(summary.get("factory_type", "factory")).replace("_", " ")
+	if bool(summary.get("is_idle", false)) or str(summary.get("current_design", "")).strip_edges().is_empty():
+		return "%s  ·  Idle" % ftype.capitalize()
+	return str(summary.get("output_label", "Idle"))
+
+
+func _refresh_live_factory_metrics() -> void:
+	if current_data == null or factory_list == null:
+		return
+	var by_id: Dictionary = {}
+	for factory in current_data.factories:
+		by_id[str(factory.get("factory_id", ""))] = factory
+	for child in factory_list.get_children():
+		var fid := str(child.get_meta("factory_id", ""))
+		if fid.is_empty() or not by_id.has(fid):
+			continue
+		var summary: Dictionary = by_id[fid]
+		var metrics := child.find_child("OutputMetrics", true, false) as Label
+		if metrics != null:
+			metrics.text = _format_roster_metrics(summary)
+		if fid == _selected_factory_id:
+			_refresh_detail_output(summary)
 
 
 func _row_label(text: String, min_width: int) -> Label:
@@ -587,78 +616,117 @@ func _efficiency_color(efficiency: float) -> Color:
 	return RetrowaveTheme.WARNING
 
 
-func _on_details_pressed(summary: Dictionary) -> void:
-	_selected_factory_id = str(summary.get("factory_id", ""))
+func _refresh_detail_output(summary: Dictionary) -> void:
 	var design: String = str(summary.get("current_design", ""))
-	if design.is_empty():
-		design = "(idle)"
-	var design_disp := design
-	if design != "(idle)":
-		design_disp = _format_design_label(design)
-
-	if detail_title != null:
-		detail_title.text = "Factory %s" % str(summary.get("factory_id", "?"))
+	var idle := design.is_empty() or bool(summary.get("is_idle", false))
+	var design_disp := "(idle)" if idle else _format_design_label(design)
+	var output_label := str(summary.get("output_label", "")).strip_edges()
+	if output_label.is_empty():
+		output_label = "Idle" if idle else _format_roster_metrics(summary)
 	if detail_headline != null:
-		detail_headline.text = "%s  ·  %s  ·  %.0f%% eff  ·  %.1f/day" % [
-			_province_display_name(summary.get("province_id", "?")),
-			design_disp,
-			float(summary.get("efficiency", 0.0)) * 100.0,
-			float(summary.get("daily_output_estimate", 0.0)),
-		]
-
+		if idle:
+			detail_headline.text = "%s  ·  Unassigned  ·  Idle" % _province_display_name(
+				summary.get("province_id", "?")
+			)
+		else:
+			detail_headline.text = "%s  ·  %s  ·  %.0f%% eff  ·  %s" % [
+				_province_display_name(summary.get("province_id", "?")),
+				design_disp,
+				float(summary.get("efficiency", 0.0)) * 100.0,
+				output_label,
+			]
 	var lines: PackedStringArray = []
-	lines.append("Type: %s" % str(summary.get("factory_type", "unknown")).replace("_", " "))
-	lines.append("Status: %s" % str(summary.get("status", "unknown")).replace("_", " "))
+	var ftype := str(summary.get("factory_type", "unknown")).replace("_", " ")
+	lines.append("Type: %s" % ftype)
+	if idle:
+		lines.append("Status: Idle / Unassigned")
+	else:
+		lines.append("Status: %s" % str(summary.get("status", "unknown")).replace("_", " "))
 	lines.append("Design: %s" % design_disp)
-	if typeof(TechnologyManager) != TYPE_NIL and design != "(idle)":
+	if typeof(TechnologyManager) != TYPE_NIL and not idle:
 		var tech_avail: Dictionary = TechnologyManager.get_design_availability(
 			country_tag,
 			str(summary.get("current_design", "")),
 		)
 		if not bool(tech_avail.get("available", true)):
 			lines.append(str(tech_avail.get("reason", "Design locked by tech")))
+	var retool_txt := "No"
+	if bool(summary.get("is_retooling", false)):
+		retool_txt = "Retooling · eff %.0f%%" % float(summary.get("retooling_eff_pct", 0.0))
+		var rp := float(summary.get("retooling_pct", 0.0))
+		if rp > 0.0:
+			retool_txt = "Retooling · %.0f%% · eff %.0f%%" % [
+				rp,
+				float(summary.get("retooling_eff_pct", 0.0)),
+			]
 	lines.append(
-		"Efficiency: %.1f%%   |   Retooling: %s"
-		% [
-			float(summary.get("efficiency", 0.0)) * 100.0,
-			"Yes" if summary.get("is_retooling", false) else "No",
-		]
+		"Efficiency: %.1f%%   |   %s"
+		% [float(summary.get("efficiency", 0.0)) * 100.0, retool_txt]
 	)
-	lines.append(
-		"Lines: %d / %d   |   Daily output: %.1f"
-		% [
-			int(summary.get("assigned_lines", 0)),
-			int(summary.get("max_lines", 1)),
-			float(summary.get("daily_output_estimate", 0.0)),
-		]
-	)
-	var line_layers: Dictionary = summary.get("line_layers", {})
-	if line_layers.size() > 0:
-		lines.append("")
-		lines.append("— Production layers —")
-		for lid in line_layers:
-			var lyr := str(line_layers[lid])
-			lines.append("  Line %s: %s" % [str(lid), lyr])
-			if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("get_line"):
-				var ln = ProductionManager.get_line(str(lid))
-				if ln and ln.has_method("get_layer_trades_preview"):
-					var tr := ln.get_layer_trades_preview()
-					lines.append(
-						"    trades  speed×%.2f  qual×%.2f  cost×%.2f  retool×%.2f"
-						% [
-							float(tr.get("speed", 1)),
-							float(tr.get("quality", 1)),
-							float(tr.get("cost", 1)),
-							float(tr.get("retool", 1)),
-						]
-					)
-					var desc := str(tr.get("desc", "")).strip_edges()
-					if not desc.is_empty():
-						lines.append("    %s" % desc)
-	detail_label.text = "\n".join(lines)
-	if detail_scroll != null:
-		detail_scroll.scroll_vertical = 0
-	call_deferred("_relayout_detail_wrap")
+	if str(summary.get("output_kind", "")) == "shipyard" and not idle:
+		lines.append("Hull: 1 hull per shipyard")
+		lines.append(
+			"Progress: %.0f%%   |   ETA: ~%dd"
+			% [
+				float(summary.get("progress_pct", 0.0)),
+				int(ceili(maxf(float(summary.get("eta_days", 0.0)), 0.0))),
+			]
+		)
+	elif idle:
+		lines.append("Output: Idle")
+	else:
+		lines.append(
+			"Output: %.1f %s/day"
+			% [
+				float(summary.get("units_per_day", 0.0)),
+				str(summary.get("unit_noun", "units")),
+			]
+		)
+	if str(summary.get("output_kind", "")) == "shipyard":
+		lines.append("Lines: 1 hull")
+	else:
+		lines.append(
+			"Lines: %d / %d"
+			% [
+				int(summary.get("assigned_lines", 0)),
+				int(summary.get("max_lines", 1)),
+			]
+		)
+	if detail_label != null:
+		var layers: Dictionary = summary.get("line_layers", {})
+		if layers.size() > 0:
+			lines.append("")
+			lines.append("— Production layers —")
+			for lid in layers:
+				var lyr := str(layers[lid])
+				lines.append("  Line %s: %s" % [str(lid), lyr])
+				if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("get_line"):
+					var ln = ProductionManager.get_line(str(lid))
+					if ln and ln.has_method("get_layer_trades_preview"):
+						var tr := ln.get_layer_trades_preview()
+						lines.append(
+							"    trades  speed×%.2f  qual×%.2f  cost×%.2f  retool×%.2f"
+							% [
+								float(tr.get("speed", 1)),
+								float(tr.get("quality", 1)),
+								float(tr.get("cost", 1)),
+								float(tr.get("retool", 1)),
+							]
+						)
+						var desc := str(tr.get("desc", "")).strip_edges()
+						if not desc.is_empty():
+							lines.append("    %s" % desc)
+		detail_label.text = "\n".join(lines)
+		if detail_scroll != null:
+			detail_scroll.scroll_vertical = 0
+		call_deferred("_relayout_detail_wrap")
+
+
+func _on_details_pressed(summary: Dictionary) -> void:
+	_selected_factory_id = str(summary.get("factory_id", ""))
+	if detail_title != null:
+		detail_title.text = "Factory %s" % str(summary.get("factory_id", "?"))
+	_refresh_detail_output(summary)
 
 	# Layer buttons in dedicated row (not stacked over the label).
 	_clear_layer_buttons()

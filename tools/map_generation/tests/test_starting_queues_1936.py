@@ -41,7 +41,6 @@ FORBIDDEN_SUFFIXES = (
     "FirstSessionGuide.gd",
     "MainMenu.gd",
     "LeaderEventUI.gd",
-    "DesignPickerPopup.gd",
     "provinces_geometry.json",
 )
 

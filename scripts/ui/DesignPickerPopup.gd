@@ -45,6 +45,7 @@ const DOMAIN_FILTER_TOOLTIPS: PackedStringArray = [
 @onready var show_obsolete_check: CheckBox = (
 	$MarginContainer/VBoxContainer/FilterRow/ShowObsoleteCheck
 )
+var origin_filter: OptionButton = null
 @onready var search_edit: LineEdit = $MarginContainer/VBoxContainer/SearchEdit
 @onready var legend_label: Label = $MarginContainer/VBoxContainer/LegendLabel
 @onready var list_scroll: ScrollContainer = $MarginContainer/VBoxContainer/ListScroll
@@ -106,6 +107,7 @@ func _ready() -> void:
 	show_obsolete_check.button_pressed = false
 
 	_setup_domain_filter()
+	_setup_origin_filter()
 	_compact_top_bar()
 	_ensure_info_toggle()
 	_setup_idle_count_row()
@@ -120,6 +122,8 @@ func _ready() -> void:
 	search_edit.text_changed.connect(_on_search_changed)
 	search_edit.text_submitted.connect(_on_search_submitted)
 	domain_filter.item_selected.connect(_on_filters_changed)
+	if origin_filter != null and not origin_filter.item_selected.is_connected(_on_filters_changed):
+		origin_filter.item_selected.connect(_on_filters_changed)
 	show_obsolete_check.toggled.connect(_on_filters_changed)
 	design_list.item_activated.connect(_on_design_activated)
 
@@ -391,6 +395,138 @@ func _setup_domain_filter() -> void:
 	domain_filter.custom_minimum_size.x = 168.0
 
 
+func _setup_origin_filter() -> void:
+	if origin_filter != null or domain_filter == null:
+		return
+	var row := domain_filter.get_parent()
+	if row == null:
+		return
+	origin_filter = OptionButton.new()
+	origin_filter.name = "OriginFilter"
+	origin_filter.add_item("Domestic")
+	origin_filter.add_item("Allied")
+	origin_filter.add_item("Licensed")
+	origin_filter.add_item("All")
+	origin_filter.select(0)
+	origin_filter.set_item_tooltip(0, "Native designs for this country only")
+	origin_filter.set_item_tooltip(1, "Designs from allied nations")
+	origin_filter.set_item_tooltip(2, "Licensed or purchased foreign designs")
+	origin_filter.set_item_tooltip(3, "Domestic, allied, licensed, and acquired")
+	origin_filter.tooltip_text = "Origin: Domestic (default), Allied, Licensed, or All"
+	origin_filter.custom_minimum_size = Vector2(118, 32)
+	RetrowaveTheme.style_filter_option(origin_filter)
+	row.add_child(origin_filter)
+	row.move_child(origin_filter, domain_filter.get_index() + 1)
+
+
+func get_origin_filter_key() -> String:
+	return _origin_filter_key()
+
+
+func get_visible_design_ids() -> PackedStringArray:
+	var out := PackedStringArray()
+	for entry in _list_entries:
+		if bool(entry.get("is_header", false)):
+			continue
+		var did := str(entry.get("design_id", "")).strip_edges()
+		if not did.is_empty():
+			out.append(did)
+	return out
+
+
+func _origin_filter_key() -> String:
+	if origin_filter == null:
+		return "domestic"
+	match origin_filter.selected:
+		1:
+			return "allied"
+		2:
+			return "licensed"
+		3:
+			return "all"
+		_:
+			return "domestic"
+
+
+func _origin_allows(design_id: String, key: String) -> bool:
+	if key == "all" or design_id.strip_edges().is_empty():
+		return true
+	if typeof(DesignManager) == TYPE_NIL:
+		return key == "domestic"
+	if key == "domestic":
+		return not DesignManager.is_design_foreign_for(country_tag, design_id)
+	if key == "licensed":
+		var kind := DesignManager.get_acquisition_kind(country_tag, design_id)
+		return kind == DesignManager.ACQUISITION_LICENSED or kind == DesignManager.ACQUISITION_PURCHASED
+	if key == "allied":
+		var nation := DesignManager.get_design_nation_tag(design_id)
+		var tag := country_tag.strip_edges().to_upper()
+		if nation.is_empty() or nation == tag:
+			return false
+		if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("is_allied"):
+			return bool(RelationsManager.is_allied(tag, nation))
+		return false
+	return true
+
+
+func _filter_id_list_origin(ids: Array, key: String) -> Array:
+	if key == "all":
+		return ids
+	var out: Array = []
+	for raw in ids:
+		var did := str(raw)
+		if _origin_allows(did, key):
+			out.append(did)
+	return out
+
+
+func _apply_origin_filter(catalog: Dictionary) -> Dictionary:
+	var key := _origin_filter_key()
+	if key == "all":
+		return catalog
+	var domestic_src: Dictionary = catalog.get("domestic", {}) as Dictionary
+	var foreign_src: Dictionary = catalog.get("foreign", {}) as Dictionary
+	var domestic: Dictionary = {
+		"active": [],
+		"previously_used": [],
+		"obsolete": [],
+	}
+	var foreign: Dictionary = {
+		"active": [],
+		"previously_used": [],
+		"obsolete": [],
+	}
+	if key == "domestic":
+		for section in ["active", "previously_used", "obsolete"]:
+			domestic[section] = _filter_id_list_origin(domestic_src.get(section, []) as Array, key)
+		return {
+			"domestic": domestic,
+			"foreign": foreign,
+			"locked_domestic": _filter_id_list_origin(catalog.get("locked_domestic", []) as Array, key),
+			"locked_foreign": [],
+			"active": domestic["active"],
+			"previously_used": domestic["previously_used"],
+			"obsolete": domestic["obsolete"],
+		}
+	for section in ["active", "previously_used", "obsolete"]:
+		foreign[section] = _filter_id_list_origin(foreign_src.get(section, []) as Array, key)
+		if key == "allied" or key == "licensed":
+			# Allied/Licensed can also match acquired rows filed as domestic-universal.
+			var extra: Array = _filter_id_list_origin(domestic_src.get(section, []) as Array, key)
+			for did in extra:
+				if did not in foreign[section]:
+					(foreign[section] as Array).append(did)
+	return {
+		"domestic": domestic,
+		"foreign": foreign,
+		"locked_domestic": [],
+		"locked_foreign": _filter_id_list_origin(catalog.get("locked_foreign", []) as Array, key),
+		"active": foreign["active"],
+		"previously_used": foreign["previously_used"],
+		"obsolete": foreign["obsolete"],
+	}
+
+
 func _get_factory() -> Factory:
 	if FactoryManager == null:
 		return null
@@ -629,7 +765,7 @@ func _rebuild_list() -> void:
 	selected_design = ""
 	_visible_design_count = 0
 
-	var catalog := _fetch_catalog()
+	var catalog := _apply_origin_filter(_fetch_catalog())
 	var needle := search_edit.text.strip_edges().to_lower()
 	var searching := _is_searching()
 	_update_legend_visibility()
@@ -638,7 +774,8 @@ func _rebuild_list() -> void:
 	var foreign: Dictionary = catalog.get("foreign", {}) as Dictionary
 	var locked_domestic: Array = catalog.get("locked_domestic", []) as Array
 	var locked_foreign: Array = catalog.get("locked_foreign", []) as Array
-	var show_foreign_empty := not searching
+	var origin_key := _origin_filter_key()
+	var show_foreign_empty := not searching and origin_key != "domestic"
 
 	var search_banner_idx := -1
 	if searching:
@@ -667,18 +804,19 @@ func _rebuild_list() -> void:
 			false,
 			HEADER_DOMESTIC,
 		)
-		if had_domestic_active:
+		if had_domestic_active and origin_key != "domestic":
 			_append_section_divider()
-		_append_design_section(
-			"🌐 FOREIGN ACQUIRED",
-			active_foreign,
-			DesignManager.DesignStatus.ACTIVE,
-			needle,
-			true,
-			false,
-			show_foreign_empty,
-			HEADER_FOREIGN,
-		)
+		if origin_key != "domestic":
+			_append_design_section(
+				"🌐 FOREIGN ACQUIRED",
+				active_foreign,
+				DesignManager.DesignStatus.ACTIVE,
+				needle,
+				true,
+				false,
+				show_foreign_empty,
+				HEADER_FOREIGN,
+			)
 
 	if show_obsolete_check.button_pressed:
 		var arch_dom_pu: Array = domestic.get("previously_used", []) as Array
@@ -840,8 +978,11 @@ func _update_summary_hint(catalog: Dictionary) -> void:
 		if arch > 0:
 			parts.append("%d archive" % arch)
 	var domain_label := _domain_filter_label()
+	var origin_label := "Domestic"
+	if origin_filter != null and origin_filter.selected >= 0:
+		origin_label = origin_filter.get_item_text(origin_filter.selected)
 	var needle := search_edit.text.strip_edges() if _is_searching() else ""
-	var summary := "%s · %s" % [" · ".join(parts), domain_label]
+	var summary := "%s · %s · %s" % [" · ".join(parts), origin_label, domain_label]
 	if not needle.is_empty():
 		if _visible_design_count == 0:
 			summary = "Search «%s» · no matches · %s" % [needle, domain_label]
@@ -913,7 +1054,12 @@ func _global_empty_lines(needle: String, catalog: Dictionary) -> PackedStringArr
 			lines.append("      Enable «Show older designs» for archive lines")
 		return lines
 	var domain := _domain_filter_label()
-	lines.append("  No buildable designs for %s" % domain)
+	var origin_label := "Domestic"
+	if origin_filter != null and origin_filter.selected >= 0:
+		origin_label = origin_filter.get_item_text(origin_filter.selected)
+	lines.append("  No buildable designs for %s · %s" % [origin_label, domain])
+	if _origin_filter_key() != "all":
+		lines.append("      Switch Origin to All, Allied, or Licensed to see foreign lines")
 	lines.append("      Change domain filter or unlock lines in Technology")
 	if province_id > 0 and typeof(MapTechnologyContext) != TYPE_NIL:
 		var prov_empty := _get_province()
@@ -946,7 +1092,17 @@ func _append_tier_header(title: String, accent: Color) -> bool:
 
 
 func _append_active_tier_hint() -> void:
-	var idx := design_list.add_item("      Buildable domestic and foreign-acquired lines")
+	var hint := "      Buildable domestic and foreign-acquired lines"
+	match _origin_filter_key():
+		"domestic":
+			hint = "      Domestic designs only — switch Origin to Allied / Licensed / All"
+		"allied":
+			hint = "      Allied-nation designs (toggle Origin for Domestic / Licensed / All)"
+		"licensed":
+			hint = "      Licensed and purchased designs (toggle Origin for Domestic / All)"
+		_:
+			hint = "      Buildable domestic and foreign-acquired lines"
+	var idx := design_list.add_item(hint)
 	design_list.set_item_disabled(idx, true)
 	design_list.set_item_custom_fg_color(idx, RetrowaveTheme.TEXT_DIM)
 	_list_entries.append(_header_entry())

@@ -1505,6 +1505,20 @@ func _infer_nation_from_id(design_id: String) -> String:
 		{"prefix": "ast_", "tag": "AST"},
 		{"prefix": "bra_", "tag": "BRA"},
 		{"prefix": "mex_", "tag": "MEX"},
+		{"prefix": "egy_", "tag": "EGY"},
+		{"prefix": "egypt_", "tag": "EGY"},
+		{"prefix": "egyptian_", "tag": "EGY"},
+		{"prefix": "iranian_", "tag": "IRN"},
+		{"prefix": "persian_", "tag": "IRN"},
+		{"prefix": "persia_", "tag": "IRN"},
+		{"prefix": "irn_", "tag": "IRN"},
+		{"prefix": "greenland_", "tag": "GRL"},
+		{"prefix": "grl_", "tag": "GRL"},
+		{"prefix": "danish_", "tag": "DNK"},
+		{"prefix": "denmark_", "tag": "DNK"},
+		{"prefix": "dnk_", "tag": "DNK"},
+		{"prefix": "iceland_", "tag": "ISL"},
+		{"prefix": "isl_", "tag": "ISL"},
 	]
 	for entry in PREFIX_TAGS:
 		if id_lower.begins_with(str(entry.get("prefix", ""))):
@@ -1567,6 +1581,14 @@ func _infer_nation_from_id(design_id: String) -> String:
 		{"need": "arisaka", "tag": "JAP"},
 		{"need": "chi_ha", "tag": "JAP"},
 		{"need": "yamato", "tag": "JAP"},
+		{"need": "egyptian", "tag": "EGY"},
+		{"need": "egypt_", "tag": "EGY"},
+		{"need": "persian", "tag": "IRN"},
+		{"need": "persia", "tag": "IRN"},
+		{"need": "iranian", "tag": "IRN"},
+		{"need": "greenland", "tag": "GRL"},
+		{"need": "danish", "tag": "DNK"},
+		{"need": "iceland", "tag": "ISL"},
 	]
 	for entry in TOKEN_TAGS:
 		if str(entry.get("need", "")) in id_lower:
@@ -1595,6 +1617,13 @@ func _nation_from_family_token(token: String) -> String:
 		{"need": "chinese", "tag": "CHN"},
 		{"need": "ottoman", "tag": "TUR"},
 		{"need": "swedish", "tag": "SWE"},
+		{"need": "egyptian", "tag": "EGY"},
+		{"need": "persian", "tag": "IRN"},
+		{"need": "iranian", "tag": "IRN"},
+		{"need": "greenland", "tag": "GRL"},
+		{"need": "danish", "tag": "DNK"},
+		{"need": "icelandic", "tag": "ISL"},
+		{"need": "iceland", "tag": "ISL"},
 	]
 	for rule in RULES:
 		if str(rule.get("need", "")) in t:
