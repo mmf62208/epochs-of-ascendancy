@@ -445,14 +445,14 @@ func _eval_now() -> void:
 		return
 	# Dismiss / complete of the 4C walkthrough must not fall through to
 	# STEP 1/12 WELCOME. Settings replay (`_force_start` / enabled=true) still
-	# starts the 12-step guide.
+	# starts the 12-step guide. Do not `_hide_prompt()`: a visible welcome
+	# prompt (including InputPolish hidden-host Esc) is not the 12-step card.
 	if (
 		bool(_walk_progress.get("completed", false))
 		and not _force_start
 		and not bool(_progress.get("enabled", false))
 	):
 		_hide_card()
-		_hide_prompt()
 		return
 	if TutorialGuideDomain.should_show_prompt(snap, _progress) and not _prompt.visible and not _force_start:
 		_show_prompt()
