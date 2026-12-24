@@ -155,6 +155,7 @@
     "era_min": 1936,
     "era_max": 1980,
     "epoch": "industrial_war",
+    "nation_tags": ["SOV"],
     "prerequisites": ["mobile_warfare_study"],
     "research": {
       "base_cost_days": 90,

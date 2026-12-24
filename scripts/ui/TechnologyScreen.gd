@@ -72,12 +72,14 @@ var _selected_tech_id: String = ""
 var _domain_filter_id: String = "all"
 var _view_mode: String = "list"
 var _era_filter_key: String = "all"
-var _available_only: bool = false
+var _available_only: bool = true
 var _pending_select_tech_id: String = ""
 var _select_refresh_queued: bool = false
 var _domain_filter_ready: bool = false
 var _domain_counts_cache: Dictionary = {}
 var _view_mode_ready: bool = false
+var _list_sig: String = ""
+var _scroll_idle_queued: bool = false
 
 
 func _ready() -> void:
@@ -99,8 +101,10 @@ func _ready() -> void:
 	reset_view_button.pressed.connect(_on_reset_view_pressed)
 	open_training_button.pressed.connect(_on_open_training_pressed)
 	if available_filter != null:
+		available_filter.set_pressed_no_signal(true)
+		_available_only = true
 		available_filter.toggled.connect(_on_available_filter_toggled)
-		available_filter.tooltip_text = "Show researchable technologies across every era without moving the era slider."
+		available_filter.tooltip_text = "Show technologies you can research now (current year, nation, and prerequisites)."
 	if graph_view:
 		graph_view.node_selected.connect(_on_graph_node_selected)
 	_apply_screen_theme()
@@ -703,7 +707,74 @@ func _filter_available_entries() -> void:
 	current_data.filter_available_entries()
 
 
+func _research_list_signature() -> String:
+	if current_data == null:
+		return ""
+	var bits: PackedStringArray = PackedStringArray()
+	for entry in current_data.research_entries:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = entry as Dictionary
+		bits.append("%s:%s:%s" % [
+			str(row.get("tech_id", "")),
+			str(row.get("status", "")),
+			str(row.get("progress_pct", "")),
+		])
+	return "%s|%s|%s|%d" % [_domain_filter_id, str(_available_only), "|".join(bits), bits.size()]
+
+
+func _wire_list_scroll_throttle() -> void:
+	if list_scroll == null:
+		return
+	var bar := list_scroll.get_v_scroll_bar()
+	if bar != null and not bar.value_changed.is_connected(_on_list_scrolled):
+		bar.value_changed.connect(_on_list_scrolled)
+
+
+func _on_list_scrolled(_value: float) -> void:
+	# Scroll must not rebuild/relayout the full tech list.
+	if _scroll_idle_queued:
+		return
+	_scroll_idle_queued = true
+	call_deferred("_flush_list_scroll_idle")
+
+
+func _flush_list_scroll_idle() -> void:
+	_scroll_idle_queued = false
+
+
+func _apply_row_selection_modulates() -> void:
+	if research_list == null:
+		return
+	for child in research_list.get_children():
+		if not (child is PanelContainer):
+			continue
+		var panel := child as PanelContainer
+		var tech_id := str(panel.get_meta("eoa_tech_id", ""))
+		if tech_id.is_empty():
+			continue
+		var status := str(panel.get_meta("eoa_tech_status", "locked"))
+		if tech_id == _selected_tech_id:
+			panel.modulate = Color(1.0, 0.95, 0.75)
+		elif status == "available":
+			panel.modulate = Color(0.85, 1.0, 0.9)
+		elif status == "in_progress":
+			panel.modulate = Color(0.75, 0.9, 1.0)
+		elif status == "completed":
+			panel.modulate = Color(0.7, 0.85, 0.7)
+		elif status == "compromised":
+			panel.modulate = Color(1.0, 0.6, 0.6)
+		else:
+			panel.modulate = Color(0.65, 0.65, 0.7)
+
+
 func _populate_research_list() -> void:
+	_wire_list_scroll_throttle()
+	var sig := _research_list_signature()
+	if sig == _list_sig and research_list.get_child_count() > 0:
+		_apply_row_selection_modulates()
+		return
+	_list_sig = sig
 	# Build rows off the tree. In-tree add_child lays out on every row (O(n²)).
 	var parent := research_list.get_parent()
 	var idx := research_list.get_index() if parent != null else 0
@@ -824,6 +895,8 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 	var panel := PanelContainer.new()
 	# Flat highlight only — no red ornamented corners on tech rows.
 	RetrowaveTheme.style_detail_panel_flat(panel)
+	panel.set_meta("eoa_tech_id", tech_id)
+	panel.set_meta("eoa_tech_status", str(entry.get("status", "locked")))
 	panel.gui_input.connect(_on_row_gui_input.bind(tech_id, panel))
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.clip_contents = true
@@ -981,6 +1054,8 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 func _on_row_gui_input(event: InputEvent, tech_id: String, panel: PanelContainer) -> void:
 	if not is_instance_valid(self) or not is_instance_valid(panel):
 		return
+	if event is InputEventMouseMotion:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
@@ -1003,7 +1078,12 @@ func _flush_deferred_row_select() -> void:
 	if not _pending_select_tech_id.is_empty():
 		_selected_tech_id = _pending_select_tech_id
 		_pending_select_tech_id = ""
-	refresh_screen()
+	if current_data != null:
+		current_data.selected_tech_id = _selected_tech_id
+		if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("get_tech_inspector"):
+			current_data.inspector = TechnologyManager.get_tech_inspector(country_tag, _selected_tech_id)
+	_apply_row_selection_modulates()
+	_update_inspector()
 
 
 static func _format_tech_label(raw: String) -> String:

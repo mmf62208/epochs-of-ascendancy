@@ -2695,6 +2695,65 @@ func open_living_surface(kind: String) -> Dictionary:
 			return {"ok": false, "panel": k, "live": true}
 
 
+func ensure_living_surface(kind: String, focus_tag: String = "") -> Dictionary:
+	_sync_player_tag_from_leader_manager()
+	var k := kind.strip_edges().to_lower()
+	if k in ["shortage", "industry", "construction", "construction_complete"]:
+		k = "production"
+	if k in ["tech_done", "technology", "tech", "research_complete"]:
+		k = "research"
+	if k in ["focus_done"]:
+		k = "focus"
+	if k in ["agent_op", "agents"]:
+		k = "agents"
+	if k in ["war_goal_ready", "diplomacy"]:
+		k = "diplomacy"
+	var screen_name := ""
+	var scene_path := ""
+	var configure := Callable()
+	match k:
+		"production":
+			screen_name = "ProductionAssignmentScreen"
+			scene_path = "res://scenes/ui/ProductionAssignmentScreen.tscn"
+			configure = func(scene: Node) -> void:
+				var screen := scene as ProductionAssignmentScreen
+				if screen != null:
+					screen.country_tag = player_country_tag
+		"research", "focus":
+			screen_name = "TechnologyScreen"
+			scene_path = "res://scenes/ui/TechnologyScreen.tscn"
+			configure = func(scene: Node) -> void:
+				var screen := scene as TechnologyScreen
+				if screen != null:
+					screen.country_tag = player_country_tag
+		"diplomacy":
+			screen_name = "DiplomacyView"
+			scene_path = "res://scenes/ui/DiplomacyView.tscn"
+			configure = func(view: Node) -> void:
+				if not focus_tag.strip_edges().is_empty() and view.has_method("focus_country"):
+					view.call("focus_country", focus_tag.strip_edges().to_upper())
+				if view.has_method("open_below_top_bar"):
+					view.call_deferred("open_below_top_bar")
+		"agents":
+			screen_name = "AgentAssignmentScreen"
+			scene_path = "res://scenes/ui/AgentAssignmentScreen.tscn"
+			configure = func(scene: Node) -> void:
+				var screen := scene as AgentAssignmentScreen
+				if screen != null:
+					screen.country_tag = player_country_tag
+					if typeof(LeaderManager) != TYPE_NIL:
+						LeaderManager.set_player_country_tag(player_country_tag)
+		_:
+			return {"ok": false, "panel": k, "live": true}
+	var existing := _find_named_screen(screen_name)
+	if existing != null:
+		if k == "diplomacy" and existing.has_method("focus_country") and not focus_tag.strip_edges().is_empty():
+			existing.call("focus_country", focus_tag.strip_edges().to_upper())
+		return {"ok": true, "panel": k, "already": true, "live": true}
+	_instantiate_named_screen(screen_name, scene_path, configure)
+	return {"ok": true, "panel": k, "live": true}
+
+
 func set_living_player_nation(tag: String) -> Dictionary:
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("boot_living_player"):
 		var out: Dictionary = LeaderManager.boot_living_player(tag)
@@ -2976,6 +3035,10 @@ func _toggle_screen(screen_name: String, scene_path: String, configure: Callable
 	if existing != null:
 		_close_screen(screen_name)
 		return
+	_instantiate_named_screen(screen_name, scene_path, configure)
+
+
+func _instantiate_named_screen(screen_name: String, scene_path: String, configure: Callable) -> void:
 	_close_overlay_screens()
 
 	var packed: PackedScene = load(scene_path)
