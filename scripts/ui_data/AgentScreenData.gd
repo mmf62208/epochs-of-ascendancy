@@ -9,6 +9,9 @@ extends Resource
 @export var on_mission_agents: int = 0
 @export var compromised_agents: int = 0
 @export var inactive_agents: int = 0
+@export var roster_cap: int = 0
+@export var mission_cap: int = 0
+@export var research_speed_bonus: float = 0.0
 
 @export var agents: Array[Dictionary] = []
 @export var target_countries: Array[String] = []

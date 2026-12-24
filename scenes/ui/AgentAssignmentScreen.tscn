@@ -49,7 +49,7 @@ theme_override_constants/separation = 24
 
 [node name="TotalAgentsLabel" type="Label" parent="MarginContainer/VBoxContainer/TopSummaryBar"]
 layout_mode = 2
-text = "Total Agents: 0"
+text = "Roster 0/0"
 
 [node name="AvailableAgentsLabel" type="Label" parent="MarginContainer/VBoxContainer/TopSummaryBar"]
 layout_mode = 2
@@ -57,7 +57,7 @@ text = "Available: 0"
 
 [node name="OnMissionLabel" type="Label" parent="MarginContainer/VBoxContainer/TopSummaryBar"]
 layout_mode = 2
-text = "On Mission: 0"
+text = "Active Missions 0/0"
 
 [node name="CompromisedLabel" type="Label" parent="MarginContainer/VBoxContainer/TopSummaryBar"]
 layout_mode = 2
@@ -152,7 +152,7 @@ theme_override_constants/separation = 4
 
 [node name="IntelColumn" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea"]
 layout_mode = 2
-custom_minimum_size = Vector2(180, 0)
+custom_minimum_size = Vector2(220, 0)
 size_flags_vertical = 3
 clip_contents = true
 theme_override_constants/separation = 6
@@ -177,10 +177,11 @@ layout_mode = 2
 text = "National Effects"
 
 [node name="NationalEffectsScroll" type="ScrollContainer" parent="MarginContainer/VBoxContainer/MainArea/IntelColumn"]
-custom_minimum_size = Vector2(0, 140)
+custom_minimum_size = Vector2(0, 160)
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
+clip_contents = true
 
 [node name="NationalEffectsList" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/IntelColumn/NationalEffectsScroll"]
 layout_mode = 2

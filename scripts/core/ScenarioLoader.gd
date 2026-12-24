@@ -4289,7 +4289,8 @@ func _apply_starting_agents(data: Dictionary) -> void:
 		var local := 0
 		for _i in count:
 			if AgentManager.has_method("recruit_agent"):
-				var ag: Agent = AgentManager.recruit_agent(tag)
+				# Scenario start ignores the live hire cap so majors can seed their 1936 roster.
+				var ag: Agent = AgentManager.recruit_agent(tag, true)
 				if ag != null:
 					total += 1
 					local += 1
