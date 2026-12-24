@@ -4,11 +4,12 @@ extends Window
 
 const _UnitIcons = preload("res://scripts/ui/UnitIconLibrary.gd")
 
-const MAX_WINDOW_SIZE := Vector2i(600, 640)
+const DEFAULT_WINDOW_SIZE := Vector2i(680, 620)
+const MAX_WINDOW_SIZE := Vector2i(720, 700)
 const ROW_DOMESTIC := Color("#d8f4ff")
-const MIN_LIST_HEIGHT := 160
-const MAX_LIST_HEIGHT := 360
-const TOP_BAR_CLEARANCE := 56
+const MIN_LIST_HEIGHT := 260
+const MAX_LIST_HEIGHT := 420
+const TOP_BAR_CLEARANCE := 52
 const ROW_INDENT := "    "
 const DISPLAY_NAME_MAX_LEN := 36
 const DESIGN_LIST_LABEL_MAX_LEN := 64
@@ -62,6 +63,8 @@ var _idle_count_spin: SpinBox = null
 var _idle_count_label: Label = null
 var extra_idle_count: int = 0
 var _window_resizing := false
+var _info_expanded := false
+var _info_toggle: Button = null
 
 
 func _ready() -> void:
@@ -103,9 +106,12 @@ func _ready() -> void:
 	show_obsolete_check.button_pressed = false
 
 	_setup_domain_filter()
+	_compact_top_bar()
+	_ensure_info_toggle()
 	_setup_idle_count_row()
 	_update_filter_labels()
 	_update_default_lock_hint()
+	_apply_three_band_layout()
 
 	confirm_button.disabled = true
 	confirm_button.pressed.connect(_on_confirm_pressed)
@@ -136,40 +142,77 @@ func _legend_key_text() -> String:
 
 
 func _update_legend_visibility() -> void:
-	var searching := not search_edit.text.strip_edges().is_empty()
-	legend_label.visible = not searching
-	if searching:
-		legend_label.tooltip_text = _legend_key_text()
-	else:
-		legend_label.tooltip_text = ""
+	if legend_label == null:
+		return
+	legend_label.visible = _info_expanded
+	legend_label.tooltip_text = _legend_key_text()
 
 
 func _clamp_window_to_viewport() -> void:
 	unresizable = false
 	wrap_controls = false
 	always_on_top = true
-	var longest := "ACTIVE — BUILDABLE  ·  🏠 DOMESTIC  ·  previously used"
-	var modal_sz := RetrowaveTheme.configure_list_picker_window(
-		self, design_list, longest, 8, 360, 320, 560
-	)
-	var cap_h := mini(MAX_WINDOW_SIZE.y, _host_size().y - TOP_BAR_CLEARANCE - 24)
-	size = Vector2i(modal_sz.x, mini(modal_sz.y, cap_h))
-	min_size = Vector2i(360, 320)
-	max_size = Vector2i(maxi(_host_size().x - 32, 360), maxi(_host_size().y - TOP_BAR_CLEARANCE - 8, 320))
-	list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	list_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
-	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	list_scroll.custom_minimum_size = Vector2(0, MIN_LIST_HEIGHT)
-	if design_list != null:
-		design_list.add_theme_font_size_override("font_size", RetrowaveTheme.font_px(16))
-		design_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		design_list.custom_minimum_size.y = 0
+	var host := _host_size()
+	var cap_h := mini(MAX_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
+	var cap_w := mini(MAX_WINDOW_SIZE.x, host.x - 32)
+	size = Vector2i(mini(DEFAULT_WINDOW_SIZE.x, cap_w), mini(DEFAULT_WINDOW_SIZE.y, cap_h))
+	min_size = Vector2i(520, 420)
+	max_size = Vector2i(maxi(host.x - 24, 520), maxi(cap_h, 420))
+	_apply_three_band_layout()
 	if cancel_button != null:
-		cancel_button.text = "Close (Esc)"
+		cancel_button.text = "Cancel"
 	RetrowaveTheme.attach_modal_scrim(self)
-	design_list.tooltip_text = (
-		"Select a design. Extra idle factories can be assigned below."
-	)
+
+
+func _apply_three_band_layout() -> void:
+	## Compact top + expanding design list + pinned footer. Intro/legend are
+	## collapsed by default so the list and Factories/Continue stay on-screen.
+	var margin := get_node_or_null("MarginContainer") as MarginContainer
+	if margin != null:
+		margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+		margin.offset_left = 12
+		margin.offset_top = 8
+		margin.offset_right = -12
+		margin.offset_bottom = -12
+		margin.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		margin.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
+	if vbox != null:
+		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		vbox.add_theme_constant_override("separation", 6)
+	if title_label != null:
+		title_label.visible = false
+		title_label.size_flags_vertical = Control.SIZE_SHRINK_END
+	if context_label != null:
+		context_label.visible = _info_expanded
+		context_label.size_flags_vertical = Control.SIZE_SHRINK_END
+	if legend_label != null:
+		legend_label.visible = _info_expanded
+		legend_label.size_flags_vertical = Control.SIZE_SHRINK_END
+	if lock_hint_label != null:
+		lock_hint_label.visible = _info_expanded
+		lock_hint_label.size_flags_vertical = Control.SIZE_SHRINK_END
+	if list_scroll != null:
+		list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		list_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		list_scroll.custom_minimum_size = Vector2(0, MIN_LIST_HEIGHT)
+		list_scroll.clip_contents = true
+		list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		list_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	if design_list != null:
+		design_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		design_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		design_list.custom_minimum_size = Vector2(200, 0)
+		design_list.add_theme_font_size_override("font_size", RetrowaveTheme.font_px(16))
+		design_list.tooltip_text = (
+			"Select a design. Extra idle factories can be assigned below. "
+			+ _legend_key_text()
+		)
+	var footer := get_node_or_null("MarginContainer/VBoxContainer/HBoxContainer") as Control
+	if footer != null:
+		footer.size_flags_vertical = Control.SIZE_SHRINK_END
+		footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 func _host_size() -> Vector2i:
@@ -189,10 +232,9 @@ func _raise_and_center() -> void:
 	unresizable = false
 	wrap_controls = false
 	exclusive = false
-	var host := _host_size()
-	var cap_h := mini(MAX_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
-	size = Vector2i(mini(size.x, MAX_WINDOW_SIZE.x), mini(size.y, cap_h))
+	_clamp_window_to_viewport()
 	popup_centered(size)
+	var host := _host_size()
 	var pos := position
 	pos.y = maxi(pos.y, TOP_BAR_CLEARANCE)
 	if pos.y + size.y > host.y - 8:
@@ -239,6 +281,51 @@ func _on_window_resize_grip(event: InputEvent) -> void:
 		next.x = clampi(next.x, min_size.x, mini(max_size.x, host.x - 16))
 		next.y = clampi(next.y, min_size.y, mini(max_size.y, host.y - TOP_BAR_CLEARANCE - 8))
 		size = next
+
+
+func _compact_top_bar() -> void:
+	## Filter + obsolete + search + compact map/info all share one row.
+	if domain_filter == null or search_edit == null:
+		return
+	var row := domain_filter.get_parent()
+	if row == null or search_edit.get_parent() == row:
+		return
+	search_edit.get_parent().remove_child(search_edit)
+	row.add_child(search_edit)
+	search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	search_edit.custom_minimum_size = Vector2(140, 28)
+	if show_obsolete_check != null:
+		show_obsolete_check.size_flags_horizontal = Control.SIZE_SHRINK_END
+		show_obsolete_check.clip_text = true
+
+
+func _ensure_info_toggle() -> void:
+	if _info_toggle != null or domain_filter == null:
+		return
+	var row := domain_filter.get_parent()
+	if row == null:
+		return
+	_info_toggle = Button.new()
+	_info_toggle.toggle_mode = true
+	_info_toggle.button_pressed = false
+	_info_toggle.text = "Info / Legend"
+	_info_toggle.tooltip_text = (
+		"Show development / unlock intro and the design legend. Hidden by default so the list stays tall."
+	)
+	_info_toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
+	RetrowaveTheme.style_secondary_button(_info_toggle)
+	_info_toggle.toggled.connect(_on_info_toggled)
+	row.add_child(_info_toggle)
+
+
+func _on_info_toggled(pressed: bool) -> void:
+	_info_expanded = pressed
+	_apply_three_band_layout()
+	_update_legend_visibility()
+	if context_label != null:
+		context_label.visible = _info_expanded and not context_label.text.strip_edges().is_empty()
+	if lock_hint_label != null:
+		lock_hint_label.visible = _info_expanded and not lock_hint_label.text.strip_edges().is_empty()
 
 
 func _setup_idle_count_row() -> void:
@@ -350,8 +437,8 @@ func _update_factory_context_label() -> void:
 					)
 					if not act.is_empty():
 						plain += "\nAction: " + act
-	context_label.visible = true
 	context_label.text = plain
+	context_label.visible = _info_expanded and not plain.is_empty()
 	var tip_lines: PackedStringArray = [
 		"Designs must match factory type, research, province development, and terrain.",
 		"Hover rows for fit, lock kind, and retool vs relocate guidance.",
@@ -384,12 +471,15 @@ func _ensure_relocate_map_button() -> void:
 		return
 	_relocate_map_button = Button.new()
 	_relocate_map_button.visible = false
+	_relocate_map_button.text = "Show on map"
+	_relocate_map_button.clip_text = true
+	_relocate_map_button.custom_minimum_size = Vector2(108, 28)
+	_relocate_map_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	RetrowaveTheme.style_secondary_button(_relocate_map_button)
 	_relocate_map_button.pressed.connect(_on_relocate_map_pressed)
-	var vbox := context_label.get_parent()
-	if vbox != null:
-		vbox.add_child(_relocate_map_button)
-		vbox.move_child(_relocate_map_button, context_label.get_index() + 1)
+	var row := domain_filter.get_parent() if domain_filter != null else context_label.get_parent()
+	if row != null:
+		row.add_child(_relocate_map_button)
 
 
 func _update_relocate_map_button() -> void:
@@ -423,10 +513,7 @@ func _update_relocate_map_button() -> void:
 	)
 	_relocate_map_button.visible = show_map
 	if show_map:
-		if reloc_strength == "strong":
-			_relocate_map_button.text = "★ Show ↗ %s on map" % target_name
-		else:
-			_relocate_map_button.text = "Show ↗ %s on map" % target_name
+		_relocate_map_button.text = "Show on map"
 		var headline := str(choice.get("headline", "")).strip_edges()
 		var tip := "Opens the world map on %s (#%d) to assign production." % [
 			target_name, _relocate_target_pid,
@@ -755,6 +842,7 @@ func _update_summary_hint(catalog: Dictionary) -> void:
 		else:
 			summary = "Search «%s» · %d shown · %s" % [needle, _visible_design_count, domain_label]
 	lock_hint_label.text = summary
+	_apply_lock_hint_visibility()
 	if not needle.is_empty() and _visible_design_count == 0:
 		lock_hint_label.add_theme_color_override("font_color", RetrowaveTheme.MAGENTA)
 	else:
@@ -1283,15 +1371,22 @@ func _apply_row_color(
 
 
 func _sync_list_scroll_size() -> void:
-	# Keep the ItemList filling the ScrollContainer. Setting min height to the
-	# full item count made wrap/content hug blow the window past 800px.
 	if design_list != null:
 		design_list.custom_minimum_size.y = 0
 		design_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var chrome := 280.0
-	var list_h := clampf(float(size.y) - chrome, float(MIN_LIST_HEIGHT), float(MAX_LIST_HEIGHT))
-	list_scroll.custom_minimum_size.y = list_h
+	if list_scroll == null:
+		return
+	list_scroll.custom_minimum_size.y = MIN_LIST_HEIGHT
 	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_apply_lock_hint_visibility()
+
+
+func _apply_lock_hint_visibility() -> void:
+	if lock_hint_label == null:
+		return
+	lock_hint_label.visible = _info_expanded and not lock_hint_label.text.strip_edges().is_empty()
+	if confirm_button != null and not lock_hint_label.text.strip_edges().is_empty():
+		confirm_button.tooltip_text = lock_hint_label.text
 
 
 func _scroll_list_to_top() -> void:
@@ -1396,6 +1491,7 @@ func _update_default_lock_hint() -> void:
 
 
 func _update_lock_hint() -> void:
+	call_deferred("_apply_lock_hint_visibility")
 	if selected_design.is_empty():
 		_update_default_lock_hint()
 		_update_relocate_map_button()

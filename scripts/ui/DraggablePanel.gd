@@ -159,10 +159,19 @@ func _on_resize_grip_input(event: InputEvent) -> void:
 			max_h = maxf(min_panel_size.y, r.size.y - global_position.y - 8.0)
 		next.x = clampf(next.x, min_panel_size.x, max_w)
 		next.y = clampf(next.y, min_panel_size.y, max_h)
-		custom_minimum_size = next
-		size = next
+		_apply_live_size(next)
 		_update_resize_grip_position()
 		accept_event()
+
+
+func _apply_live_size(next: Vector2) -> void:
+	## Keep top-left anchors so `size` is authoritative. Never lock
+	## custom_minimum_size to the current size (that blocks shrink).
+	set_anchors_preset(Control.PRESET_TOP_LEFT, false)
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
+	custom_minimum_size = min_panel_size
+	size = next
 
 
 func _unhandled_input(event: InputEvent) -> void:

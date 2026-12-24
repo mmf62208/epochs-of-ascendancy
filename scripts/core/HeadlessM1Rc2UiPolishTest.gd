@@ -20,6 +20,7 @@ func _start() -> void:
 	await process_frame
 	await process_frame
 	_run()
+	await _test_1280_live_layout()
 	var ok := _failures == 0
 	print("HeadlessM1Rc2UiPolishTest: ", "PASS" if ok else "FAIL", " (failures=", _failures, ")")
 	print("HeadlessM1Rc2UiPolishTest: RESULT=", "PASS" if ok else "FAIL")
@@ -99,10 +100,12 @@ func _test_source_needles() -> void:
 	else:
 		_pass("Agents panel skips auto-center after the player drags it")
 	var lead_gd := _read("res://scripts/ui/LeaderAssignmentScreen.gd")
-	if "is_national" not in lead_gd or "MINIMAP_LEFT" not in lead_gd:
-		_fail("LeaderAssignmentScreen missing National Assign hide or minimap inset")
+	if "is_national" not in lead_gd:
+		_fail("LeaderAssignmentScreen missing National Assign hide")
+	elif "PANEL_ORIGIN" not in lead_gd or "_pin_inner_full_rect" not in lead_gd:
+		_fail("LeaderAssignmentScreen missing full-width 1280 pin")
 	else:
-		_pass("National Assign hidden; formation list insets from the minimap")
+		_pass("National Assign hidden; Leaders panel pins full-width at 1280")
 	var form_gd := _read("res://scripts/ui/FormationPickerPopup.gd")
 	if "_is_air_formation" not in form_gd or "is_admiral" not in form_gd:
 		_fail("FormationPickerPopup does not match leader branch to formation")
@@ -555,29 +558,17 @@ func _test_available_filter_runtime() -> void:
 
 
 func _test_1280_layout_guards() -> void:
-	var win := Window.new()
-	root.add_child(win)
-	var list := ItemList.new()
-	win.add_child(list)
-	for i in 80:
-		list.add_item("Design row %d — long production name" % i)
-	var sz := RetrowaveTheme.configure_list_picker_window(
-		win, list, "Select Production Design", 80, 360, 320, 560
-	)
-	if sz.y > 640:
-		_fail("design picker default height %d exceeds 640px (1280x800)" % sz.y)
-	elif win.unresizable:
-		_fail("design picker window is not resizable")
-	else:
-		_pass("Design picker default height %d <= 640 and resizable" % sz.y)
-	win.queue_free()
 	var picker_gd := _read("res://scripts/ui/DesignPickerPopup.gd")
-	if "MAX_WINDOW_SIZE := Vector2i(600, 640)" not in picker_gd:
-		_fail("DesignPickerPopup MAX_WINDOW_SIZE is not 600x640")
+	if "DEFAULT_WINDOW_SIZE := Vector2i(680, 620)" not in picker_gd:
+		_fail("DesignPickerPopup DEFAULT_WINDOW_SIZE is not 680x620")
+	elif "MIN_LIST_HEIGHT := 260" not in picker_gd:
+		_fail("DesignPickerPopup list min height is not 260")
+	elif "_info_expanded" not in picker_gd or "_apply_three_band_layout" not in picker_gd:
+		_fail("DesignPickerPopup missing collapsed Info/Legend three-band layout")
 	elif "_raise_and_center" not in picker_gd or "always_on_top" not in picker_gd:
 		_fail("DesignPickerPopup missing raise-to-front on open")
 	else:
-		_pass("Design picker clamps to 640px and raises above Production")
+		_pass("Design picker three-band 680x620, list min 260, Info/Legend collapsed")
 	var agents_gd := _read("res://scripts/ui/AgentAssignmentScreen.gd")
 	if "_layout_lists_column" not in agents_gd:
 		_fail("AgentAssignmentScreen missing left-column layout split")
@@ -585,9 +576,132 @@ func _test_1280_layout_guards() -> void:
 		_pass("Agents roster and Target Countries are stacked non-overlapping sections")
 	var lead_gd := _read("res://scripts/ui/LeaderAssignmentScreen.gd")
 	var drag_gd := _read("res://scripts/ui/DraggablePanel.gd")
-	if "_ensure_resize_grip" not in drag_gd:
-		_fail("DraggablePanel missing resize grip")
-	elif "user_placed" not in lead_gd or "_layout_leader_columns" not in lead_gd:
-		_fail("LeaderAssignmentScreen missing fit/clip layout guards")
+	if "_ensure_resize_grip" not in drag_gd or "_apply_live_size" not in drag_gd:
+		_fail("DraggablePanel missing live resize grip")
+	elif "PANEL_DESIGN_SIZE := Vector2(1200, 660)" not in lead_gd:
+		_fail("LeaderAssignmentScreen is not 1200x660")
+	elif "_pin_inner_full_rect" not in lead_gd:
+		_fail("LeaderAssignmentScreen missing inner FULL_RECT pin")
 	else:
-		_pass("Leaders panel has resize grip and 1280x800 clip guards")
+		_pass("Leaders panel 1200x660 with inner FULL_RECT and live resize")
+
+
+func _test_1280_live_layout() -> void:
+	DisplayServer.window_set_size(Vector2i(1280, 800))
+	if root != null:
+		root.size = Vector2i(1280, 800)
+	await process_frame
+	await process_frame
+	await _assert_design_picker_1280()
+	await _assert_leaders_panel_1280()
+
+
+func _assert_design_picker_1280() -> void:
+	var packed: PackedScene = load("res://scenes/ui/DesignPickerPopup.tscn") as PackedScene
+	if packed == null:
+		_fail("DesignPickerPopup.tscn missing")
+		return
+	var inst: Node = packed.instantiate()
+	if inst == null or not (inst is Window):
+		_fail("DesignPickerPopup instantiate failed")
+		return
+	var picker: Window = inst as Window
+	root.add_child(picker)
+	if picker.has_method("_clamp_window_to_viewport"):
+		picker.call("_clamp_window_to_viewport")
+	if picker.has_method("_apply_three_band_layout"):
+		picker.call("_apply_three_band_layout")
+	await process_frame
+	await process_frame
+	var list_scroll: ScrollContainer = picker.get_node_or_null(
+		"MarginContainer/VBoxContainer/ListScroll"
+	) as ScrollContainer
+	var footer: Control = picker.get_node_or_null(
+		"MarginContainer/VBoxContainer/HBoxContainer"
+	) as Control
+	var confirm: Button = picker.get_node_or_null(
+		"MarginContainer/VBoxContainer/HBoxContainer/ConfirmButton"
+	) as Button
+	var idle_spin: SpinBox = null
+	if footer != null:
+		for child in footer.get_children():
+			if child is SpinBox:
+				idle_spin = child as SpinBox
+				break
+	var win_rect := Rect2(Vector2.ZERO, Vector2(picker.size))
+	var list_h := 0.0 if list_scroll == null else list_scroll.size.y
+	var footer_inside := false
+	if footer != null and footer.size.y > 1.0:
+		footer_inside = win_rect.encloses(Rect2(footer.global_position, footer.size))
+	var confirm_inside := false
+	if confirm != null and confirm.size.y > 1.0:
+		confirm_inside = win_rect.encloses(Rect2(confirm.global_position, confirm.size))
+	var spin_inside := idle_spin == null
+	if idle_spin != null and idle_spin.size.y > 1.0:
+		spin_inside = win_rect.encloses(Rect2(idle_spin.global_position, idle_spin.size))
+	if picker.size.y > 700:
+		_fail("Select Production Design height %d exceeds 700 at 1280x800" % picker.size.y)
+	elif list_scroll == null:
+		_fail("Select Production Design missing design list ScrollContainer")
+	elif list_h < 200.0:
+		_fail("Select Production Design list height %.0f want >= 200" % list_h)
+	elif not footer_inside or not confirm_inside or not spin_inside:
+		_fail("Select Production Design footer (Continue / Factories) is outside the dialog")
+	else:
+		_pass(
+			"Select Production Design 1280: h=%d list=%.0f footer inside"
+			% [picker.size.y, list_h]
+		)
+	picker.queue_free()
+	await process_frame
+
+
+func _assert_leaders_panel_1280() -> void:
+	# Do not name LeaderAssignmentScreen at parse time in a -s harness.
+	var packed: PackedScene = load("res://scenes/ui/LeaderAssignmentScreen.tscn") as PackedScene
+	if packed == null:
+		_fail("LeaderAssignmentScreen.tscn missing")
+		return
+	var inst: Node = packed.instantiate()
+	if inst == null or not (inst is Control):
+		_fail("LeaderAssignmentScreen instantiate failed")
+		return
+	var panel: Control = inst as Control
+	panel.name = "LeaderAssignmentScreen"
+	root.add_child(panel)
+	if panel.has_method("_fit_to_viewport"):
+		panel.call("_fit_to_viewport")
+	await process_frame
+	await process_frame
+	var inner: Control = panel.get_node_or_null("MarginContainer") as Control
+	if inner == null:
+		_fail("LeaderAssignmentScreen missing inner MarginContainer")
+		panel.queue_free()
+		return
+	var inner_min: Vector2 = inner.get_combined_minimum_size()
+	var left_off := inner.offset_left if inner is MarginContainer else inner.position.x
+	var right_overflow := inner.position.x + maxf(inner.size.x, inner_min.x) - panel.size.x
+	if inner_min.x > panel.size.x + 0.5:
+		_fail(
+			"LeaderAssignmentScreen inner min %.0f > panel %.0f"
+			% [inner_min.x, panel.size.x]
+		)
+	elif left_off < -0.01:
+		_fail("LeaderAssignmentScreen inner left offset %.1f is negative" % left_off)
+	elif right_overflow > 1.0:
+		_fail("LeaderAssignmentScreen inner overflows right by %.1f" % right_overflow)
+	else:
+		_pass(
+			"Leaders 1280: panel=%.0fx%.0f inner_min.x=%.0f no L/R overflow"
+			% [panel.size.x, panel.size.y, inner_min.x]
+		)
+	if panel.has_method("_apply_live_size"):
+		panel.set("user_placed", true)
+		panel.call("_apply_live_size", Vector2(1100, 560))
+		await process_frame
+		if absf(panel.size.x - 1100.0) > 2.0 or absf(panel.size.y - 560.0) > 2.0:
+			_fail("Leaders resize grip size stuck at %s want 1100x560" % str(panel.size))
+		else:
+			_pass("Leaders resize grip updates panel.size to 1100x560")
+	panel.queue_free()
+	await process_frame
