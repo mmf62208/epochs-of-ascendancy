@@ -89,12 +89,12 @@ FROZEN_MESH_AREA: Dict[int, float] = {
     NORD_ID: 125.48,
     NORD_EAST_ID: 241.54,
     NORD_SOUTH_ID: 130.16,
-    MAGINOT_GER_ID: 48.06,
+    MAGINOT_GER_ID: 41.51,  # Track 2 NE10m planar rebuild (was 48.06 pre-NE10m)
     MAGINOT_FRA_ID: 201.70,
     GIBRALTAR_ID: 1.0,  # island key; area check is name + presence
     LIGURIAN_ID: 1340.58,
-    HAMPSHIRE_ID: 215.21,
-    LONDON_CAPITAL_ID: 2.43,
+    HAMPSHIRE_ID: 214.69,  # Track 2 NE10m planar rebuild (was 215.21 pre-NE10m)
+    LONDON_CAPITAL_ID: 2.37,  # Track 2 NE10m 2-decimal rounding (was 2.43 pre-NE10m)
 }
 
 # Append-only Europe NUTS after Flanders secondary. Never reuse Maginot /

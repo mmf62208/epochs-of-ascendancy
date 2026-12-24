@@ -127,6 +127,10 @@ static func reset_session_leftovers(tree: SceneTree = null) -> void:
 		ProductionManager.set_stockpile({})
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("clear_session_notices"):
 		LeaderEventUI.clear_session_notices()
+	if tree != null and tree.root != null:
+		var guide: Node = tree.root.get_node_or_null("FirstSessionGuide")
+		if guide != null and is_instance_valid(guide) and guide.has_method("reset_session_for_new_game"):
+			guide.call("reset_session_for_new_game")
 	if tree == null:
 		return
 	_close_session_root_popups(tree)
@@ -168,13 +172,54 @@ static func _close_session_root_popups(tree: SceneTree) -> void:
 		"PolicyLawScreen",
 		"UnitDetailPopup",
 		"PeaceConferenceWindow",
+		"DesignPickerPopup",
+		"FormationPickerPopup",
+		"LeaderPickerPopup",
+		"LeaderReplacementPickerPopup",
+		"RetoolingWarningPopup",
+		"DomainDesignPopup",
+		"RetirementOfferPopup",
+		"MissionPickerPopup",
+		"TrainingPathScreen",
+		"SaveManagerPopup",
+		"HHAgendaPopup",
+		"TradeMarketView",
+		"SpaceLayerBoardView",
+		"HistoryBriefingPanel",
 	])
 	for nm in names:
+		_retire_named_session_nodes(tree, nm)
+	for child in tree.root.get_children():
+		if child == null or not is_instance_valid(child) or child.is_queued_for_deletion():
+			continue
+		var nn := str(child.name)
+		if nn.begins_with("EoaModalScrim") or nn.begins_with("HistoryBriefingPanel"):
+			_retire_session_node(child)
+			continue
+		if child is Window and (nn.ends_with("Popup") or nn.ends_with("Screen") or nn.find("Picker") >= 0):
+			_retire_session_node(child)
+
+
+static func _retire_named_session_nodes(tree: SceneTree, nm: String) -> void:
+	var guard := 0
+	while guard < 8:
 		var n: Node = tree.root.find_child(nm, true, false)
 		if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
-			continue
-		n.name = "%s_dying" % nm
-		n.queue_free()
+			break
+		if str(n.name).ends_with("_dying"):
+			break
+		_retire_session_node(n)
+		guard += 1
+
+
+static func _retire_session_node(n: Node) -> void:
+	if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+		return
+	if n is Window:
+		(n as Window).hide()
+		(n as Window).visible = false
+	n.name = "%s_dying" % str(n.name)
+	n.queue_free()
 
 
 static func _seed_start_stockpile_if_empty() -> void:

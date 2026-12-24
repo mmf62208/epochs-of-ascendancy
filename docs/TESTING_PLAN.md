@@ -2,7 +2,7 @@
 
 ### 0-m1-rc2. M1 RC v2 production / tech / agents / leaders / diplomacy UI polish
 
-`HeadlessM1Rc2UiPolishTest` checks 1936 ITA/USA production picker catalogs (no Ju 87, Kar98k, Sherman, P-51), `country_may_use_design` nation gates, StartingDesignPools for ITA/ENG/FRA/SOV/JAP, OOB bootstrap refusal of ITA Kar98k and USA Sherman, unique `cyber_enhanced_infantry` ids, compact list-picker sizing (420/560, min 360×320), UI text scale ≥12px, dead Open Agents / Open Technology Screen buttons gone, Technology Available filter + prerequisite lines, merged Diplomacy missions, Biotech hidden in 1936, Italian cadet/agent names, National Assign hidden, Fleet vs Army status, admiral/garrison branch match, formation rows with strength, and alliance proposals in All/Sent/Received plus `alliance_resolved` listeners. Wired on `--quick` after `headless_b4_dark_gaps1`. Does not load WorldMap / 3520 polygons. Does not edit `ProvinceInsight.gd`.
+`HeadlessM1Rc2UiPolishTest` checks 1936 ITA/USA production picker catalogs (no Ju 87, Kar98k, Sherman, P-51), `country_may_use_design` nation gates, StartingDesignPools for ITA/ENG/FRA/SOV/JAP, OOB bootstrap refusal of ITA Kar98k and USA Sherman, unique `cyber_enhanced_infantry` ids, compact list-picker sizing (420/560, min 360×320), UI text scale ≥12px, dead Open Agents / Open Technology Screen buttons gone, Technology Available filter + prerequisite lines, merged Diplomacy missions, Biotech hidden in 1936, Italian cadet/agent names, National Assign hidden, Fleet vs Army status, admiral/garrison branch match, formation rows with strength, and alliance proposals in All/Sent/Received plus `alliance_resolved` listeners. Wired on `--quick` after `headless_province_construction1`. Does not load WorldMap / 3520 polygons. Does not edit `ProvinceInsight.gd`.
 
 ```bash
 XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
@@ -19,6 +19,49 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
 
 ## Recommended Testing Approach
 
+### 0-4b. Track 4B Day-1 opening postures (ITA / GER / JAP)
+
+`HeadlessOpeningDecisions4bTest` loads `data/decisions/opening_1936.json`, checks three choices per major (industry / military / diplomacy) with real NMM / pillar / equipment / relations effects, one-time apply + save round-trip without double-apply, no GER mutation when ITA picks, headless/AI `should_show=false`, panel Decide Later input release + reopen chip, ITA auto-present waiting on briefing (no Decide-Later chip), dimmer click-through grace, tooltip placement near the choice inside 1280×800 (not `(0,0)`), apply confirmation toast `MOUSE_FILTER_IGNORE`, **1280×800 ITA/GER guide overlap** (guide hidden or zero intersection while the opening card is up on auto-present and chip-reopen; guide can display after Decide Later / apply), and `data/tutorial/first_session_1936.json` md5 `1435ed36498cb4fb41dcca67043e124a`. Pure `test_opening_decisions_product` validates the JSON. Wired on `--quick` after `headless_history_briefing1`.
+
+```bash
+python3 -m unittest tools.map_generation.tests.test_opening_decisions_product -v
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessOpeningDecisions4bTest.gd
+```
+
+Seed impact: **none**. Opening apply is player-only and never runs on `HeadlessPerf4LiveMultiAiDayTest` / year multi-AI. Pin `20fe9063de285f19d4f9b8a105abfd31` stays.
+
+### 0-m1-rc2-hud. Notification log, AI toast filter, Province Info construction
+
+`HeadlessNotificationLog1Test` covers toast filter (drop routine AI infra/doctrine/tech, keep player + war/diplomacy), doubled 12s default, manual-dismiss, news_history still recording filtered items, Menu Notification Log API, Settings inject, and a **real Pause/Settings `MainMenu` at 1280×800** so SETTINGS/Mute stay on-screen while NOTIFICATIONS / Toast duration / manual-dismiss sit inside `SettingsPinScroll` with an 8px left pad. `HeadlessProvinceConstruction1Test` covers Province Info construction rows (infra/airfield/factory/port), coastal port without an existing port, Queued vs Busy (including a **real Airfield Build click** then re-render), scrollbar consume of the native `VScrollBar` + last-row pad, and a **1280×800 bounding-rect** assert that `MarchSelectHint`, the cyan `FirstSessionTipStrip`, and NEXT do not overlap `Map: Political` or each other. Wired on `--quick` after `headless_b4_dark_gaps1`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessNotificationLog1Test.gd
+
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessProvinceConstruction1Test.gd
+```
+
+### 0-p0-rtt-input. P0 Return-to-Title and unit-selection input lockup
+
+M1 RC v2 playtest: after Italy 1936 → Return to Title → Begin as ITA again, WASD / wheel zoom / map clicks were dead. During play around the March 1 autosave, unit selection could stick so neither Esc nor the Units toggle cleared it.
+
+Root cause: `FirstSessionGuide` is an autoload. `HistoryBriefingPanel` and `_briefing_active` survived `change_scene`, so `_process` kept calling `_gate_map_input(true)` on the **new** `MapRenderer` (clicks / zoom live in `_input`). WASD lives in `MapRenderer._handle_camera_input` and freezes when `MapViewInput.modal_blocks_map_nav` is true; `_close_session_root_popups` missed root `DesignPickerPopup` / `FormationPickerPopup` / `LeaderPickerPopup` / `RetoolingWarningPopup` / `DomainDesignPopup` / `EoaModalScrim_*`. Units-off was view-only and did not drop `selected_formation_id`. `MapRenderer.gd` is unedited.
+
+`HeadlessRttInputLockup1Test` covers leftover briefing gate → session reset, stranded pickers/scrim, Units-off clearing selection, and pause / Esc / autosave leaving the map ready. TopInfoBar's gated-MapRenderer Esc backup skips a visible tutorial prompt / live briefing (`FirstSessionGuide.is_holding_escape`). Wired on `--quick` after `headless_rtt_reset2` and on the full headless path after `headless_history_briefing1`. `HeadlessInputPolish1Test` prompt_dismiss must stay PASS.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessRttInputLockup1Test.gd
+```
+
+Godot 4.7 live check: ITA 1936 → skip briefing → Command Center → Return to Title → Begin as ITA again → WASD, wheel, and a Rome click must work. Select a unit, wait through a 7-day autosave (or pause), Esc and Units-off must clear the card.
 ### 0-m1-b4. M1-B4 dark gaps on world_accurate
 
 `HeadlessB4DarkGaps1Test` loads `provinces_geometry.json`, `provinces_base.json`, and `province_ownership_1936.json`. It requires 3,596 provinces, 3,256 owners, every ring at least 3 points, the 215 modified rings to triangulate, 20 previously uncovered interiors to sit in land, and Lake Michigan / Lake Huron to stay out of land. It PASSes on this branch and FAILs on `ec65311a` because those interiors are empty. Wired on `--quick` and on the full headless path after `headless_ita_guide1`.

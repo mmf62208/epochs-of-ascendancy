@@ -83,6 +83,15 @@ var energy_label: Label = null
 @onready var _right_container: HBoxContainer = $ContentRow/RightContainer
 @onready var _menu_container: HBoxContainer = $ContentRow/RightContainer/MenuContainer
 @onready var _time_speed_container: HBoxContainer = $ContentRow/LeftContainer/TimeSpeedContainer
+var _national_stats_container: HBoxContainer = null
+var _stability_pill: PanelContainer = null
+var _stability_icon_ctrl: Control = null
+var _stability_value_label: Label = null
+var _war_support_pill: PanelContainer = null
+var _war_support_icon_ctrl: Control = null
+var _war_support_value_label: Label = null
+var _scenario_national_stats_cache: Dictionary = {}
+var _national_stats_last_tag: String = ""
 
 var _nav_overflow: MenuButton = null  # "More ▾" — secondary screens
 var _speed_overflow: MenuButton = null  # collapses 2x/3x/4x on narrow widths
@@ -425,12 +434,16 @@ func _apply_responsive_layout() -> void:
 		date_time_label.tooltip_text = GameDateDisplay.format_top_bar_tooltip()
 		_fit_date_label()
 	_apply_war_chip_layout(vp_w)
+	_ensure_national_stats_pills()
+	_apply_national_stats_layout(vp_w)
+	_update_national_stats()
 	_apply_units_compact_label(compact)
 	_apply_search_compact(compact)
 
 	if menu_button and is_instance_valid(menu_button):
 		menu_button.text = "Menu" if not narrow else "M"
 		menu_button.custom_minimum_size = Vector2(40 if narrow else 56, 28)
+		menu_button.clip_text = false
 		menu_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 		menu_button.tooltip_text = "Command Center\nSave, load, settings, help, policies.\n[Esc] · [Ctrl+S] save · [Ctrl+L] load · [Ctrl+Shift+S] save list"
 
@@ -768,6 +781,7 @@ func _setup_compact_menu() -> void:
 		mb = MenuButton.new()
 		mb.text = "Menu"
 		mb.custom_minimum_size = Vector2(70, 28)
+		mb.clip_text = false
 		menu_container.add_child(mb)
 		menu_button = mb
 	else:
@@ -785,6 +799,7 @@ func _setup_compact_menu() -> void:
 	popup.add_separator()
 	popup.add_item("Policies / Direction (Dir)", 6)  # consolidated per spec to keep core 6 overhead clean
 	popup.add_item("Map (current view)", 7)
+	popup.add_item("Notification Log", 8)
 	popup.add_separator()
 	popup.add_item("Exit to Desktop", 5)
 	var is_headless_ev := OS.get_environment("EOA_HEADLESS_EVIDENCE") == "1"
@@ -831,6 +846,9 @@ func _on_menu_item_pressed(id: int) -> void:
 			print("TopInfoBar: Policies/Dir via Menu (core overhead clean).")
 		7:
 			_on_map_pressed()
+		8:
+			if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("toggle_notification_log"):
+				LeaderEventUI.toggle_notification_log()
 
 func _toggle_signal_graph_safe() -> void:
 	if _DadBuild.hide("signal_graph"):
@@ -930,6 +948,10 @@ func _on_units_view_toggled(pressed: bool) -> void:
 		mr = get_tree().current_scene.find_child("MapRenderer", true, false)
 	if mr != null and mr.has_method("set_unit_counters_visible"):
 		mr.call("set_unit_counters_visible", pressed)
+		# View-only hide must also drop a stuck unit card / selection so Esc is
+		# not the only way out (M1 RC v2: Units toggle left selection latched).
+		if not pressed and mr.has_method("_hide_unit_card_keep_map_focus"):
+			mr.call("_hide_unit_card_keep_map_focus")
 		if "show_unit_counters" in mr:
 			sync_units_view_button(bool(mr.get("show_unit_counters")))
 		return
@@ -1158,6 +1180,18 @@ func _search_line_owns_typed_keys() -> bool:
 	return _gui_text_field_has_focus()
 
 
+func _guide_owns_escape() -> bool:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var guide: Node = tree.root.get_node_or_null("FirstSessionGuide")
+	if guide == null or not is_instance_valid(guide):
+		return false
+	if guide.has_method("is_holding_escape"):
+		return bool(guide.call("is_holding_escape"))
+	return false
+
+
 func _input(event: InputEvent) -> void:
 	# Live F5: Search LineEdit focus makes Space/_unhandled_input a no-op.
 	if not (event is InputEventKey and event.pressed and not event.echo):
@@ -1165,6 +1199,15 @@ func _input(event: InputEvent) -> void:
 	if _gui_text_field_has_focus():
 		return
 	var key: InputEventKey = event
+	# When FirstSessionGuide has gated MapRenderer `_input`, Esc still has to
+	# clear a stuck unit card / selection (M1 RC v2 lockup). Do not steal Esc
+	# from a visible tutorial prompt or live history briefing.
+	if _is_live_escape_event(event) or key.keycode == KEY_ESCAPE:
+		var mr_esc: Node = get_tree().get_first_node_in_group("map_renderer") if get_tree() else null
+		if mr_esc != null and not mr_esc.is_processing_input() and mr_esc.has_method("_handle_escape_key") and not _guide_owns_escape():
+			mr_esc.call("_handle_escape_key")
+			get_viewport().set_input_as_handled()
+			return
 	if key.keycode == KEY_SPACE or key.keycode == KEY_PERIOD:
 		if _overlay_holds_clock():
 			get_viewport().set_input_as_handled()
@@ -1587,6 +1630,247 @@ func _war_chip_tooltip(line: String) -> String:
 	return "At war with:\n" + "\n".join(parts)
 
 
+
+class _StatPillGlyph extends Control:
+	var kind: String = "shield"
+	var glyph_color: Color = Color("#F5C451")
+
+	func _init(p_kind: String) -> void:
+		kind = p_kind
+		custom_minimum_size = Vector2(11.0, 12.0)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_glyph_color(col: Color) -> void:
+		if glyph_color != col:
+			glyph_color = col
+			queue_redraw()
+
+	func _draw() -> void:
+		if kind == "shield":
+			var pts := PackedVector2Array([
+				Vector2(5.5, 1.0),
+				Vector2(10.0, 2.8),
+				Vector2(9.2, 7.6),
+				Vector2(5.5, 11.0),
+				Vector2(1.8, 7.6),
+				Vector2(1.0, 2.8),
+			])
+			draw_colored_polygon(pts, glyph_color)
+			var inner := PackedVector2Array([
+				Vector2(5.5, 2.6),
+				Vector2(8.3, 3.8),
+				Vector2(7.7, 7.0),
+				Vector2(5.5, 9.2),
+				Vector2(3.3, 7.0),
+				Vector2(2.7, 3.8),
+			])
+			draw_colored_polygon(inner, Color("#131B2A"))
+			draw_line(Vector2(5.5, 2.8), Vector2(5.5, 9.0), glyph_color, 1.2, true)
+		else:
+			var outer := PackedVector2Array([
+				Vector2(5.5, 0.8),
+				Vector2(8.8, 4.8),
+				Vector2(9.6, 8.2),
+				Vector2(7.4, 11.0),
+				Vector2(3.6, 11.0),
+				Vector2(1.4, 8.2),
+				Vector2(2.4, 4.6),
+			])
+			draw_colored_polygon(outer, glyph_color)
+			var core := PackedVector2Array([
+				Vector2(5.5, 4.5),
+				Vector2(7.2, 7.4),
+				Vector2(6.4, 9.8),
+				Vector2(4.6, 9.8),
+				Vector2(3.8, 7.4),
+			])
+			draw_colored_polygon(core, Color("#131B2A"))
+
+
+func _load_scenario_national_stats_cache() -> void:
+	if not _scenario_national_stats_cache.is_empty():
+		return
+	var path := "res://data/scenarios/world_accurate.json"
+	if not FileAccess.file_exists(path):
+		return
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return
+	var countries: Variant = (parsed as Dictionary).get("countries", [])
+	if not (countries is Array):
+		return
+	for entry in countries:
+		if not (entry is Dictionary):
+			continue
+		var d := entry as Dictionary
+		var tag := str(d.get("tag", "")).strip_edges().to_upper()
+		if tag.is_empty():
+			continue
+		_scenario_national_stats_cache[tag] = {
+			"stability": float(d.get("stability", 65.0)),
+			"war_support": float(d.get("war_support", 50.0)),
+		}
+
+
+func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text: String, val_label_name: String) -> Dictionary:
+	var pill := PanelContainer.new()
+	pill.name = pill_name
+	pill.custom_minimum_size = Vector2(74.0, 26.0)
+	pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("#131B2A")
+	sb.border_color = Color("#2B3B54")
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 6.0
+	sb.content_margin_right = 6.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	pill.add_theme_stylebox_override("panel", sb)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 3)
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.add_child(hbox)
+
+	var glyph := _StatPillGlyph.new(glyph_kind)
+	hbox.add_child(glyph)
+
+	var prefix := Label.new()
+	prefix.name = "PrefixLabel"
+	prefix.text = prefix_text
+	prefix.add_theme_font_size_override("font_size", 11)
+	prefix.add_theme_color_override("font_color", Color("#94A3B8"))
+	prefix.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(prefix)
+
+	var val := Label.new()
+	val.name = val_label_name
+	val.text = "--%"
+	val.add_theme_font_size_override("font_size", 11)
+	val.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(val)
+
+	return {"pill": pill, "glyph": glyph, "val": val}
+
+
+func _ensure_national_stats_pills() -> void:
+	if _content_row == null:
+		return
+	if _national_stats_container != null and is_instance_valid(_national_stats_container):
+		return
+	var box := HBoxContainer.new()
+	box.name = "NationalStatsContainer"
+	box.add_theme_constant_override("separation", 6)
+	box.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	box.clip_contents = false
+	_content_row.add_child(box)
+	var left_idx := _left_container.get_index() if _left_container != null else 0
+	_content_row.move_child(box, mini(left_idx + 1, _content_row.get_child_count() - 1))
+	_national_stats_container = box
+
+	var stab_parts := _make_national_stat_pill("StabilityPill", "shield", "Stab", "StabilityValueLabel")
+	_stability_pill = stab_parts["pill"] as PanelContainer
+	_stability_icon_ctrl = stab_parts["glyph"] as Control
+	_stability_value_label = stab_parts["val"] as Label
+	box.add_child(_stability_pill)
+
+	var war_parts := _make_national_stat_pill("WarSupportPill", "flame", "War", "WarSupportValueLabel")
+	_war_support_pill = war_parts["pill"] as PanelContainer
+	_war_support_icon_ctrl = war_parts["glyph"] as Control
+	_war_support_value_label = war_parts["val"] as Label
+	box.add_child(_war_support_pill)
+
+
+func _apply_national_stats_layout(vp_w: float) -> void:
+	if _national_stats_container == null or not is_instance_valid(_national_stats_container):
+		return
+	var show_pills := vp_w >= WIDTH_NARROW
+	_national_stats_container.visible = show_pills
+	_national_stats_container.add_theme_constant_override("separation", 4 if vp_w < WIDTH_COMPACT else 6)
+	var min_w := 70.0 if vp_w < WIDTH_COMPACT else 74.0
+	if _stability_pill != null and is_instance_valid(_stability_pill):
+		_stability_pill.custom_minimum_size = Vector2(min_w, 26.0)
+	if _war_support_pill != null and is_instance_valid(_war_support_pill):
+		_war_support_pill.custom_minimum_size = Vector2(min_w, 26.0)
+
+
+func _stability_color_for_value(pct: float) -> Color:
+	if pct >= 70.0:
+		return Color("#5CE0A8")
+	if pct >= 40.0:
+		return Color("#F5C451")
+	return Color("#F26B6B")
+
+
+func _war_support_color_for_value(pct: float) -> Color:
+	if pct >= 60.0:
+		return Color("#F59E42")
+	if pct >= 30.0:
+		return Color("#7CC4FA")
+	return Color("#94A3B8")
+
+
+func _update_national_stats(force: bool = false) -> void:
+	_ensure_national_stats_pills()
+	if _stability_value_label == null or _war_support_value_label == null:
+		return
+	var tag := _sync_player_tag_from_leader_manager()
+	if not force and tag == _national_stats_last_tag and not _national_stats_last_tag.is_empty():
+		return
+	_national_stats_last_tag = tag
+	_load_scenario_national_stats_cache()
+	var rec: Dictionary = _scenario_national_stats_cache.get(tag, {}) as Dictionary
+	var stab := float(rec.get("stability", 65.0))
+	var war := float(rec.get("war_support", 50.0))
+	var stab_i := int(round(clampf(stab, 0.0, 100.0)))
+	var war_i := int(round(clampf(war, 0.0, 100.0)))
+
+	var stab_col := _stability_color_for_value(float(stab_i))
+	_stability_value_label.text = "%d%%" % stab_i
+	_stability_value_label.add_theme_color_override("font_color", stab_col)
+	if _stability_icon_ctrl != null and _stability_icon_ctrl.has_method("set_glyph_color"):
+		_stability_icon_ctrl.call("set_glyph_color", stab_col)
+	var stab_band := "High stability — bonus industrial output and strong domestic cohesion."
+	if stab_i < 40:
+		stab_band = "Low stability — heightened unrest risk and reduced factory efficiency."
+	elif stab_i < 70:
+		stab_band = "Moderate stability — standard industrial output, compliance, and political cohesion."
+	if _stability_pill != null:
+		_stability_pill.tooltip_text = "Stability (%s): %d%%\n%s" % [tag, stab_i, stab_band]
+
+	var war_col := _war_support_color_for_value(float(war_i))
+	_war_support_value_label.text = "%d%%" % war_i
+	_war_support_value_label.add_theme_color_override("font_color", war_col)
+	if _war_support_icon_ctrl != null and _war_support_icon_ctrl.has_method("set_glyph_color"):
+		_war_support_icon_ctrl.call("set_glyph_color", war_col)
+	var war_band := "High war readiness — supports mobilization, war economy, and offensive resolve."
+	if war_i < 30:
+		war_band = "Low war support — public resistance to mobilization and offensive wars."
+	elif war_i < 60:
+		war_band = "Moderate war support — partial mobilization and defensive readiness."
+	if _war_support_pill != null:
+		_war_support_pill.tooltip_text = "War Support (%s): %d%%\n%s" % [tag, war_i, war_band]
+
+
+func get_national_stats_summary() -> Dictionary:
+	return {
+		"tag": _national_stats_last_tag,
+		"stability_text": _stability_value_label.text if _stability_value_label != null else "",
+		"war_support_text": _war_support_value_label.text if _war_support_value_label != null else "",
+		"visible": _national_stats_container.visible if _national_stats_container != null else false,
+	}
+
+
 func _apply_war_chip_layout(vp_w: float) -> void:
 	var lbl := find_child("CampaignWarReadout", true, false) as Label
 	if lbl == null:
@@ -1969,6 +2253,11 @@ func _apply_search_width(search_w: float) -> void:
 			_shrink_button_box(go, go_w, 28.0, 2.0)
 	if search.has_method("ensure_chrome_visible"):
 		search.call("ensure_chrome_visible", w)
+	# Keep typed Search text from widening the field and squeezing Menu.
+	var hosted_line := search.get_node_or_null("SearchLineEdit") as LineEdit
+	if hosted_line != null and is_instance_valid(hosted_line):
+		hosted_line.expand_to_text_length = false
+		hosted_line.custom_minimum_size.x = maxf(hosted_line.custom_minimum_size.x, 80.0)
 
 
 func _shrink_button_box(btn: BaseButton, w: float, h: float, margin: float) -> void:
@@ -2063,7 +2352,9 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 		_shrink_nav_to(44.0, 26.0)
 		_shrink_clock_buttons()
 		if menu_button != null and is_instance_valid(menu_button):
-			_shrink_button_box(menu_button, 44.0, 26.0, 2.0)
+			# 1280 (below WIDTH_COMPACT but not narrow) keeps "Menu" readable at 56.
+			_shrink_button_box(menu_button, 44.0 if vp_w < WIDTH_NARROW else 56.0, 26.0, 2.0)
+			menu_button.clip_text = false
 			menu_button.add_theme_font_size_override("font_size", 12)
 		_tighten_date_padding()
 	elif vp_w < 1700.0:
@@ -2080,9 +2371,16 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 		_shrink_clock_buttons()
 		_tighten_date_padding()
 		if menu_button != null and is_instance_valid(menu_button):
-			if vp_w < WIDTH_COMPACT:
+			if vp_w < WIDTH_NARROW:
 				menu_button.text = "M"
-			_shrink_button_box(menu_button, 36.0 if vp_w < WIDTH_COMPACT else 48.0, 26.0, 2.0)
+				_shrink_button_box(menu_button, 36.0, 26.0, 2.0)
+			elif vp_w < WIDTH_COMPACT:
+				# Keep the full "Menu" label at 1280 instead of collapsing it.
+				menu_button.text = "Menu"
+				_shrink_button_box(menu_button, 56.0, 26.0, 2.0)
+			else:
+				_shrink_button_box(menu_button, 48.0, 26.0, 2.0)
+			menu_button.clip_text = false
 		guard = 0
 		while _row_min_x() > budget + 0.5 and search_w > SEARCH_WIDTH_FLOOR + 0.5 and guard < 8:
 			search_w = maxf(SEARCH_WIDTH_FLOOR, search_w - 8.0)
@@ -2120,6 +2418,7 @@ func _clamp_row_to_bar() -> void:
 
 func _update_resources() -> void:
 	_ensure_resource_chips()
+	_update_national_stats()
 	var stockpile: Dictionary = {}
 	if ProductionManager != null:
 		var raw = ProductionManager.get("national_stockpile")
@@ -2180,6 +2479,9 @@ func _close_overlay_screens() -> void:
 	_close_screen("RetoolingWarningPopup")
 	_close_screen("FormationPickerPopup")
 	_close_screen("LeaderPickerPopup")
+	_close_screen("LeaderReplacementPickerPopup")
+	_close_screen("DomainDesignPopup")
+	_close_session_scrims()
 
 
 func _on_orders_pressed() -> void:
@@ -2356,10 +2658,12 @@ func set_living_player_nation(tag: String) -> Dictionary:
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("boot_living_player"):
 		var out: Dictionary = LeaderManager.boot_living_player(tag)
 		player_country_tag = str(out.get("player_tag", tag)).strip_edges().to_upper()
+		_update_national_stats(true)
 		return out
 	player_country_tag = tag.strip_edges().to_upper()
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("set_player_country_tag"):
 		LeaderManager.set_player_country_tag(player_country_tag)
+	_update_national_stats(true)
 	return {"ok": true, "player_tag": player_country_tag, "live": true}
 
 
@@ -2385,6 +2689,7 @@ func _on_save_load_completed(_slot_name: String) -> void:
 	_update_speed_buttons()
 	_update_date_time()
 	_update_resources()
+	_update_national_stats(true)
 	_update_direction()
 	for sname in [
 		"ProductionAssignmentScreen",
@@ -2594,6 +2899,18 @@ func _close_screen(screen_name: String) -> void:
 			break
 		_retire_named_screen(n)
 		guard += 1
+
+
+func _close_session_scrims() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	for child in tree.root.get_children():
+		if child == null or not is_instance_valid(child) or child.is_queued_for_deletion():
+			continue
+		var nn := str(child.name)
+		if nn.begins_with("EoaModalScrim"):
+			_retire_named_screen(child)
 
 
 func _toggle_root_popup(scene_name: String, scene_path: String, configure: Callable = Callable()) -> void:
@@ -2813,7 +3130,7 @@ func _on_help_pressed() -> void:
 		+ "• Click provinces to inspect ownership, logistics, and combat stats\n"
 		+ "• F10 — debug tools (map editor, borders, combat demo)\n"
 		+ "• L — supply overlay · R/T/C/Y — infra sub-layers · S — peak snow\n"
-		+ "• Menu — save/load and settings\n\n"
+		+ "• Menu — save/load, settings, and Notification Log\n\n"
 		+ "Ctrl+S quicksave · Ctrl+L quickload · Ctrl+Shift+S save browser · ESC closes most panels."
 	)
 	dlg.confirmed.connect(dlg.queue_free)

@@ -224,6 +224,9 @@ func _on_node_added(n: Node) -> void:
 
 func _hook_title(boot: Node) -> void:
 	_title_closed = false
+	# LivingTitleBoot is new after Return to Title. Drop a leftover briefing
+	# so `_process` cannot keep `_gate_map_input(true)` on the next MapRenderer.
+	_dismiss_briefing_for_session_reset()
 	if _boot_connected.has(boot):
 		return
 	_boot_connected[boot] = true
@@ -265,7 +268,19 @@ func _on_boot_closed(result: Dictionary) -> void:
 		_eval_now()
 
 
+func reset_session_for_new_game() -> void:
+	# Autoload survives change_scene. A leftover briefing / prompt / map-gate
+	# must not deafen the next MapRenderer after Return to Title.
+	_dismiss_briefing_for_session_reset()
+	_hide_prompt()
+	_hide_card()
+	_reset_session(false)
+	_title_closed = false
+	_loaded_save = false
+
+
 func _reset_session(keep_force: bool) -> void:
+	_dismiss_briefing_for_session_reset()
 	_confirm_skip = false
 	_dont_show = false
 	_flash_left = 0.0
@@ -297,7 +312,7 @@ func _process(delta: float) -> void:
 	# the button is up so that release cannot still-click the map.
 	var prompt_up := _prompt != null and is_instance_valid(_prompt) and _prompt.is_visible_in_tree()
 	var card_owns := _card_owns_pointer()
-	if prompt_up or card_owns or _briefing_active:
+	if prompt_up or card_owns or _briefing_is_holding_map():
 		_gate_map_input(true)
 	else:
 		_release_map_after_prompt()
@@ -318,12 +333,16 @@ func _process(delta: float) -> void:
 
 
 func _eval_now() -> void:
-	if _briefing_active:
-		return
 	if _end_screen_open() or _title_is_open():
 		_hide_card()
 		if _title_is_open():
 			_hide_prompt()
+			_dismiss_briefing_for_session_reset()
+		return
+	if _opening_posture_open():
+		_hide_card()
+		return
+	if _briefing_is_holding_map():
 		return
 	var snap := _snapshot_now()
 	if TutorialGuideDomain.should_show_prompt(snap, _progress) and not _prompt.visible and not _force_start:
@@ -534,7 +553,10 @@ func _center_prompt() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if _briefing_active:
+	if _briefing_active and not _briefing_is_holding_map():
+		_briefing_active = false
+		_release_map_after_prompt()
+	if _briefing_is_holding_map():
 		return
 	if _prompt != null and _prompt.is_visible_in_tree():
 		if _is_prompt_wheel(event):
@@ -1303,6 +1325,54 @@ func _end_screen_open() -> bool:
 	return false
 
 
+## Track 4B: hide the top-right guide while the Day-1 opening card is up
+## (1280×800 overlap). Restore via refresh_after_blocking_modal on close.
+func _opening_posture_open() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for n in tree.get_nodes_in_group("opening_decisions_panel"):
+		if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+			continue
+		if str(n.name).ends_with("_dying"):
+			continue
+		if n.has_method("is_open") and bool(n.call("is_open")):
+			return true
+		if n.has_method("is_holding_close_release") and bool(n.call("is_holding_close_release")):
+			return true
+	return false
+
+
+func refresh_after_blocking_modal() -> void:
+	_eval_now()
+
+
+func guide_card_visible() -> bool:
+	return _card != null and is_instance_valid(_card) and _card.visible and _card.is_visible_in_tree()
+
+
+func guide_card_global_rect() -> Rect2:
+	if not guide_card_visible():
+		return Rect2()
+	return _card.get_global_rect()
+
+
+func show_guide_card_for_test(title: String) -> void:
+	if _card == null:
+		return
+	var model := {
+		"visible": true,
+		"step_id": "welcome",
+		"title": title,
+		"body": "This is your country. The game is paused.",
+		"state": "active",
+		"p1_anchor": "top_right",
+	}
+	_present_card(model)
+	_place_card(model)
+	_card.visible = true
+
+
 func _title_is_open() -> bool:
 	if _title_closed:
 		return false
@@ -1870,6 +1940,44 @@ func _redraw_chrome() -> void:
 		_highlight.queue_redraw()
 	if _leader != null and _leader.visible:
 		_leader.queue_redraw()
+
+
+## True while Esc belongs to the guide (visible prompt or live briefing).
+## TopInfoBar's gated-MapRenderer Esc backup must not steal these.
+func is_holding_escape() -> bool:
+	if _prompt != null and is_instance_valid(_prompt) and _prompt.is_visible_in_tree():
+		return true
+	return _briefing_is_holding_map()
+
+
+func _briefing_is_holding_map() -> bool:
+	if not _briefing_active:
+		return false
+	if _briefing_panel == null or not is_instance_valid(_briefing_panel):
+		_briefing_active = false
+		return false
+	if _briefing_panel.has_method("is_open") and bool(_briefing_panel.call("is_open")):
+		return true
+	if _briefing_panel.has_method("is_holding_close_release") and bool(_briefing_panel.call("is_holding_close_release")):
+		return true
+	_briefing_active = false
+	return false
+
+
+func _dismiss_briefing_for_session_reset() -> void:
+	_briefing_active = false
+	_briefing_restore_unpause = false
+	if _briefing_panel != null and is_instance_valid(_briefing_panel):
+		var closed_cb := Callable(self, "_on_briefing_closed")
+		if _briefing_panel.has_signal("closed") and _briefing_panel.is_connected("closed", closed_cb):
+			_briefing_panel.disconnect("closed", closed_cb)
+		if _briefing_panel.has_method("force_dismiss"):
+			_briefing_panel.call("force_dismiss")
+		if not _briefing_panel.is_queued_for_deletion():
+			_briefing_panel.name = "HistoryBriefingPanel_dying"
+			_briefing_panel.queue_free()
+	_briefing_panel = null
+	_gate_map_input(false)
 
 
 # M1-B2 history briefing. Additive. Local UI only; no sim writes.

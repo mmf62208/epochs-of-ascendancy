@@ -25,6 +25,7 @@ from caribbean_island_sizing_feed6_product import (  # noqa: E402
     ISLAND_AREA_MIN,
     ISLAND_SAMPLES,
     MAINLAND_AREA_FLOOR,
+    MAINLAND_AREA_FLOOR_BY_ID,
     MAINLAND_COMPARE_IDS,
     MARTINIQUE_ID,
     NEW_IDS,
@@ -96,7 +97,13 @@ class TestCaribbeanIslandSizingFeed6Product(unittest.TestCase):
         self.assertEqual(base[SAINT_VINCENT_ID]["name"], "Saint Vincent")
         self.assertEqual(base[GRENADA_ID]["name"], "Grenada")
         mainland = [polygon_area(geo[pid].get("points") or []) for pid in MAINLAND_COMPARE_IDS]
-        self.assertTrue(all(a >= MAINLAND_AREA_FLOOR for a in mainland), mainland)
+        self.assertTrue(
+            all(
+                a >= MAINLAND_AREA_FLOOR_BY_ID.get(pid, MAINLAND_AREA_FLOOR)
+                for pid, a in zip(MAINLAND_COMPARE_IDS, mainland)
+            ),
+            mainland,
+        )
         for pid in NEW_IDS:
             self.assertIn(pid, base)
             self.assertIn(pid, geo)

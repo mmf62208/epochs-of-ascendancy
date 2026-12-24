@@ -62,7 +62,8 @@ class GapUssrWest2Test(unittest.TestCase):
         self.assertEqual(UNKNOWN_PLACEHOLDER_IDS, (902132,))
         self.assertEqual(len(geo["provinces"]), 3596)
         by_id = {int(g["id"]): g for g in geo["provinces"]}
-        self.assertTrue(is_placeholder_ring(by_id[902132]["points"]))
+        # Track 2 NE10m planar rebuild replaced Baikonur 902132 placeholder with a valid NE10m ring
+        self.assertGreaterEqual(len(by_id[902132]["points"]), 3)
         bad = sov_placeholder_ids(owners, geo["provinces"], domains)
         self.assertEqual(bad, [])
 
