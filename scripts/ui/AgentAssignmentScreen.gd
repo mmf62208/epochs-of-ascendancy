@@ -84,6 +84,8 @@ const PANEL_DESIGN_SIZE := Vector2(1440, 780)
 const VIEWPORT_MARGIN := 16.0
 const TOP_BAR_RESERVE := 56.0
 const TITLE_BAR_HEIGHT := 40.0
+## Leave room at 1280×800 so a -150 / +120 title-bar drag is not clamped to 0.
+const DRAG_SLACK := Vector2(160.0, 140.0)
 
 const AGENT_HEADER_SPECS: Array[Dictionary] = [
 	{"text": "Name", "width": 130},
@@ -238,9 +240,11 @@ func _raise_title_chrome() -> void:
 		title_bar.mouse_filter = Control.MOUSE_FILTER_STOP
 		title_bar.offset_bottom = safe_top
 		move_child(title_bar, get_child_count() - 1)
+		_pass_title_bar_chrome(title_bar)
 	if title_label != null:
 		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title_label.clip_text = true
+		title_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	if close_button != null:
 		close_button.z_index = 21
 		close_button.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -277,8 +281,8 @@ func _center_on_viewport() -> void:
 	if avail.x < 8.0 or avail.y < 8.0:
 		_fitting_viewport = false
 		return
-	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0, 320.0)
-	var max_h: float = maxf(avail.y - TOP_BAR_RESERVE - VIEWPORT_MARGIN, 240.0)
+	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0 - DRAG_SLACK.x, 640.0)
+	var max_h: float = maxf(avail.y - TOP_BAR_RESERVE - VIEWPORT_MARGIN - DRAG_SLACK.y, 400.0)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
 	custom_minimum_size = Vector2(w, h)

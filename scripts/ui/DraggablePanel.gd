@@ -29,6 +29,7 @@ func _ready() -> void:
 		z_index = 80
 	var handle := drag_handle if drag_handle != null else self
 	handle.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pass_title_bar_chrome(handle)
 	if not handle.gui_input.is_connected(_on_drag_input):
 		handle.gui_input.connect(_on_drag_input)
 	# Raise when clicking anywhere on the panel body (not only the title bar).
@@ -41,9 +42,27 @@ func _ready() -> void:
 	if bg != null:
 		bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	_harden_scroll_and_bars(self)
+	set_process_input(true)
 	set_process_unhandled_input(true)
 	if panel_resizable:
 		_ensure_resize_grip()
+
+
+func _pass_title_bar_chrome(handle: Control) -> void:
+	## Labels / HBoxes / margins on the title bar default to STOP and eat
+	## gui_input before the handle. PASS lets the handle start a drag; buttons
+	## stay STOP so Close still clicks.
+	if handle == null:
+		return
+	for child in handle.get_children():
+		if not (child is Control):
+			continue
+		var c := child as Control
+		if c is BaseButton:
+			c.mouse_filter = Control.MOUSE_FILTER_STOP
+			continue
+		c.mouse_filter = Control.MOUSE_FILTER_PASS
+		_pass_title_bar_chrome(c)
 
 
 func bring_to_front() -> void:
@@ -107,6 +126,9 @@ func _on_panel_raise_input(event: InputEvent) -> void:
 
 
 func _event_is_on_child_button() -> bool:
+	var pos := get_global_mouse_position()
+	if _button_at(self, pos):
+		return true
 	var vp := get_viewport()
 	if vp == null:
 		return false
@@ -119,6 +141,65 @@ func _event_is_on_child_button() -> bool:
 	return false
 
 
+func _button_at(n: Node, pos: Vector2) -> bool:
+	if n == null:
+		return false
+	if n is BaseButton:
+		var b := n as BaseButton
+		if b.is_visible_in_tree() and b.get_global_rect().has_point(pos):
+			return true
+	for child in n.get_children():
+		if _button_at(child, pos):
+			return true
+	return false
+
+
+func _title_bar_rect() -> Rect2:
+	var handle := drag_handle if drag_handle != null else self
+	if handle == null or not is_instance_valid(handle):
+		return get_global_rect()
+	var r: Rect2 = handle.get_global_rect()
+	if r.size.x < 8.0 or r.size.y < 8.0:
+		r = Rect2(global_position, Vector2(maxf(size.x, 80.0), 40.0))
+	return r
+
+
+func _point_on_title_bar(screen_pos: Vector2) -> bool:
+	return _title_bar_rect().has_point(screen_pos)
+
+
+func _mark_input_handled() -> void:
+	accept_event()
+	var vp := get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
+
+
+func _mouse_event_pos(event: InputEventMouse) -> Vector2:
+	## `_input` / `push_input` populate global_position in viewport space.
+	## gui_input `position` is local to the handle — prefer global_position.
+	var gp := event.global_position
+	if gp != Vector2.ZERO:
+		return gp
+	if event.position != Vector2.ZERO:
+		return event.position
+	return get_global_mouse_position()
+
+
+func _begin_title_drag(at: Vector2) -> void:
+	bring_to_front()
+	_pin_top_left_anchors()
+	_dragging = true
+	user_placed = true
+	_drag_offset = at - global_position
+
+
+func _apply_title_drag(at: Vector2) -> void:
+	user_placed = true
+	_pin_top_left_anchors()
+	global_position = _clamp_drag_position(at - _drag_offset)
+
+
 func _on_drag_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -129,27 +210,41 @@ func _on_drag_input(event: InputEvent) -> void:
 				if _event_is_on_child_button():
 					bring_to_front()
 					return
-				bring_to_front()
-				_pin_top_left_anchors()
-				_dragging = true
-				user_placed = true
-				_drag_offset = get_global_mouse_position() - global_position
-				accept_event()
-				var vp_p := get_viewport()
-				if vp_p != null:
-					vp_p.set_input_as_handled()
+				_begin_title_drag(_mouse_event_pos(mb))
+				_mark_input_handled()
 			else:
-				_dragging = false
-				accept_event()
+				if _dragging:
+					_dragging = false
+					_mark_input_handled()
 	elif event is InputEventMouseMotion and _dragging:
-		user_placed = true
-		_pin_top_left_anchors()
-		var next: Vector2 = get_global_mouse_position() - _drag_offset
-		global_position = _clamp_drag_position(next)
-		accept_event()
-		var vp := get_viewport()
-		if vp != null:
-			vp.set_input_as_handled()
+		_apply_title_drag(_mouse_event_pos(event as InputEventMouse))
+		_mark_input_handled()
+
+
+func _input(event: InputEvent) -> void:
+	## Title-bar Labels used to eat gui_input. `_input` starts a drag when the
+	## press is in the title rect (not Close) and keeps receiving motion after
+	## the cursor leaves the 40px bar — required for live 2D mouse drag.
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		var at := _mouse_event_pos(mb)
+		if mb.pressed:
+			if not visible or not is_visible_in_tree():
+				return
+			if _button_at(self, at):
+				return
+			if not _point_on_title_bar(at):
+				return
+			_begin_title_drag(at)
+			_mark_input_handled()
+		elif _dragging:
+			_dragging = false
+			_mark_input_handled()
+	elif event is InputEventMouseMotion and _dragging:
+		_apply_title_drag(_mouse_event_pos(event as InputEventMouse))
+		_mark_input_handled()
 
 
 func _clamp_drag_position(pos: Vector2) -> Vector2:

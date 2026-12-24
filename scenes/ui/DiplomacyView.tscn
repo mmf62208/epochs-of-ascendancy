@@ -2,11 +2,11 @@
 
 [ext_resource type="Script" path="res://scripts/ui/DiplomacyView.gd" id="1_diplo"]
 
-[node name="DiplomacyView" type="Panel"]
+[node name="DiplomacyView" type="Control"]
 visible = true
 mouse_filter = 0
 offset_right = 1040.0
-offset_bottom = 720.0
+offset_bottom = 620.0
 script = ExtResource("1_diplo")
 
 [node name="Background" type="ColorRect" parent="."]

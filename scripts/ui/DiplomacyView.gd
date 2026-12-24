@@ -1,6 +1,6 @@
 # scripts/ui/DiplomacyView.gd
 class_name DiplomacyView
-extends Panel
+extends DraggablePanel
 
 ## Diplomacy View
 ##
@@ -84,6 +84,9 @@ var _bilateral_filter: String = "ALL"  # ALL, SENT, RECEIVED
 
 func _ready() -> void:
 	set_meta("eoa_open_seq", Time.get_ticks_msec())
+	_ensure_drag_title_bar()
+	panel_resizable = false
+	super._ready()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	z_index = 100
@@ -101,6 +104,10 @@ func _ready() -> void:
 		_player_country = MapManager.get_player_country_tag_fallback()
 
 	title_label.text = "Diplomacy"
+	var drag_title := get_node_or_null("TitleBar/DragTitleLabel") as Label
+	if drag_title != null:
+		drag_title.text = "Diplomacy"
+		title_label.visible = false
 
 	_build_dynamic_ui()
 
@@ -1870,6 +1877,31 @@ func _build_future_relations_section(parent: VBoxContainer) -> void:
 
 const TOP_BAR_CLEARANCE := 44
 
+func _ensure_drag_title_bar() -> void:
+	var bar := get_node_or_null("TitleBar") as Control
+	if bar == null:
+		var hb := HBoxContainer.new()
+		hb.name = "TitleBar"
+		hb.mouse_filter = Control.MOUSE_FILTER_STOP
+		hb.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		hb.offset_left = 0.0
+		hb.offset_top = 0.0
+		hb.offset_right = 0.0
+		hb.offset_bottom = 40.0
+		hb.z_index = 20
+		var lbl := Label.new()
+		lbl.name = "DragTitleLabel"
+		lbl.text = "Diplomacy"
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+		hb.add_child(lbl)
+		add_child(hb)
+		bar = hb
+	drag_handle = bar
+	if margin != null:
+		margin.offset_top = 40.0
+
+
 func open_below_top_bar() -> void:
 	var rect := _compute_below_top_bar_rect()
 	visible = true
@@ -1878,10 +1910,11 @@ func open_below_top_bar() -> void:
 	position = Vector2(rect.position)
 	size = Vector2(rect.size)
 	custom_minimum_size = Vector2(mini(640, rect.size.x), mini(400, rect.size.y))
+	_ensure_drag_title_bar()
 
 
 func _clamp_below_top_bar() -> void:
-	if not visible or is_queued_for_deletion():
+	if not visible or is_queued_for_deletion() or user_placed:
 		return
 	var rect := _compute_below_top_bar_rect()
 	size = Vector2(rect.size)
@@ -1895,8 +1928,8 @@ func _compute_below_top_bar_rect() -> Rect2i:
 		var vp_size := tree.root.size
 		if vp_size.x >= 320 and vp_size.y >= 240:
 			host_size = vp_size
-	var max_w := maxi(320, host_size.x - 48)
-	var max_h := maxi(240, host_size.y - TOP_BAR_CLEARANCE - 16)
+	var max_w := maxi(320, host_size.x - 176)
+	var max_h := maxi(240, host_size.y - TOP_BAR_CLEARANCE - 156)
 	var w := mini(1040, max_w)
 	var h := mini(720, max_h)
 	var x := maxi(8, int((host_size.x - w) / 2))

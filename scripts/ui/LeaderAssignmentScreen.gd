@@ -136,8 +136,8 @@ func _fit_to_viewport() -> void:
 		return
 	grow_horizontal = Control.GROW_DIRECTION_END
 	grow_vertical = Control.GROW_DIRECTION_END
-	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0, min_panel_size.x)
-	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN, min_panel_size.y)
+	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0 - 160.0, min_panel_size.x)
+	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN - 140.0, min_panel_size.y)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
 	var left_x: float = PANEL_ORIGIN.x
@@ -161,6 +161,9 @@ func _fit_to_viewport() -> void:
 		close_button.offset_bottom = 34.0
 		close_button.z_index = 8
 	_pin_inner_full_rect()
+	var title_bar := get_node_or_null("TitleBar") as Control
+	if title_bar != null:
+		_pass_title_bar_chrome(title_bar)
 	_fitting_viewport = false
 	_layout_leader_columns()
 

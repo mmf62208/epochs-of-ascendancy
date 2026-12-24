@@ -34,6 +34,7 @@ grow_horizontal = 2
 [node name="TitleLabel" type="Label" parent="TitleBar"]
 layout_mode = 2
 size_flags_horizontal = 3
+mouse_filter = 1
 text = "Technology"
 
 [node name="CloseButton" type="Button" parent="TitleBar"]

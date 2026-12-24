@@ -83,7 +83,7 @@ func _run() -> void:
 	await _test_clock_in_viewport_and_clicks()
 	await _test_panels_block_map()
 	await _test_declare_war_modal_z_order()
-	await _test_agents_free_2d_drag()
+	await _test_real_title_bar_mouse_drag()
 	await _test_wasd_text_focus_only()
 
 
@@ -408,41 +408,106 @@ func _test_declare_war_modal_z_order() -> void:
 	await _flush()
 
 
-func _test_agents_free_2d_drag() -> void:
-	var agents := _instantiate_panel("AgentAssignmentScreen", "res://scenes/ui/AgentAssignmentScreen.tscn")
-	if agents == null:
-		return
-	await _flush()
-	if agents.has_method("set"):
-		agents.set("user_placed", true)
-	if not is_zero_approx(agents.anchor_left) or not is_zero_approx(agents.anchor_top) \
-			or not is_zero_approx(agents.anchor_right) or not is_zero_approx(agents.anchor_bottom):
-		_fail("Agents panel still uses non-top-left anchors (drag Y will fight layout)")
+func _title_drag_point(panel: Control) -> Vector2:
+	var bar := panel.get_node_or_null("TitleBar") as Control
+	var r: Rect2
+	if bar != null and bar.is_visible_in_tree():
+		r = bar.get_global_rect()
 	else:
-		_pass("Agents panel pinned TOP_LEFT for 2D drag")
-	var start: Vector2 = agents.global_position
-	if not agents.has_method("_clamp_drag_position"):
-		_fail("Agents/_clamp_drag_position missing")
-		agents.queue_free()
+		r = Rect2(panel.global_position, Vector2(maxf(panel.size.x, 80.0), 40.0))
+	var pt := Vector2(r.position.x + minf(96.0, r.size.x * 0.35), r.position.y + r.size.y * 0.5)
+	var close := panel.find_child("CloseButton", true, false) as Control
+	if close != null and close.get_global_rect().has_point(pt):
+		pt = Vector2(r.position.x + 36.0, r.position.y + r.size.y * 0.5)
+	return pt
+
+
+func _mouse_button_at(pt: Vector2, pressed: bool) -> InputEventMouseButton:
+	var mb := InputEventMouseButton.new()
+	mb.device = 0
+	mb.button_index = MOUSE_BUTTON_LEFT
+	mb.pressed = pressed
+	mb.position = pt
+	mb.global_position = pt
+	mb.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	return mb
+
+
+func _mouse_motion_to(pt: Vector2, rel: Vector2) -> InputEventMouseMotion:
+	var mv := InputEventMouseMotion.new()
+	mv.device = 0
+	mv.position = pt
+	mv.global_position = pt
+	mv.relative = rel
+	mv.button_mask = MOUSE_BUTTON_MASK_LEFT
+	return mv
+
+
+func _push_real_title_drag(panel: Control, delta: Vector2) -> void:
+	var vp := root.get_viewport()
+	if vp == null:
 		return
-	var want: Vector2 = start + Vector2(140.0, 110.0)
-	var got: Vector2 = agents.call("_clamp_drag_position", want)
-	var dx: float = got.x - start.x
-	var dy: float = got.y - start.y
-	if dx < 40.0:
-		_fail("Agents drag X blocked (delta_x=%.1f start=%s got=%s)" % [dx, str(start), str(got)])
-	elif dy < 40.0:
-		_fail("Agents drag Y blocked (delta_y=%.1f start=%s got=%s)" % [dy, str(start), str(got)])
-	else:
-		_pass("Agents drag free in X and Y (dx=%.1f dy=%.1f)" % [dx, dy])
-	agents.global_position = got
+	var start_pt := _title_drag_point(panel)
+	vp.warp_mouse(start_pt)
+	root.push_input(_mouse_motion_to(start_pt, Vector2.ZERO))
 	await process_frame
-	if absf(agents.global_position.x - got.x) > 2.0 or absf(agents.global_position.y - got.y) > 2.0:
-		_fail("Agents global_position did not keep the dragged XY %s → %s" % [str(got), str(agents.global_position)])
-	else:
-		_pass("Agents panel stayed at dragged XY")
-	agents.queue_free()
-	await _flush()
+	root.push_input(_mouse_button_at(start_pt, true))
+	await process_frame
+	var steps := 6
+	var i := 1
+	while i <= steps:
+		var t := float(i) / float(steps)
+		var pt := start_pt + delta * t
+		vp.warp_mouse(pt)
+		root.push_input(_mouse_motion_to(pt, delta / float(steps)))
+		await process_frame
+		i += 1
+	var end_pt := start_pt + delta
+	root.push_input(_mouse_button_at(end_pt, false))
+	await process_frame
+	await process_frame
+
+
+func _test_real_title_bar_mouse_drag() -> void:
+	var scenes: Array[Dictionary] = [
+		{"name": "AgentAssignmentScreen", "path": "res://scenes/ui/AgentAssignmentScreen.tscn"},
+		{"name": "ProductionAssignmentScreen", "path": "res://scenes/ui/ProductionAssignmentScreen.tscn"},
+		{"name": "TechnologyScreen", "path": "res://scenes/ui/TechnologyScreen.tscn"},
+	]
+	for spec in scenes:
+		var nm := str(spec["name"])
+		var panel := _instantiate_panel(nm, str(spec["path"]))
+		if panel == null:
+			continue
+		await _flush()
+		if panel.has_method("set"):
+			panel.set("user_placed", true)
+		if not is_zero_approx(panel.anchor_left) or not is_zero_approx(panel.anchor_top) \
+				or not is_zero_approx(panel.anchor_right) or not is_zero_approx(panel.anchor_bottom):
+			_fail("%s still uses non-top-left anchors (drag Y will fight layout)" % nm)
+		var cam_before := Vector2.ZERO
+		if _cam_target != null:
+			cam_before = _cam_target.position
+		var start: Vector2 = panel.global_position
+		await _push_real_title_drag(panel, Vector2(-150.0, 120.0))
+		var got: Vector2 = panel.global_position
+		var dx: float = got.x - start.x
+		var dy: float = got.y - start.y
+		if absf(dx) < 60.0:
+			_fail("%s real mouse-drag X blocked (dx=%.1f start=%s got=%s)" % [nm, dx, str(start), str(got)])
+		elif absf(dy) < 60.0:
+			_fail("%s real mouse-drag Y blocked (dy=%.1f start=%s got=%s)" % [nm, dy, str(start), str(got)])
+		else:
+			_pass("%s real mouse-drag X&Y (dx=%.1f dy=%.1f)" % [nm, dx, dy])
+		var cam_after := cam_before
+		if _cam_target != null:
+			cam_after = _cam_target.position
+		if cam_after.distance_to(cam_before) > 0.5:
+			_fail("%s title-bar drag leaked to camera (delta=%s)" % [nm, str(cam_after - cam_before)])
+		else:
+			_pass("%s title-bar drag camera drift 0.0" % nm)
+		panel.queue_free()
+		await _flush()
 
 
 func _test_wasd_text_focus_only() -> void:
