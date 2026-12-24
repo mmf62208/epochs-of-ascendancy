@@ -113,12 +113,26 @@ def supply_card_lines(state: Mapping[str, Any] | None, min_supply: float | None 
     else:
         line = "Supply %d%% · connected" % pct
     out = [line]
+    badge = supply_badge_for_state(state)
+    if badge:
+        out.append(badge)
     floor = capture_min_supply() if min_supply is None else float(min_supply)
     if supply + 0.0001 < floor:
         out.append(
             "Below %d%%: cannot capture empty hexes from here" % int(round(floor * 100.0))
         )
     return out
+
+
+def supply_badge_for_state(state: Mapping[str, Any] | None) -> str:
+    if not isinstance(state, Mapping) or not state:
+        return ""
+    kind = str(state.get("kind") or "").strip().lower()
+    encircled = bool(state.get("encircled")) or kind == "encircled"
+    pocket = bool(state.get("pocket")) or kind == "pocket"
+    if encircled or pocket:
+        return "ENCIRCLED / OUT OF SUPPLY"
+    return ""
 
 
 def _stockpile_clause(data: Mapping[str, Any]) -> str:
@@ -493,10 +507,15 @@ def build_unit_card_combat_strip_product(*, check_wiring: bool = True) -> Dict[s
     below = "Below %d%%: cannot capture empty hexes from here" % int(round(capture_min_supply() * 100.0))
     pocket_ok = pocket_lines == [
         "Supply 15% · POCKET: no friendly neighbouring hex",
+        "ENCIRCLED / OUT OF SUPPLY",
         below,
     ]
     thin_ok = thin_lines == ["Supply 75% · thin corridor (1 friendly neighbour)"] and below not in thin_lines
-    enc_ok = enc_lines[0] == "Supply 40% · ENCIRCLED" and below in enc_lines
+    enc_ok = (
+        enc_lines[0] == "Supply 40% · ENCIRCLED"
+        and "ENCIRCLED / OUT OF SUPPLY" in enc_lines
+        and below in enc_lines
+    )
     conn_ok = conn_lines == ["Supply 100% · connected"]
     air_skip = "Supply " not in "\n".join(
         lines_for({

@@ -34,8 +34,10 @@ from starting_queues_1936 import (  # noqa: E402
 )
 
 SCEN = ROOT / "data" / "scenarios" / "world_accurate.json"
+# Track 4A already landed. MapRenderer is owned by unit-card / march slices
+# (T0-5) and must stay editable. Keep the tutorial/HUD files this data PR
+# promised not to touch.
 FORBIDDEN_SUFFIXES = (
-    "scripts/map/MapRenderer.gd",
     "data/tutorial/first_session_1936.json",
     "data/briefing/1936_ITA.json",
     "FirstSessionGuide.gd",

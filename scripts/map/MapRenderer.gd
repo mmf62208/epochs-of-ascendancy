@@ -22089,6 +22089,16 @@ func _formation_type_blocks_land_open(fo: Object) -> bool:
 	return ft == Formation.TYPE_AIR_WING or ft == Formation.TYPE_FLEET or ft == Formation.TYPE_SPACE_WING
 
 
+func _unit_card_is_air(fo: Object, category_or_type: String = "") -> bool:
+	var cat := category_or_type.strip_edges().to_lower()
+	if cat == "air" or cat == "air_wing" or cat == "air_squadron" or cat == "air_group":
+		return true
+	if fo == null:
+		return false
+	var ft := str(fo.formation_type) if "formation_type" in fo else ""
+	return ft == Formation.TYPE_AIR_WING or ft == Formation.TYPE_AIR_SQUADRON or ft == Formation.TYPE_AIR_GROUP
+
+
 func _formation_is_fleet_counter(fo: Object) -> bool:
 	if fo == null:
 		return false
@@ -22690,9 +22700,17 @@ func _try_move_selected_unit_to_province(province: Province) -> bool:
 	var p_tag := _player_tag()
 	if p_tag.is_empty():
 		return false
-	# Only move own units onto own/controlled land (not enemy assault — that is Ctrl+click).
+	# Own land, or one hop into an adjacent undefended enemy province while at war.
 	if not _province_controlled_by(province, p_tag):
-		return false
+		if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+			return false
+		if typeof(FormationMovement) == TYPE_NIL:
+			return false
+		var hop_preview: Dictionary = FormationMovement.preview_own_land_march(
+			selected_formation_id, province.id, p_tag
+		)
+		if not bool(hop_preview.get("ok", false)) or not bool(hop_preview.get("capture_on_arrival", false)):
+			return false
 	var fid := selected_formation_id
 	var dest := province.id
 	if typeof(FormationMovement) == TYPE_NIL:
@@ -22727,9 +22745,10 @@ func _try_move_selected_unit_to_province(province: Province) -> bool:
 	var audio_mv := _audio_manager()
 	if audio_mv != null and audio_mv.has_method("notify_mv1_move_committed"):
 		audio_mv.call("notify_mv1_move_committed")
+	var march_verb := "Advance" if bool(res.get("capture_on_arrival", false)) else "March"
 	_show_inspector_toast(
-		"March · %d hop%s · arrives in %d day%s · unpause to walk · %s"
-		% [hops_n, "s" if hops_n != 1 else "", cal, "s" if cal != 1 else "", _province_display_name(province.id)],
+		"%s · %d hop%s · arrives in %d day%s · unpause to walk · %s"
+		% [march_verb, hops_n, "s" if hops_n != 1 else "", cal, "s" if cal != 1 else "", _province_display_name(province.id)],
 		5.0
 	)
 	_refresh_open_unit_card_for_selected()
@@ -23693,6 +23712,7 @@ func _show_unit_detail_popup(formation: Object) -> void:
 	RetrowaveTheme.style_progress_bar(fill_bar)
 	vbox.add_child(fill_bar)
 	var own_card: bool = _formation_is_player_tag(formation)
+	var is_air := _unit_card_is_air(formation, ftype)
 	var fight_row := HBoxContainer.new()
 	fight_row.add_theme_constant_override("separation", 6)
 	vbox.add_child(fight_row)
@@ -23703,7 +23723,12 @@ func _show_unit_detail_popup(formation: Object) -> void:
 		fight_btn.text = "Open fight"
 		fight_btn.focus_mode = Control.FOCUS_NONE
 		fight_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-		fight_btn.tooltip_text = "Start a multi-day land battle from this unit into an adjacent enemy."
+		if is_air:
+			fight_btn.tooltip_text = "Air wing status. Assign CAS to a land-fight region from this card — this is not a land division."
+		elif _formation_type_blocks_land_open(formation):
+			fight_btn.tooltip_text = "Fleet / air / space units do not start land battles from this card."
+		else:
+			fight_btn.tooltip_text = "Start a multi-day land battle from this unit into an adjacent enemy."
 		RetrowaveTheme.style_primary_button(fight_btn)
 		var fight_fid := fid
 		fight_btn.pressed.connect(func() -> void:
@@ -23717,7 +23742,7 @@ func _show_unit_detail_popup(formation: Object) -> void:
 			march_btn.text = "March… ●" if _march_dest_armed else "March…"
 			march_btn.focus_mode = Control.FOCUS_NONE
 			march_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-			march_btn.tooltip_text = "Arm the next click on own land as a march destination. Esc cancels. Right-click still pans."
+			march_btn.tooltip_text = "Arm the next click on own or undefended enemy land as a march destination. Esc cancels. Right-click still pans."
 			RetrowaveTheme.style_secondary_button(march_btn)
 			march_btn.pressed.connect(func() -> void:
 				_arm_unit_card_press_consume()
@@ -23795,7 +23820,7 @@ func _show_unit_detail_popup(formation: Object) -> void:
 					continue
 				# Training/refit, supply, and the low-Fill reason stay on-card.
 				# XP/plan/trench/Strength%/fuel chrome go to tooltip.
-				if rest_ln.begins_with("Training") or rest_ln.begins_with("Refit") or rest_ln.begins_with("Supply ") or rest_ln.begins_with("Below ") or rest_ln.begins_with("Fill "):
+				if rest_ln.begins_with("Training") or rest_ln.begins_with("Refit") or rest_ln.begins_with("Supply ") or rest_ln.begins_with("Below ") or rest_ln.begins_with("Fill ") or rest_ln.begins_with("ENCIRCLED") or rest_ln.begins_with("Reinforcement"):
 					lines.append(rest_ln)
 				else:
 					chrome_tips.append(rest_ln)
@@ -23935,7 +23960,9 @@ func _show_unit_detail_popup(formation: Object) -> void:
 		)
 		cmd_row.add_child(halt_btn)
 	if own_card and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_available_leaders"):
-		var avail: Array = LeaderManager.get_available_leaders(tag)
+		var avail: Array = []
+		if LeaderManager.has_method("get_available_leaders_for_formation"):
+			avail = LeaderManager.get_available_leaders_for_formation(tag, formation)
 		if avail.size() > 0:
 			var L: Variant = avail[0]
 			var lname := str(L.name) if L is Object and "name" in L else "leader"
@@ -23944,17 +23971,33 @@ func _show_unit_detail_popup(formation: Object) -> void:
 			as_btn.text = "Assign %s" % lname
 			as_btn.focus_mode = Control.FOCUS_NONE
 			as_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-			as_btn.tooltip_text = "Assign an unused leader of this tag."
+			as_btn.tooltip_text = "Assign an unused leader of this branch."
 			RetrowaveTheme.style_secondary_button(as_btn)
 			as_btn.pressed.connect(func() -> void:
 				_arm_unit_card_press_consume()
-				if formation != null and formation.has_method("assign_leader") and L is Object:
-					formation.assign_leader(L as Object)
+				var lid := ""
+				if L is Object and "leader_id" in L:
+					lid = str(L.leader_id)
+				if not lid.is_empty() and LeaderManager.has_method("assign_leader_to_formation"):
+					LeaderManager.assign_leader_to_formation(lid, fid)
 				_show_inspector_toast("Leader assigned · %s" % lname, 3.0)
 				_show_unit_detail_popup(formation)
 			)
 			cmd_row.add_child(as_btn)
-	var is_air := ftype == "air_wing" or ftype == "air_squadron" or ftype == "air_group"
+		else:
+			var none_btn := Button.new()
+			none_btn.name = "BtnAssignLeader"
+			var noun := "commander"
+			if LeaderManager.has_method("branch_commander_noun"):
+				noun = str(LeaderManager.branch_commander_noun(formation))
+			none_btn.text = "No free %s" % noun
+			none_btn.disabled = true
+			none_btn.focus_mode = Control.FOCUS_NONE
+			none_btn.tooltip_text = "No unused commander of this branch is free for field command."
+			RetrowaveTheme.style_secondary_button(none_btn)
+			cmd_row.add_child(none_btn)
+	if not is_air:
+		is_air = ftype == "air_wing" or ftype == "air_squadron" or ftype == "air_group"
 	if is_air and typeof(LeaderManager) != TYPE_NIL:
 		var air_rid := int(formation.get("assigned_region_id")) if "assigned_region_id" in formation else 0
 		if air_rid > 0 and LeaderManager.has_method("unassign_air_wing"):
@@ -24010,16 +24053,27 @@ func _show_unit_detail_popup(formation: Object) -> void:
 		)
 		stack_row.add_child(next_btn)
 
-	var hint := Label.new()
-	hint.name = "MarchHint"
-	hint.text = "Selected · click own land to March (N days on hover) · Esc clears"
-	hint.tooltip_text = "SELECTED · click own land to MARCH (arrives in N days on hover) · Ctrl+click enemy to ASSAULT · Esc clears. Right-click pans."
-	hint.autowrap_mode = TextServer.AUTOWRAP_OFF
-	hint.custom_minimum_size = Vector2(290, 0)
-	RetrowaveTheme.style_body_label(hint)
-	hint.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
-	hint.add_theme_font_size_override("font_size", 13)
-	vbox.add_child(hint)
+	if own_card and not is_air and not _formation_type_blocks_land_open(formation):
+		var hint := Label.new()
+		hint.name = "MarchHint"
+		hint.text = "Selected · click own land to March (N days on hover) · Esc clears"
+		hint.tooltip_text = "SELECTED · click own or undefended enemy land to MARCH (arrives in N days on hover) · Ctrl+click enemy to ASSAULT · Esc clears. Right-click pans."
+		hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+		hint.custom_minimum_size = Vector2(290, 0)
+		RetrowaveTheme.style_body_label(hint)
+		hint.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
+		hint.add_theme_font_size_override("font_size", 13)
+		vbox.add_child(hint)
+	elif not own_card:
+		var view_hint := Label.new()
+		view_hint.name = "ViewOnlyHint"
+		view_hint.text = "View only"
+		view_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+		view_hint.custom_minimum_size = Vector2(290, 0)
+		RetrowaveTheme.style_body_label(view_hint)
+		view_hint.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
+		view_hint.add_theme_font_size_override("font_size", 13)
+		vbox.add_child(view_hint)
 
 	panel.gui_input.connect(func(ev: InputEvent) -> void:
 		if ev is InputEventMouseButton and ev.pressed:
@@ -25996,6 +26050,12 @@ func _open_fight_block_reason(can_ok: bool, can_reason: String, enemy_pid: int) 
 		return open_fight_refuse_line("can_assault refused")
 	if why.begins_with("Not at war") and not why.contains("justify a war goal first"):
 		why = "%s — justify a war goal first" % why
+	if why == "Retake cooldown":
+		var left := 0
+		if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("retake_cooldown_days_left"):
+			left = int(BattleManager.retake_cooldown_days_left(enemy_pid))
+		if left > 0:
+			return "Retake cooldown — %d days left" % left
 	return why
 
 
@@ -26589,11 +26649,9 @@ func _show_open_fight_sheet(
 		_left_button_was_up = false
 	if info_panel != null and info_panel is CanvasItem:
 		(info_panel as CanvasItem).visible = false
-	# Unit card docks the same bottom-left as the Maginot sheet (Play: Open fight
-	# looked like a no-op because Division 0 stayed on top).
+	# Keep UnitDetailPopup visible; dock this sheet beside it so Open fight
+	# never stacks on the bottom-left unit card.
 	var unit_pop := ui.get_node_or_null("UnitDetailPopup")
-	if unit_pop != null:
-		unit_pop.queue_free()
 	var old := ui.get_node_or_null("OpenFightSheet")
 	if old != null:
 		# queue_free leaves the old sheet as OpenFightSheet until the frame ends,
@@ -26621,7 +26679,17 @@ func _show_open_fight_sheet(
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_detail_panel_flat(panel)
 	var vp := get_viewport().get_visible_rect().size if get_viewport() else Vector2(1280, 720)
-	panel.position = Vector2(18.0, maxf(64.0, vp.y - 420.0))
+	var sheet_x := 350.0
+	var sheet_y := maxf(64.0, vp.y - 420.0)
+	if unit_pop != null and unit_pop is Control:
+		var uc := unit_pop as Control
+		sheet_x = uc.position.x + maxf(uc.size.x, uc.custom_minimum_size.x) + 12.0
+		sheet_y = uc.position.y
+	if sheet_x + 360.0 > vp.x - 12.0:
+		sheet_x = maxf(12.0, (vp.x - 360.0) * 0.5)
+	if sheet_y + 240.0 > vp.y - 12.0:
+		sheet_y = maxf(64.0, vp.y - 252.0)
+	panel.position = Vector2(sheet_x, sheet_y)
 	ui.add_child(panel)
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 12)
@@ -26712,7 +26780,7 @@ func _show_open_fight_sheet(
 			vbox.add_child(warn)
 		var start_btn := Button.new()
 		start_btn.name = "BtnStartBattle"
-		start_btn.text = "Start battle"
+		start_btn.text = "Occupy" if kind == "empty" else "Start battle"
 		start_btn.focus_mode = Control.FOCUS_NONE
 		start_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 		if start_enabled and typeof(RetrowaveTheme) != TYPE_NIL:
@@ -26730,13 +26798,18 @@ func _show_open_fight_sheet(
 			_arm_unit_card_press_consume()
 			var assault: Dictionary = BattleManager.start_land_battle(start_tag, start_to, start_from, start_fid)
 			# Instant empty-hex capture is success but not a fight — no Hold/Withdraw.
-			if bool(assault.get("opened", false)):
+			var opened := bool(assault.get("opened", false))
+			var occupied := bool(assault.get("instant", false)) or bool(assault.get("success", false))
+			if opened or occupied:
 				_sync_land_battle_bubbles()
 				if is_instance_valid(panel):
 					panel.queue_free()
 				if formation != null:
 					_show_unit_detail_popup(formation)
-				_show_inspector_toast("Open fight · battle opened · Press/Hold/Withdraw on the unit card", 4.0)
+				if opened:
+					_show_inspector_toast("Open fight · battle opened · Press/Hold/Withdraw on the unit card", 4.0)
+				elif open_fight_start_shows_toast(assault):
+					_show_inspector_toast(open_fight_start_toast(assault), 3.2, open_fight_start_is_error(assault))
 			else:
 				if open_fight_start_shows_toast(assault):
 					_show_inspector_toast(open_fight_start_toast(assault), 3.2, open_fight_start_is_error(assault))
@@ -32504,6 +32577,18 @@ func _attach_unit_counter_chrome(counter: Node2D, ff: Object, nation_col: Color)
 	str_lab.position = Vector2(19, 3)
 	str_lab.z_index = 3
 	counter.add_child(str_lab)
+	if ff != null and typeof(UnitCardCombatStrip) != TYPE_NIL:
+		var oos_badge := str(UnitCardCombatStrip.supply_badge_for(ff))
+		if not oos_badge.is_empty():
+			var oos: Node2D = _UnitChipTextScr.new() as Node2D
+			oos.name = "SupplyBadge"
+			oos.set("text", "OOS")
+			oos.set("font_size", 8)
+			oos.set("font_color", Color(0.95, 0.32, 0.22, 1.0))
+			oos.position = Vector2(-20, -22)
+			oos.z_index = 5
+			counter.add_child(oos)
+			counter.set_meta("supply_badge", oos_badge)
 	var desig: Node2D = _UnitChipTextScr.new() as Node2D
 	desig.name = "Designation"
 	desig.set("text", _unit_counter_designation(ff))

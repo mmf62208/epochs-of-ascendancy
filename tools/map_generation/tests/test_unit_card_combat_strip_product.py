@@ -143,6 +143,7 @@ class TestUnitCardCombatStripProduct(unittest.TestCase):
             supply_card_lines({"kind": "pocket", "supply": 0.15, "friends": 0}),
             [
                 "Supply 15% · POCKET: no friendly neighbouring hex",
+                "ENCIRCLED / OUT OF SUPPLY",
                 "Below 50%: cannot capture empty hexes from here",
             ],
         )
@@ -154,6 +155,7 @@ class TestUnitCardCombatStripProduct(unittest.TestCase):
             supply_card_lines({"kind": "encircled", "supply": 0.40, "friends": 3}),
             [
                 "Supply 40% · ENCIRCLED",
+                "ENCIRCLED / OUT OF SUPPLY",
                 "Below 50%: cannot capture empty hexes from here",
             ],
         )

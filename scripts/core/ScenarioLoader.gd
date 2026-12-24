@@ -1145,6 +1145,8 @@ func load_scenario(scenario_name: String) -> bool:
 	# This makes "init actual starting stockpiles of equipment apply on load" real for units (not just lines).
 	# Uses country stock, falls back primary land OOB design, then national. Realistic per scenario data.
 	_equip_formations_from_country_stockpiles(data)
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("initialize_starting_unit_equipment_fill"):
+		ProductionManager.initialize_starting_unit_equipment_fill(0.91)
 	await _report_load_progress(0.48, "Equipped OOB formations from scenario stockpiles...")
 	scenario_loaded.emit()
 
@@ -2631,6 +2633,13 @@ func _equip_formations_from_country_stockpiles(data: Dictionary) -> void:
 		major_bits.append("%s land_equip=%d/%d design=%s" % [tag, ok, tot, sample_design])
 	if not major_bits.is_empty():
 		print("ScenarioLoader: Formation equip (land from stockpile) — %s" % ", ".join(major_bits))
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("initialize_starting_unit_equipment_fill"):
+		var fill_rep: Dictionary = ProductionManager.initialize_starting_unit_equipment_fill(0.91)
+		if int(fill_rep.get("units", 0)) > 0:
+			print(
+				"ScenarioLoader: Starting Fill%% initialized for %d land units (%d TOE keys)."
+				% [int(fill_rep.get("units", 0)), int(fill_rep.get("keys_credited", 0))]
+			)
 
 
 func _primary_land_designs_from_scenario(data: Dictionary) -> Dictionary:
