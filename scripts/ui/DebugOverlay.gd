@@ -813,7 +813,7 @@ func _build_ui() -> void:
 	harness_section.add_child(list_stock_btn)
 
 	var equip_all_btn := Button.new()
-	equip_all_btn.text = "🔧 Force equip/reinforce all formations from country stockpiles (connect OOB init to units; simulate reinforcement)"
+	equip_all_btn.text = "[FIX] Force equip/reinforce all formations from country stockpiles (connect OOB init to units; simulate reinforcement)"
 	equip_all_btn.pressed.connect(func():
 		if typeof(ProductionManager) != TYPE_NIL and typeof(LeaderManager) != TYPE_NIL and "formations" in LeaderManager:
 			var ecnt := 0
@@ -920,7 +920,7 @@ func _build_ui() -> void:
 	harness_section.add_child(set_carrier_navy_btn)
 
 	var evolve_doctrine_btn := Button.new()
-	evolve_doctrine_btn.text = "🔬 Agent/Research Evolve Doctrine (e.g. GER Army: expose blitz weakness -> unlock network-centric 2026 benefits or change with cost)"
+	evolve_doctrine_btn.text = "[SCI] Agent/Research Evolve Doctrine (e.g. GER Army: expose blitz weakness -> unlock network-centric 2026 benefits or change with cost)"
 	evolve_doctrine_btn.pressed.connect(func():
 		if typeof(LeaderManager) != TYPE_NIL and typeof(AgentManager) != TYPE_NIL:
 			# Simulate agent focus on reform
@@ -1352,7 +1352,7 @@ func _build_ui() -> void:
 	harness_section.add_child(mesh_toggle_btn)
 
 	var signal_graph_btn := Button.new()
-	signal_graph_btn.text = "📡 Signal Graph Visualizer (F11) — MapManager / day packages / panel routes"
+	signal_graph_btn.text = "[RAD] Signal Graph Visualizer (F11) — MapManager / day packages / panel routes"
 	signal_graph_btn.pressed.connect(func():
 		var script = load("res://scripts/debug/SignalGraphHarness.gd")
 		if script and script.has_method("toggle"):
@@ -2450,7 +2450,7 @@ func _build_ui() -> void:
 	harness_section.add_child(tech_force_label)
 
 	var force_techs_btn := Button.new()
-	force_techs_btn.text = "🔬 Force Key New Techs (cloning/sonic/nano/phaser/scanner/shield/tele/drone/power/cyber)"
+	force_techs_btn.text = "[SCI] Force Key New Techs (cloning/sonic/nano/phaser/scanner/shield/tele/drone/power/cyber)"
 	force_techs_btn.custom_minimum_size = Vector2(420, 26)
 	force_techs_btn.pressed.connect(func():
 		var ptag := _debug_player_country_tag()

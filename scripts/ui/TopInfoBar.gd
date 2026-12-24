@@ -1638,7 +1638,7 @@ class _StatPillGlyph extends Control:
 
 	func _init(p_kind: String) -> void:
 		kind = p_kind
-		custom_minimum_size = Vector2(11.0, 12.0)
+		custom_minimum_size = Vector2(12.0, 13.0)
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -1721,7 +1721,7 @@ func _load_scenario_national_stats_cache() -> void:
 func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text: String, val_label_name: String) -> Dictionary:
 	var pill := PanelContainer.new()
 	pill.name = pill_name
-	pill.custom_minimum_size = Vector2(74.0, 26.0)
+	pill.custom_minimum_size = Vector2(81.0, 29.0)
 	pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pill.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1730,14 +1730,14 @@ func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text
 	sb.border_color = Color("#2B3B54")
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 6.0
-	sb.content_margin_right = 6.0
-	sb.content_margin_top = 2.0
-	sb.content_margin_bottom = 2.0
+	sb.content_margin_left = 7.0
+	sb.content_margin_right = 7.0
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 3.0
 	pill.add_theme_stylebox_override("panel", sb)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 3)
+	hbox.add_theme_constant_override("separation", 4)
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.add_child(hbox)
@@ -1748,7 +1748,7 @@ func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text
 	var prefix := Label.new()
 	prefix.name = "PrefixLabel"
 	prefix.text = prefix_text
-	prefix.add_theme_font_size_override("font_size", 11)
+	prefix.add_theme_font_size_override("font_size", 12)
 	prefix.add_theme_color_override("font_color", Color("#94A3B8"))
 	prefix.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(prefix)
@@ -1756,7 +1756,7 @@ func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text
 	var val := Label.new()
 	val.name = val_label_name
 	val.text = "--%"
-	val.add_theme_font_size_override("font_size", 11)
+	val.add_theme_font_size_override("font_size", 12)
 	val.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(val)
 
@@ -1798,11 +1798,11 @@ func _apply_national_stats_layout(vp_w: float) -> void:
 	var show_pills := vp_w >= WIDTH_NARROW
 	_national_stats_container.visible = show_pills
 	_national_stats_container.add_theme_constant_override("separation", 4 if vp_w < WIDTH_COMPACT else 6)
-	var min_w := 70.0 if vp_w < WIDTH_COMPACT else 74.0
+	var min_w := 77.0 if vp_w < WIDTH_COMPACT else 81.0
 	if _stability_pill != null and is_instance_valid(_stability_pill):
-		_stability_pill.custom_minimum_size = Vector2(min_w, 26.0)
+		_stability_pill.custom_minimum_size = Vector2(min_w, 29.0)
 	if _war_support_pill != null and is_instance_valid(_war_support_pill):
-		_war_support_pill.custom_minimum_size = Vector2(min_w, 26.0)
+		_war_support_pill.custom_minimum_size = Vector2(min_w, 29.0)
 
 
 func _stability_color_for_value(pct: float) -> Color:

@@ -175,33 +175,22 @@ static func style_menu_panel(control: Control) -> void:
 static func style_progress_bar(bar: ProgressBar) -> void:
 	if bar == null:
 		return
-	var bg_tex := _load_tex("res://assets/graphics/ui/progress_bar_frame.png")
-	var fill_tex := _load_tex("res://assets/graphics/ui/progress_bar_fill.png")
-	if bg_tex != null:
-		var bg := StyleBoxTexture.new()
-		bg.texture = bg_tex
-		bg.texture_margin_left = 24
-		bg.texture_margin_right = 24
-		bg.texture_margin_top = 12
-		bg.texture_margin_bottom = 12
-		bg.content_margin_left = 4
-		bg.content_margin_right = 4
-		bg.content_margin_top = 2
-		bg.content_margin_bottom = 2
-		bar.add_theme_stylebox_override("background", bg)
-	if fill_tex != null:
-		var fill := StyleBoxTexture.new()
-		fill.texture = fill_tex
-		fill.texture_margin_left = 8
-		fill.texture_margin_right = 8
-		fill.texture_margin_top = 4
-		fill.texture_margin_bottom = 4
-		bar.add_theme_stylebox_override("fill", fill)
-	else:
-		var fill_flat := StyleBoxFlat.new()
-		fill_flat.bg_color = CYAN
-		fill_flat.set_corner_radius_all(2)
-		bar.add_theme_stylebox_override("fill", fill_flat)
+	# Crisp navy / cyan — no tan stipple textures (those read as noise at HUD scale).
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color("#0b1220")
+	bg.border_color = Color("#1e3a5f")
+	bg.set_border_width_all(1)
+	bg.set_corner_radius_all(3)
+	bg.content_margin_left = 3
+	bg.content_margin_right = 3
+	bg.content_margin_top = 2
+	bg.content_margin_bottom = 2
+	bar.add_theme_stylebox_override("background", bg)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = CYAN
+	fill.set_corner_radius_all(2)
+	bar.add_theme_stylebox_override("fill", fill)
+	bar.add_theme_color_override("font_color", TEXT_PRIMARY)
 
 
 static func style_detail_label(label: Label) -> void:

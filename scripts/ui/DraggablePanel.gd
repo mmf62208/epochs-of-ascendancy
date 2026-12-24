@@ -8,6 +8,7 @@ extends Control
 @export var drag_handle: Control = null
 @export var panel_resizable: bool = true
 @export var min_panel_size: Vector2 = Vector2(360, 320)
+const RESIZE_GRIP_PX := 16.0
 
 var _dragging := false
 var _drag_offset := Vector2.ZERO
@@ -276,8 +277,8 @@ func _ensure_resize_grip() -> void:
 		return
 	_resize_grip = Control.new()
 	_resize_grip.name = "ResizeGrip"
-	_resize_grip.custom_minimum_size = Vector2(18, 18)
-	_resize_grip.size = Vector2(18, 18)
+	_resize_grip.custom_minimum_size = Vector2(RESIZE_GRIP_PX, RESIZE_GRIP_PX)
+	_resize_grip.size = Vector2(RESIZE_GRIP_PX, RESIZE_GRIP_PX)
 	_resize_grip.mouse_filter = Control.MOUSE_FILTER_STOP
 	_resize_grip.mouse_default_cursor_shape = Control.CURSOR_FDIAGSIZE
 	_resize_grip.tooltip_text = "Drag to resize"
@@ -299,7 +300,10 @@ func _ensure_resize_grip() -> void:
 func _update_resize_grip_position() -> void:
 	if _resize_grip == null or not is_instance_valid(_resize_grip):
 		return
-	_resize_grip.position = Vector2(size.x - 18.0, size.y - 18.0)
+	var gw := clampf(RESIZE_GRIP_PX, 8.0, maxf(8.0, minf(size.x, size.y)))
+	_resize_grip.custom_minimum_size = Vector2(gw, gw)
+	_resize_grip.size = Vector2(gw, gw)
+	_resize_grip.position = Vector2(maxf(0.0, size.x - gw), maxf(0.0, size.y - gw))
 
 
 func _on_resize_grip_input(event: InputEvent) -> void:

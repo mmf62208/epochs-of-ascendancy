@@ -29,8 +29,21 @@ func _ready() -> void:
 
 
 func bind_province(pid: int) -> void:
+	var changed := pid != _pid
 	_pid = pid
+	if changed:
+		_reset_parent_scroll()
 	refresh()
+
+
+func _reset_parent_scroll() -> void:
+	var n: Node = get_parent()
+	while n != null:
+		if n is ScrollContainer:
+			(n as ScrollContainer).scroll_vertical = 0
+			(n as ScrollContainer).scroll_horizontal = 0
+			return
+		n = n.get_parent()
 
 
 func _on_province_selected(pid: int) -> void:
@@ -51,12 +64,18 @@ func _on_project_progress(_pid: int = -1, _proj: Variant = null, _delta: float =
 
 func _build_chrome() -> void:
 	var hdr := Label.new()
-	hdr.name = "ConstructionHeader"
+	hdr.name = "PlayerActionsHeader"
 	hdr.text = ProvincePanelLayout.PLAYER_ACTIONS_HEADER
-	hdr.add_theme_font_size_override("font_size", 14)
+	hdr.add_theme_font_size_override("font_size", 15)
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		hdr.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
 	add_child(hdr)
+	var rule := ColorRect.new()
+	rule.name = "PlayerActionsRule"
+	rule.custom_minimum_size = Vector2(0, 2)
+	rule.color = Color("#33e6ff") if typeof(RetrowaveTheme) == TYPE_NIL else RetrowaveTheme.CYAN
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(rule)
 	_status = Label.new()
 	_status.name = "ConstructionStatus"
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -118,7 +137,9 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	btn.custom_minimum_size = Vector2(88, 26)
+	var owned := bool(row.get("owned", true))
 	btn.disabled = not bool(row.get("enabled", false))
+	btn.visible = owned
 	btn.tooltip_text = reason if reason != "" else str(row.get("name", btn.text))
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_secondary_button(btn)
@@ -126,7 +147,8 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	btn.pressed.connect(func() -> void:
 		_on_build_pressed(province, kind)
 	)
-	box.add_child(btn)
+	if owned:
+		box.add_child(btn)
 	return box
 
 

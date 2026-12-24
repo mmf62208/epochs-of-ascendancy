@@ -463,7 +463,7 @@ func _apply_map_integration_hint() -> void:
 	if not current_data.map_legend_bbcode.is_empty():
 		parts.append(_strip_bbcode_tags(current_data.map_legend_bbcode))
 	slots_label.tooltip_text = "\n".join(parts) if not parts.is_empty() else ""
-	var footer := "Map: tooltips show research, factory gates, and 📡 Support/Radio on your provinces"
+	var footer := "Map: tooltips show research, factory gates, and [RAD] Support/Radio on your provinces"
 	if MapTechnologyContext.has_support_radio_bonuses(country_tag):
 		footer += " (bonuses active)"
 	if not current_data.map_legend_bbcode.is_empty():
@@ -551,7 +551,7 @@ func _domain_filter_tooltip_line(domain_id: String, counts: Dictionary) -> Strin
 		]
 	)
 	if domain_id == "support" and MapTechnologyContext.has_support_radio_bonuses(country_tag):
-		line += "\n📡 Active on map: planning boosts reinforcement; recon softens route interdiction."
+		line += "\n[RAD] Active on map: planning boosts reinforcement; recon softens route interdiction."
 	return line
 
 
@@ -683,7 +683,7 @@ func _populate_active_bar() -> void:
 		for i in range(6):
 			bar += "█" if i < filled else "░"
 		var domain := str(slot.get("domain", ""))
-		var prefix := "📡 " if domain == "support" else ""
+		var prefix := "[RAD] " if domain == "support" else ""
 		if eta > 0.0:
 			parts.append("%s%s %s %d%% ~%.0fd" % [prefix, slot.get("name", ""), bar, pct, eta])
 		else:
@@ -888,9 +888,9 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 		"compromised":
 			status_icon = "⚠ "
 		"locked":
-			status_icon = "🔒 "
+			status_icon = "[LOCK] "
 	if domain_id == "support":
-		status_icon = "📡 " + status_icon
+		status_icon = "[RAD] " + status_icon
 	title.text = "%s%s" % [status_icon, entry.get("name", "")]
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1089,7 +1089,7 @@ func _update_inspector() -> void:
 	var domain_id := str(info.get("domain", "")).to_lower()
 	var title_prefix := ""
 	if domain_id == "support":
-		title_prefix = "📡 "
+		title_prefix = "[RAD] "
 	# Headline: name + status (always visible above scroll).
 	inspector_title.text = "%s%s" % [title_prefix, str(info.get("name", ""))]
 	# Major benefit line (always visible under headline).

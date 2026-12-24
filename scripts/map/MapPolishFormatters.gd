@@ -2694,7 +2694,7 @@ static func basing_repair_weather_loop(basing_level: String = "port", precip: fl
 		"repair_org_rate": repair,
 		"refuel_rate": refuel,
 		"summary": label,
-		"bbcode": "%s🔧 Basing×wx[/color] %s— %s[/color]" % [COLOR_TECH, COLOR_MUTED, label],
+		"bbcode": "%s[FIX] Basing×wx[/color] %s— %s[/color]" % [COLOR_TECH, COLOR_MUTED, label],
 		"empty": level == "none",
 		"integration": ["basing", "weather"],
 	}
@@ -9360,7 +9360,7 @@ static func basing_repair_day(basing_level: String = "port", precip: float = 0.4
 		"score": score, "apply_queue": apply_queue,
 		"actions": [{"action_id": "basing_repair_day", "label": "Run basing repair day", "enabled": true}],
 		"summary": label, "plain": label,
-		"bbcode": "%s🔧 Basing repair day[/color] %s— %s[/color]" % [COLOR_HEADER, COLOR_MUTED, label],
+		"bbcode": "%s[FIX] Basing repair day[/color] %s— %s[/color]" % [COLOR_HEADER, COLOR_MUTED, label],
 		"empty": false, "integration": ["basing", "repair", "weather"],
 	}
 
@@ -22676,7 +22676,7 @@ static func tech_research_campaign_product(province_id: int = 1) -> Dictionary:
 		"recommendation": rec, "day_rows": day_rows, "apply_queue": apply_queue, "actions": actions,
 		"score": score, "tech_score": score, "province_id": province_id,
 		"summary": label, "plain": label,
-		"bbcode": "%s🔬 Tech research[/color] %s— %s[/color]" % [COLOR_HEADER, COLOR_MUTED, label],
+		"bbcode": "%s[SCI] Tech research[/color] %s— %s[/color]" % [COLOR_HEADER, COLOR_MUTED, label],
 		"empty": catalog_count <= 0,
 		"integration": ["tech_research_campaign_product", "tech_research_catalog", "tech_research_priority", "tech_research_field", "major_17", "tech", "research"],
 	}
@@ -22703,7 +22703,7 @@ static func execute_tech_research_step(step: String = "catalog", province_id: in
 	var score := float(row.get("score", product.get("score", 0.5)))
 	var apply_queue: Array = [{"action_id": leaf, "province_id": province_id, "score": score, "enabled": true, "label": str(row.get("label", s)), "step": s, "product_action": action_id}]
 	var label := "Execute tech research %s · leaf %s · score %.2f" % [s, leaf, score]
-	return {"step": s, "leaf_action": leaf, "action_id": action_id, "apply_queue": apply_queue, "score": score, "province_id": province_id, "summary": label, "plain": label, "bbcode": "%s🔬 Tech %s[/color] %s— %s[/color]" % [COLOR_HEADER, s, COLOR_MUTED, label], "empty": false, "ok": true, "integration": ["execute_tech_research_step", s, leaf]}
+	return {"step": s, "leaf_action": leaf, "action_id": action_id, "apply_queue": apply_queue, "score": score, "province_id": province_id, "summary": label, "plain": label, "bbcode": "%s[SCI] Tech %s[/color] %s— %s[/color]" % [COLOR_HEADER, s, COLOR_MUTED, label], "empty": false, "ok": true, "integration": ["execute_tech_research_step", s, leaf]}
 
 ## ---------------------------------------------------------------------------
 ## Next-320 diplomacy / tech advanced pillars (20)
@@ -26704,7 +26704,7 @@ static func tech_tree_branching_product(province_id: int = 1, era_year: int = 19
 		"actions": [{"action_id": "tech_tree_branching_product", "label": "Run tech tree branching product", "enabled": true}, {"action_id": "tech_tree_field", "label": "Recommended: field", "enabled": true}],
 		"era_year": year, "open_n": open_n, "branch_n": 6, "path_branch": "armor", "tech_n": 3,
 		"score": score, "tech_score": score, "province_id": province_id,
-		"summary": label, "plain": label, "bbcode": "[color=#80b0e0]🔬 Tech branching[/color] [color=#8899aa]%s[/color]" % label,
+		"summary": label, "plain": label, "bbcode": "[color=#80b0e0][SCI] Tech branching[/color] [color=#8899aa]%s[/color]" % label,
 		"empty": false, "integration": ["tech_tree_branching_product", "tech_tree_branches", "tech_tree_path", "tech_tree_field", "major_39", "phase5_depth"],
 	}
 

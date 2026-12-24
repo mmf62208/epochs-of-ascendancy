@@ -226,8 +226,8 @@ static func build_hover_tooltip(
 	if not strategic.is_empty():
 		body = body + "\n\n" + strategic if not body.is_empty() else strategic
 	if chip.is_empty():
-		return body
-	return chip + "\n" + body
+		return UiSafeGlyphs.cap_tooltip_lines(UiSafeGlyphs.sanitize(body), UiSafeGlyphs.HOVER_MAX_LINES)
+	return UiSafeGlyphs.cap_tooltip_lines(UiSafeGlyphs.sanitize(chip + "\n" + body), UiSafeGlyphs.HOVER_MAX_LINES)
 
 
 static func build_inspector_text(
@@ -916,7 +916,7 @@ static func _bbcode_inner(text: String) -> String:
 
 static func _tokens_contain_tech_marker(tokens: PackedStringArray) -> bool:
 	for tok in tokens:
-		if "📡" in tok or "🔬" in tok:
+		if "[RAD]" in tok or "[SCI]" in tok:
 			return true
 	return false
 
@@ -961,14 +961,14 @@ static func _reserve_technology_chip_in_shown(
 	if country_tag.is_empty() or not MapTechnologyContext.country_has_map_technology(country_tag):
 		return
 	for tok in shown:
-		if "📡" in tok or "🔬" in tok:
+		if "[RAD]" in tok or "[SCI]" in tok:
 			return
 	var chip := MapTechnologyContext.build_technology_hover_chip(country_tag)
 	if chip.is_empty():
 		return
 	for i in range(ordered.size() - 1, -1, -1):
 		var tok := ordered[i]
-		if "📡" in tok or "🔬" in tok:
+		if "[RAD]" in tok or "[SCI]" in tok:
 			chip = tok
 			break
 	if shown.size() < max_tokens:
@@ -1145,7 +1145,7 @@ static func build_tooltip_mode_chip_for_state(
 			if not assign_chip.is_empty():
 				var has_eng_tok := false
 				for tok in tokens:
-					if "🔧" in tok or "STATION" in tok or " div" in tok:
+					if "[FIX]" in tok or "STATION" in tok or " div" in tok:
 						has_eng_tok = true
 						break
 				if not has_eng_tok:
@@ -1281,14 +1281,14 @@ static func build_tooltip_mode_chip_for_state(
 			or "◎" in tok
 			or "Compare" in tok
 			or "Selected" in tok
-			or "📡" in tok
-			or "🔬" in tok
-			or "🔧" in tok
+			or "[RAD]" in tok
+			or "[SCI]" in tok
+			or "[FIX]" in tok
 			or "URGENT" in tok
 			or "weak" in tok
 			or "STATION" in tok
 			or "div" in tok
-			or "🔒" in tok
+			or "[LOCK]" in tok
 			or "locked" in tok
 			or "📉" in tok
 			or "🏔" in tok
@@ -1364,9 +1364,9 @@ static func _reserve_relocate_chip_in_shown(
 			or "+%d" in shown[replace_idx]
 			or "Compare" in shown[replace_idx]
 			or "Selected" in shown[replace_idx]
-			or "🔧" in shown[replace_idx]
-			or ("📡" in shown[replace_idx] and "↗" in chip)
-			or ("🔬" in shown[replace_idx] and "↗" in chip)
+			or "[FIX]" in shown[replace_idx]
+			or ("[RAD]" in shown[replace_idx] and "↗" in chip)
+			or ("[SCI]" in shown[replace_idx] and "↗" in chip)
 		):
 			replace_idx -= 1
 		if replace_idx < 0:
@@ -1447,7 +1447,7 @@ static func _reserve_production_profile_chip_in_shown(
 			or "+%d" in shown[replace_idx]
 			or "Compare" in shown[replace_idx]
 			or "Selected" in shown[replace_idx]
-			or ("📡" in shown[replace_idx] and "↗" not in chip)
+			or ("[RAD]" in shown[replace_idx] and "↗" not in chip)
 		):
 			replace_idx -= 1
 		if replace_idx >= 0:
@@ -1497,13 +1497,13 @@ static func _reserve_build_eligibility_chip_in_shown(
 		"lock" in chip.to_lower()
 		or "📉" in chip
 		or "🏔" in chip
-		or "🔒" in chip
+		or "[LOCK]" in chip
 	)
 	if not is_warn and "OK" in chip and not has_locked:
 		return
 	for tok in shown:
 		if (
-			"🔒" in tok
+			"[LOCK]" in tok
 			or "lock[/color]" in tok
 			or "📉" in tok
 			or "🏔" in tok
@@ -1514,7 +1514,7 @@ static func _reserve_build_eligibility_chip_in_shown(
 	for i in range(ordered.size() - 1, -1, -1):
 		var tok := ordered[i]
 		if (
-			"🔒" in tok
+			"[LOCK]" in tok
 			or "📉" in tok
 			or "🏔" in tok
 			or "lock[/color]" in tok
@@ -1532,8 +1532,8 @@ static func _reserve_build_eligibility_chip_in_shown(
 			or "+%d" in shown[replace_idx]
 			or "Compare" in shown[replace_idx]
 			or "Selected" in shown[replace_idx]
-			or ("📡" in shown[replace_idx] and is_warn)
-			or ("🔬" in shown[replace_idx] and is_warn)
+			or ("[RAD]" in shown[replace_idx] and is_warn)
+			or ("[SCI]" in shown[replace_idx] and is_warn)
 		):
 			replace_idx -= 1
 		if replace_idx < 0:
@@ -1553,14 +1553,14 @@ static func _reserve_engineer_assignment_chip_in_shown(
 	if not province_shows_engineer_map_chip(province, bd):
 		return
 	for tok in shown:
-		if "🔧" in tok:
+		if "[FIX]" in tok:
 			return
 	var chip := build_engineer_map_chip_bbcode(province, bd)
 	if chip.is_empty():
 		return
 	for i in range(ordered.size() - 1, -1, -1):
 		var tok := ordered[i]
-		if "🔧" in tok:
+		if "[FIX]" in tok:
 			chip = tok
 			break
 	if shown.size() < max_tokens:
@@ -1571,7 +1571,7 @@ static func _reserve_engineer_assignment_chip_in_shown(
 			"📅" in shown[replace_idx]
 			or "+%d" in shown[replace_idx]
 			or "Compare" in shown[replace_idx]
-			or ("📡" in shown[replace_idx] and "🔧" not in shown[replace_idx])
+			or ("[RAD]" in shown[replace_idx] and "[FIX]" not in shown[replace_idx])
 		):
 			replace_idx -= 1
 		if replace_idx < 0:
@@ -1613,7 +1613,7 @@ static func _reserve_trade_flow_chip_in_shown(
 			"📅" in shown[replace_idx]
 			or "+%d" in shown[replace_idx]
 			or "Compare" in shown[replace_idx]
-			or ("📡" in shown[replace_idx] and "trade" not in shown[replace_idx])
+			or ("[RAD]" in shown[replace_idx] and "trade" not in shown[replace_idx])
 		):
 			replace_idx -= 1
 		if replace_idx < 0:
@@ -1640,19 +1640,19 @@ static func _supply_role_label(role: String) -> String:
 		"infra_repair":
 			return "⚙ ring: repair winning"
 		"infra_repair_engineers":
-			return "⚙ repair winning · 🔧 engineers"
+			return "⚙ repair winning · [FIX] engineers"
 		"infra_duel_even":
 			return "⚙ ring: duel even"
 		"depot_sabotage":
 			return "⛟ ring: depot hit"
 		"engineers_stationed":
-			return "🔧 engineers on station"
+			return "[FIX] engineers on station"
 		"engineers_needed":
-			return "🔧 engineers URGENT (sabotage winning)"
+			return "[FIX] engineers URGENT (sabotage winning)"
 		"engineers_recommended":
-			return "🔧 engineers recommended"
+			return "[FIX] engineers recommended"
 		"engineers_insufficient":
-			return "🔧 engineers weak (add more)"
+			return "[FIX] engineers weak (add more)"
 		_:
 			return role
 
@@ -1682,19 +1682,19 @@ static func _supply_role_icon(role: String) -> String:
 		"infra_repair":
 			return "⚙"
 		"infra_repair_engineers":
-			return "⚙🔧"
+			return "⚙[FIX]"
 		"infra_duel_even":
 			return "⚙"
 		"depot_sabotage":
 			return "⛟"
 		"engineers_stationed":
-			return "🔧"
+			return "[FIX]"
 		"engineers_needed":
-			return "🔧!"
+			return "[FIX]!"
 		"engineers_recommended":
-			return "🔧◎"
+			return "[FIX]◎"
 		"engineers_insufficient":
-			return "🔧+"
+			return "[FIX]+"
 		_:
 			return "·"
 
@@ -1800,7 +1800,7 @@ static func build_overlay_layers_summary_bbcode(
 		layers.append("%s● supply fill[/color]" % COLOR_EFFECTIVE)
 	var tech_preview: Dictionary = MapTechnologyContext.get_build_mode_preview(player_tag)
 	if bool(tech_preview.get("active", false)):
-		layers.append("%s🔬 build (planned)[/color]" % COLOR_TECH)
+		layers.append("%s[SCI] build (planned)[/color]" % COLOR_TECH)
 	if layers.is_empty():
 		return ""
 	var stack := " → ".join(layers)
@@ -1833,14 +1833,14 @@ static func build_layers_symbol_key_bbcode(
 	if supply_overlay_active:
 		key += " · ● L fill · rings: red/amber/orange/teal"
 		if not country_tag.is_empty() and MapTechnologyContext.has_support_radio_bonuses(country_tag):
-			key += " · 📡 cyan tint on your provinces"
+			key += " · [RAD] cyan tint on your provinces"
 	if n_dual > 0:
 		key += " · ⚑◎ both"
 	var pressure := build_agent_pressure_legend_fragment(country_tag)
 	if not pressure.is_empty():
 		key += " · " + pressure
 	if not country_tag.is_empty() and MapTechnologyContext.has_support_radio_bonuses(country_tag):
-		key += " · 📡 Support/Radio"
+		key += " · [RAD] Support/Radio"
 	return key + "[/color]"
 
 
@@ -1866,7 +1866,7 @@ static func build_compact_layers_summary_bbcode(
 	if supply_overlay_active:
 		parts.append("%s●L[/color]" % COLOR_EFFECTIVE)
 	if not country_tag.is_empty() and MapTechnologyContext.has_support_radio_bonuses(country_tag):
-		parts.append("%s📡[/color]" % COLOR_TECH)
+		parts.append("%s[RAD][/color]" % COLOR_TECH)
 	if parts.is_empty():
 		return ""
 	var line := "  ·  ".join(parts)
@@ -1918,7 +1918,7 @@ static func build_supply_multi_overlay_block_bbcode(
 		and MapTechnologyContext.has_support_radio_bonuses(player_tag)
 		and (contested_count > 0 or agent_network_count > 0)
 	):
-		header += "\n%s📡 Support/Radio — planning/recon on your routes (hover owned provinces).[/color]" % COLOR_TECH
+		header += "\n%s[RAD] Support/Radio — planning/recon on your routes (hover owned provinces).[/color]" % COLOR_TECH
 	var pressure_frag := build_agent_pressure_legend_fragment(player_tag)
 	if not pressure_frag.is_empty() and agent_network_count > 0:
 		header += "\n%sDaily pressure: %s[/color]" % [COLOR_MUTED, pressure_frag]
@@ -1945,9 +1945,9 @@ static func build_map_supply_mode_hint_plain(
 	if selected_province_id >= 0:
 		bits.append("⚔ compare via ○ neighbors")
 	if not country_tag.is_empty() and MapTechnologyContext.has_support_radio_bonuses(country_tag):
-		bits.append("📡 Support/Radio on routes")
-	bits.append("🔧 engineers on L rings")
-	bits.append("🏭 build locks on factory provinces (📉 dev · 🏔 terrain · 🔒 tech)")
+		bits.append("[RAD] Support/Radio on routes")
+	bits.append("[FIX] engineers on L rings")
+	bits.append("🏭 build locks on factory provinces (📉 dev · 🏔 terrain · [LOCK] tech)")
 	var date_compact := GameDateDisplay.format_map_date_compact()
 	if not date_compact.is_empty():
 		bits.append("📅 %s" % date_compact)
@@ -1991,24 +1991,24 @@ static func build_province_situation_tags(province: Province) -> String:
 		)
 		var radio := MapTechnologyContext.has_support_radio_bonuses(tag)
 		if researching and radio:
-			tags.append("%s🔬📡[/color]" % COLOR_TECH)
+			tags.append("%s[SCI][RAD][/color]" % COLOR_TECH)
 		elif researching:
-			tags.append("%s🔬[/color]" % COLOR_TECH)
+			tags.append("%s[SCI][/color]" % COLOR_TECH)
 		elif radio:
 			var chip := MapTechnologyContext.build_support_radio_compact_chip(tag)
-			tags.append(chip if not chip.is_empty() else "%s📡[/color]" % COLOR_TECH)
+			tags.append(chip if not chip.is_empty() else "%s[RAD][/color]" % COLOR_TECH)
 		var bd_tag := _infra_repair_breakdown(province)
 		if has_engineers_stationed(bd_tag):
 			var eng_n := float(bd_tag.get("engineer_brigades", 0.0))
-			tags.append("%s🔧%.1f[/color]" % [COLOR_TECH, eng_n])
+			tags.append("%s[FIX]%.1f[/color]" % [COLOR_TECH, eng_n])
 		elif province_shows_engineer_assignment_chip(province, bd_tag):
 			var lvl := get_engineer_guidance_level(province, bd_tag)
 			if lvl == "critical":
-				tags.append("%s🔧![/color]" % COLOR_WARN)
+				tags.append("%s[FIX]![/color]" % COLOR_WARN)
 			elif lvl == "present_insufficient":
-				tags.append("%s🔧weak[/color]" % COLOR_WARN)
+				tags.append("%s[FIX]weak[/color]" % COLOR_WARN)
 			elif lvl == "recommended":
-				tags.append("%s🔧assign[/color]" % COLOR_TECH)
+				tags.append("%s[FIX]assign[/color]" % COLOR_TECH)
 	return "".join(tags)
 
 
@@ -2088,7 +2088,7 @@ static func build_supply_overlay_quick_key_bbcode(
 	if n_dual > 0:
 		tail += " · " + COLOR_WARN + "⚑◎[/color] %d both" % n_dual
 	if not country_tag.is_empty() and MapTechnologyContext.has_support_radio_bonuses(country_tag):
-		tail += " · " + COLOR_TECH + "📡[/color] Support/Radio active"
+		tail += " · " + COLOR_TECH + "[RAD][/color] Support/Radio active"
 	return "[color=#8899aa]Quick key (L):[/color] " + parts + tail
 
 
@@ -2208,7 +2208,7 @@ static func build_supply_legend_bbcode(
 	)
 	if not player_tag.is_empty() and MapTechnologyContext.has_support_radio_bonuses(player_tag):
 		lines.append(
-			"  [color=#6ec8ff]📡 cyan tint[/color] = your province with Support/Radio (planning/recon on routes)"
+			"  [color=#6ec8ff][RAD] cyan tint[/color] = your province with Support/Radio (planning/recon on routes)"
 		)
 	lines.append(
 		"[color=#8899aa]Hover chips: [/color]"
@@ -2220,22 +2220,22 @@ static func build_supply_legend_bbcode(
 	)
 	lines.append(
 		"[color=#8899aa]Tech chips: [/color]"
-		+ "[color=#6ec8ff]📡[/color] Support/Radio (planning/recon on routes) · "
-		+ "[color=#6ec8ff]🔬[/color] active research — reserved in crowded overlays"
+		+ "[color=#6ec8ff][RAD][/color] Support/Radio (planning/recon on routes) · "
+		+ "[color=#6ec8ff][SCI][/color] active research — reserved in crowded overlays"
 	)
 	lines.append(
 		"[color=#8899aa]Engineers: [/color]"
-		+ "[color=#5ae6b8]🔧[/color] = brigades boosting repair · "
-		+ "[color=#ff9a6e]🔧 URGENT[/color] = sabotage winning · "
-		+ "[color=#6ec8ff]🔧 assign[/color] = recommended · "
-		+ "[color=#ffb85a]🔧 weak[/color] = present but insufficient · "
+		+ "[color=#5ae6b8][FIX][/color] = brigades boosting repair · "
+		+ "[color=#ff9a6e][FIX] URGENT[/color] = sabotage winning · "
+		+ "[color=#6ec8ff][FIX] assign[/color] = recommended · "
+		+ "[color=#ffb85a][FIX] weak[/color] = present but insufficient · "
 		+ "Shift+click moves an engineer division · inspector Deploy cycles divisions"
 	)
 	lines.append(
 		"[color=#8899aa]Build: [/color]"
 		+ "[color=#ffb85a]📉[/color] dev tier · "
 		+ "[color=#ffb85a]🏔[/color] terrain · "
-		+ "[color=#ffb85a]🔒[/color] tech · "
+		+ "[color=#ffb85a][LOCK][/color] tech · "
 		+ "[color=#ffb85a]🏭[/color] factory · "
 		+ "[color=#ffb85a]↗ Name[/color] = recommended relocate province · "
 		+ "chips stay visible on L / agent / contested overlays"
@@ -2770,7 +2770,7 @@ static func build_engineer_map_chip_bbcode(province: Province, bd: Dictionary) -
 	if chip.is_empty():
 		chip = build_engineer_hover_chip_bbcode(province, bd)
 	if chip.is_empty() and province_needs_engineer_assignment(province, bd):
-		chip = "%s🔧 no engineers[/color]" % COLOR_WARN
+		chip = "%s[FIX] no engineers[/color]" % COLOR_WARN
 	return chip
 
 
@@ -2983,11 +2983,11 @@ static func build_engineer_assignment_chip_bbcode(province: Province, bd: Dictio
 	var level := get_engineer_guidance_level(province, bd)
 	match level:
 		"critical":
-			return "%s🔧 URGENT[/color]" % COLOR_WARN
+			return "%s[FIX] URGENT[/color]" % COLOR_WARN
 		"recommended":
-			return "%s🔧 assign[/color]" % COLOR_TECH
+			return "%s[FIX] assign[/color]" % COLOR_TECH
 		"present_insufficient":
-			return "%s🔧 weak[/color]" % COLOR_WARN
+			return "%s[FIX] weak[/color]" % COLOR_WARN
 		"present":
 			return build_engineer_hover_chip_bbcode(province, bd)
 		_:
@@ -3088,10 +3088,10 @@ static func build_engineer_divisions_at_province_bbcode(
 		for entry in divs:
 			names.append(str(entry.get("display_name", entry.get("formation_id", "?"))))
 		lines.append(
-			"%s  🔧 Divisions on station: %s[/color]" % [COLOR_TECH, ", ".join(names)]
+			"%s  [FIX] Divisions on station: %s[/color]" % [COLOR_TECH, ", ".join(names)]
 		)
 	else:
-		lines.append("%s  🔧 Engineer divisions in this province[/color]" % COLOR_TECH)
+		lines.append("%s  [FIX] Engineer divisions in this province[/color]" % COLOR_TECH)
 		for entry in divs:
 			var eng := float(entry.get("engineer_brigades", 0.0))
 			lines.append(
@@ -3209,9 +3209,9 @@ static func build_engineer_hover_chip_bbcode(province: Province, bd: Dictionary)
 		div_n = MapManager.get_engineer_divisions_at_province(province.id, tag).size()
 	if div_n > 0:
 		if share >= 8:
-			return "%s🔧 %d div · +%.2f/d (%d%%)[/color]" % [COLOR_TECH, div_n, bonus, share]
-		return "%s🔧 %d div · +%.2f/d[/color]" % [COLOR_TECH, div_n, bonus]
-	return "%s🔧 %.1f eng · +%.2f/d (%d%%)[/color]" % [COLOR_TECH, eng_n, bonus, share]
+			return "%s[FIX] %d div · +%.2f/d (%d%%)[/color]" % [COLOR_TECH, div_n, bonus, share]
+		return "%s[FIX] %d div · +%.2f/d[/color]" % [COLOR_TECH, div_n, bonus]
+	return "%s[FIX] %.1f eng · +%.2f/d (%d%%)[/color]" % [COLOR_TECH, eng_n, bonus, share]
 
 
 static func build_engineer_presence_section_bbcode(
@@ -3227,7 +3227,7 @@ static func build_engineer_presence_section_bbcode(
 	var without := repair_rate_without_engineers(bd)
 	var cap := MapManager.INFRA_REPAIR_ENGINEER_CAP if typeof(MapManager) != TYPE_NIL else 0.28
 	var lines: PackedStringArray = []
-	lines.append("%s── 🔧 Engineers ──[/color]" % COLOR_HEADER)
+	lines.append("%s── [FIX] Engineers ──[/color]" % COLOR_HEADER)
 	var div_block := build_engineer_divisions_at_province_bbcode(
 		province, str(bd.get("country_tag", country_tag_for_province(province))), compact,
 	)
@@ -3293,7 +3293,7 @@ static func build_repair_contributions_glance_bbcode(bd: Dictionary) -> String:
 	var tech := float(bd.get("tech_focus_bonus", 0.0))
 	if eng > 0.001:
 		var share := int(round(engineer_repair_share_percent(bd)))
-		parts.append("🔧 +%.2f (%.1f brg, %d%%)" % [eng, eng_n, share])
+		parts.append("[FIX] +%.2f (%.1f brg, %d%%)" % [eng, eng_n, share])
 	if absf(stab) > 0.001:
 		parts.append("stability %+.2f" % stab)
 	if tech > 0.001:
@@ -3412,7 +3412,7 @@ static func build_pressure_status_chip_row_bbcode(province: Province) -> String:
 			if winner == "repair":
 				var eng_n := float(bd.get("engineer_brigades", 0.0))
 				if eng_n >= 0.05:
-					return "%s⬆ REP WIN · +%.1f/d · 🔧%.0f[/color]" % [COLOR_TECH, rate, eng_n]
+					return "%s⬆ REP WIN · +%.1f/d · [FIX]%.0f[/color]" % [COLOR_TECH, rate, eng_n]
 				return "%s⬆ REP WIN · +%.1f/d[/color]" % [COLOR_TECH, rate]
 			if chip > 0:
 				return "%s⚖ EVEN · 0/d[/color]" % COLOR_TECH
@@ -3420,7 +3420,7 @@ static func build_pressure_status_chip_row_bbcode(province: Province) -> String:
 		"RECOVERING":
 			var eng_r := float(bd.get("engineer_brigades", 0.0))
 			if eng_r >= 0.05:
-				return "%s⬆ RECOVERING · +%.1f/d · 🔧%.0f[/color]" % [COLOR_TECH, rate, eng_r]
+				return "%s⬆ RECOVERING · +%.1f/d · [FIX]%.0f[/color]" % [COLOR_TECH, rate, eng_r]
 			return "%s⬆ RECOVERING · +%.1f/d[/color]" % [COLOR_TECH, rate]
 		"SUPPLY PRESSURE":
 			var fill := depot_fill_ratio(province.id)
@@ -7814,7 +7814,7 @@ static func build_supply_pressure_recovery_bbcode(province: Province) -> String:
 	if _province_matches_country(province, tag) and MapTechnologyContext.has_support_radio_bonuses(tag):
 		var routes := MapTechnologyContext.build_support_route_summary_plain(tag)
 		if not routes.is_empty():
-			depot_note += "\n%s📡 %s helps recovery on your routes.[/color]" % [COLOR_TECH, routes]
+			depot_note += "\n%s[RAD] %s helps recovery on your routes.[/color]" % [COLOR_TECH, routes]
 	return depot_note
 
 
@@ -8506,7 +8506,7 @@ static func format_report_tooltip(report: Dictionary) -> String:
 	var bd_dev := _infra_repair_breakdown(p)
 	var dev_extra := ""
 	if has_engineers_stationed(bd_dev):
-		dev_extra = " · %s🔧 %.1f eng[/color]" % [
+		dev_extra = " · %s[FIX] %.1f eng[/color]" % [
 			COLOR_TECH,
 			float(bd_dev.get("engineer_brigades", 0.0)),
 		]

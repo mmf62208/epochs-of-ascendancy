@@ -34,14 +34,14 @@ from starting_queues_1936 import (  # noqa: E402
 )
 
 SCEN = ROOT / "data" / "scenarios" / "world_accurate.json"
+# Hard locks for 1936 queues (and later UI slices). LeaderEventUI /
+# DesignPickerPopup are restyled by T1-4 glyph polish and are not locked.
 FORBIDDEN_SUFFIXES = (
     "scripts/map/MapRenderer.gd",
     "data/tutorial/first_session_1936.json",
     "data/briefing/1936_ITA.json",
     "FirstSessionGuide.gd",
     "MainMenu.gd",
-    "LeaderEventUI.gd",
-    "DesignPickerPopup.gd",
     "provinces_geometry.json",
 )
 
