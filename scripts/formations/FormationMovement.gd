@@ -77,6 +77,77 @@ static func march_legal(dest_owner: String, player_tag: String, dest_is_land: bo
 	return not owner.is_empty() and owner == tag
 
 
+static func _pids_adjacent(a: int, b: int) -> bool:
+	if a <= 0 or b <= 0 or a == b or typeof(MapManager) == TYPE_NIL:
+		return false
+	if MapManager.has_method("are_provinces_adjacent"):
+		if bool(MapManager.are_provinces_adjacent(a, b)):
+			return true
+	if MapManager.has_method("get_adjacent_provinces"):
+		for nv in MapManager.get_adjacent_provinces(a, true):
+			if int(nv) == b:
+				return true
+	return false
+
+
+static func _is_land_march_formation(formation: Object) -> bool:
+	if formation == null:
+		return false
+	var ft := str(formation.formation_type) if "formation_type" in formation else ""
+	if ft == Formation.TYPE_AIR_WING or ft == Formation.TYPE_AIR_SQUADRON or ft == Formation.TYPE_AIR_GROUP:
+		return false
+	if ft == Formation.TYPE_FLEET or ft == Formation.TYPE_TASK_FORCE or ft == Formation.TYPE_SHIP:
+		return false
+	if ft == Formation.TYPE_SPACE_WING or ft == Formation.TYPE_ORBITAL_GROUP:
+		return false
+	return true
+
+
+static func _province_undefended_for(pid: int, owner_tag: String) -> bool:
+	var tag := owner_tag.strip_edges().to_upper()
+	if pid <= 0 or tag.is_empty():
+		return false
+	if typeof(BattleManager) == TYPE_NIL or not BattleManager.has_method("get_divisions_at_province"):
+		return true
+	var rows: Array = BattleManager.get_divisions_at_province(pid, tag)
+	return rows.is_empty()
+
+
+static func _at_war_with(tag: String, other: String) -> bool:
+	var a := tag.strip_edges().to_upper()
+	var b := other.strip_edges().to_upper()
+	if a.is_empty() or b.is_empty() or a == b:
+		return false
+	if typeof(WarStateDomain) == TYPE_NIL:
+		return false
+	return bool(WarStateDomain.is_at_war(a, b))
+
+
+## Adjacent undefended enemy land, at war — one-hop advance that flips control on arrival.
+static func can_advance_undefended_enemy(
+	formation: Object,
+	from_id: int,
+	dest: Province,
+	player_tag: String,
+) -> bool:
+	if formation == null or dest == null:
+		return false
+	if not _is_land_march_formation(formation):
+		return false
+	if bool(dest.is_sea):
+		return false
+	var tag := player_tag.strip_edges().to_upper()
+	var owner := _ctrl_tag(dest)
+	if tag.is_empty() or owner.is_empty() or owner == tag:
+		return false
+	if not _at_war_with(tag, owner):
+		return false
+	var dest_id := int(dest.id) if "id" in dest else -1
+	if dest_id <= 0 or from_id <= 0 or not _pids_adjacent(from_id, dest_id):
+		return false
+	return _province_undefended_for(dest_id, owner)
+
+
 static func _terrain_cost(terrain: String) -> float:
 	match terrain:
 		"plains":
@@ -292,11 +363,17 @@ static func preview_own_land_march(
 	var dest: Province = MapManager.get_province(dest_id)
 	if dest == null:
 		return _preview_fail(fid, dest_id, "no dest", from_id)
-	if not march_legal(_ctrl_tag(dest), tag, not bool(dest.is_sea)):
+	var capture_on_arrival := false
+	var path: Array[int] = []
+	if march_legal(_ctrl_tag(dest), tag, not bool(dest.is_sea)):
+		path = find_own_land_path(from_id, dest_id, tag)
+		if path.size() < 2:
+			return _preview_fail(fid, dest_id, "no own-land path", from_id)
+	elif can_advance_undefended_enemy(f, from_id, dest, tag):
+		path = [from_id, dest_id]
+		capture_on_arrival = true
+	else:
 		return _preview_fail(fid, dest_id, "not your land", from_id)
-	var path: Array[int] = find_own_land_path(from_id, dest_id, tag)
-	if path.size() < 2:
-		return _preview_fail(fid, dest_id, "no own-land path", from_id)
 	var prof: Dictionary = template_profile(f)
 	var first_cost := _hop_cost_into(int(path[1]), prof, int(path[0]))
 	# Local order only — remaining_eta_days is read-only and this dict is not stored.
@@ -310,6 +387,7 @@ static func preview_own_land_march(
 		"dest_id": dest_id,
 		"from_id": from_id,
 		"order_type": ORDER_OWN_LAND_MARCH,
+		"capture_on_arrival": capture_on_arrival,
 	}
 	var eta := remaining_eta_days(order)
 	var hops_n := path.size() - 1
@@ -325,6 +403,7 @@ static func preview_own_land_march(
 		"dest_id": dest_id,
 		"formation_id": fid,
 		"hop_cost": first_cost,
+		"capture_on_arrival": capture_on_arrival,
 	}
 
 
@@ -351,6 +430,7 @@ static func enqueue_own_land_march(
 		"dest_id": dest_id,
 		"from_id": from_id,
 		"order_type": ORDER_OWN_LAND_MARCH,
+		"capture_on_arrival": bool(preview.get("capture_on_arrival", false)),
 	}
 	_orders[fid] = order
 	var out: Dictionary = preview.duplicate(true)
@@ -495,6 +575,7 @@ static func get_save_data() -> Dictionary:
 			"dest_id": int(order.get("dest_id", -1)),
 			"from_id": int(order.get("from_id", -1)),
 			"order_type": str(order.get("order_type", ORDER_OWN_LAND_MARCH)),
+			"capture_on_arrival": bool(order.get("capture_on_arrival", false)),
 		}
 	return {"version": 1, "marches": marches}
 
@@ -527,6 +608,7 @@ static func apply_save_data(data: Dictionary) -> void:
 			"dest_id": int(row.get("dest_id", -1)),
 			"from_id": int(row.get("from_id", -1)),
 			"order_type": str(row.get("order_type", ORDER_OWN_LAND_MARCH)),
+			"capture_on_arrival": bool(row.get("capture_on_arrival", false)),
 		}
 	if not _orders.is_empty():
 		print("FormationMovement: restored %d own-land march(es)" % _orders.size())
@@ -583,12 +665,16 @@ static func _commit_ready_hops(order: Dictionary) -> Array:
 			if f != null:
 				f.stationed_province_id = to_pid
 		var arrived := hop_i >= path.size() - 1 or to_pid == dest_id
+		if arrived and bool(order.get("capture_on_arrival", false)):
+			if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("_apply_attacker_win_capture_light"):
+				BattleManager.call("_apply_attacker_win_capture_light", tag, to_pid, from_pid, fid)
 		var hop_row := {
 			"formation_id": fid,
 			"from_id": from_pid,
 			"to_id": to_pid,
 			"dest_id": dest_id,
 			"arrived": arrived,
+			"captured": arrived and bool(order.get("capture_on_arrival", false)),
 		}
 		if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("try_reinforce_land_battle"):
 			var rf: Dictionary = BattleManager.try_reinforce_land_battle(fid, to_pid, tag)
