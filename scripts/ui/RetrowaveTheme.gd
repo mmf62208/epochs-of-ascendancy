@@ -96,6 +96,22 @@ static func style_detail_panel_flat(panel: PanelContainer) -> void:
 	panel.add_theme_stylebox_override("panel", style)
 
 
+static func style_selected_detail_panel(panel: PanelContainer) -> void:
+	## Bright cyan selected row — matches Target Country highlight.
+	if panel == null:
+		return
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#1B3B5A")
+	style.border_color = CYAN
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(4)
+	style.content_margin_left = 10
+	style.content_margin_right = 10
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	panel.add_theme_stylebox_override("panel", style)
+
+
 static func style_world_panel(control: Control) -> void:
 	## Style any Panel / PanelContainer with the world-class framed chrome.
 	if control == null:

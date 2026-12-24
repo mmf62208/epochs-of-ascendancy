@@ -546,61 +546,63 @@ static func build_inspector_full_bbcode(
 	var sealane_vis := build_sealane_contest_visual_chip_bbcode(province)
 	if not sealane_vis.is_empty():
 		lines.append(sealane_vis)
-	# Next-10 always-on skims (theater brief · campaign decision · multi-phase)
-	var mp_day := build_multi_phase_combat_day_chip_bbcode(province)
-	if not mp_day.is_empty():
-		lines.append(mp_day)
-	var th_brief := build_theater_brief_day_chip_bbcode(province)
-	if not th_brief.is_empty():
-		lines.append(th_brief)
-	var camp_dec := build_campaign_decision_day_chip_bbcode(province)
-	if not camp_dec.is_empty():
-		lines.append(camp_dec)
-	var fleet_ai_day := build_fleet_ai_ops_day_chip_bbcode(province)
-	if not fleet_ai_day.is_empty():
-		lines.append(fleet_ai_day)
-	var ind_econ := build_industry_economy_day_chip_bbcode(province)
-	if not ind_econ.is_empty():
-		lines.append(ind_econ)
-	var joint_ops := build_joint_ops_loop_day_chip_bbcode(province)
-	if not joint_ops.is_empty():
-		lines.append(joint_ops)
-	var war_cab := build_war_cabinet_day_chip_bbcode(province)
-	if not war_cab.is_empty():
-		lines.append(war_cab)
-	var oq_day := build_order_queue_day_chip_bbcode(province)
-	if not oq_day.is_empty():
-		lines.append(oq_day)
-	var risk_day := build_campaign_risk_day_chip_bbcode(province)
-	if not risk_day.is_empty():
-		lines.append(risk_day)
-	var sealane_h := build_sealane_health_day_chip_bbcode(province)
-	if not sealane_h.is_empty():
-		lines.append(sealane_h)
-	var th_camp := build_theater_campaign_day_chip_bbcode(province)
-	if not th_camp.is_empty():
-		lines.append(th_camp)
-	var th_ord := build_theater_order_day_chip_bbcode(province)
-	if not th_ord.is_empty():
-		lines.append(th_ord)
-	var fac_risk := build_factory_risk_day_chip_bbcode(province)
-	if not fac_risk.is_empty():
-		lines.append(fac_risk)
-	var best_as := build_best_assault_day_chip_bbcode(province)
-	if not best_as.is_empty():
-		lines.append(best_as)
-	var th_mut := build_theater_mutation_day_chip_bbcode(province)
-	if not th_mut.is_empty():
-		lines.append(th_mut)
-	var air_sortie := build_air_ops_sortie_day_chip_bbcode(province)
-	if not air_sortie.is_empty():
-		lines.append(air_sortie)
-	var exec_one := build_execute_one_day_chip_bbcode(province)
-	if not exec_one.is_empty():
-		lines.append(exec_one)
-	var hh_mon := build_hh_monthly_day_chip_bbcode(province)
-	if not hh_mon.is_empty():
-		lines.append(hh_mon)
+	# Next-10 always-on skims (theater brief · campaign decision · multi-phase).
+	# AI planner / campaign-order dumps stay behind the T0-4 debug toggle.
+	if inspector_ai_debug_enabled():
+		var mp_day := build_multi_phase_combat_day_chip_bbcode(province)
+		if not mp_day.is_empty():
+			lines.append(mp_day)
+		var th_brief := build_theater_brief_day_chip_bbcode(province)
+		if not th_brief.is_empty():
+			lines.append(th_brief)
+		var camp_dec := build_campaign_decision_day_chip_bbcode(province)
+		if not camp_dec.is_empty():
+			lines.append(camp_dec)
+		var fleet_ai_day := build_fleet_ai_ops_day_chip_bbcode(province)
+		if not fleet_ai_day.is_empty():
+			lines.append(fleet_ai_day)
+		var ind_econ := build_industry_economy_day_chip_bbcode(province)
+		if not ind_econ.is_empty():
+			lines.append(ind_econ)
+		var joint_ops := build_joint_ops_loop_day_chip_bbcode(province)
+		if not joint_ops.is_empty():
+			lines.append(joint_ops)
+		var war_cab := build_war_cabinet_day_chip_bbcode(province)
+		if not war_cab.is_empty():
+			lines.append(war_cab)
+		var oq_day := build_order_queue_day_chip_bbcode(province)
+		if not oq_day.is_empty():
+			lines.append(oq_day)
+		var risk_day := build_campaign_risk_day_chip_bbcode(province)
+		if not risk_day.is_empty():
+			lines.append(risk_day)
+		var sealane_h := build_sealane_health_day_chip_bbcode(province)
+		if not sealane_h.is_empty():
+			lines.append(sealane_h)
+		var th_camp := build_theater_campaign_day_chip_bbcode(province)
+		if not th_camp.is_empty():
+			lines.append(th_camp)
+		var th_ord := build_theater_order_day_chip_bbcode(province)
+		if not th_ord.is_empty():
+			lines.append(th_ord)
+		var fac_risk := build_factory_risk_day_chip_bbcode(province)
+		if not fac_risk.is_empty():
+			lines.append(fac_risk)
+		var best_as := build_best_assault_day_chip_bbcode(province)
+		if not best_as.is_empty():
+			lines.append(best_as)
+		var th_mut := build_theater_mutation_day_chip_bbcode(province)
+		if not th_mut.is_empty():
+			lines.append(th_mut)
+		var air_sortie := build_air_ops_sortie_day_chip_bbcode(province)
+		if not air_sortie.is_empty():
+			lines.append(air_sortie)
+		var exec_one := build_execute_one_day_chip_bbcode(province)
+		if not exec_one.is_empty():
+			lines.append(exec_one)
+		var hh_mon := build_hh_monthly_day_chip_bbcode(province)
+		if not hh_mon.is_empty():
+			lines.append(hh_mon)
 
 	# Gameplay loops beyond integration-expand.
 	var basing_log := build_basing_logistics_chip_bbcode(province)
@@ -639,61 +641,62 @@ static func build_inspector_full_bbcode(
 	var leader_wx := build_leader_weather_assign_chip_bbcode(province)
 	if not leader_wx.is_empty():
 		lines.append(leader_wx)
-	var joint_loop := build_joint_ops_loop_strip_chip_bbcode(province)
-	var fleet_camp := build_fleet_campaign_chip_bbcode(province)
-	var combat_camp := build_combat_campaign_chip_bbcode(province)
-	var camp_decision := build_campaign_decision_strip_chip_bbcode(province)
-	var fleet_order := build_fleet_order_chip_bbcode(province)
-	var combat_order := build_combat_order_chip_bbcode(province)
-	var exec_strip := build_execution_decision_strip_chip_bbcode(province)
-	var station_mut := build_fleet_station_mutation_chip_bbcode(province)
-	var mut_strip := build_mutation_decision_strip_chip_bbcode(province)
-	var theater_cmd := build_theater_command_strip_chip_bbcode(province)
 	var player_orders := build_player_order_surface_chip_bbcode(province)
-	var cmd_log := build_command_result_log_chip_bbcode()
-	var day_report := build_theater_day_report_chip_bbcode(province)
-	var order_panel := build_order_panel_chip_bbcode(province)
 	var war_econ_chip := build_war_economy_day_chip_bbcode(province)
 	var logistics_chip := build_logistics_day_chip_bbcode(province)
-	var day_strip_chip := build_theater_day_command_strip_chip_bbcode(province)
-	if not joint_loop.is_empty():
-		lines.append(joint_loop)
+	if inspector_ai_debug_enabled():
+		var joint_loop := build_joint_ops_loop_strip_chip_bbcode(province)
+		var fleet_camp := build_fleet_campaign_chip_bbcode(province)
+		var combat_camp := build_combat_campaign_chip_bbcode(province)
+		var camp_decision := build_campaign_decision_strip_chip_bbcode(province)
+		var fleet_order := build_fleet_order_chip_bbcode(province)
+		var combat_order := build_combat_order_chip_bbcode(province)
+		var exec_strip := build_execution_decision_strip_chip_bbcode(province)
+		var station_mut := build_fleet_station_mutation_chip_bbcode(province)
+		var mut_strip := build_mutation_decision_strip_chip_bbcode(province)
+		var theater_cmd := build_theater_command_strip_chip_bbcode(province)
+		var cmd_log := build_command_result_log_chip_bbcode()
+		var day_report := build_theater_day_report_chip_bbcode(province)
+		var order_panel := build_order_panel_chip_bbcode(province)
+		var day_strip_chip := build_theater_day_command_strip_chip_bbcode(province)
+		if not joint_loop.is_empty():
+			lines.append(joint_loop)
+		if not day_strip_chip.is_empty():
+			lines.append(day_strip_chip)
+		if not fleet_camp.is_empty():
+			lines.append(fleet_camp)
+		if not combat_camp.is_empty():
+			lines.append(combat_camp)
+		if not camp_decision.is_empty():
+			lines.append(camp_decision)
+		if not fleet_order.is_empty():
+			lines.append(fleet_order)
+		if not combat_order.is_empty():
+			lines.append(combat_order)
+		if not exec_strip.is_empty():
+			lines.append(exec_strip)
+		if not station_mut.is_empty():
+			lines.append(station_mut)
+		if not mut_strip.is_empty():
+			lines.append(mut_strip)
+		if not theater_cmd.is_empty():
+			lines.append(theater_cmd)
+		if not cmd_log.is_empty():
+			lines.append(cmd_log)
+		if not day_report.is_empty():
+			lines.append(day_report)
+		if not order_panel.is_empty():
+			lines.append(order_panel)
 	if not war_econ_chip.is_empty():
 		lines.append(war_econ_chip)
 	if not logistics_chip.is_empty():
 		lines.append(logistics_chip)
-	if not day_strip_chip.is_empty():
-		lines.append(day_strip_chip)
 	lines.append("%sModifier breakdown[/color]" % COLOR_HEADER)
 	lines.append(_modifier_legend_bbcode())
 	lines.append("")
 	var situation_sec := build_inspector_situation_section(province)
-	if not fleet_camp.is_empty():
-		lines.append(fleet_camp)
-	if not combat_camp.is_empty():
-		lines.append(combat_camp)
-	if not camp_decision.is_empty():
-		lines.append(camp_decision)
-	if not fleet_order.is_empty():
-		lines.append(fleet_order)
-	if not combat_order.is_empty():
-		lines.append(combat_order)
-	if not exec_strip.is_empty():
-		lines.append(exec_strip)
-	if not station_mut.is_empty():
-		lines.append(station_mut)
-	if not mut_strip.is_empty():
-		lines.append(mut_strip)
-	if not theater_cmd.is_empty():
-		lines.append(theater_cmd)
 	if not player_orders.is_empty():
 		lines.append(player_orders)
-	if not cmd_log.is_empty():
-		lines.append(cmd_log)
-	if not day_report.is_empty():
-		lines.append(day_report)
-	if not order_panel.is_empty():
-		lines.append(order_panel)
 
 	if not situation_sec.is_empty():
 		lines.append(situation_sec)
@@ -743,7 +746,7 @@ static func build_inspector_full_bbcode(
 	# Always show the section for gameplay visibility (player can see at a glance which formations have orders/missions here, even if none; useful for planning assaults, naval ops etc.)
 	lines.append("")
 	lines.append("%sFormations & Missions here: %s[/color]" % [COLOR_TECH, missions])
-	return "\n".join(lines)
+	return "\n".join(_filter_inspector_ai_debug_lines(lines))
 
 
 static func get_province_effects_for(province: Province, country_tag: String = "") -> ProvinceEffects:
@@ -5829,6 +5832,26 @@ static func build_hh_monthly_day_chip_bbcode(province: Province) -> String:
 ## (e.g. apply_queue audit) *mutated* game state — freezing interactive play.
 ## Enable only for headless harness / deep debug: set true temporarily.
 static var enable_product_depth_chips_in_inspector: bool = false
+
+## Dev-only AI planner / campaign telemetry in the player Province panel.
+## OFF by default. Set true or EOA_INSPECTOR_AI_DEBUG=1 to dump fleet/combat
+## campaign order strings into the inspector.
+static var enable_ai_planner_debug: bool = false
+
+
+static func inspector_ai_debug_enabled() -> bool:
+	var env := OS.get_environment("EOA_INSPECTOR_AI_DEBUG").strip_edges()
+	if env == "1":
+		return true
+	if env == "0":
+		return false
+	return enable_ai_planner_debug
+
+
+static func _filter_inspector_ai_debug_lines(lines: PackedStringArray) -> PackedStringArray:
+	if inspector_ai_debug_enabled():
+		return lines
+	return ProvincePanelLayout.filter_ai_planner_debug_lines(lines)
 
 
 ## Collect product-depth day chips and append only the priority budget.

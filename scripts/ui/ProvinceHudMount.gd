@@ -21,6 +21,10 @@ func _on_node_added(n: Node) -> void:
 		return
 	if str(n.name) == "InfoPanel" or str(n.name) == "InfoContent":
 		call_deferred("_scan")
+		return
+	var parent := n.get_parent()
+	if parent != null and str(parent.name) == "InfoContent" and parent is VBoxContainer:
+		call_deferred("_reorder_content", parent as VBoxContainer)
 
 
 func _scan() -> void:
@@ -52,6 +56,7 @@ func _mount_on_panel(panel: Control) -> void:
 		return
 	var existing := content.get_node_or_null(CONSTRUCTION_NAME)
 	if existing != null:
+		_reorder_content(content)
 		return
 	var panel_script: GDScript = load("res://scripts/ui/ProvinceConstructionPanel.gd") as GDScript
 	if panel_script == null:
@@ -59,8 +64,14 @@ func _mount_on_panel(panel: Control) -> void:
 	var cons: Node = panel_script.new()
 	cons.name = CONSTRUCTION_NAME
 	content.add_child(cons)
-	content.move_child(cons, 0)
+	_reorder_content(content)
 	_bind_selected(cons)
+
+
+func _reorder_content(content: VBoxContainer) -> void:
+	if content == null:
+		return
+	ProvincePanelLayout.apply_three_tier(content)
 
 
 func _bind_selected(cons: Node) -> void:

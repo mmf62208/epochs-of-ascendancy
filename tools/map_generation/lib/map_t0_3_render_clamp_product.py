@@ -330,6 +330,105 @@ def build_map_t0_3_render_clamp_product(*, check_wiring: bool = True) -> Dict[st
     }
 
 
+BATCH_GD = ROOT / "scripts" / "map" / "SupplyOutlineBatchLayer.gd"
+
+FIX_R1_CLOSE_ZOOMS = [4.0, 8.0, 12.0]
+FIX_R1_HIGH_ZOOMS = [8.0, 12.0]
+FIX_R1_SUPPLY_MAX_PX = 6.0
+FIX_R1_GLOW_MAX_PX = 5.0
+
+
+def cap_world_width_screen_px(world_w: float, zoom: float, max_px: float) -> float:
+    w = max(float(world_w), 0.0)
+    z = max(float(zoom), ZOOM_FLOOR)
+    if max_px <= 0.0:
+        return w
+    return min(w, max_px / z)
+
+
+def fix_r1_close_zoom_clamp_checks() -> Dict[str, Any]:
+    """Fix R1: mirror + static wiring for SupplyMapLayer strokes, supply outline
+    rings, and MapRenderer hover/selection glow at close zoom."""
+    passes: List[str] = []
+    fails: List[str] = []
+    rows: List[Dict[str, Any]] = []
+    lod = LOD_GD.read_text(encoding="utf-8") if LOD_GD.is_file() else ""
+    ren = REN_GD.read_text(encoding="utf-8") if REN_GD.is_file() else ""
+    sml = SML_GD.read_text(encoding="utf-8") if SML_GD.is_file() else ""
+    batch = BATCH_GD.read_text(encoding="utf-8") if BATCH_GD.is_file() else ""
+
+    def row(label: str, world: float, z: float, hi: float) -> None:
+        px = screen_px_from_world_width(world, z)
+        rows.append({"label": label, "zoom": z, "world": world, "screen_px": px})
+        (passes if px <= hi + 1e-6 else fails).append("%s z=%.1f px=%.2f" % (label, z, px))
+
+    for z in FIX_R1_CLOSE_ZOOMS:
+        core = cap_world_width_screen_px(3.0, z, FIX_R1_SUPPLY_MAX_PX)
+        row("sml_single_core", core, z, FIX_R1_SUPPLY_MAX_PX)
+        row("sml_trade_underglow", cap_world_width_screen_px(max(core * 3.5, core + 1.2), z, FIX_R1_SUPPLY_MAX_PX), z, FIX_R1_SUPPLY_MAX_PX)
+        cmp_core = cap_world_width_screen_px(3.0 * 2.5, z, FIX_R1_SUPPLY_MAX_PX)
+        row("sml_compare_core", cmp_core, z, FIX_R1_SUPPLY_MAX_PX)
+        row("sml_compare_halo", cap_world_width_screen_px(cmp_core * 1.5, z, FIX_R1_SUPPLY_MAX_PX), z, FIX_R1_SUPPLY_MAX_PX)
+        hw = supply_corridor_world_width(z)
+        row("sml_highlight_halo", cap_world_width_screen_px(hw * 2.8, z, FIX_R1_SUPPLY_MAX_PX), z, FIX_R1_SUPPLY_MAX_PX)
+        row("sml_highlight_spine_floor", cap_world_width_screen_px(max(4.0, hw * 0.30), z, FIX_R1_SUPPLY_MAX_PX), z, FIX_R1_SUPPLY_MAX_PX)
+        row("supply_outline_glow", cap_world_width_screen_px(8.4, z, 6.0), z, 6.0)
+    for z in FIX_R1_HIGH_ZOOMS:
+        row("hover_ensure_glow", cap_world_width_screen_px(2.8 + 3.5, z, FIX_R1_GLOW_MAX_PX), z, FIX_R1_GLOW_MAX_PX)
+        pg = cap_world_width_screen_px(6.0, z, FIX_R1_GLOW_MAX_PX)
+        row("hover_pulse_glow", pg, z, FIX_R1_GLOW_MAX_PX)
+        row("hover_pulse_glow_pulsed", cap_world_width_screen_px(pg + 0.75, z, FIX_R1_GLOW_MAX_PX), z, FIX_R1_GLOW_MAX_PX)
+        sw = selection_highlight_world_width(z)
+        row("selection_glow", cap_world_width_screen_px(sw * 1.8, z, FIX_R1_GLOW_MAX_PX), z, FIX_R1_GLOW_MAX_PX)
+        row("compare_preview_glow", cap_world_width_screen_px(5.8, z, FIX_R1_GLOW_MAX_PX), z, FIX_R1_GLOW_MAX_PX)
+    # Far zoom keeps authored widths.
+    for z in (0.40, 1.0):
+        if abs(cap_world_width_screen_px(3.0, z, FIX_R1_SUPPLY_MAX_PX) - 3.0) > 1e-9:
+            fails.append("far_zoom_authored_width_changed z=%.2f" % z)
+        else:
+            passes.append("far_zoom_authored_width_kept z=%.2f" % z)
+
+    single = _gd_func_slice(sml, "_draw_single_route")
+    compare = _gd_func_slice(sml, "_draw_route_compare")
+    hl = _gd_func_slice(sml, "_draw_route_highlight")
+    hover = _gd_func_slice(ren, "_set_hover_outline")
+    pulse = _gd_func_slice(ren, "_update_outline_pulse")
+    static_checks = {
+        "lod_cap_helper": "static func cap_world_width_screen_px" in lod,
+        "sml_single_route_capped": "_supply_screen_capped_width(w)" in single
+        and "_supply_screen_capped_width(maxf(w * trade_corridor_underglow_width_mul" in single,
+        "sml_compare_capped": "_supply_screen_capped_width(line_width * (2.0 + pulse * 0.5))" in compare
+        and compare.count("_supply_screen_capped_width(w * 1.5)") == 4
+        and ", 4.5, Color" not in compare
+        and ", 5.0, Color" not in compare,
+        "sml_highlight_spine_capped": "_supply_screen_capped_width(maxf(4.0, w * 0.30))" in hl
+        and ", maxf(4.0, w * 0.30), true)" not in hl,
+        "sml_highlight_halos_capped": "_supply_screen_capped_width(w * 2.8)" in hl
+        and "_supply_screen_capped_width(w * 1.6)" in hl,
+        "hover_ensure_glow_capped": "_hover_glow_extra(width, 3.5)" in hover
+        and "\n\t\t\t3.5," not in hover,
+        "hover_pulse_glow_capped": "_hover_glow_width(6.0)" in pulse
+        and "\n\t\t\t\t6.0," not in pulse,
+        "hover_selection_post_pulse_clamped": "_clamp_polished_outline_screen(node, ProvinceMapVisuals.NODE_HOVER)" in pulse
+        and "_clamp_polished_outline_screen(sel_node, ProvinceMapVisuals.NODE_SELECT)" in pulse,
+        "selection_map_glow_capped": "_hover_glow_width(w * 1.8)" in _gd_func_slice(ren, "_set_selection_outline"),
+        "supply_corridor_spine_capped": "spine.width = maxf(4.0, w * 0.30)" not in ren
+        and "_supply_corridor_spine.width = maxf(4.0, w * 0.30)" not in ren,
+        "supply_outline_batch_capped": "SUPPLY_OUTLINE_GLOW_SCREEN_PX_CAP" in batch
+        and "var hw_glow := scaled_w + glow_extra * width_scale" not in batch,
+    }
+    for k, v in static_checks.items():
+        (passes if v else fails).append(k)
+    return {
+        "ok": len(fails) == 0,
+        "status": "PASS" if not fails else "FAIL",
+        "pass": passes,
+        "fail": fails,
+        "rows": rows,
+        "static": static_checks,
+    }
+
+
 def map_t0_3_render_clamp_integrity(*, check_wiring: bool = True) -> Dict[str, Any]:
     p = build_map_t0_3_render_clamp_product(check_wiring=check_wiring)
     return {

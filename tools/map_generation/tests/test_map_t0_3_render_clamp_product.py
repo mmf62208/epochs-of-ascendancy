@@ -13,6 +13,7 @@ from map_t0_3_render_clamp_product import (  # noqa: E402
     battle_banner_node_scale,
     build_map_t0_3_render_clamp_product,
     capture_invalidates_shared_edge,
+    fix_r1_close_zoom_clamp_checks,
     country_border_world_width,
     frontier_kind,
     live_frontier_tag,
@@ -125,6 +126,18 @@ class TestMapT03RenderClampProduct(unittest.TestCase):
         self.assertIn("func _cull_border_segments", ren)
         self.assertIn("func invalidate_country_borders", ren)
         self.assertIn("invalidate_country_borders(pids)", ren)
+
+
+    def test_fix_r1_supply_and_hover_glow_clamped_at_close_zoom(self) -> None:
+        r = fix_r1_close_zoom_clamp_checks()
+        self.assertTrue(r.get("ok"), msg=r)
+        self.assertEqual(list(r.get("fail") or []), [], msg=r)
+        for row in r.get("rows") or []:
+            label = str(row["label"])
+            hi = 5.0 if label.split("_")[0] in ("hover", "selection", "compare") else 6.0
+            self.assertLessEqual(float(row["screen_px"]), hi + 1e-6, msg=row)
+        for key, ok in (r.get("static") or {}).items():
+            self.assertTrue(ok, msg=key)
 
 
 if __name__ == "__main__":

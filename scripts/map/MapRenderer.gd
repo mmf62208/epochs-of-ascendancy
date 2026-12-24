@@ -5816,11 +5816,12 @@ func _refresh_visible_supply_route_polyline_width() -> void:
 	if _supply_corridor_line == null or not is_instance_valid(_supply_corridor_line):
 		return
 	var w := _supply_route_polyline_width()
+	var z_cap := _get_camera_zoom()
 	if _supply_corridor_glow != null and is_instance_valid(_supply_corridor_glow):
-		_supply_corridor_glow.width = w * 2.8
+		_supply_corridor_glow.width = MapZoomLODScript.supply_stroke_world_width(w * 2.8, z_cap)
 	_supply_corridor_line.width = w
 	if _supply_corridor_spine != null and is_instance_valid(_supply_corridor_spine):
-		_supply_corridor_spine.width = maxf(4.0, w * 0.30)
+		_supply_corridor_spine.width = MapZoomLODScript.supply_stroke_world_width(maxf(4.0, w * 0.30), z_cap)
 	var gem_r := maxf(w * 0.55, w * 0.9)
 	if _supply_corridor_gem_a != null and is_instance_valid(_supply_corridor_gem_a):
 		_supply_corridor_gem_a.scale = Vector2.ONE * (gem_r / 12.0)
@@ -5838,7 +5839,7 @@ func _apply_visible_supply_route_polyline(pts: PackedVector2Array) -> void:
 	var w := _supply_route_polyline_width()
 	var glow := Line2D.new()
 	glow.name = "SupplyCorridorGlow"
-	glow.width = w * 2.8
+	glow.width = MapZoomLODScript.supply_stroke_world_width(w * 2.8, _get_camera_zoom())
 	glow.default_color = Color(0.02, 0.05, 0.10, 0.96)
 	glow.antialiased = true
 	glow.joint_mode = Line2D.LINE_JOINT_ROUND
@@ -5864,7 +5865,7 @@ func _apply_visible_supply_route_polyline(pts: PackedVector2Array) -> void:
 	_supply_corridor_line = line
 	var spine := Line2D.new()
 	spine.name = "SupplyCorridorSpine"
-	spine.width = maxf(4.0, w * 0.30)
+	spine.width = MapZoomLODScript.supply_stroke_world_width(maxf(4.0, w * 0.30), _get_camera_zoom())
 	spine.default_color = Color(1.0, 1.0, 0.96, 1.0)
 	spine.antialiased = true
 	spine.joint_mode = Line2D.LINE_JOINT_ROUND
@@ -27850,6 +27851,7 @@ func _trigger_engineer_assignment_flash(
 		style["glow_extra"],
 		style["z_index"],
 	)
+	_clamp_supply_outline_screen(node)
 
 
 func _apply_engineer_assignment_flash_pulses() -> void:
@@ -27886,6 +27888,7 @@ func _apply_engineer_assignment_flash_pulses() -> void:
 			pulse_amt,
 			1.38,
 		)
+		_clamp_supply_outline_screen(node)
 	for pid in expired:
 		_engineer_assign_flash_by_province.erase(pid)
 	if not expired.is_empty():
@@ -32899,6 +32902,8 @@ func _set_hover_outline(province_id: int, visible: bool) -> void:
 				if ProvinceInsight.agent_applies_daily_pressure(hp):
 					width += 0.15
 		var oc: Dictionary = _hover_outline_colors(province_id)
+		# Fix R1: clamp hover core + outer glow (was raw 3.5u glow extra) in screen px.
+		width = _hover_core_width(width)
 		ProvinceMapVisuals.ensure_polished_outline(
 			node,
 			_province_polygon(node),
@@ -32906,7 +32911,7 @@ func _set_hover_outline(province_id: int, visible: bool) -> void:
 			oc["color"],
 			width,
 			oc["glow"],
-			3.5,
+			_hover_glow_extra(width, 3.5),
 			ProvinceMapVisuals.Z_HOVER,
 		)
 	else:
@@ -32948,6 +32953,56 @@ func _ensure_select_outline_layer() -> void:
 func _selection_outline_width() -> float:
 	# T0-3: clamp in screen pixels so close zoom is a thin ring, not a fat halo.
 	return MapZoomLODScript.selection_highlight_world_width(_get_camera_zoom())
+
+
+## Fix R1: hover / selection / compare outer glow. Authored world-unit glow widths
+## (3.5u extra, 6.0u pulse glow) are capped so the halo stays <= 5 screen px.
+func _hover_glow_width(world_w: float) -> float:
+	return MapZoomLODScript.hover_glow_world_width(world_w, _get_camera_zoom())
+
+
+func _hover_core_width(world_w: float) -> float:
+	return MapZoomLODScript.hover_core_world_width(world_w, _get_camera_zoom())
+
+
+## ensure_polished_outline draws the glow at width + glow_extra; return the extra
+## that lands the total glow stroke on the capped glow width.
+func _hover_glow_extra(core_world_w: float, authored_extra: float) -> float:
+	var glow_total := _hover_glow_width(core_world_w + authored_extra)
+	return maxf(glow_total - core_world_w, 0.0)
+
+
+func _clamp_outline_line_screen(line: Line2D, glow: bool) -> void:
+	if line == null or not is_instance_valid(line):
+		return
+	line.width = _hover_glow_width(line.width) if glow else _hover_core_width(line.width)
+
+
+## Fix R1: Line2D fallback supply outlines (used when the batched ring mesh is absent).
+func _clamp_supply_outline_screen(parent: Node2D) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var z := _get_camera_zoom()
+	var core := ProvinceMapVisuals.get_outline_line(parent, ProvinceMapVisuals.NODE_SUPPLY)
+	if core != null and is_instance_valid(core):
+		core.width = MapZoomLODScript.cap_world_width_screen_px(
+			core.width, z, MapZoomLODScript.SUPPLY_OUTLINE_CORE_SCREEN_PX_CAP
+		)
+	var glow := ProvinceMapVisuals.get_outline_line(parent, ProvinceMapVisuals.NODE_SUPPLY_GLOW)
+	if glow != null and is_instance_valid(glow):
+		glow.width = MapZoomLODScript.cap_world_width_screen_px(
+			glow.width, z, MapZoomLODScript.SUPPLY_OUTLINE_GLOW_SCREEN_PX_CAP
+		)
+
+
+## Clamp the drawn core + glow Line2D widths after a pulse step (pulse adds world units).
+func _clamp_polished_outline_screen(parent: Node2D, base_name: String) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	_clamp_outline_line_screen(ProvinceMapVisuals.get_outline_line(parent, base_name), false)
+	_clamp_outline_line_screen(
+		ProvinceMapVisuals.get_outline_line(parent, base_name + ProvinceMapVisuals.SUFFIX_GLOW), true
+	)
 
 
 func _map_space_province_polygon(province_id: int) -> PackedVector2Array:
@@ -33023,7 +33078,7 @@ func _set_selection_outline(province_id: int, visible: bool) -> void:
 				sel_col,
 				w_node,
 				sel_glow,
-				w_node * 1.35,
+				_hover_glow_extra(w_node, w_node * 1.35),
 				ProvinceMapVisuals.Z_SELECT,
 			)
 	# Map-space layer outline (always-on backup so shape is visible even if node poly missing/thin).
@@ -33034,7 +33089,7 @@ func _set_selection_outline(province_id: int, visible: bool) -> void:
 		if _select_outline_glow != null:
 			_select_outline_glow.points = map_pts
 			_select_outline_glow.default_color = sel_glow
-			_select_outline_glow.width = w * 1.8
+			_select_outline_glow.width = _hover_glow_width(w * 1.8)
 			_select_outline_glow.visible = true
 		if _select_outline_line != null:
 			_select_outline_line.points = map_pts
@@ -33723,17 +33778,20 @@ func _update_outline_pulse() -> void:
 					if supply_mode:
 						pulse_amp += 0.035
 			var hoc: Dictionary = _hover_outline_colors(_hover_outline_province_id)
+			# Fix R1: hover core (plus agent bumps) and the 6.0u glow are capped in screen px.
+			hover_w = _hover_core_width(hover_w)
 			ProvinceMapVisuals.apply_pulse_to_polished(
 				node,
 				ProvinceMapVisuals.NODE_HOVER,
 				hoc["color"],
 				hover_w,
 				hoc["glow"],
-				6.0,
+				_hover_glow_width(6.0),
 				_outline_pulse_phase,
 				pulse_amp,
 				pulse_speed,
 			)
+			_clamp_polished_outline_screen(node, ProvinceMapVisuals.NODE_HOVER)
 	if selected_province_id >= 0 and not hover_on_selection:
 		var sel_col := ProvinceMapVisuals.OUTLINE_SELECT
 		var sel_glow := ProvinceMapVisuals.OUTLINE_SELECT_GLOW
@@ -33770,20 +33828,21 @@ func _update_outline_pulse() -> void:
 				sel_col,
 				_selection_outline_width(),
 				sel_glow,
-				_selection_outline_width() * 1.5,
+				_hover_glow_width(_selection_outline_width() * 1.5),
 				_outline_pulse_phase + 0.8,
 				0.3,
 				3.2 * _map_overlay_pulse_speed_scale(),
 			)
+			_clamp_polished_outline_screen(sel_node, ProvinceMapVisuals.NODE_SELECT)
 		# Pulse map-space selection layer (primary visible ring).
 		if _select_outline_line != null and _select_outline_line.visible:
 			var base_w := _selection_outline_width()
 			var phase := _outline_pulse_phase + 0.8
 			var t := 0.5 + 0.5 * sin(phase * 3.2)
-			_select_outline_line.width = base_w * (1.0 + 0.18 * t)
+			_select_outline_line.width = _hover_core_width(base_w * (1.0 + 0.18 * t))
 			_select_outline_line.default_color = sel_col
 			if _select_outline_glow != null and _select_outline_glow.visible:
-				_select_outline_glow.width = base_w * 1.7 * (1.0 + 0.12 * t)
+				_select_outline_glow.width = _hover_glow_width(base_w * 1.7 * (1.0 + 0.12 * t))
 				_select_outline_glow.default_color = sel_glow
 	if _compare_preview_province_id >= 0:
 		var cmp_node := _province_node(_compare_preview_province_id)
@@ -33792,13 +33851,14 @@ func _update_outline_pulse() -> void:
 				cmp_node,
 				ProvinceMapVisuals.NODE_COMPARE,
 				ProvinceMapVisuals.OUTLINE_COMPARE,
-				3.0,
+				_hover_core_width(3.0),
 				ProvinceMapVisuals.OUTLINE_COMPARE_GLOW,
-				5.8,
+				_hover_glow_width(5.8),
 				_outline_pulse_phase + 1.6,
 				0.45,
 				5.0 * _map_overlay_pulse_speed_scale(),
 			)
+			_clamp_polished_outline_screen(cmp_node, ProvinceMapVisuals.NODE_COMPARE)
 	for pid in _compare_candidate_ids:
 		if pid == _compare_preview_province_id:
 			continue
@@ -33815,13 +33875,14 @@ func _update_outline_pulse() -> void:
 			cand_node,
 			ProvinceMapVisuals.NODE_COMPARE_CANDIDATE,
 			c_col,
-			2.6 if emph else 1.6,
+			_hover_core_width(2.6 if emph else 1.6),
 			ProvinceMapVisuals.OUTLINE_COMPARE_CANDIDATE_GLOW if not emph else ProvinceMapVisuals.OUTLINE_COMPARE_GLOW,
-			4.1,
+			_hover_glow_width(4.1),
 			_outline_pulse_phase + float(pid % 5) * 0.4,
 			0.22 if emph else 0.12,
 			(3.0 if emph else 2.0) * _map_overlay_pulse_speed_scale(),
 		)
+		_clamp_polished_outline_screen(cand_node, ProvinceMapVisuals.NODE_COMPARE_CANDIDATE)
 	if supply_mode:
 		_pulse_supply_outlines()
 	_apply_engineer_assignment_flash_pulses()
@@ -33874,9 +33935,9 @@ func _set_compare_candidate_outline(province_id: int, visible: bool, emphasized:
 			_province_polygon(node),
 			ProvinceMapVisuals.NODE_COMPARE_CANDIDATE,
 			color,
-			width,
+			_hover_core_width(width),
 			glow,
-			2.5,
+			_hover_glow_extra(_hover_core_width(width), 2.5),
 			ProvinceMapVisuals.Z_COMPARE_CANDIDATE,
 		)
 	else:
@@ -33893,9 +33954,9 @@ func _set_compare_preview_outline(province_id: int, visible: bool) -> void:
 			_province_polygon(node),
 			ProvinceMapVisuals.NODE_COMPARE,
 			ProvinceMapVisuals.OUTLINE_COMPARE,
-			2.8,
+			_hover_core_width(2.8),
 			ProvinceMapVisuals.OUTLINE_COMPARE_GLOW,
-			3.0,
+			_hover_glow_extra(_hover_core_width(2.8), 3.0),
 			ProvinceMapVisuals.Z_COMPARE,
 		)
 	else:
@@ -34140,6 +34201,7 @@ func _pulse_supply_outlines() -> void:
 			_pulse_amount_for_supply_role(role),
 			float(style.get("pulse_speed", 1.0)),
 		)
+		_clamp_supply_outline_screen(node)
 
 
 func _pulse_amount_for_supply_role(role: String) -> float:

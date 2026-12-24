@@ -139,8 +139,10 @@ func _ready() -> void:
 			close_button.pressed.connect(_on_close_pressed)
 	recruit_button.pressed.connect(_on_recruit_pressed)
 	recruit_button.tooltip_text = "Recruit a new operative into your intelligence service."
-	assign_mission_button.pressed.connect(_on_assign_mission_pressed)
-	assign_mission_button.tooltip_text = "Open the mission picker for the selected agent and target."
+	if assign_mission_button != null:
+		assign_mission_button.visible = false
+		assign_mission_button.disabled = true
+		assign_mission_button.tooltip_text = ""
 	roster_filter.item_selected.connect(_on_roster_filter_changed)
 	mission_category_filter.item_selected.connect(_on_mission_category_changed)
 	_connect_agent_signals()
@@ -354,7 +356,9 @@ func _apply_screen_theme() -> void:
 		detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		detail_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		detail_scroll.clip_contents = true
-	RetrowaveTheme.style_primary_button(assign_mission_button)
+	if assign_mission_button != null:
+		assign_mission_button.visible = false
+		assign_mission_button.disabled = true
 	RetrowaveTheme.style_body_label(feedback_hint)
 	feedback_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feedback_hint.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
@@ -414,6 +418,11 @@ func _connect_agent_signals() -> void:
 			sig_name, _on_agent_state_changed
 		):
 			AgentManager.connect(sig_name, _on_agent_state_changed)
+	if typeof(NationalModifierManager) != TYPE_NIL:
+		if NationalModifierManager.has_signal("national_modifier_applied") and not NationalModifierManager.national_modifier_applied.is_connected(_on_agent_state_changed):
+			NationalModifierManager.national_modifier_applied.connect(_on_agent_state_changed)
+		if NationalModifierManager.has_signal("national_modifier_expired") and not NationalModifierManager.national_modifier_expired.is_connected(_on_agent_state_changed):
+			NationalModifierManager.national_modifier_expired.connect(_on_agent_state_changed)
 
 
 func _exit_tree() -> void:
@@ -428,6 +437,11 @@ func _exit_tree() -> void:
 	]:
 		if AgentManager.is_connected(sig_name, _on_agent_state_changed):
 			AgentManager.disconnect(sig_name, _on_agent_state_changed)
+	if typeof(NationalModifierManager) != TYPE_NIL:
+		if NationalModifierManager.has_signal("national_modifier_applied") and NationalModifierManager.national_modifier_applied.is_connected(_on_agent_state_changed):
+			NationalModifierManager.national_modifier_applied.disconnect(_on_agent_state_changed)
+		if NationalModifierManager.has_signal("national_modifier_expired") and NationalModifierManager.national_modifier_expired.is_connected(_on_agent_state_changed):
+			NationalModifierManager.national_modifier_expired.disconnect(_on_agent_state_changed)
 
 
 func _on_agent_state_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null) -> void:
@@ -541,9 +555,9 @@ func _update_feedback_hint() -> void:
 		flow = "Choose a target country to see eligible missions."
 
 	if parts.is_empty():
-		feedback_hint.text = "%s  •  %d available." % [flow, current_data.available_agents]
+		feedback_hint.text = "%s  •  %d available" % [flow, current_data.available_agents]
 	else:
-		feedback_hint.text = "%s  •  %s." % [" · ".join(parts), flow]
+		feedback_hint.text = "%s  •  %s" % [" · ".join(parts), flow]
 
 
 func _apply_title_attention() -> void:
@@ -629,20 +643,24 @@ func _create_agent_row(summary: Dictionary) -> PanelContainer:
 	var on_mission := group == "on_mission"
 	panel.custom_minimum_size = Vector2(0, 64 if on_mission else 52)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	RetrowaveTheme.style_detail_panel_flat(panel)
 
 	var agent_id := str(summary.get("agent_id", ""))
 	var selected := agent_id == _selected_agent_id
+	panel.name = "AgentRow_%s" % agent_id
+	panel.set_meta("agent_id", agent_id)
+	panel.set_meta("selected", selected)
 	panel.tooltip_text = _build_agent_row_tooltip(summary)
 
 	if selected:
-		panel.modulate = Color(0.88, 0.97, 1.08)
-	elif group == "compromised" or bool(summary.get("is_compromised", false)):
-		panel.modulate = Color(1.0, 0.72, 0.55)
-	elif group == "inactive" or bool(summary.get("is_inactive", false)):
-		panel.modulate = Color(0.55, 0.55, 0.6)
-	elif group == "on_mission":
-		panel.modulate = Color(0.78, 0.92, 1.0)
+		RetrowaveTheme.style_selected_detail_panel(panel)
+	else:
+		RetrowaveTheme.style_detail_panel_flat(panel)
+		if group == "compromised" or bool(summary.get("is_compromised", false)):
+			panel.modulate = Color(1.0, 0.72, 0.55)
+		elif group == "inactive" or bool(summary.get("is_inactive", false)):
+			panel.modulate = Color(0.55, 0.55, 0.6)
+		elif group == "on_mission":
+			panel.modulate = Color(0.78, 0.92, 1.0)
 
 	var outer := VBoxContainer.new()
 	outer.add_theme_constant_override("separation", 4)
@@ -711,10 +729,16 @@ func _create_agent_row(summary: Dictionary) -> PanelContainer:
 		text_col.add_child(sk)
 
 	var select_btn := Button.new()
-	select_btn.text = "Select"
-	select_btn.custom_minimum_size = Vector2(80, 32)
-	select_btn.tooltip_text = "View missions and history for this agent."
-	RetrowaveTheme.style_secondary_button(select_btn)
+	select_btn.name = "SelectAgentButton"
+	select_btn.custom_minimum_size = Vector2(88, 32)
+	if selected:
+		select_btn.text = "Selected"
+		select_btn.tooltip_text = "This agent is selected for assignment."
+		RetrowaveTheme.style_primary_button(select_btn)
+	else:
+		select_btn.text = "Select"
+		select_btn.tooltip_text = "View missions and history for this agent."
+		RetrowaveTheme.style_secondary_button(select_btn)
 	select_btn.pressed.connect(_on_agent_selected.bind(agent_id))
 	row.add_child(select_btn)
 
@@ -783,7 +807,7 @@ func _populate_targets() -> void:
 		var panel := PanelContainer.new()
 		RetrowaveTheme.style_detail_panel_flat(panel)
 		if str(target_tag) == _selected_target_tag:
-			panel.modulate = Color(0.9, 0.97, 1.08)
+			RetrowaveTheme.style_selected_detail_panel(panel)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		panel.add_child(row)
@@ -802,8 +826,8 @@ func _populate_targets() -> void:
 		sub.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 		col.add_child(sub)
 		var btn := Button.new()
-		btn.text = "Use"
-		btn.custom_minimum_size = Vector2(64, 28)
+		btn.text = "Selected" if str(target_tag) == _selected_target_tag else "Use"
+		btn.custom_minimum_size = Vector2(80, 28)
 		btn.tooltip_text = "Set %s as the mission target. Eligible missions appear in the detail panel." % UiLabels.nation(str(target_tag))
 		if str(target_tag) == _selected_target_tag:
 			RetrowaveTheme.style_primary_button(btn)
@@ -938,6 +962,41 @@ func _visible_national_effects() -> Array[Dictionary]:
 		if _is_dev_test_effect(eff_d):
 			continue
 		out.append(eff_d)
+	if not out.is_empty():
+		return out
+	# Roster-derived fallback: active agents keep a presence chip even if a
+	# 1-month NMM duration expired while they are still on the roster.
+	out.append_array(_live_agent_presence_effects())
+	return out
+
+
+func _live_agent_presence_effects() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if current_data == null:
+		return out
+	var names: PackedStringArray = []
+	for summary in current_data.agents:
+		if typeof(summary) != TYPE_DICTIONARY:
+			continue
+		var group := str((summary as Dictionary).get("status_group", ""))
+		if group == "available" or group == "on_mission":
+			names.append(str((summary as Dictionary).get("name", "Agent")))
+	if names.is_empty():
+		return out
+	var listed := ", ".join(names)
+	if names.size() > 3:
+		var shown: PackedStringArray = []
+		for i in range(3):
+			shown.append(names[i])
+		listed = "%s + %d more" % [", ".join(shown), names.size() - 3]
+	out.append({
+		"source_label": "Active agents",
+		"name": "Intelligence network",
+		"modifier_lines": PackedStringArray(["%s on roster" % listed]),
+		"remaining_months": -1,
+		"tooltip_text": "Passive national effects from agents still on the roster.",
+		"id": "agent_presence",
+	})
 	return out
 
 
@@ -1000,7 +1059,10 @@ func _create_national_effect_chip(row: Dictionary) -> PanelContainer:
 	var mod_lines: Array = row.get("modifier_lines", [])
 	var mod_text := str(mod_lines[0]) if mod_lines.size() > 0 else "Active"
 	var months := int(row.get("remaining_months", 0))
-	text.text = "%s · %s (%d mo)" % [row.get("source_label", "Effect"), mod_text, months]
+	if months < 0:
+		text.text = "%s · %s" % [row.get("source_label", "Effect"), mod_text]
+	else:
+		text.text = "%s · %s (%d mo)" % [row.get("source_label", "Effect"), mod_text, months]
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	RetrowaveTheme.style_body_label(text)
@@ -1140,19 +1202,24 @@ func _update_detail_panel() -> void:
 		child.queue_free()
 	for child in history_list.get_children():
 		child.queue_free()
+	if assign_mission_button != null:
+		assign_mission_button.visible = false
+		assign_mission_button.disabled = true
 
 	if _selected_agent_id.is_empty():
 		agent_state_banner.visible = false
+		_hide_selected_agent_header()
 		detail_label.text = "Select an agent from the roster."
-		assign_mission_button.disabled = true
 		return
 
 	var summary: Dictionary = AgentManager.get_agent_summary(_selected_agent_id)
 	if summary.is_empty():
 		agent_state_banner.visible = false
+		_hide_selected_agent_header()
 		detail_label.text = "Agent not found."
-		assign_mission_button.disabled = true
 		return
+
+	_fill_selected_agent_header(summary)
 
 	_update_agent_state_banner(summary)
 	_clear_detail_progress_bar()
@@ -1188,7 +1255,6 @@ func _update_detail_panel() -> void:
 
 	if _selected_target_tag.is_empty():
 		detail_label.text += "\n\nSelect a target country to view missions."
-		assign_mission_button.disabled = true
 		return
 
 	detail_label.text += "\n\nTarget: %s" % UiLabels.nation(_selected_target_tag)
@@ -1210,7 +1276,6 @@ func _update_detail_panel() -> void:
 		if bool(summary.get("is_compromised", false)) or bool(summary.get("is_inactive", false)):
 			note.add_theme_color_override("font_color", RetrowaveTheme.WARNING)
 		missions_list.add_child(note)
-		assign_mission_button.disabled = true
 		return
 
 	var category_filter := _selected_mission_category_filter()
@@ -1224,16 +1289,12 @@ func _update_detail_panel() -> void:
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		RetrowaveTheme.style_body_label(empty)
 		missions_list.add_child(empty)
-		assign_mission_button.disabled = true
 		return
 
 	for mission_row in missions:
 		if typeof(mission_row) != TYPE_DICTIONARY:
 			continue
 		missions_list.add_child(_create_mission_preview(mission_row as Dictionary))
-
-	assign_mission_button.disabled = false
-	assign_mission_button.text = "Assign Mission to %s..." % UiLabels.nation(_selected_target_tag)
 
 
 func _clear_detail_progress_bar() -> void:
@@ -1427,6 +1488,9 @@ func _build_operation_tooltip(op: Dictionary) -> String:
 func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 	var panel := PanelContainer.new()
 	RetrowaveTheme.style_detail_panel_flat(panel)
+	var mission_id := str(mission_row.get("mission_id", ""))
+	panel.name = "MissionCard_%s" % mission_id
+	panel.set_meta("mission_id", mission_id)
 	var preview: Dictionary = mission_row.get("impact_preview", {})
 	if not preview.is_empty():
 		panel.tooltip_text = AgentMissionImpact.format_compact_preview(preview)
@@ -1455,6 +1519,15 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 	RetrowaveTheme.style_body_label(title)
 	header.add_child(title)
 	header.add_child(risk_label)
+	var assign_btn := Button.new()
+	assign_btn.name = "AssignMissionCardButton"
+	assign_btn.text = "Assign"
+	assign_btn.custom_minimum_size = Vector2(72, 28)
+	assign_btn.tooltip_text = "Deploy this mission with the selected agent against %s." % UiLabels.nation(_selected_target_tag)
+	assign_btn.disabled = _selected_agent_id.is_empty() or _selected_target_tag.is_empty() or mission_id.is_empty()
+	RetrowaveTheme.style_primary_button(assign_btn)
+	assign_btn.pressed.connect(_assign_mission_from_card.bind(mission_id))
+	header.add_child(assign_btn)
 	var desc := str(mission_row.get("description", "")).strip_edges()
 	if not desc.is_empty():
 		var desc_lbl := Label.new()
@@ -1517,6 +1590,7 @@ func _on_agent_selected(agent_id: String) -> void:
 func _on_target_selected(target_tag: String) -> void:
 	_selected_target_tag = target_tag
 	_populate_targets()
+	_update_feedback_hint()
 	_update_detail_panel()
 
 
@@ -1536,18 +1610,109 @@ func _on_recruit_pressed() -> void:
 	refresh_screen()
 
 
-func _on_assign_mission_pressed() -> void:
-	if _selected_agent_id.is_empty() or _selected_target_tag.is_empty():
+func _assign_mission_from_card(mission_id: String) -> void:
+	if _selected_agent_id.is_empty() or _selected_target_tag.is_empty() or mission_id.is_empty():
 		return
-	var category_filter := _selected_mission_category_filter()
-	MissionPickerPopup.open_picker(
-		func(picker: MissionPickerPopup) -> void:
-			picker.country_tag = country_tag
-			picker.agent_id = _selected_agent_id
-			picker.target_tag = _selected_target_tag
-			picker.category_filter = category_filter
-			picker.dialog_title = "Assign Mission — %s" % _selected_target_tag,
-	)
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.mission_requires_tech_target(mission_id):
+		var actor_tag := country_tag
+		var agent: Agent = AgentManager.get_agent(_selected_agent_id)
+		if agent != null:
+			actor_tag = agent.country_tag
+		TechnologyMissionTargetPopup.open_picker(
+			func(picker: TechnologyMissionTargetPopup) -> void:
+				picker.actor_country = actor_tag
+				picker.victim_country = _selected_target_tag
+				picker.agent_id = _selected_agent_id
+				picker.mission_id = mission_id
+				picker.target_selected.connect(
+					_on_tech_target_picked.bind(mission_id),
+					CONNECT_ONE_SHOT,
+				),
+		)
+		return
+	_finalize_direct_assignment(mission_id, "")
+
+
+func _on_tech_target_picked(tech_id: String, mission_id: String) -> void:
+	_finalize_direct_assignment(mission_id, tech_id)
+
+
+func _finalize_direct_assignment(mission_id: String, tech_id: String) -> void:
+	if not AgentManager.assign_agent_to_mission(
+		_selected_agent_id, mission_id, _selected_target_tag, tech_id
+	):
+		push_warning("Could not assign mission %s" % mission_id)
+		return
+	if typeof(LeaderEventUI) != TYPE_NIL:
+		var mission: Dictionary = AgentManager.get_mission_definition(mission_id)
+		var agent_name := str(AgentManager.get_agent_summary(_selected_agent_id).get("name", _selected_agent_id))
+		var extra := "."
+		if not tech_id.is_empty() and typeof(TechnologyManager) != TYPE_NIL:
+			extra = " targeting %s." % TechnologyManager.get_tech_display_name(tech_id)
+		LeaderEventUI.post_news(
+			"Mission Assigned",
+			"%s began %s in %s%s" % [
+				agent_name,
+				mission.get("name", mission_id),
+				_selected_target_tag,
+				extra,
+			],
+			"espionage",
+		)
+	refresh_screen()
+
+
+func _hide_selected_agent_header() -> void:
+	var header := _selected_agent_header_node()
+	if header != null:
+		header.visible = false
+
+
+func _selected_agent_header_node() -> HBoxContainer:
+	var vbox := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"
+	) as VBoxContainer
+	if vbox == null:
+		return null
+	return vbox.get_node_or_null("SelectedAgentHeader") as HBoxContainer
+
+
+func _fill_selected_agent_header(summary: Dictionary) -> void:
+	var vbox := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"
+	) as VBoxContainer
+	if vbox == null:
+		return
+	var header := vbox.get_node_or_null("SelectedAgentHeader") as HBoxContainer
+	if header == null:
+		header = HBoxContainer.new()
+		header.name = "SelectedAgentHeader"
+		header.add_theme_constant_override("separation", 10)
+		vbox.add_child(header)
+		vbox.move_child(header, 0)
+	header.visible = true
+	for child in header.get_children():
+		child.queue_free()
+	var agent_id := str(summary.get("agent_id", _selected_agent_id))
+	var portrait := _make_agent_portrait_slot(agent_id, str(summary.get("portrait_path", "")))
+	portrait.custom_minimum_size = Vector2(48, 48)
+	header.add_child(portrait)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 2)
+	header.add_child(col)
+	var name_lbl := Label.new()
+	name_lbl.name = "SelectedAgentName"
+	name_lbl.text = str(summary.get("name", "Agent"))
+	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	RetrowaveTheme.style_title(name_lbl, RetrowaveTheme.CYAN)
+	col.add_child(name_lbl)
+	var lvl := Label.new()
+	lvl.name = "SelectedAgentLevel"
+	lvl.text = "Level %d  ·  selected" % int(summary.get("level", 1))
+	RetrowaveTheme.style_body_label(lvl)
+	lvl.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
+	col.add_child(lvl)
 
 
 func _row_label(text: String, min_width: int) -> Label:

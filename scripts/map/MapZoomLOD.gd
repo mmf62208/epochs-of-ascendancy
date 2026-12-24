@@ -716,6 +716,44 @@ static func selection_highlight_world_width(zoom: float) -> float:
 
 ## Control Labels parented to a world Node2D are multiplied by Camera2D.zoom.
 ## Inverse-scale so banner text stays ~BATTLE_BANNER_SCREEN_PX on screen.
+## Fix R1 (T0-3): cap an authored world-unit stroke so it never exceeds max_px on
+## screen at close zoom. Below the cap (mid/far zoom) the authored width is kept.
+static func cap_world_width_screen_px(world_w: float, zoom: float, max_px: float) -> float:
+	var w := maxf(world_w, 0.0)
+	var z := maxf(zoom, 0.04)
+	if max_px <= 0.0:
+		return w
+	return minf(w, max_px / z)
+
+
+## Supply corridor strokes (core, compare, highlight, glow/spine companions).
+const SUPPLY_STROKE_SCREEN_PX_CAP: float = 6.0
+## Supply route endpoint nodes / gems (radius, screen px).
+const SUPPLY_NODE_RADIUS_SCREEN_PX_CAP: float = 3.5
+## Province supply-mode outline rings (L overlay): core and outer glow.
+const SUPPLY_OUTLINE_CORE_SCREEN_PX_CAP: float = 4.0
+const SUPPLY_OUTLINE_GLOW_SCREEN_PX_CAP: float = 6.0
+## Hover / selection / compare outer glow halo (total glow stroke).
+const HOVER_GLOW_SCREEN_PX_CAP: float = 5.0
+const HOVER_CORE_SCREEN_PX_CAP: float = 4.5
+
+
+static func supply_stroke_world_width(world_w: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_w, zoom, SUPPLY_STROKE_SCREEN_PX_CAP)
+
+
+static func supply_node_world_radius(world_r: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_r, zoom, SUPPLY_NODE_RADIUS_SCREEN_PX_CAP)
+
+
+static func hover_glow_world_width(world_w: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_w, zoom, HOVER_GLOW_SCREEN_PX_CAP)
+
+
+static func hover_core_world_width(world_w: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_w, zoom, HOVER_CORE_SCREEN_PX_CAP)
+
+
 static func battle_banner_node_scale(zoom: float) -> float:
 	return BATTLE_BANNER_SCREEN_PX / (float(BATTLE_BANNER_FONT_PX) * maxf(zoom, 0.04))
 
