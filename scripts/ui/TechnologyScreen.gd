@@ -122,6 +122,9 @@ func _center_on_viewport() -> void:
 		panel_sz = Vector2(1040, 680)
 		custom_minimum_size = panel_sz
 		size = panel_sz
+	set_anchors_preset(Control.PRESET_TOP_LEFT, false)
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
 	global_position = (sz - panel_sz) * 0.5
 	global_position.x = maxf(8.0, global_position.x)
 	global_position.y = maxf(56.0, global_position.y)  # below top bar
@@ -358,12 +361,18 @@ func _tech_escape_yields() -> bool:
 	var tree := get_tree()
 	if tree != null and tree.root != null:
 		var dip := tree.root.find_child("DiplomacyView", true, false)
-		if dip is Window and is_instance_valid(dip) and not dip.is_queued_for_deletion() and (dip as Window).visible:
-			return true
+		if dip != null and is_instance_valid(dip) and not dip.is_queued_for_deletion():
+			if dip is Window and (dip as Window).visible:
+				return true
+			if dip is CanvasItem and (dip as CanvasItem).visible:
+				return true
 	return not _is_frontmost_draggable()
 
 
 func _on_close_pressed() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		MapViewInput.release_gui_focus(vp)
 	queue_free()
 
 

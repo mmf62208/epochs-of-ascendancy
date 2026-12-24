@@ -35,7 +35,7 @@ func _ready() -> void:
 	# ALWAYS so pan/zoom/edge work while TimeManager is paused (playtest look-around).
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(true)
-	set_process_input(true)
+	set_process_input(false)
 	set_process_unhandled_input(true)
 
 
@@ -94,8 +94,11 @@ func _process(delta: float) -> void:
 
 
 func _apply_wasd(delta: float) -> void:
-	# Command Center / modals: no WASD pan under overlay.
-	if MapViewInput.modal_blocks_map_nav(get_viewport()):
+	# Command Center / true modals: no WASD pan under overlay.
+	# Pointer-over-panel does not steal WASD — only LineEdit/TextEdit focus does.
+	if MapViewInput._any_visible_blocking_popup(get_viewport()):
+		return
+	if MapViewInput.wasd_blocked_by_text_focus(get_viewport()):
 		return
 	var nav_delta := MapViewInput.motion_delta(delta)
 	var move := Vector2.ZERO
@@ -136,54 +139,52 @@ func _apply_edge_pan(delta: float) -> void:
 	_apply_wrap()
 
 
-func _input(event: InputEvent) -> void:
-	if target == null or not enable_pan:
-		return
-
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		# Middle-drag OR right-drag pan (laptops often lack middle button).
-		if mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT:
-			# Do not start pan when clicking UI chrome.
-			if mb.pressed and MapViewInput.edge_pan_blocked_by_gui(get_viewport()):
-				# Skip pan start over HUD/modals (TopInfoBar blocks edge pan on purpose).
-				var hov := get_viewport().gui_get_hovered_control()
-				if hov != null and not _is_under_top_info_bar(hov):
-					return
-			_is_panning = mb.pressed
-			if mb.pressed:
-				get_viewport().set_input_as_handled()
-
-	if _is_panning and event is InputEventMouseMotion:
-		target.position += (event as InputEventMouseMotion).relative
-		_apply_wrap()
-		get_viewport().set_input_as_handled()
-
-
-func _is_under_top_info_bar(node: Node) -> bool:
-	var n := node
-	while n != null:
-		if str(n.name) == "TopInfoBar":
-			return true
-		n = n.get_parent()
-	return false
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_is_panning = false
+		MapViewInput.note_nav_focus_lost()
+		var vp := get_viewport()
+		if vp != null:
+			vp.gui_release_focus()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if target == null or not enable_zoom:
+	if target == null:
 		return
-
-	if event is InputEventMouseButton:
+	if MapViewInput.pointer_over_blocking_ui(get_viewport(), _event_screen_pos(event)):
+		_is_panning = false
+		return
+	if enable_pan and event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if not mb.pressed:
+		if mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT:
+			_is_panning = mb.pressed
+			if mb.pressed:
+				get_viewport().set_input_as_handled()
+	if enable_pan and _is_panning and event is InputEventMouseMotion:
+		target.position += (event as InputEventMouseMotion).relative
+		_apply_wrap()
+		get_viewport().set_input_as_handled()
+	if not enable_zoom:
+		return
+	if event is InputEventMouseButton:
+		var zb := event as InputEventMouseButton
+		if not zb.pressed:
 			return
-		# Fallback wheel when MapRenderer did not handle (unhandled path).
-		if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+		if zb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom_toward_mouse(1.0 + zoom_speed * 1.35)
 			get_viewport().set_input_as_handled()
-		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		elif zb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom_toward_mouse(1.0 - zoom_speed * 1.35)
 			get_viewport().set_input_as_handled()
+
+
+func _event_screen_pos(event: InputEvent) -> Vector2:
+	if event is InputEventMouse:
+		return (event as InputEventMouse).position
+	var vp := get_viewport()
+	if vp == null:
+		return Vector2(-100000, -100000)
+	return vp.get_mouse_position()
 
 
 func _zoom_toward_mouse(factor: float) -> void:

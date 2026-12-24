@@ -2,17 +2,18 @@
 
 [ext_resource type="Script" path="res://scripts/ui/DiplomacyView.gd" id="1_diplo"]
 
-[node name="DiplomacyView" type="Window"]
-title = "Diplomacy"
-initial_position = 1
-size = Vector2i(1040, 720)
-visible = false
+[node name="DiplomacyView" type="Panel"]
+visible = true
+mouse_filter = 0
+offset_right = 1040.0
+offset_bottom = 720.0
 script = ExtResource("1_diplo")
 
 [node name="Background" type="ColorRect" parent="."]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
+mouse_filter = 0
 color = Color(0.1, 0.1, 0.18, 1)
 
 [node name="Margin" type="MarginContainer" parent="."]

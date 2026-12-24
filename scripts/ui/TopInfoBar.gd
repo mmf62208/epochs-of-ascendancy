@@ -107,9 +107,9 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	clip_contents = false
-	# Stay above Map Mode (WorldMap UI layer 20) and toast stack (layer 90)
-	# once UILayer is 110 — z_index is local to that layer.
-	z_index = 40
+	# Stay above Map Mode (WorldMap UI layer 20), toast stack (layer 90),
+	# and sibling HUD panels on UILayer 110 so Pause/1x–4x keep hit-testing.
+	z_index = 250
 	_apply_theme()
 	_connect_buttons()
 	_sync_pause_from_time_manager()
@@ -1006,7 +1006,8 @@ func _wire_speed_button(btn: Button, speed_or_pause: int) -> void:
 	btn.process_mode = Node.PROCESS_MODE_ALWAYS
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	btn.disabled = false
-	btn.focus_mode = Control.FOCUS_ALL
+	# FOCUS_NONE: clicking Pause/1x–4x must not steal WASD from the map.
+	btn.focus_mode = Control.FOCUS_NONE
 	# Press-on-down: leftover map-pan / pick-block cannot eat button-up (Search Go).
 	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	btn.set_meta("eoa_speed", speed_or_pause)
@@ -2393,9 +2394,49 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 			_row_min_x(), budget, vp_w, search_w,
 		])
 	_clamp_row_to_bar()
+	_ensure_clock_in_viewport()
 	if not is_queued_for_deletion():
 		call_deferred("_clamp_row_to_bar")
+		call_deferred("_ensure_clock_in_viewport")
 	_fitting_row = false
+
+
+func _ensure_clock_in_viewport() -> void:
+	## Pause (||) and 1x–4x must sit fully inside the viewport and keep
+	## STOP hit-testing so no overlay eats the click (T0-2).
+	if _time_speed_container != null:
+		_time_speed_container.mouse_filter = Control.MOUSE_FILTER_STOP
+		_time_speed_container.clip_contents = false
+		_time_speed_container.z_index = 80
+		if _left_container != null and _time_speed_container.get_parent() == _left_container:
+			_left_container.move_child(_time_speed_container, 0)
+			_left_container.mouse_filter = Control.MOUSE_FILTER_STOP
+			_left_container.clip_contents = false
+	if _content_row != null:
+		_content_row.clip_contents = false
+		if _content_row.offset_left < 8.0:
+			_content_row.offset_left = 8.0
+		if _content_row.offset_top < 4.0:
+			_content_row.offset_top = 4.0
+	clip_contents = false
+	mouse_filter = Control.MOUSE_FILTER_PASS
+	for btn in [pause_button, speed1_button, speed2_button, speed3_button, speed4_button]:
+		if btn == null or not is_instance_valid(btn):
+			continue
+		btn.visible = true
+		btn.disabled = false
+		btn.mouse_filter = Control.MOUSE_FILTER_STOP
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.z_index = 81
+		btn.process_mode = Node.PROCESS_MODE_ALWAYS
+	if pause_button == null or not pause_button.is_inside_tree():
+		return
+	var r: Rect2 = pause_button.get_global_rect()
+	if _content_row != null:
+		if r.position.x < 0.0:
+			_content_row.offset_left = maxf(_content_row.offset_left, 8.0 - r.position.x)
+		if r.position.y < 0.0:
+			_content_row.offset_top = maxf(_content_row.offset_top, 6.0 - r.position.y)
 
 
 func _clamp_row_to_bar() -> void:
@@ -2760,15 +2801,12 @@ func _on_technology_pressed() -> void:
 
 func _on_diplomacy_pressed() -> void:
 	_sync_player_tag_from_leader_manager()
-	_close_overlay_screens()
-	_toggle_root_popup(
+	_toggle_screen(
 		"DiplomacyView",
 		"res://scenes/ui/DiplomacyView.tscn",
 		func(view: Node) -> void:
 			if view.has_method("open_below_top_bar"):
 				view.call_deferred("open_below_top_bar")
-			elif view.has_method("popup_centered"):
-				view.call_deferred("popup_centered", Vector2i(1100, 660))
 	)
 
 

@@ -1,5 +1,14 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-t0-2. M1 RC v4 T0-2 mouse input, clock bar, modal z-order, camera
+
+`HeadlessT02UiInputZOrderTest` at 1280×800: Pause/1x–4x fully inside the viewport with no overlay steal; clicks toggle pause and set 1x–4x; Production/Tech/Agents/Diplomacy (scroll + resize grip) block map wheel; Declare War confirm layer **125** above UILayer **110**, card centered, scrim STOP; Agents drag free in X and Y; WASD blocked only for LineEdit/TextEdit focus and never sticks after unfocus. Wired on `--quick` after `headless_m1_rc2_ui_polish`.
+
+```bash
+tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessT02UiInputZOrderTest.gd
+```
+
 ### 0-m1-rc2. M1 RC v2 production / tech / agents / leaders / diplomacy UI polish
 
 `HeadlessM1Rc2UiPolishTest` checks 1936 ITA/USA production picker catalogs (no Ju 87, Kar98k, Sherman, P-51), `country_may_use_design` nation gates, StartingDesignPools for ITA/ENG/FRA/SOV/JAP, OOB bootstrap refusal of ITA Kar98k and USA Sherman, unique `cyber_enhanced_infantry` ids, compact list-picker sizing (420/560, min 360×320), UI text scale ≥12px, dead Open Agents / Open Technology Screen buttons gone, Technology Available filter + prerequisite lines, merged Diplomacy missions, Biotech hidden in 1936, Italian cadet/agent names, National Assign hidden, Fleet vs Army status, admiral/garrison branch match, formation rows with strength, and alliance proposals in All/Sent/Received plus `alliance_resolved` listeners. **Fix Round 2** also instantiates `"Select Production Design"` and `LeaderAssignmentScreen` at 1280×800: picker `size.y ≤ 700`, design-list `ScrollContainer.size.y ≥ 200`, footer inside the dialog; Leaders inner `get_combined_minimum_size().x ≤ panel.size.x` with no negative left offset / right overflow, and the resize grip updates `panel.size`. **Fix Round 3** asserts the picker Window is visible with non-zero inner rects + panel stylebox; National Spirits `clip_text == false` and `size.x ≥ 110`; Leaders `get_combined_minimum_size().y ≤ 520` and shrink via the grip to 560. Wired on `--quick` after `headless_province_construction1`. Does not load WorldMap / 3520 polygons. Does not edit `ProvinceInsight.gd`.

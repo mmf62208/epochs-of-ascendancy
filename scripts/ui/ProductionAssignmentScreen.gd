@@ -111,6 +111,9 @@ func _center_on_viewport() -> void:
 	panel_sz = Vector2(minf(panel_sz.x, max_w), minf(panel_sz.y, max_h))
 	custom_minimum_size = panel_sz
 	size = panel_sz
+	set_anchors_preset(Control.PRESET_TOP_LEFT, false)
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
 	global_position = (sz - panel_sz) * 0.5
 	global_position.x = maxf(8.0, global_position.x)
 	global_position.y = maxf(56.0, global_position.y)
@@ -128,7 +131,7 @@ func close_screen() -> void:
 	name = "ProductionAssignmentScreen_dying"
 	var vp := get_viewport()
 	if vp != null:
-		vp.gui_release_focus()
+		MapViewInput.release_gui_focus(vp)
 	queue_free()
 
 

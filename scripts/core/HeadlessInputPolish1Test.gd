@@ -945,6 +945,25 @@ func _expect_paused_on_esc(tag: String) -> bool:
 	return up
 
 
+func _overlay_is_showing(n: Node) -> bool:
+	if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+		return false
+	if n is Window:
+		return (n as Window).visible
+	if n is CanvasItem:
+		return (n as CanvasItem).visible
+	return false
+
+
+func _force_hide_overlay(n: Node) -> void:
+	if n == null or not is_instance_valid(n):
+		return
+	if n is Window:
+		(n as Window).hide()
+	elif n is CanvasItem:
+		(n as CanvasItem).hide()
+
+
 func _expect_hidden_diplomacy_esc() -> void:
 	var packed: PackedScene = load("res://scenes/ui/DiplomacyView.tscn") as PackedScene
 	if packed == null:
@@ -955,8 +974,7 @@ func _expect_hidden_diplomacy_esc() -> void:
 	dip.visible = false
 	root.add_child(dip)
 	await _frames(1)
-	if dip is Window:
-		(dip as Window).hide()
+	_force_hide_overlay(dip)
 	await _frames(1)
 	# A focused embedded window receives the key on its own viewport.
 	if dip is Window:
@@ -1105,17 +1123,21 @@ func _expect_visible_diplomacy_one_step() -> void:
 	await _frames(2)
 	if dip is Window:
 		(dip as Window).popup_centered()
+	elif dip is CanvasItem:
+		(dip as CanvasItem).visible = true
 	await _frames(1)
-	if not is_instance_valid(dip) or not (dip as Window).visible:
+	if not is_instance_valid(dip) or not _overlay_is_showing(dip):
 		_fail("esc visible diplomacy: window was not open")
 		if is_instance_valid(dip):
 			dip.queue_free()
 		return
-	# Same delivery First20 uses: the window viewport owns this Esc.
+	# Window viewports own Esc; Panel diplomacy uses the root viewport.
 	if dip is Window:
 		(dip as Window).push_input(_key(KEY_ESCAPE, true))
+	else:
+		root.push_input(_key(KEY_ESCAPE, true))
 	await _frames(2)
-	var dip_up := is_instance_valid(dip) and not dip.is_queued_for_deletion() and (dip as Window).visible
+	var dip_up := is_instance_valid(dip) and not dip.is_queued_for_deletion() and _overlay_is_showing(dip)
 	var menu := _paused_up()
 	_info_line("visible diplomacy still_up=%s paused=%s" % [str(dip_up), str(menu)])
 	if dip_up:

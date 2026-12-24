@@ -1,6 +1,6 @@
 # scripts/ui/DiplomacyView.gd
 class_name DiplomacyView
-extends Window
+extends Panel
 
 ## Diplomacy View
 ##
@@ -84,6 +84,10 @@ var _bilateral_filter: String = "ALL"  # ALL, SENT, RECEIVED
 
 func _ready() -> void:
 	set_meta("eoa_open_seq", Time.get_ticks_msec())
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	z_index = 100
+	set_process_unhandled_input(true)
 	RetrowaveTheme.style_popup_root(self)
 	RetrowaveTheme.style_title(title_label)
 	if main_vbox != null:
@@ -232,6 +236,7 @@ func _build_dynamic_ui() -> void:
 	lower_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lower_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	lower_scroll.clip_contents = true
+	lower_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	lower_scroll.custom_minimum_size = Vector2(0, 180)
 	main_vbox.add_child(lower_scroll)
 
@@ -248,6 +253,7 @@ func _build_dynamic_ui() -> void:
 	offers_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	offers_scroll.custom_minimum_size.y = 0
 	offers_scroll.clip_contents = true
+	offers_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	lower_vbox.add_child(offers_scroll)
 
 	offers_vbox = VBoxContainer.new()
@@ -1642,8 +1648,7 @@ func _on_close_pressed() -> void:
 func close_screen() -> void:
 	if is_queued_for_deletion():
 		return
-	hide()
-	queue_free()
+	_close_diplomacy()
 
 
 func _on_justify_day_advanced(_year: int, _month: int, _day: int) -> void:
@@ -1825,7 +1830,27 @@ func _build_armistice_block(host: VBoxContainer) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		hide()
+		_close_diplomacy()
+	if what == NOTIFICATION_EXIT_TREE:
+		var vp := get_viewport()
+		if vp != null:
+			MapViewInput.release_gui_focus(vp)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton or event is InputEventMouseMotion:
+		accept_event()
+		var vp := get_viewport()
+		if vp != null:
+			vp.set_input_as_handled()
+
+
+func _close_diplomacy() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		MapViewInput.release_gui_focus(vp)
+	hide()
+	queue_free()
 
 # === Future Extension Points ===
 # These stubs make it obvious where future features (opinion, events, packages) should live.
@@ -1846,36 +1871,36 @@ func _build_future_relations_section(parent: VBoxContainer) -> void:
 const TOP_BAR_CLEARANCE := 44
 
 func open_below_top_bar() -> void:
-	wrap_controls = false
 	var rect := _compute_below_top_bar_rect()
-	min_size = Vector2i(mini(640, rect.size.x), mini(400, rect.size.y))
-	max_size = Vector2i(maxi(rect.size.x, 320), maxi(rect.size.y, 240))
-	popup(rect)
+	visible = true
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	set_anchors_preset(Control.PRESET_TOP_LEFT, false)
+	position = Vector2(rect.position)
+	size = Vector2(rect.size)
+	custom_minimum_size = Vector2(mini(640, rect.size.x), mini(400, rect.size.y))
 
 
 func _clamp_below_top_bar() -> void:
 	if not visible or is_queued_for_deletion():
 		return
 	var rect := _compute_below_top_bar_rect()
-	size = rect.size
-	position = Vector2i(rect.position.x, maxi(rect.position.y, position.y))
+	size = Vector2(rect.size)
+	position = Vector2(rect.position.x, maxf(float(rect.position.y), position.y))
 
 
 func _compute_below_top_bar_rect() -> Rect2i:
 	var host_size := Vector2i(1280, 720)
-	var origin := Vector2i.ZERO
-	var root: Window = get_tree().root if get_tree() != null else null
-	if root != null:
-		if root.size.x >= 320 and root.size.y >= 240:
-			host_size = root.size
-		if not root.is_embedding_subwindows():
-			origin = root.position
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		var vp_size := tree.root.size
+		if vp_size.x >= 320 and vp_size.y >= 240:
+			host_size = vp_size
 	var max_w := maxi(320, host_size.x - 48)
 	var max_h := maxi(240, host_size.y - TOP_BAR_CLEARANCE - 16)
 	var w := mini(1040, max_w)
 	var h := mini(720, max_h)
-	var x := origin.x + maxi(8, int((host_size.x - w) / 2))
-	var y := origin.y + maxi(TOP_BAR_CLEARANCE, int((host_size.y - h) / 2))
-	if y + h > origin.y + host_size.y - 8:
-		y = origin.y + maxi(TOP_BAR_CLEARANCE, host_size.y - h - 8)
+	var x := maxi(8, int((host_size.x - w) / 2))
+	var y := maxi(TOP_BAR_CLEARANCE, int((host_size.y - h) / 2))
+	if y + h > host_size.y - 8:
+		y = maxi(TOP_BAR_CLEARANCE, host_size.y - h - 8)
 	return Rect2i(Vector2i(x, y), Vector2i(w, h))
