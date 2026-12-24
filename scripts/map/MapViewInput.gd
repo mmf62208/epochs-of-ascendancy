@@ -25,6 +25,9 @@ const EDGE_PAN_RAMP_SEC := 0.600
 const EDGE_PAN_HOME_ZOOM := 0.33
 
 static var _left_rim_debug_msec: int = 0
+## After a text field / window loses focus, ignore held WASD until every
+## pan key is released so a leftover key-down cannot stick the camera.
+static var _wasd_needs_fresh_press: bool = false
 
 ## Known autoload singletons that appear as direct children of the viewport root.
 ## These are plain Nodes (with scripts like GameData.gd) and MUST NEVER have .visible (or other CanvasItem-only props) accessed.
@@ -343,12 +346,187 @@ static func _debug_left_rim_hover(
 	)
 
 
+## True when a LineEdit / TextEdit / CodeEdit owns keyboard focus.
+static func gui_text_field_has_focus(viewport: Viewport) -> bool:
+	if viewport == null:
+		return false
+	var fo: Control = viewport.gui_get_focus_owner()
+	return fo is LineEdit or fo is TextEdit or fo is CodeEdit
+
+
+static func release_gui_focus(viewport: Viewport) -> void:
+	if viewport == null:
+		return
+	viewport.gui_release_focus()
+	note_nav_focus_lost()
+
+
+static func note_nav_focus_lost() -> void:
+	_wasd_needs_fresh_press = true
+
+
+static func _any_wasd_held() -> bool:
+	return (
+		Input.is_key_pressed(KEY_W)
+		or Input.is_key_pressed(KEY_A)
+		or Input.is_key_pressed(KEY_S)
+		or Input.is_key_pressed(KEY_D)
+		or Input.is_key_pressed(KEY_UP)
+		or Input.is_key_pressed(KEY_DOWN)
+		or Input.is_key_pressed(KEY_LEFT)
+		or Input.is_key_pressed(KEY_RIGHT)
+		or Input.is_action_pressed("ui_left")
+		or Input.is_action_pressed("ui_right")
+		or Input.is_action_pressed("ui_up")
+		or Input.is_action_pressed("ui_down")
+		or Input.is_action_pressed("move_left")
+		or Input.is_action_pressed("move_right")
+		or Input.is_action_pressed("move_up")
+		or Input.is_action_pressed("move_down")
+	)
+
+
+## WASD is blocked only for true text focus (never for buttons / panels).
+## After focus-loss, held keys must be released before pan resumes.
+static func wasd_blocked_by_text_focus(viewport: Viewport) -> bool:
+	if gui_text_field_has_focus(viewport):
+		return true
+	if _wasd_needs_fresh_press:
+		if _any_wasd_held():
+			return true
+		_wasd_needs_fresh_press = false
+	return false
+
+
+## Authoritative "pointer is over visible blocking UI" helper.
+## Panels, scrollbars, popups, modals, resize grips, and the top-left clock
+## bar all count. Empty map chrome (WorldMap / MapRenderer) does not.
+static func pointer_over_blocking_ui(
+	viewport: Viewport,
+	screen_pos: Vector2 = Vector2(-100000, -100000)
+) -> bool:
+	if viewport == null:
+		return false
+	var mouse: Vector2 = screen_pos
+	if mouse.x < -50000.0:
+		mouse = viewport.get_mouse_position()
+	var hovered: Control = viewport.gui_get_hovered_control()
+	if hovered != null and hovered.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		# Warp / layout can leave gui_get_hovered_control() stale. Only trust
+		# hover when the pointer is actually inside that control.
+		if hovered.get_global_rect().has_point(mouse):
+			if _dead_or_hidden_unit_card_in_ancestry(hovered):
+				pass
+			elif _node_or_ancestor_is_blocking_panel(hovered):
+				return true
+	return _rect_scan_blocking_ui(viewport, mouse)
+
+
+static func _node_or_ancestor_is_blocking_panel(node: Node) -> bool:
+	var walk: Node = node
+	while walk != null:
+		if _node_is_blocking_panel_root(walk):
+			return true
+		walk = walk.get_parent()
+	return false
+
+
+static func _node_is_blocking_panel_root(n: Node) -> bool:
+	if n == null:
+		return false
+	var nn := str(n.name)
+	if nn == "WorldMap" or nn == "MapRenderer" or nn.begins_with("Province"):
+		return false
+	if nn == "ResizeGrip" or nn.begins_with("VScroll") or nn.begins_with("HScroll"):
+		return true
+	if n is ScrollContainer or n is Window:
+		return true
+	if n is DraggablePanel:
+		return true
+	if nn == "TopInfoBar" or nn == "TimeSpeedContainer" or nn == "PauseButton":
+		return true
+	if nn.begins_with("Speed") and nn.ends_with("Button"):
+		return true
+	if nn == "MainMenu" or nn == "MainMenuPopup" or nn.begins_with("EoaModalScrim"):
+		return true
+	if nn.begins_with("DeclareWarConfirm") or nn == "EoaConfirmModalLayer" or nn.begins_with("EoaConfirm"):
+		return true
+	if nn.ends_with("Screen") or nn.ends_with("Popup") or nn.ends_with("View") or "Picker" in nn:
+		return true
+	if nn in [
+		"DiplomacyView",
+		"TradeMarketView",
+		"InfoPanel",
+		"UnitDetailPopup",
+		"OrderCommandPanel",
+		"OpenFightSheet",
+	]:
+		return true
+	if n is Control and n.has_meta("blocks_edge_pan") and bool(n.get_meta("blocks_edge_pan")):
+		return true
+	return false
+
+
+static func _rect_scan_blocking_ui(viewport: Viewport, mouse: Vector2) -> bool:
+	if viewport.get_tree() == null:
+		return false
+	var root: Node = viewport.get_tree().root
+	if root == null:
+		return false
+	if _rect_scan_node_list(root.get_children(), mouse):
+		return true
+	var scene: Node = viewport.get_tree().current_scene
+	if scene != null:
+		var ui_layer: Node = scene.get_node_or_null("UILayer")
+		if ui_layer != null and _rect_scan_node_list(ui_layer.get_children(), mouse):
+			return true
+	var root_ui: Node = root.get_node_or_null("UILayer")
+	if root_ui != null and _rect_scan_node_list(root_ui.get_children(), mouse):
+		return true
+	return false
+
+
+static func _rect_scan_node_list(children: Array, mouse: Vector2) -> bool:
+	for child in children:
+		if child == null or not is_instance_valid(child):
+			continue
+		if str(child.name) in _AUTOLOAD_NODE_NAMES:
+			continue
+		if child is Window and (child as Window).visible:
+			var win := child as Window
+			if Rect2(Vector2(win.position), Vector2(win.size)).has_point(mouse):
+				return true
+			if Rect2(Vector2.ZERO, Vector2(win.size)).has_point(mouse):
+				return true
+		if child is CanvasLayer:
+			if str(child.name).begins_with("DeclareWarConfirm") or str(child.name) == "EoaConfirmModalLayer":
+				if child.visible:
+					return true
+			if _rect_scan_node_list(child.get_children(), mouse):
+				return true
+			continue
+		if child is Control and (child as Control).is_visible_in_tree():
+			var ctrl := child as Control
+			if _node_is_blocking_panel_root(ctrl) and ctrl.get_global_rect().has_point(mouse):
+				return true
+			if ctrl is DraggablePanel and ctrl.get_global_rect().has_point(mouse):
+				return true
+			var grip: Control = ctrl.find_child("ResizeGrip", true, false) as Control
+			if grip != null and grip.is_visible_in_tree() and grip.get_global_rect().has_point(mouse):
+				return true
+	return false
+
+
 ## True when a modal / command-center style overlay is open — blocks ALL map nav
-## (WASD, edge pan, middle/right drag). Does NOT block for mere HUD hover.
+## (WASD, edge pan, middle/right drag). Also true when the pointer is over a
+## visible blocking panel / scrollbar / resize grip / clock bar so map input
+## cannot leak through UI (T0-2).
 static func modal_blocks_map_nav(viewport: Viewport) -> bool:
 	if viewport == null:
 		return false
-	return _any_visible_blocking_popup(viewport)
+	if _any_visible_blocking_popup(viewport):
+		return true
+	return pointer_over_blocking_ui(viewport)
 
 
 ## True when this control or an ancestor is map chrome that must freeze edge-pan
@@ -592,6 +770,8 @@ static func _is_visible_blocking_node(n: Node) -> bool:
 				if nn.begins_with("EoaModalScrim"):
 					return n.visible
 				return _history_briefing_blocks_map(n)
+			if nn.begins_with("DeclareWarConfirm") or nn == "EoaConfirmModalLayer" or nn.begins_with("EoaConfirm"):
+				return n.visible
 			if nn.ends_with("Screen") or nn.ends_with("Popup") or "Picker" in nn:
 				return true
 		return false

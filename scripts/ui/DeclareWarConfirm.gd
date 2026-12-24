@@ -1,12 +1,13 @@
 # scripts/ui/DeclareWarConfirm.gd
 ## Confirm card before a war is declared. UI + copy only. No world write.
-## Layer 117: above HUD UILayer 110, below FirstSessionGuide 118 / title 120.
+## Layer 125 (EoaConfirmModal): above HUD UILayer 110, Diplomacy/Production
+## panels, FirstSessionGuide 118, and OpeningDecisions 119. Below Command Center 130.
 class_name DeclareWarConfirm
 extends RefCounted
 
 
 const LAYER_NAME := "DeclareWarConfirmLayer"
-const LAYER_INDEX := 117
+const LAYER_INDEX := 125
 const CARD_WIDTH := 560.0
 const PAD := 28
 const CINZEL_PATH := "res://assets/fonts/Cinzel-VariableFont_wght.ttf"
@@ -172,7 +173,8 @@ static func _build(owner_tag: String) -> void:
 	var player := _player_name()
 	var layer := CanvasLayer.new()
 	layer.name = LAYER_NAME
-	layer.layer = LAYER_INDEX
+	layer.layer = EoaConfirmModal.LAYER
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	_layer = layer
 
 	var sink := _KeySink.new()

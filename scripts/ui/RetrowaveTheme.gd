@@ -214,7 +214,7 @@ static func style_filter_option(option: OptionButton) -> void:
 	option.add_theme_color_override("font_color", TEXT_PRIMARY)
 
 
-static func style_popup_root(popup: Window) -> void:
+static func style_popup_root(popup: Node) -> void:
 	if popup == null:
 		return
 
@@ -223,11 +223,15 @@ static func style_popup_root(popup: Window) -> void:
 	panel_style.border_color = CYAN
 	panel_style.set_border_width_all(2)
 	panel_style.set_corner_radius_all(6)
-	popup.add_theme_stylebox_override("panel", panel_style)
+	if popup.has_method("add_theme_stylebox_override"):
+		popup.add_theme_stylebox_override("panel", panel_style)
+	if popup is Control:
+		(popup as Control).mouse_filter = Control.MOUSE_FILTER_STOP
 
 	var bg := popup.get_node_or_null("Background") as ColorRect
 	if bg != null:
 		bg.color = BG_DARK
+		bg.mouse_filter = Control.MOUSE_FILTER_STOP
 
 
 static func style_title(label: Label, accent: Color = CYAN) -> void:

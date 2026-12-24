@@ -151,6 +151,8 @@ func _test_briefing_gate_cleared_on_session_reset() -> void:
 		_fail("briefing-gate: MapRenderer still gated after Return-to-Title reset")
 		_free_mr(mr)
 		return
+	_park_mouse_on_map()
+	await process_frame
 	if MapViewInput.modal_blocks_map_nav(root):
 		_fail("briefing-gate: modal_blocks_map_nav still true after reset")
 		_free_mr(mr)
@@ -224,6 +226,8 @@ func _test_stranded_popups_and_scrim() -> void:
 	if _live_named("EoaModalScrim_4242"):
 		_fail("popups: EoaModalScrim survived reset_session_leftovers")
 		return
+	_park_mouse_on_map()
+	await process_frame
 	if MapViewInput.modal_blocks_map_nav(root):
 		_fail("popups: modal_blocks_map_nav still true after clearing stranded Windows")
 		return
@@ -278,11 +282,15 @@ func _test_pause_esc_autosave_map_ready() -> void:
 		return
 	await process_frame
 	# Calendar autosave toast must not leave a blocking popup.
+	# Park off the top bar: pointer-over-HUD now also trips modal_blocks_map_nav (T0-2).
+	_park_mouse_on_map()
 	var leui: Node = root.get_node_or_null("LeaderEventUI")
 	if leui != null and leui.has_method("show_toast"):
 		leui.call("show_toast", "Autosaved · day 60", 1.0)
 	await process_frame
-	if MapViewInput.modal_blocks_map_nav(root):
+	_park_mouse_on_map()
+	await process_frame
+	if MapViewInput._any_visible_blocking_popup(root):
 		_fail("pause: autosave toast tripped modal_blocks_map_nav")
 		_free_mr(mr)
 		return
@@ -308,7 +316,9 @@ func _test_pause_esc_autosave_map_ready() -> void:
 	if menu_scr != null:
 		menu_scr.call("reset_session_leftovers", self)
 	await process_frame
-	if MapViewInput.modal_blocks_map_nav(root):
+	_park_mouse_on_map()
+	await process_frame
+	if MapViewInput._any_visible_blocking_popup(root):
 		_fail("pause: modal_blocks_map_nav true after pause/Esc/autosave")
 		_free_mr(mr)
 		return
@@ -316,6 +326,12 @@ func _test_pause_esc_autosave_map_ready() -> void:
 		tm.call("set_paused", false)
 	_free_mr(mr)
 	_pass("pause / Esc / autosave leave camera, clicks, and unit-clear ready")
+
+
+func _park_mouse_on_map() -> void:
+	var vp := root.get_viewport() if root != null else null
+	if vp != null:
+		vp.warp_mouse(Vector2(640.0, 400.0))
 
 
 func _guide() -> Node:

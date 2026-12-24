@@ -4,18 +4,12 @@
 
 [node name="AgentAssignmentScreen" type="Control"]
 layout_mode = 3
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -720.0
-offset_top = -390.0
-offset_right = 720.0
-offset_bottom = 390.0
+anchors_preset = 0
+offset_right = 1120.0
+offset_bottom = 640.0
 clip_contents = true
-grow_horizontal = 2
-grow_vertical = 2
+grow_horizontal = 1
+grow_vertical = 1
 mouse_filter = 0
 script = ExtResource("1_screen")
 country_tag = "USA"
@@ -27,7 +21,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-mouse_filter = 2
+mouse_filter = 0
 color = Color(0.058824, 0.058824, 0.117647, 1)
 
 [node name="MarginContainer" type="MarginContainer" parent="."]
@@ -306,6 +300,7 @@ theme_override_constants/separation = 12
 [node name="TitleLabel" type="Label" parent="TitleBar"]
 layout_mode = 2
 size_flags_horizontal = 3
+mouse_filter = 1
 text = "Agents"
 
 [node name="CloseButton" type="Button" parent="TitleBar"]
