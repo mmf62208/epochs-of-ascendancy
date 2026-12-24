@@ -2441,6 +2441,46 @@ func reinforce_unit_toe_from_stockpile(formation_id: String, share: float = -1.0
 	}
 
 
+## Frame-1 Fill% for starting OOB: credit composition TOE onto the unit ledger
+## so the card is not Fill 0% until the first daily reinforce tick.
+func initialize_starting_unit_equipment_fill(fill_ratio: float = 0.91) -> Dictionary:
+	var report := {"units": 0, "keys_credited": 0}
+	var ratio := clampf(fill_ratio, 0.0, 1.0)
+	if typeof(LeaderManager) == TYPE_NIL or not ("formations" in LeaderManager):
+		return report
+	for fid_v in LeaderManager.formations:
+		var fid := str(fid_v).strip_edges()
+		var f: Formation = LeaderManager.formations[fid_v] as Formation
+		if f == null or fid.is_empty():
+			continue
+		var ftype := str(f.formation_type) if "formation_type" in f else ""
+		if ftype != Formation.TYPE_DIVISION and ftype != Formation.TYPE_GARRISON:
+			continue
+		var toe: Dictionary = get_formation_toe(fid)
+		if toe.is_empty():
+			continue
+		var have: Dictionary = get_unit_equipment_stock(fid)
+		var changed := false
+		for k in toe.keys():
+			var need := int(toe[k])
+			if need <= 0:
+				continue
+			var want := maxi(1, int(round(float(need) * ratio)))
+			want = mini(want, need)
+			if int(have.get(k, 0)) >= want:
+				continue
+			have[str(k)] = want
+			changed = true
+			report["keys_credited"] = int(report["keys_credited"]) + 1
+		if not changed:
+			continue
+		set_unit_equipment_stock(fid, have)
+		if "toe_fill" in f:
+			f.toe_fill = unit_toe_fill_ratio(fid)
+		report["units"] = int(report["units"]) + 1
+	return report
+
+
 ## Shipped recovery path: land formations pull missing design equipment from country stockpile,
 ## then slowly recover strength when equipped (combat losses → stockpile as repair pool).
 func daily_formation_reinforce_from_stockpile() -> Dictionary:
@@ -2482,6 +2522,13 @@ func daily_formation_reinforce_from_stockpile() -> Dictionary:
 		if fid.is_empty():
 			continue
 		var tag := str(f.country_tag).strip_edges().to_upper() if "country_tag" in f else ""
+		var pid := int(f.stationed_province_id) if "stationed_province_id" in f else -1
+		if pid > 0 and typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("_land_side_supply_state"):
+			var st_v: Variant = BattleManager.call("_land_side_supply_state", tag, pid)
+			if st_v is Dictionary:
+				var st: Dictionary = st_v as Dictionary
+				if bool(st.get("encircled", false)) or bool(st.get("pocket", false)):
+					continue
 		# Composition TOE: share-capped (never dump full TOE on the day tick).
 		var toe_rep: Dictionary = reinforce_unit_toe_from_stockpile(fid)
 		if float(toe_rep.get("fill_after", 0.0)) > float(toe_rep.get("fill_before", 0.0)) + 0.001:
