@@ -1198,6 +1198,27 @@ func get_provinces_in_rect(world_rect: Rect2, margin: float = 0.0) -> Array[int]
 			result.append(int(pid))
 	return result
 
+
+## Polygon-AABB viewport intersection query (never culls a visible province whose centroid is off-edge).
+func get_provinces_intersecting_rect(world_rect: Rect2, margin: float = 0.0) -> Array[int]:
+	if not _is_initialized or world_rect.size == Vector2.ZERO:
+		return []
+
+	var expanded := world_rect.grow(margin)
+	var result: Array[int] = []
+
+	for pid_var in _provinces.keys():
+		var pid := int(pid_var)
+		if _province_bounds.has(pid):
+			var aabb: Rect2 = _province_bounds[pid]
+			if expanded.intersects(aabb, true):
+				result.append(pid)
+			continue
+		var c: Vector2 = _centroids.get(pid, Vector2.INF)
+		if c != Vector2.INF and expanded.has_point(c):
+			result.append(pid)
+	return result
+
 func get_province_centroid(province_id: int) -> Vector2:
 	return _centroids.get(province_id, Vector2.ZERO)
 
@@ -1311,25 +1332,52 @@ func prefer_land_province_at(world_pos: Vector2, primary_hit: int) -> int:
 ## DC / Roma polygons are a few world-units across; the gold star is ~28 screen px, so
 ## snap radius is zoom-aware (not a 28-world-unit disk that vanishes at Europe zoom).
 func prefer_capital_province_at(world_pos: Vector2, primary_hit: int) -> int:
-	var snap2 := _capital_star_snap_radius_sq()
+	var zoom := _capital_snap_camera_zoom()
 	var best_cap := -1
-	var best_d := snap2
+	var best_d := INF
 	for tag_v in _countries.keys():
 		var cap_id := _capital_pid_for_country_variant(_countries[tag_v])
 		if cap_id <= 0:
 			continue
+		var cap_poly := _pick_geometry_provider(cap_id)
+		if cap_poly.size() >= 3 and Geometry2D.is_point_in_polygon(world_pos, cap_poly):
+			return cap_id
 		var cap_c: Vector2 = _centroids.get(cap_id, Vector2.ZERO)
 		if cap_c == Vector2.ZERO:
 			continue
 		var d := world_pos.distance_squared_to(cap_c)
-		if d <= best_d:
+		if d < best_d:
 			best_d = d
 			best_cap = cap_id
-	if best_cap <= 0:
+	if best_cap <= 0 or best_cap == primary_hit:
 		return primary_hit
-	# Gold-star disk wins even when the click sits on a neighbouring borough
-	# polygon (London 711414 over Wandsworth) or a colocated chip hex.
+	# Home/strategic: gold stars are hidden (z <= 0.55). Only the capital polygon wins.
+	if zoom <= 0.55:
+		return primary_hit
+	# Drawn star core ~12 screen px, capped at 6 world units so Alkmaar (13.6u from
+	# Amsterdam) and other neighbors are never swallowed at operational zoom.
+	var world_r := minf(12.0 / maxf(zoom, 0.01), 6.0)
+	if best_d > world_r * world_r:
+		return primary_hit
+	# A click on a neighboring land province that is closer to that province's own
+	# centroid than to the capital star stays on the neighbor.
+	if primary_hit > 0 and not province_is_sea_domain(primary_hit):
+		var hit_c: Vector2 = _centroids.get(primary_hit, Vector2.ZERO)
+		var cap_c2: Vector2 = _centroids.get(best_cap, Vector2.ZERO)
+		if hit_c != Vector2.ZERO and world_pos.distance_squared_to(hit_c) <= world_pos.distance_squared_to(cap_c2):
+			return primary_hit
 	return best_cap
+
+
+func _capital_snap_camera_zoom() -> float:
+	var zoom := 0.22
+	var tree := get_tree()
+	if tree != null:
+		for mr in tree.get_nodes_in_group("map_renderer"):
+			if mr != null and mr.has_method("_get_camera_zoom"):
+				zoom = maxf(0.05, float(mr.call("_get_camera_zoom")))
+				break
+	return zoom
 
 
 func _pid_is_national_capital(pid: int) -> bool:
@@ -1349,8 +1397,8 @@ func _capital_pid_for_country_variant(c: Variant) -> int:
 	return -1
 
 
-## Gold star is ~28–36 screen px. City of London bbox is ~3 world units — a fixed
-## 28-world-unit snap (784) is only ~4 screen px at Europe zoom and misses the star.
+## Gold star diameter is ~28–36 screen px (radius ~14–18 px). Drop the old 56u
+## world floor so neighboring provinces (North Holland, SE Switzerland) are never stolen.
 func _capital_star_snap_radius_sq() -> float:
 	var zoom := 0.22
 	var tree := get_tree()
@@ -1359,7 +1407,7 @@ func _capital_star_snap_radius_sq() -> float:
 			if mr != null and mr.has_method("_get_camera_zoom"):
 				zoom = maxf(0.05, float(mr.call("_get_camera_zoom")))
 				break
-	var world_r := clampf(40.0 / zoom, 56.0, 360.0)
+	var world_r := clampf(16.0 / maxf(zoom, 0.05), 1.5, 160.0)
 	return world_r * world_r
 
 
@@ -5302,6 +5350,13 @@ func is_geometry_world_native() -> bool:
 func sync_render_centroids(from_renderer: Dictionary) -> void:
 	for pid_var in from_renderer.keys():
 		_centroids[int(pid_var)] = from_renderer[pid_var]
+
+
+func sync_render_bounds(from_renderer: Dictionary) -> void:
+	for pid_var in from_renderer.keys():
+		var r: Variant = from_renderer[pid_var]
+		if r is Rect2:
+			_province_bounds[int(pid_var)] = r as Rect2
 
 ## Debug / diagnostics
 func get_province_count() -> int:

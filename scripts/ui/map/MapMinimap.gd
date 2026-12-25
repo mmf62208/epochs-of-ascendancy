@@ -1339,6 +1339,23 @@ func _try_focus_convoy_pip(local: Vector2, xf: Dictionary) -> bool:
 	return true
 
 
+var _last_cam_redraw_pos: Vector2 = Vector2(-999999.0, -999999.0)
+var _last_cam_redraw_zoom: Vector2 = Vector2(-1.0, -1.0)
+var _last_cam_redraw_vp: Vector2 = Vector2(-1.0, -1.0)
+
+
 func _process(_delta: float) -> void:
-	if _draw_area != null and _camera != null:
+	if _draw_area == null or _camera == null:
+		return
+	var cam_pos: Vector2 = _camera.global_position
+	var cam_zoom: Vector2 = _camera.zoom
+	var vp_sz: Vector2 = get_viewport().get_visible_rect().size if get_viewport() else Vector2.ZERO
+	if (
+		cam_pos.distance_squared_to(_last_cam_redraw_pos) > 0.25
+		or cam_zoom.distance_squared_to(_last_cam_redraw_zoom) > 0.00001
+		or vp_sz.distance_squared_to(_last_cam_redraw_vp) > 0.25
+	):
+		_last_cam_redraw_pos = cam_pos
+		_last_cam_redraw_zoom = cam_zoom
+		_last_cam_redraw_vp = vp_sz
 		_draw_area.queue_redraw()

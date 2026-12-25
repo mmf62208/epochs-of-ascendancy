@@ -656,7 +656,7 @@ const UNIT_SPRITE_REF_PX: float = 32.0
 const UNIT_SPRITE_LOCAL_SCALE: float = 0.54
 const UNIT_SCALE_CONSISTENCY_MAX_RATIO: float = 1.35
 ## Close-zoom fill culling on the accurate GIS board (Home hide blanked Europe).
-const ACCURATE_FILL_CULL_MIN_ZOOM: float = 1.55
+const ACCURATE_FILL_CULL_MIN_ZOOM: float = 0.65
 
 
 static func screen_space_world_width(
@@ -778,9 +778,9 @@ static func unit_scales_consistent(scale_a: float, scale_b: float) -> bool:
 
 ## Accurate GIS (~3520): never hide fills at Home/operational (Close/cull blanked
 ## Europe). Cull fills only when zoomed in close, where pan hitch is worst.
-static func cull_fills_on_accurate_board(t: Tier, zoom: float) -> bool:
-	if t == Tier.TACTICAL:
-		return true
+static func cull_fills_on_accurate_board(_t: Tier, zoom: float) -> bool:
+	# Use live zoom, not a stale tactical tier left over after zooming back out.
+	# Home/strategic stays fully painted; operational+ (>= 0.65) may AABB-cull.
 	return zoom >= ACCURATE_FILL_CULL_MIN_ZOOM
 
 
