@@ -45,7 +45,6 @@ FORBIDDEN_SUFFIXES = (
     "data/briefing/1936_ITA.json",
     "FirstSessionGuide.gd",
     "MainMenu.gd",
-    "LeaderEventUI.gd",
     "DesignPickerPopup.gd",
     "provinces_geometry.json",
 )

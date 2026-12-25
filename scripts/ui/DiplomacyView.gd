@@ -126,8 +126,9 @@ func _ready() -> void:
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
 		if not TimeManager.game_day_advanced.is_connected(_on_justify_day_advanced):
 			TimeManager.game_day_advanced.connect(_on_justify_day_advanced)
-	# Space layer board — peer path next to Trade (orbital compact ledger)
-	if button_hbox and button_hbox.get_node_or_null("SpaceBoardButton") == null:
+	# Space layer board — peer path next to Trade (orbital compact ledger).
+	# Era-gated: 1936 scenarios must not show Space Board or other space-era options.
+	if _diplomacy_space_board_allowed() and button_hbox and button_hbox.get_node_or_null("SpaceBoardButton") == null:
 		var space_btn: Button = Button.new()
 		space_btn.name = "SpaceBoardButton"
 		space_btn.text = "Space Board"
@@ -535,6 +536,10 @@ func _sync_justify_button() -> void:
 		btn.visible = false
 		return
 	CampaignWarChrome.apply_button(btn, CampaignWarChrome.button_state_for_owner(player, other))
+	if btn.text.strip_edges().begins_with("Declare war"):
+		RetrowaveTheme.style_danger_button(btn)
+	else:
+		RetrowaveTheme.style_primary_button(btn)
 
 
 func _on_justify_war_pressed() -> void:
@@ -1660,6 +1665,7 @@ func close_screen() -> void:
 
 func _on_justify_day_advanced(_year: int, _month: int, _day: int) -> void:
 	_sync_justify_button()
+	_refresh_relations_overview()
 
 
 func _exit_tree() -> void:
@@ -1727,6 +1733,21 @@ func _diplomacy_scenario_year() -> int:
 	return 1936
 
 
+func _diplomacy_space_board_allowed() -> bool:
+	var yr := _diplomacy_scenario_year()
+	if yr >= 1957:
+		return true
+	var tag := str(_player_country).strip_edges().to_upper()
+	if typeof(SpaceLayerManager) != TYPE_NIL and SpaceLayerManager.has_method("is_space_unlocked"):
+		if bool(SpaceLayerManager.is_space_unlocked(tag)):
+			return true
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("is_tech_completed"):
+		for tid in ["rocketry_1955", "orbital_rocketry", "space_program", "satellite_launch"]:
+			if bool(TechnologyManager.is_tech_completed(tag, tid)):
+				return true
+	return false
+
+
 func _peace_conference_is_live() -> bool:
 	if _diplomacy_scenario_year() != 1918:
 		return false
@@ -1764,21 +1785,41 @@ func _relations_overview_lines() -> PackedStringArray:
 	var player := str(_player_country).strip_edges().to_upper()
 	if other.is_empty() or player.is_empty():
 		return lines
+	var allied := false
+	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("is_allied"):
+		allied = bool(RelationsManager.is_allied(player, other))
+	lines.append("Alliance: %s" % ("yes" if allied else "none"))
+	var guaranteed := false
+	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("has_guarantee"):
+		guaranteed = (
+			bool(RelationsManager.has_guarantee(player, other))
+			or bool(RelationsManager.has_guarantee(other, player))
+		)
+	lines.append("Guarantee: %s" % ("yes" if guaranteed else "no"))
 	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("get_crs"):
 		var crs := float(RelationsManager.get_crs(player, other))
 		var band := "Neutral"
 		if RelationsManager.has_method("get_band"):
 			var info: Dictionary = RelationsManager.get_band(player, other)
 			band = str(info.get("label", info.get("id", band)))
-		lines.append("Opinion %s · CRS %.0f" % [band, crs])
-		if RelationsManager.has_method("has_guarantee"):
-			var guaranteed := (
-				bool(RelationsManager.has_guarantee(player, other))
-				or bool(RelationsManager.has_guarantee(other, player))
-			)
-			lines.append("Guarantee: %s" % ("yes" if guaranteed else "no"))
+		lines.append("Relations: %s · CRS %.0f" % [band, crs])
+	else:
+		lines.append("Relations: —")
 	if typeof(WarStateDomain) != TYPE_NIL:
+		if bool(WarStateDomain.player_justify_is_ready_for(other)):
+			var left := 60
+			var n := int(WarStateDomain.player_war_goal_expire_days_left(other))
+			if n >= 0:
+				left = n
+			lines.append("War Goal Ready (expires in %d days)" % left)
+		elif bool(WarStateDomain.player_has_justify(other)):
+			var just_left := int(WarStateDomain.player_justify_days_left(other))
+			lines.append("War Goal: justifying (%d days left)" % just_left)
+		else:
+			lines.append("War Goal: none")
 		lines.append("At war: %s" % ("yes" if WarStateDomain.is_at_war(player, other) else "no"))
+	else:
+		lines.append("War Goal: none")
 	return lines
 
 
