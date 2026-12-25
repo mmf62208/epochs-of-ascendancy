@@ -1427,6 +1427,10 @@ func pick_leader_id_for_formation(
 			continue
 		if leader.is_deceased or leader.is_retired or leader.is_captured:
 			continue
+		if leader.is_injured:
+			continue
+		if not leader.is_available_for_command():
+			continue
 		var id_str := str(leader.leader_id)
 		if used_leader_ids.has(id_str):
 			continue
@@ -1565,18 +1569,31 @@ func auto_assign_branch_leaders_for_all_countries() -> Dictionary:
 
 
 func assign_leader_to_formation(leader_id: String, formation_id: String) -> bool:
+	return bool(assign_leader_to_formation_result(leader_id, formation_id).get("ok", false))
+
+
+## Same assignment as assign_leader_to_formation, with a reason when blocked.
+## Officer Training and field command are mutually exclusive (Leader.is_available_for_command).
+func assign_leader_to_formation_result(leader_id: String, formation_id: String) -> Dictionary:
 	var leader: Leader = get_leader(leader_id)
 	var formation: Formation = get_formation(formation_id)
 
 	if leader == null or formation == null:
-		return false
+		return {"ok": false, "reason": "missing leader or formation"}
+
+	if leader.is_in_officer_training:
+		return {"ok": false, "reason": "in officer training"}
+	if not leader.is_available_for_command():
+		return {"ok": false, "reason": "unavailable for command"}
+	if leader.is_injured:
+		return {"ok": false, "reason": "injured"}
 
 	if not _is_leader_valid_for_formation(leader, formation):
 		push_warning(
 			"LeaderManager: leader type mismatch — %s cannot lead %s (%s)"
 			% [leader.leader_type, formation.name, formation.formation_type]
 		)
-		return false
+		return {"ok": false, "reason": "branch mismatch"}
 
 	_unassign_leader_from_current_formation(leader)
 
@@ -1587,7 +1604,7 @@ func assign_leader_to_formation(leader_id: String, formation_id: String) -> bool
 	formation.assign_leader(leader)
 	leader.assigned_army_id = formation_id
 	invalidate_leader_cache(leader.country_tag)
-	return true
+	return {"ok": true, "reason": ""}
 
 
 func unassign_leader_from_formation(formation_id: String) -> void:
@@ -1674,6 +1691,24 @@ func _unassign_leader_from_current_formation(leader: Leader) -> void:
 	var current: Formation = get_formation(leader.assigned_army_id)
 	if current != null and current.leader_id == leader.leader_id:
 		current.remove_leader()
+
+
+## Clears Formation.leader_id even when assigned_army_id was never synced
+## (unit-card Formation.assign_leader used to skip LeaderManager).
+func _unassign_leader_id_from_all_formations(leader_id: String) -> void:
+	var lid := leader_id.strip_edges()
+	if lid.is_empty():
+		return
+	for fid in formations:
+		var formation: Formation = formations[fid] as Formation
+		if formation == null:
+			continue
+		if str(formation.leader_id) != lid:
+			continue
+		formation.remove_leader()
+	var leader: Leader = get_leader(lid)
+	if leader != null:
+		leader.assigned_army_id = ""
 
 
 func _is_leader_valid_for_formation(leader: Leader, formation: Formation) -> bool:
@@ -1961,6 +1996,55 @@ func get_available_leaders(country_tag: String) -> Array[Leader]:
 		if leader.assigned_army_id.is_empty():
 			result.append(leader)
 	return result
+
+
+## Quick-assign pool for one formation: same-tag, free, matching branch
+## (Land commanders / Air commanders / Admirals). Empty when none are free.
+func get_available_leaders_for_formation(country_tag: String, formation: Object = null) -> Array[Leader]:
+	var result: Array[Leader] = []
+	var form: Formation = null
+	if formation is Formation:
+		form = formation as Formation
+	elif formation != null and "formation_id" in formation:
+		form = get_formation(str(formation.formation_id))
+	for leader in get_available_leaders(country_tag):
+		if form != null and not _is_leader_valid_for_formation(leader, form):
+			continue
+		result.append(leader)
+	return result
+
+
+## Button noun for a disabled quick-assign (e.g. "No free Air commander").
+func branch_commander_noun(formation: Object) -> String:
+	var cat := _formation_branch_category(formation)
+	match cat:
+		Formation.CATEGORY_AIR:
+			return "Air commander"
+		Formation.CATEGORY_NAVAL:
+			return "Admiral"
+		Formation.CATEGORY_SPACE:
+			return "Space commander"
+		_:
+			return "Land commander"
+
+
+func _formation_branch_category(formation: Object) -> String:
+	if formation == null:
+		return Formation.CATEGORY_LAND
+	if formation.has_method("get_category"):
+		var cat := str(formation.call("get_category")).strip_edges().to_lower()
+		if not cat.is_empty():
+			return cat
+	var ft := ""
+	if "formation_type" in formation:
+		ft = str(formation.formation_type).strip_edges()
+	if ft in NAVAL_FORMATION_TYPES_FOR_ASSIGN:
+		return Formation.CATEGORY_NAVAL
+	if ft in AIR_FORMATION_TYPES_FOR_ASSIGN:
+		return Formation.CATEGORY_AIR
+	if ft == Formation.TYPE_SPACE_WING or ft == Formation.TYPE_ORBITAL_GROUP:
+		return Formation.CATEGORY_SPACE
+	return Formation.CATEGORY_LAND
 
 
 func get_current_year() -> int:
@@ -4008,6 +4092,7 @@ func set_officer_training_leader(country_tag: String, leader_id: String, apply_c
 				previous_mentor.duty_post = "active"
 
 	unassign_leader_from_army(leader_id)
+	_unassign_leader_id_from_all_formations(leader_id)
 	_clear_leader_from_national_positions(leader_id)
 
 	if apply_cost:

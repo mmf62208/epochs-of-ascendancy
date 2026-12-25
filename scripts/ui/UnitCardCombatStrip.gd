@@ -18,6 +18,9 @@ static func lines_for(formation: Object) -> PackedStringArray:
 		fold = "Fill —% · TOE —"
 	lines.append(fold)
 	# Under Fill/TOE. MapRenderer keeps Supply / Below / Fill on the card face.
+	var reinf := reinforcement_status_line(formation)
+	if not reinf.is_empty():
+		lines.append(reinf)
 	var supply_lines := _land_supply_card_lines(formation)
 	for sup_i in supply_lines.size():
 		var sup_ln := str(supply_lines[sup_i]).strip_edges()
@@ -95,6 +98,8 @@ static func fill_line_tooltip(formation: Object) -> String:
 		str_v = _safe_float_prop(formation, "strength", 1.0)
 	var fill_s := "Fill —%" if pct < 0 else "Fill %d%%" % pct
 	var title := "%s · Strength %.2f" % [fill_s, str_v]
+	if not _is_land_supply_formation(formation):
+		return "%s\nFill ≠ Strength. Aircraft/hulls on hand vs this wing or fleet's establishment. Not combat strength." % title
 	return "%s\nFill ≠ Strength. Equipment on hand vs the unit's TOE (table of equipment). Not combat strength. Refills daily from your national stockpile." % title
 
 
@@ -180,11 +185,32 @@ static func _toe_bits_from_toe(toe_eq: Dictionary) -> PackedStringArray:
 
 
 static func _card_equipment_toe(formation: Object, comp: Dictionary = {}) -> Dictionary:
+	# Prefer design-module TOE (BB 14inch / fighter mg151). Never leak land
+	# composition (machine gun / infantry) onto air or fleet cards.
 	if typeof(LandCombatPower) != TYPE_NIL:
 		var raw: Variant = LandCombatPower.equipment_toe_for_formation(formation)
 		if raw is Dictionary and not (raw as Dictionary).is_empty():
-			return raw as Dictionary
+			var toe: Dictionary = raw as Dictionary
+			if _is_land_supply_formation(formation) or not _toe_looks_land(toe):
+				return toe
+	if not _is_land_supply_formation(formation):
+		var ft := ""
+		if formation != null and "formation_type" in formation:
+			ft = str(formation.get("formation_type")).strip_edges().to_lower()
+		if ft == "air_wing" or ft == "air_squadron" or ft == "air_group":
+			return {"aircraft": 1}
+		if ft == "fleet" or ft == "task_force" or ft == "ship":
+			return {"naval_hull": 1}
+		return {}
 	return _safe_equipment_toe(comp)
+
+
+static func _toe_looks_land(toe: Dictionary) -> bool:
+	for k in toe.keys():
+		var s := str(k).to_lower()
+		if "infantry" in s or "rifle" in s or "machine" in s or s == "trucks" or s == "artillery":
+			return true
+	return false
 
 
 static func _fill_ratio_for(formation: Object) -> float:
@@ -358,11 +384,98 @@ static func _land_supply_card_lines(formation: Object) -> PackedStringArray:
 		else:
 			line = "Supply %d%% · thin corridor (%d friendly neighbours)" % [pct, friends]
 	out.append(line)
+	var badge := supply_badge_for_state(state)
+	if not badge.is_empty():
+		out.append(badge)
 	var min_supply := float(BattleManager.LIGHT_CAPTURE_MIN_SUPPLY)
 	if supply + 0.0001 < min_supply:
 		var min_pct := int(round(min_supply * 100.0))
 		out.append("Below %d%%: cannot capture empty hexes from here" % min_pct)
 	return out
+
+
+## Map-counter / card badge. Empty when the unit still has a land/port corridor.
+static func supply_badge_for_state(state: Dictionary) -> String:
+	if state.is_empty():
+		return ""
+	var kind := str(state.get("kind", "")).strip_edges().to_lower()
+	if bool(state.get("encircled", false)) or bool(state.get("pocket", false)) or kind == "encircled" or kind == "pocket":
+		return "ENCIRCLED / OUT OF SUPPLY"
+	return ""
+
+
+static func supply_badge_for(formation: Object) -> String:
+	return supply_badge_for_state(_land_supply_state(formation))
+
+
+static func is_out_of_supply(formation: Object) -> bool:
+	return not supply_badge_for(formation).is_empty()
+
+
+static func _land_supply_state(formation: Object) -> Dictionary:
+	if not _is_land_supply_formation(formation):
+		return {}
+	var tag := ""
+	if "country_tag" in formation:
+		tag = str(formation.get("country_tag")).strip_edges().to_upper()
+	var pid := -1
+	if "stationed_province_id" in formation:
+		var pid_v: Variant = formation.get("stationed_province_id")
+		if typeof(pid_v) == TYPE_INT or typeof(pid_v) == TYPE_FLOAT:
+			pid = int(pid_v)
+	if tag.is_empty() or pid <= 0:
+		return {}
+	if typeof(BattleManager) == TYPE_NIL or BattleManager == null:
+		return {}
+	if not BattleManager.has_method("_land_side_supply_state"):
+		return {}
+	var raw: Variant = BattleManager.call("_land_side_supply_state", tag, pid)
+	if raw is Dictionary:
+		return raw as Dictionary
+	return {}
+
+
+## Line immediately under Fill%. Cut-off units cannot draw replacements.
+static func reinforcement_status_line(formation: Object) -> String:
+	if not _is_land_supply_formation(formation):
+		return ""
+	var state := _land_supply_state(formation)
+	if not supply_badge_for_state(state).is_empty():
+		return "Reinforcement: Blocked — cut off from supply"
+	if not _fill_is_tracked(formation):
+		return ""
+	var pct := shared_display_percent(formation)
+	if pct < 0:
+		return ""
+	if pct >= 99:
+		return "Reinforcement: Full"
+	if _national_toe_stockpile_empty(formation):
+		return "Reinforcement: Waiting on stockpile"
+	var gap_pct := clampf(100.0 - float(pct), 0.0, 100.0)
+	var day_pct := gap_pct * 0.25
+	if day_pct < 0.1:
+		day_pct = 0.1
+	return "Reinforcement: +%.1f%%/day" % day_pct
+
+
+static func _national_toe_stockpile_empty(formation: Object) -> bool:
+	if typeof(ProductionManager) == TYPE_NIL or ProductionManager == null:
+		return false
+	if not ProductionManager.has_method("get_country_equipment_stockpile"):
+		return false
+	var tag := ""
+	if formation != null and is_instance_valid(formation) and "country_tag" in formation:
+		tag = str(formation.get("country_tag")).strip_edges().to_upper()
+	if tag.is_empty():
+		return false
+	var st_v: Variant = ProductionManager.call("get_country_equipment_stockpile", tag)
+	if not (st_v is Dictionary):
+		return true
+	var st: Dictionary = st_v as Dictionary
+	for k in st.keys():
+		if int(st[k]) > 0:
+			return false
+	return true
 
 
 ## Plain reason when tracked Fill is 0–49%. Fill is equipment vs TOE, never supply.
@@ -451,6 +564,8 @@ static func _as_percent(raw: float) -> float:
 
 static func _safe_composition(formation: Object) -> Dictionary:
 	if formation == null or not is_instance_valid(formation):
+		return {}
+	if not _is_land_supply_formation(formation):
 		return {}
 	# GER Division demo has design_id (tiger/panzer) but no composition meta.
 	# Infer via LandCombatPower; never require mobility/armor_element first.
