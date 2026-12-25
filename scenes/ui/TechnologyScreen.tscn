@@ -143,6 +143,7 @@ text = "All eras"
 
 [node name="AvailableFilter" type="CheckButton" parent="MarginContainer/VBoxContainer/ToolRow"]
 layout_mode = 2
+button_pressed = true
 text = "Available"
 
 [node name="ResetViewButton" type="Button" parent="MarginContainer/VBoxContainer/ToolRow"]
