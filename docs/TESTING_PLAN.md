@@ -11,6 +11,16 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
     tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessT03MapRenderClampTest.gd
 ```
 
+### 0-t0-5. Unit cards, leader exclusivity, undefended march, supply badges
+
+`HeadlessT05UnitCardMarchSupplyTest` covers (a) Land/Air/Naval branch-filtered quick-assign (admiral rejected for Land and Air), (b) Officer Training vs field command mutual exclusivity, (c) frame-1 Fill% initialized `>0%` via `ProductionManager.initialize_starting_unit_equipment_fill`, (d) direct march into an adjacent undefended enemy province flipping control on arrival, (e) encircled unit `ENCIRCLED / OUT OF SUPPLY` plus blocked reinforcement. Wired on `--quick` after `headless_t02_ui_input_z_order`. Does not edit `data/tutorial/first_session_1936.json` or soundtrack.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessT05UnitCardMarchSupplyTest.gd
+```
+
 ### 0-t0-2. M1 RC v4 T0-2 mouse input, clock bar, modal z-order, camera
 
 `HeadlessT02UiInputZOrderTest` at 1280×800: Pause/1x–4x fully inside the viewport with no overlay steal; clicks toggle pause and set 1x–4x; Production/Tech/Agents/Diplomacy (scroll + resize grip) block map wheel; Declare War confirm layer **125** above UILayer **110**, card centered, scrim STOP; Agents/Production/Tech title bars move in both X and Y from real `root.push_input` mouse press+motion+release (camera target 0 drift). WASD blocked only for LineEdit/TextEdit focus and never sticks after unfocus. Wired on `--quick` after `headless_t04_agents_province_panel`.

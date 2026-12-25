@@ -1,6 +1,6 @@
 # EOA — Game Status Snapshot (full-test readiness)
 
-**Date:** 2026-12-23 (M1 RC v2 production/tech/agents/leaders/diplomacy UI polish on `--quick` · L1 land loop + living units · board ~3520 · M6 human-only open)  
+**Date:** 2026-12-24 (T0-5 unit cards / leader exclusivity / undefended march + supply badges on `--quick` · M1 RC v2 HUD still HOLD · L1 land loop + living units · board ~3520 · M6 human-only open)  
 **Residual board:** [`EOA_RESIDUAL_PRIORITY_BOARD.md`](EOA_RESIDUAL_PRIORITY_BOARD.md) · skeptic [`EOA_SKEPTIC_PASS_2026_08_03.md`](EOA_SKEPTIC_PASS_2026_08_03.md) · forward program [`FORWARD_PROGRAM_2026_08_12.md`](FORWARD_PROGRAM_2026_08_12.md)  
 **How to keep going:** 5-step protocol in §0. Next human: F5 §0b 3–15 + a 20d unpause (M6 notes). Next machine: only playtest-driven shipped-path fixes. Do **not** merge `origin/cursor/*` or `execute-plan/ceb60fdd-*`.
 
@@ -27,7 +27,8 @@ Every Cursor / Grok / human session on this tree:
 | Next | Action |
 |------|--------|
 | **T0-3 map render** | Draft HOLD `cursor/t0-3-map-render-perf-0262`: paused pan overlay/border/unit cull; screen-space supply/border/banner clamps; capture invalidates country frontiers (`controller_tag`). Guards `test_map_t0_3_render_clamp_product` + `HeadlessT03MapRenderClampTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
-| **M1 RC v4 T0-4** | Agents 1-click Assign (no clipped mission popup) · selected roster cyan/`Selected` · Province 3-tier (glance → Player Actions → secondary) · AI planner dumps gated OFF. Guard `HeadlessT04AgentsProvincePanelTest`. `MapRenderer.gd` unedited. |
+| **T0-5 unit cards** | Draft HOLD `cursor/t0-5-unit-cards-march-supply-7a39` (rebased onto `origin/main` `460cb2ee`): branch-filtered assign, Officer Training exclusivity, air-card copy, frame-1 Fill%, undefended enemy march + capture, encircled/OOS badge + reinforcement line, Open fight dock/Occupy/retake days. Guard `HeadlessT05UnitCardMarchSupplyTest`. |
+| **M1 RC v4 T0-4** | Merged **#267**. Agents 1-click Assign (no clipped mission popup) · selected roster cyan/`Selected` · Province 3-tier (glance → Player Actions → secondary) · AI planner dumps gated OFF. Guard `HeadlessT04AgentsProvincePanelTest`. |
 | **M1 RC v2 HUD** | Draft HOLD PR **#260** live-smoke r3: `MarchSelectHint` stacked below Map: Political; cyan strip + NEXT below that; Airfield Build keeps `special_site_id` so Queued vs Busy is correct; SettingsPin 8px left pad. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited. |
 | **Human** | Not required for units. When you do open the map: Maginot chips sit on the hex (centroid), player is GER. M6 20d/60d still open. |
 | **Machine** | `--quick` **PASS** + `HeadlessWorldAccurateUnitOrderLoopTest` **RESULT=PASS** (organize/train/priority included). Soft 30fps still FAIL honest. |

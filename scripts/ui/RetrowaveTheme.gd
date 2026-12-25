@@ -602,6 +602,14 @@ static func clamp_tooltip_rect(
 	var gap := 4.0
 	var x := anchor.position.x
 	var y := anchor.position.y + maxf(anchor.size.y, 1.0) + gap
+	# Left-docked unit cards: prefer the right of the anchor so a wide tip
+	# cannot clip off the left screen edge.
+	if anchor.position.x < vp.position.x + vp.size.x * 0.33:
+		var right_x := anchor.position.x + maxf(anchor.size.x, 0.0) + gap
+		if right_x + w <= vp.position.x + vp.size.x:
+			x = right_x
+		else:
+			x = vp.position.x
 	if y + h > vp.position.y + vp.size.y:
 		y = anchor.position.y - h - gap
 	if y < vp.position.y:
@@ -616,6 +624,8 @@ static func clamp_tooltip_rect(
 		x = vp.position.x
 	if x + w > vp.position.x + vp.size.x:
 		x = vp.position.x + vp.size.x - w
+	x = clampf(x, vp.position.x, vp.position.x + vp.size.x - w)
+	y = clampf(y, vp.position.y, vp.position.y + vp.size.y - h)
 	return Rect2(Vector2(x, y), Vector2(w, h))
 
 

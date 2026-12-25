@@ -37,6 +37,9 @@ SCEN = ROOT / "data" / "scenarios" / "world_accurate.json"
 # TRACK 4A still must not touch first-session / HUD / picker surfaces.
 # MapRenderer.gd is *not* a global --quick ban: T0-3 (map render perf / zoom
 # clamps / capture border redraw) and later map-draw slices must edit it.
+# Track 4A already landed. MapRenderer is owned by unit-card / march slices
+# (T0-5) and must stay editable. Keep the tutorial/HUD files this data PR
+# promised not to touch.
 FORBIDDEN_SUFFIXES = (
     "data/tutorial/first_session_1936.json",
     "data/briefing/1936_ITA.json",
