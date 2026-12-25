@@ -38,6 +38,19 @@ const DOCTRINE_DOMAIN_IDS: Array[String] = [
 	"space_doctrine",
 ]
 
+## Epoch floors: Cold War / information / far-future techs stay out of 1936 lists.
+const EPOCH_UNLOCK_YEAR := {
+	"cold_war": 1945,
+	"modern": 1970,
+	"information": 1990,
+	"near_future": 2020,
+	"far_future": 2040,
+}
+## Tier-3 foreign doctrines (Soviet Deep Battle is not researchable for 1936 Italy).
+const DOCTRINE_NATION_LOCKS := {
+	"deep_battle": ["SOV"],
+}
+
 ## Era swimlanes for graph/list filtering (Phase C).
 const ERA_SWIMLANES: Array[Dictionary] = [
 	{"key": "all", "label": "All eras"},
@@ -522,6 +535,14 @@ func _on_research_completed_toast(country_tag: String, tech_id: String) -> void:
 	var effect := str(ui.get("short_effect", ""))
 	var body := effect if not effect.is_empty() else "New production and capabilities are now available."
 	LeaderEventUI.post_news("Research Complete: %s" % tech_name, body, "technology")
+	if LeaderEventUI.has_method("post_persistent_alert"):
+		LeaderEventUI.post_persistent_alert(
+			"research_complete",
+			"Completed Research: %s" % tech_name,
+			body,
+			"research",
+			{"tag": country_tag.strip_edges().to_upper(), "tech_id": tech_id},
+		)
 
 
 func _has_unlocked_design(tag: String, template_id: String) -> bool:
@@ -835,6 +856,8 @@ func get_node_status(country_tag: String, tech_id: String) -> String:
 		return "locked"
 	if not _peace_allows_research(tag, tech_id):
 		return "locked"
+	if not _node_era_nation_visible(technology_nodes[tech_id] as Dictionary, tag, _current_year):
+		return "locked"
 	# "available" means prereqs met (slot free is checked only in can_research).
 	return "available"
 
@@ -849,7 +872,50 @@ func _is_research_blocked(tag: String, tech_id: String, state: Dictionary) -> bo
 	for mutex_id in node.get("mutually_exclusive_with", []) as Array:
 		if bool((state["completed"] as Dictionary).get(str(mutex_id), false)):
 			return true
+	if not _node_era_nation_visible(node, tag, _current_year):
+		return true
 	return false
+
+
+func _node_era_nation_visible(node: Dictionary, country_tag: String, year: int) -> bool:
+	var era_min := int(node.get("era_min", 0))
+	if era_min > 0 and year < era_min:
+		return false
+	var epoch := str(node.get("epoch", "")).strip_edges().to_lower()
+	if EPOCH_UNLOCK_YEAR.has(epoch) and year < int(EPOCH_UNLOCK_YEAR[epoch]):
+		return false
+	var tag := country_tag.strip_edges().to_upper()
+	var nations_v: Variant = node.get("nation_tags", node.get("allowed_nations", []))
+	if nations_v is Array and not (nations_v as Array).is_empty():
+		var allowed := false
+		for raw in nations_v as Array:
+			if str(raw).strip_edges().to_upper() == tag:
+				allowed = true
+				break
+		if not allowed:
+			return false
+	for raw in node.get("unlocks", []) as Array:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var unlock: Dictionary = raw as Dictionary
+		if str(unlock.get("type", "")) != "doctrine_key":
+			continue
+		var key := str(unlock.get("key", "")).strip_edges()
+		if not DOCTRINE_NATION_LOCKS.has(key):
+			continue
+		var lock_tags: Array = DOCTRINE_NATION_LOCKS[key] as Array
+		var ok := false
+		for raw_tag in lock_tags:
+			if str(raw_tag).strip_edges().to_upper() == tag:
+				ok = true
+				break
+		if not ok:
+			return false
+	return true
+
+
+func get_tech_inspector(country_tag: String, tech_id: String) -> Dictionary:
+	return _build_inspector(country_tag.strip_edges().to_upper(), tech_id)
 
 
 ## 1918 peace ripple gates (shared by get_node_status + can_research; no recursion).
@@ -1099,6 +1165,10 @@ func get_technology_screen_data(
 			continue
 		if not _node_matches_era_filter(node, era_epoch_filter):
 			continue
+		if not _node_era_nation_visible(node, tag, _current_year):
+			var live_status := get_node_status(tag, str(tech_id))
+			if live_status not in ["completed", "in_progress", "compromised"]:
+				continue
 		nodes.append(_node_to_summary(tag, tech_id, node))
 
 	nodes.sort_custom(

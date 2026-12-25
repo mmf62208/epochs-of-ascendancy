@@ -699,6 +699,43 @@ func _on_production_completed(_line_id: String, design_id: String, count: int) -
 		print("Production complete: %s × %d added to national stockpile" % [design_id, count])
 		if line != null and not design_id.begins_with("civilian_"):
 			_record_equipment_production_reliability(design_id, float(line.shortage_reliability_multiplier), count)
+	_post_major_ship_completion_alert(owner_tag, design_id, count)
+
+
+func _is_major_ship_design(design_id: String) -> bool:
+	var d := design_id.strip_edges().to_lower()
+	if d.is_empty():
+		return false
+	return (
+		"ship" in d
+		or "carrier" in d
+		or "battleship" in d
+		or "destroyer" in d
+		or "cruiser" in d
+		or "submarine" in d
+		or "u-boat" in d
+		or "uboat" in d
+	)
+
+
+func _post_major_ship_completion_alert(owner_tag: String, design_id: String, count: int) -> void:
+	if not _is_major_ship_design(design_id):
+		return
+	if typeof(LeaderEventUI) == TYPE_NIL or not LeaderEventUI.has_method("post_persistent_alert"):
+		return
+	var player_tag := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player_tag = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	var tag := owner_tag.strip_edges().to_upper()
+	if not player_tag.is_empty() and not tag.is_empty() and tag != player_tag:
+		return
+	LeaderEventUI.post_persistent_alert(
+		"construction_complete",
+		"Ship Complete: %s" % design_id,
+		"%s × %d ready for deployment." % [design_id, count],
+		"production",
+		{"tag": tag, "design_id": design_id, "count": count},
+	)
 
 
 func _record_equipment_production_reliability(design_id: String, reliability: float, count: int = 1) -> void:
