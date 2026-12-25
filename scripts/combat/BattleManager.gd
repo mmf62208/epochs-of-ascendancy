@@ -2555,6 +2555,19 @@ func _hex_stays_occupied_after_follow_on(tag: String, pid: int, follow_fid: Stri
 	return false
 
 
+func retake_cooldown_days_left(pid: int) -> int:
+	var key := str(int(pid))
+	if pid <= 0 or not _retake_cooldown.has(key):
+		return 0
+	var until := int(_retake_cooldown[key])
+	var left := until - _ai_day()
+	if left <= 0:
+		_retake_cooldown.erase(key)
+		_retake_blocked.erase(key)
+		return 0
+	return left
+
+
 func _retake_blocked_for(tag: String, pid: int) -> bool:
 	var key := str(int(pid))
 	if not _retake_cooldown.has(key):

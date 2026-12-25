@@ -632,3 +632,194 @@ static func overlay_draw_stride(t: Tier, province_count: int) -> int:
 	if province_count >= WORLD_BOARD_CULL_THRESHOLD:
 		return 4 if t == Tier.STRATEGIC else 3
 	return 2
+
+
+## --- T0-3: screen-space stroke clamps (world Line2D width = screen_px / zoom) ---
+## Camera2D.zoom multiplies world widths. A world-unit floor (e.g. 24u) becomes a
+## giant beam at close zoom. Clamp in screen pixels, then convert.
+const SUPPLY_CORRIDOR_SCREEN_PX: float = 6.0
+const SUPPLY_CORRIDOR_SCREEN_PX_MIN: float = 4.0
+const SUPPLY_CORRIDOR_SCREEN_PX_MAX: float = 8.0
+const COUNTRY_BORDER_SCREEN_PX_STRATEGIC: float = 3.2
+const COUNTRY_BORDER_SCREEN_PX_OPERATIONAL: float = 2.6
+const COUNTRY_BORDER_SCREEN_PX_TACTICAL: float = 2.2
+const COUNTRY_BORDER_SCREEN_PX_MIN: float = 1.6
+const COUNTRY_BORDER_SCREEN_PX_MAX: float = 3.6
+const COAST_BORDER_SCREEN_PX: float = 1.4
+const INTERNAL_BORDER_SCREEN_PX: float = 0.9
+const SELECTION_HIGHLIGHT_SCREEN_PX: float = 3.0
+const SELECTION_HIGHLIGHT_SCREEN_PX_MIN: float = 2.2
+const SELECTION_HIGHLIGHT_SCREEN_PX_MAX: float = 4.5
+const BATTLE_BANNER_SCREEN_PX: float = 12.0
+const BATTLE_BANNER_FONT_PX: int = 11
+const UNIT_SPRITE_REF_PX: float = 32.0
+const UNIT_SPRITE_LOCAL_SCALE: float = 0.54
+const UNIT_SCALE_CONSISTENCY_MAX_RATIO: float = 1.35
+## Close-zoom fill culling on the accurate GIS board (Home hide blanked Europe).
+const ACCURATE_FILL_CULL_MIN_ZOOM: float = 1.55
+
+
+static func screen_space_world_width(
+	screen_px: float, zoom: float, min_px: float = -1.0, max_px: float = -1.0
+) -> float:
+	var px := screen_px
+	if min_px >= 0.0 and max_px >= min_px:
+		px = clampf(screen_px, min_px, max_px)
+	return px / maxf(zoom, 0.04)
+
+
+static func screen_px_from_world_width(world_w: float, zoom: float) -> float:
+	return maxf(world_w, 0.0) * maxf(zoom, 0.0)
+
+
+static func supply_corridor_world_width(zoom: float) -> float:
+	return screen_space_world_width(
+		SUPPLY_CORRIDOR_SCREEN_PX,
+		zoom,
+		SUPPLY_CORRIDOR_SCREEN_PX_MIN,
+		SUPPLY_CORRIDOR_SCREEN_PX_MAX,
+	)
+
+
+static func country_border_world_width(t: Tier, zoom: float) -> float:
+	var px := COUNTRY_BORDER_SCREEN_PX_STRATEGIC
+	match t:
+		Tier.STRATEGIC:
+			px = COUNTRY_BORDER_SCREEN_PX_STRATEGIC
+		Tier.OPERATIONAL:
+			px = COUNTRY_BORDER_SCREEN_PX_OPERATIONAL
+		_:
+			px = COUNTRY_BORDER_SCREEN_PX_TACTICAL
+	return screen_space_world_width(
+		px, zoom, COUNTRY_BORDER_SCREEN_PX_MIN, COUNTRY_BORDER_SCREEN_PX_MAX
+	)
+
+
+static func coast_border_world_width(zoom: float) -> float:
+	return screen_space_world_width(COAST_BORDER_SCREEN_PX, zoom, 1.0, 2.0)
+
+
+static func province_internal_border_world_width(t: Tier, zoom: float) -> float:
+	if not show_province_internal_borders(t):
+		return 0.0
+	return screen_space_world_width(INTERNAL_BORDER_SCREEN_PX, zoom, 0.6, 1.2)
+
+
+static func selection_highlight_world_width(zoom: float) -> float:
+	return screen_space_world_width(
+		SELECTION_HIGHLIGHT_SCREEN_PX,
+		zoom,
+		SELECTION_HIGHLIGHT_SCREEN_PX_MIN,
+		SELECTION_HIGHLIGHT_SCREEN_PX_MAX,
+	)
+
+
+## Control Labels parented to a world Node2D are multiplied by Camera2D.zoom.
+## Inverse-scale so banner text stays ~BATTLE_BANNER_SCREEN_PX on screen.
+## Fix R1 (T0-3): cap an authored world-unit stroke so it never exceeds max_px on
+## screen at close zoom. Below the cap (mid/far zoom) the authored width is kept.
+static func cap_world_width_screen_px(world_w: float, zoom: float, max_px: float) -> float:
+	var w := maxf(world_w, 0.0)
+	var z := maxf(zoom, 0.04)
+	if max_px <= 0.0:
+		return w
+	return minf(w, max_px / z)
+
+
+## Supply corridor strokes (core, compare, highlight, glow/spine companions).
+const SUPPLY_STROKE_SCREEN_PX_CAP: float = 6.0
+## Supply route endpoint nodes / gems (radius, screen px).
+const SUPPLY_NODE_RADIUS_SCREEN_PX_CAP: float = 3.5
+## Province supply-mode outline rings (L overlay): core and outer glow.
+const SUPPLY_OUTLINE_CORE_SCREEN_PX_CAP: float = 4.0
+const SUPPLY_OUTLINE_GLOW_SCREEN_PX_CAP: float = 6.0
+## Hover / selection / compare outer glow halo (total glow stroke).
+const HOVER_GLOW_SCREEN_PX_CAP: float = 5.0
+const HOVER_CORE_SCREEN_PX_CAP: float = 4.5
+
+
+static func supply_stroke_world_width(world_w: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_w, zoom, SUPPLY_STROKE_SCREEN_PX_CAP)
+
+
+static func supply_node_world_radius(world_r: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_r, zoom, SUPPLY_NODE_RADIUS_SCREEN_PX_CAP)
+
+
+static func hover_glow_world_width(world_w: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_w, zoom, HOVER_GLOW_SCREEN_PX_CAP)
+
+
+static func hover_core_world_width(world_w: float, zoom: float) -> float:
+	return cap_world_width_screen_px(world_w, zoom, HOVER_CORE_SCREEN_PX_CAP)
+
+
+static func battle_banner_node_scale(zoom: float) -> float:
+	return BATTLE_BANNER_SCREEN_PX / (float(BATTLE_BANNER_FONT_PX) * maxf(zoom, 0.04))
+
+
+static func battle_banner_plate_world_size(local_px: float, zoom: float) -> float:
+	var lo := local_px * 0.85
+	var hi := local_px * 1.15
+	return screen_space_world_width(local_px, zoom, lo, hi)
+
+
+static func unit_sprite_local_scale_for_tex_px(tex_px: float) -> float:
+	return UNIT_SPRITE_LOCAL_SCALE * (UNIT_SPRITE_REF_PX / maxf(tex_px, 1.0))
+
+
+static func unit_scales_consistent(scale_a: float, scale_b: float) -> bool:
+	var lo := minf(absf(scale_a), absf(scale_b))
+	var hi := maxf(absf(scale_a), absf(scale_b))
+	if lo < 0.001:
+		return hi < 0.001
+	return (hi / lo) <= UNIT_SCALE_CONSISTENCY_MAX_RATIO
+
+
+## Accurate GIS (~3520): never hide fills at Home/operational (Close/cull blanked
+## Europe). Cull fills only when zoomed in close, where pan hitch is worst.
+static func cull_fills_on_accurate_board(t: Tier, zoom: float) -> bool:
+	if t == Tier.TACTICAL:
+		return true
+	return zoom >= ACCURATE_FILL_CULL_MIN_ZOOM
+
+
+static func segment_aabb_intersects_rect(a: Vector2, b: Vector2, rect: Rect2) -> bool:
+	var r := Rect2(a, Vector2.ZERO).expand(b)
+	return rect.intersects(r)
+
+
+static func point_in_cull_rect(p: Vector2, rect: Rect2) -> bool:
+	return rect.has_point(p)
+
+
+## Country frontiers follow the *controller* (occupation/capture), not legal owner.
+static func live_frontier_tag(controller: String, owner: String) -> String:
+	var c := controller.strip_edges().to_upper()
+	if not c.is_empty():
+		return c
+	return owner.strip_edges().to_upper()
+
+
+## Shared-edge classification for country / coast / internal strokes.
+static func frontier_kind(tag_a: String, tag_b: String, a_sea: bool, b_sea: bool) -> String:
+	var a := tag_a.strip_edges().to_upper()
+	var b := tag_b.strip_edges().to_upper()
+	if a_sea and b_sea:
+		return ""
+	if (a_sea and not b_sea) or (b_sea and not a_sea):
+		return "coast"
+	if a.is_empty() or b.is_empty():
+		return ""
+	if a != b:
+		return "intl"
+	return "internal"
+
+
+## True when a controller flip on `pid` changes the shared-edge kind vs neighbor.
+static func capture_invalidates_shared_edge(
+	old_ctrl: String, new_ctrl: String, neighbor_ctrl: String
+) -> bool:
+	var before := frontier_kind(old_ctrl, neighbor_ctrl, false, false)
+	var after := frontier_kind(new_ctrl, neighbor_ctrl, false, false)
+	return before != after
