@@ -19,7 +19,7 @@ const _CloseReleaseSwallow := preload("res://scripts/ui/CloseReleaseSwallow.gd")
 const HOST_NAME := "OpeningDecisionsHost"
 const LAYER_OPEN := 119
 const LAYER_CHIP := 116
-const CARD_WIDTH := 520.0
+const CARD_WIDTH := 572.0
 const CINZEL_PATH := "res://assets/fonts/Cinzel-VariableFont_wght.ttf"
 const OPEN_GRACE_MSEC := 400
 const TOP_BAR_CLEAR := 64.0
@@ -326,10 +326,10 @@ func _build() -> void:
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_info_panel_flat(_card)
 	var pad := MarginContainer.new()
-	pad.add_theme_constant_override("margin_left", 18)
-	pad.add_theme_constant_override("margin_right", 18)
-	pad.add_theme_constant_override("margin_top", 16)
-	pad.add_theme_constant_override("margin_bottom", 14)
+	pad.add_theme_constant_override("margin_left", 20)
+	pad.add_theme_constant_override("margin_right", 20)
+	pad.add_theme_constant_override("margin_top", 18)
+	pad.add_theme_constant_override("margin_bottom", 15)
 	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_card.add_child(pad)
 	var box := VBoxContainer.new()
@@ -337,8 +337,8 @@ func _build() -> void:
 	box.add_theme_constant_override("separation", 8)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pad.add_child(box)
-	_title = _make_label("OpeningTitle", 18, RetrowaveTheme.CYAN if typeof(RetrowaveTheme) != TYPE_NIL else Color("#33e6ff"))
-	_sub = _make_label("OpeningSub", 13, RetrowaveTheme.TEXT_DIM if typeof(RetrowaveTheme) != TYPE_NIL else Color("#9aa8c7"))
+	_title = _make_label("OpeningTitle", 20, RetrowaveTheme.CYAN if typeof(RetrowaveTheme) != TYPE_NIL else Color("#33e6ff"))
+	_sub = _make_label("OpeningSub", 14, RetrowaveTheme.TEXT_DIM if typeof(RetrowaveTheme) != TYPE_NIL else Color("#9aa8c7"))
 	box.add_child(_title)
 	box.add_child(_sub)
 	_choices_box = VBoxContainer.new()
@@ -381,8 +381,8 @@ func _build() -> void:
 	_tip_label.name = "OpeningChoiceTipLabel"
 	_tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_tip_label.custom_minimum_size = Vector2(280.0, 0)
-	_tip_label.add_theme_font_size_override("font_size", 13)
+	_tip_label.custom_minimum_size = Vector2(308.0, 0)
+	_tip_label.add_theme_font_size_override("font_size", 14)
 	_tip_label.add_theme_color_override("font_color", RetrowaveTheme.TEXT_PRIMARY if typeof(RetrowaveTheme) != TYPE_NIL else Color("#eef2ff"))
 	var tip_pad := MarginContainer.new()
 	tip_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -399,10 +399,10 @@ func _build() -> void:
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.process_mode = Node.PROCESS_MODE_ALWAYS
 	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_toast.offset_left = -260.0
-	_toast.offset_right = 260.0
+	_toast.offset_left = -286.0
+	_toast.offset_right = 286.0
 	_toast.offset_top = TOP_BAR_CLEAR + 8.0
-	_toast.offset_bottom = TOP_BAR_CLEAR + 72.0
+	_toast.offset_bottom = TOP_BAR_CLEAR + 79.0
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_info_panel_flat(_toast)
 	_toast_label = Label.new()
@@ -410,7 +410,7 @@ func _build() -> void:
 	_toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_toast_label.add_theme_font_size_override("font_size", 14)
+	_toast_label.add_theme_font_size_override("font_size", 15)
 	_toast_label.add_theme_color_override("font_color", RetrowaveTheme.CYAN if typeof(RetrowaveTheme) != TYPE_NIL else Color("#33e6ff"))
 	var toast_pad := MarginContainer.new()
 	toast_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -446,7 +446,7 @@ func _make_button(node_name: String, text: String) -> Button:
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	btn.process_mode = Node.PROCESS_MODE_ALWAYS
 	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-	btn.custom_minimum_size = Vector2(0, 32)
+	btn.custom_minimum_size = Vector2(0, 35)
 	return btn
 
 
@@ -505,7 +505,7 @@ func _make_choice_row(choice: Dictionary, index: int) -> Control:
 	wrap.mouse_entered.connect(func() -> void: _show_tip_for(wrap, tooltip))
 	wrap.mouse_exited.connect(_hide_tip)
 	col.add_child(btn)
-	var body := _make_label("OpeningChoiceBody_%s" % cid, 12, RetrowaveTheme.TEXT_PRIMARY if typeof(RetrowaveTheme) != TYPE_NIL else Color("#eef2ff"))
+	var body := _make_label("OpeningChoiceBody_%s" % cid, 13, RetrowaveTheme.TEXT_PRIMARY if typeof(RetrowaveTheme) != TYPE_NIL else Color("#eef2ff"))
 	body.text = str(choice.get("summary", ""))
 	col.add_child(body)
 	return wrap

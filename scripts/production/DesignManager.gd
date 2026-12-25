@@ -105,7 +105,7 @@ const DOMAIN_FILTER_DISPLAY: PackedStringArray = [
 	"⚓ Naval",
 	"✈ Air",
 	"🛰 Space",
-	"🔧 Support",
+	"[FIX] Support",
 ]
 
 enum DesignOwnership {

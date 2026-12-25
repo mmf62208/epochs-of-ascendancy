@@ -54,16 +54,17 @@ const NATIONAL_POSITIONS: Array[Dictionary] = [
 ]
 
 const HEADER_SPECS: Array[Dictionary] = [
-	{"text": "", "width": 24},  # portrait icon col
+	{"text": "", "width": 28},  # portrait icon col
 	{"text": "Name", "width": 0, "expand": true},
-	{"text": "Status", "width": 64},
-	{"text": "Type", "width": 48},
+	{"text": "Status", "width": 80},
+	{"text": "Type", "width": 110},
 	{"text": "Skills", "width": 0, "expand": true},
 	{"text": "Traits", "width": 0, "expand": true},
-	{"text": "XP", "width": 32},
-	{"text": "Assign", "width": 64},
-	{"text": "Details", "width": 64},
+	{"text": "XP", "width": 40},
+	{"text": "Assign", "width": 72},
+	{"text": "Details", "width": 72},
 ]
+const NO_NAVAL_FLEETS_HINT := "(No naval fleets available)"
 const ROW_HEIGHT := 36
 const PANEL_DESIGN_SIZE := Vector2(1200, 660)
 const PANEL_ORIGIN := Vector2(40, 52)
@@ -721,19 +722,23 @@ func _create_officer_training_card() -> Control:
 	RetrowaveTheme.style_secondary_button(change_btn)
 	change_btn.pressed.connect(_on_assign_officer_training_pressed)
 	hbox.add_child(change_btn)
+	vbox.add_child(hbox)
 
 	var generate_btn := Button.new()
-	# Show the Prestige cost directly on the button
+	generate_btn.name = "GenerateCadetButton"
+	# Own row so "Generate Cadet (-3 Prestige)" is unclipped at 1280×800.
 	generate_btn.text = "Generate Cadet (-%d Prestige)" % int(cadet_cost)
-	generate_btn.clip_text = true
+	generate_btn.clip_text = false
+	generate_btn.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	generate_btn.autowrap_mode = TextServer.AUTOWRAP_OFF
 	generate_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	generate_btn.custom_minimum_size = Vector2(0, 24)
+	generate_btn.custom_minimum_size = Vector2(220, 26)
 	generate_btn.tooltip_text = generate_btn.text
 	RetrowaveTheme.style_primary_button(generate_btn)
 	generate_btn.pressed.connect(_on_generate_cadet_pressed)
-	hbox.add_child(generate_btn)
-
-	vbox.add_child(hbox)
+	vbox.add_child(generate_btn)
+	panel.clip_contents = false
+	panel.custom_minimum_size = Vector2(maxi(int(panel.custom_minimum_size.x), 220), 185)
 
 	return panel
 
@@ -895,8 +900,9 @@ func _populate_unassigned_formations() -> void:
 		available_formations.append(f)
 	if available_formations.is_empty():
 		var note := Label.new()
+		note.name = "NoFleetsHint"
 		if is_admiral:
-			note.text = "No unassigned naval fleets."
+			note.text = NO_NAVAL_FLEETS_HINT if _country_naval_fleet_count() <= 0 else "No unassigned naval fleets."
 		elif is_air:
 			note.text = "No unassigned air wings."
 		elif is_land:
@@ -969,17 +975,17 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	name_btn.text = leader_name
 	name_btn.flat = true
 	name_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	name_btn.custom_minimum_size = Vector2(64, 0)
+	name_btn.custom_minimum_size = Vector2(100, 0)
 	name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_btn.clip_text = true
 	_style_leader_name_button(name_btn)
 	name_btn.pressed.connect(_on_leader_name_pressed.bind(summary))
 	hbox.add_child(name_btn)
 
-	hbox.add_child(_row_label(_format_leader_status(summary), 56, false))
+	hbox.add_child(_row_label(_format_leader_status(summary), 80, false))
 
 	var type_name: String = str(summary.get("leader_type_name", summary.get("leader_type", "")))
-	hbox.add_child(_row_label(type_name.capitalize(), 48, false))
+	hbox.add_child(_row_label(type_name.capitalize(), 110, false))
 	hbox.add_child(
 		_row_label(
 			"A:%d  D:%d  L:%d  P:%d" % [
@@ -988,11 +994,11 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 				int(summary.get("logistics_skill", 0)),
 				int(summary.get("planning_skill", 0)),
 			],
-			72,
+			120,
 			true,
 		)
 	)
-	hbox.add_child(_row_label(_format_traits_row(summary), 64, true))
+	hbox.add_child(_row_label(_format_traits_row(summary), 110, true))
 
 	var xp_label := Label.new()
 	xp_label.text = str(int(summary.get("experience", 0)))
@@ -1051,6 +1057,11 @@ func _leader_has_level_up_option(summary: Dictionary) -> bool:
 	return false
 
 
+func select_leader_for_test(leader_id: String) -> void:
+	_selected_leader_id = leader_id.strip_edges()
+	_populate_unassigned_formations()
+
+
 func _on_leader_name_pressed(summary: Dictionary) -> void:
 	_open_leader_detail_screen(summary)
 
@@ -1062,6 +1073,31 @@ func _selected_leader_type_for(leader_id: String) -> String:
 	if ldr == null:
 		return ""
 	return str(ldr.leader_type).strip_edges().to_lower()
+
+
+func _country_naval_fleet_count() -> int:
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formations_for_country"):
+		return 0
+	var n := 0
+	var rows: Array = LeaderManager.get_formations_for_country(country_tag)
+	for f in rows:
+		if f == null:
+			continue
+		var ft := ""
+		var cat := ""
+		if f is Dictionary:
+			var d: Dictionary = f
+			ft = str(d.get("type", d.get("formation_type", "")))
+			cat = str(d.get("category", ""))
+		else:
+			if "formation_type" in f:
+				ft = str(f.formation_type)
+			if f.has_method("get_category"):
+				cat = str(f.call("get_category"))
+		var blob := {"type": ft, "category": cat, "domain": ""}
+		if _is_naval_formation_dict(blob):
+			n += 1
+	return n
 
 
 func _is_naval_formation_dict(formation: Dictionary) -> bool:

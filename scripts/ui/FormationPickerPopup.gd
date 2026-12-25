@@ -136,7 +136,15 @@ func _refresh_list() -> void:
 	formation_list.clear()
 
 	if filtered_formations.is_empty():
-		formation_list.add_item("(No available formations)")
+		var empty := "(No available formations)"
+		var leader_type := ""
+		if not leader_id.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_leader"):
+			var ldr: Leader = LeaderManager.get_leader(leader_id)
+			if ldr != null:
+				leader_type = str(ldr.leader_type).strip_edges().to_lower()
+		if leader_type in ["admiral", "naval", "fleet_admiral", "grand_admiral"]:
+			empty = "(No naval fleets available)"
+		formation_list.add_item(empty)
 		return
 
 	for formation in filtered_formations:

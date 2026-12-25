@@ -145,7 +145,7 @@ func _legend_key_text() -> String:
 		"ACTIVE: buildable domestic & foreign acquired  ·  "
 		+ "ARCHIVE: older lines (toggle above)  ·  LOCKED: needs research\n"
 		+ "🏠 Domestic  ·  🌐 ⚔/💰/📜 Foreign  ·  ◇ Universal  ·  ★ sole role  ·  ↺/⏳ archive\n"
-		+ "📉/🏔/🔒 on rows = dev / terrain / tech lock  ·  Good for/Weak for in context  ·  ↻ retool here  ·  ↗ relocate line"
+		+ "📉/🏔/[LOCK] on rows = dev / terrain / tech lock  ·  Good for/Weak for in context  ·  ↻ retool here  ·  ↗ relocate line"
 	)
 
 
@@ -802,7 +802,7 @@ func _design_lock_action(design_id: String) -> String:
 func _design_lock_kind_icon(design_id: String) -> String:
 	var gate := _evaluate_design_gate(design_id)
 	if bool(gate.get("allowed", true)):
-		return "🔒"
+		return "[LOCK]"
 	match str(gate.get("kind", "tech")):
 		"development":
 			return "📉"
@@ -813,7 +813,7 @@ func _design_lock_kind_icon(design_id: String) -> String:
 		"catalog":
 			return "🌐"
 		_:
-			return "🔒"
+			return "[LOCK]"
 
 
 func _is_searching() -> bool:
@@ -968,7 +968,7 @@ func _rebuild_list() -> void:
 		if not searching:
 			_append_locked_tier_hint()
 		var had_locked_domestic := _append_design_section(
-			"🔒 LOCKED · 🏠 DOMESTIC",
+			"[LOCK] LOCKED · 🏠 DOMESTIC",
 			locked_domestic,
 			DesignManager.DesignStatus.ACTIVE,
 			needle,
@@ -980,7 +980,7 @@ func _rebuild_list() -> void:
 		if had_locked_domestic:
 			_append_section_divider()
 		_append_design_section(
-			"🔒 LOCKED · 🌐 FOREIGN",
+			"[LOCK] LOCKED · 🌐 FOREIGN",
 			locked_foreign,
 			DesignManager.DesignStatus.ACTIVE,
 			needle,
@@ -1339,7 +1339,7 @@ func _design_row_tooltip(
 		DesignManager.DesignStatus.OBSOLETE:
 			lines.append("Obsolete line — suitable for export stock or emergency runs.")
 	if locked_section:
-		lines.append(_lock_suffix(design_id).replace("🔒 ", "Requires research: "))
+		lines.append(_lock_suffix(design_id).replace("[LOCK] ", "Requires research: "))
 		if province_id > 0 and typeof(MapTechnologyContext) != TYPE_NIL:
 			var prov_locked := _get_province()
 			if prov_locked != null:
@@ -1539,13 +1539,13 @@ func _design_list_label(
 
 
 func _lock_prefix(design_id: String) -> String:
-	return _lock_suffix(design_id).replace("🔒 ", "🔒 RESEARCH: ")
+	return _lock_suffix(design_id).replace("[LOCK] ", "[LOCK] RESEARCH: ")
 
 
 func _lock_suffix(design_id: String) -> String:
 	var reason := _design_lock_reason(design_id)
 	if reason.is_empty():
-		return "🔒 Research required"
+		return "[LOCK] Research required"
 	return "%s %s" % [_design_lock_kind_icon(design_id), reason]
 
 

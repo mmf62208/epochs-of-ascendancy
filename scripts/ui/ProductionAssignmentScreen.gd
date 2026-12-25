@@ -622,7 +622,7 @@ func _format_design_label(design_id: String) -> String:
 	var availability: Dictionary = TechnologyManager.get_design_availability(country_tag, design_id)
 	if bool(availability.get("available", true)):
 		return display
-	return "%s 🔒" % display
+	return "%s [LOCK]" % display
 
 
 func _efficiency_color(efficiency: float) -> Color:

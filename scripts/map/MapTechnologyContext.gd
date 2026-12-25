@@ -30,7 +30,7 @@ const SUPPORT_RADIO_MODIFIERS: Dictionary = {
 }
 
 static func technology_section_header() -> String:
-	return "%s── 🔬 Technology ──[/color]" % COLOR_HEADER
+	return "%s── [SCI] Technology ──[/color]" % COLOR_HEADER
 
 
 static func build_eligibility_section_header() -> String:
@@ -46,9 +46,9 @@ static func get_map_integration_note(country_tag: String) -> String:
 	var completed := _completed_count(tag)
 	var support_note := ""
 	if has_support_radio_bonuses(tag):
-		support_note = " Support/Radio bonuses show on map tooltips (📡) and affect supply routing."
+		support_note = " Support/Radio bonuses show on map tooltips ([RAD]) and affect supply routing."
 	return (
-		"Map: production gates (tech, development, terrain), research, and Support/Radio (📡) on owned provinces."
+		"Map: production gates (tech, development, terrain), research, and Support/Radio ([RAD]) on owned provinces."
 		+ support_note
 		+ " Planned: cyan highlight for %s placement (%d active, %d completed)."
 		% [_build_target_placeholder(tag), n, completed]
@@ -199,7 +199,7 @@ static func build_support_radio_glance_bbcode(country_tag: String) -> String:
 	if not has_support_radio_bonuses(country_tag):
 		return ""
 	var parts := _support_bonus_parts(country_tag.strip_edges().to_upper())
-	return "%s📡 Support/Radio: %s[/color]" % [COLOR_TECH, " · ".join(parts)]
+	return "%s[RAD] Support/Radio: %s[/color]" % [COLOR_TECH, " · ".join(parts)]
 
 
 static func build_support_radio_completed_line(country_tag: String) -> String:
@@ -229,7 +229,7 @@ static func build_technology_hover_chip(country_tag: String) -> String:
 			parts.append(inner)
 	var n := TechnologyManager.get_active_research_count(tag)
 	if n > 0:
-		parts.append("🔬 %d/%d" % [n, TechnologyManager.get_research_slots_max(tag)])
+		parts.append("[SCI] %d/%d" % [n, TechnologyManager.get_research_slots_max(tag)])
 	if parts.is_empty():
 		return ""
 	return "%s%s[/color]" % [COLOR_TECH, " · ".join(parts)]
@@ -287,7 +287,7 @@ static func build_province_technology_tooltip_section(
 	elif owned and typeof(FactoryManager) != TYPE_NIL:
 		var factories := FactoryManager.get_factories_in_province(province.id)
 		if not factories.is_empty() and not has_support and not has_research:
-			lines.append("%s  🔧 Factories: no tech locks[/color]" % COLOR_MUTED)
+			lines.append("%s  [FIX] Factories: no tech locks[/color]" % COLOR_MUTED)
 	if has_support and owned:
 		var routes := build_support_route_summary_plain(tag)
 		if not routes.is_empty():
@@ -315,8 +315,8 @@ static func build_support_radio_province_block_bbcode(
 	if not _province_owned_by(province, tag):
 		return ""
 	if compact:
-		return "%s  📡 Support/Radio (national)[/color]" % COLOR_TECH
-	var lines: PackedStringArray = ["%s  📡 Support/Radio (national)[/color]" % COLOR_TECH]
+		return "%s  [RAD] Support/Radio (national)[/color]" % COLOR_TECH
+	var lines: PackedStringArray = ["%s  [RAD] Support/Radio (national)[/color]" % COLOR_TECH]
 	var supply := build_support_supply_effect_bbcode(tag)
 	if not supply.is_empty():
 		lines.append("%s  %s[/color]" % [COLOR_MUTED, _bbcode_strip(supply)])
@@ -363,8 +363,8 @@ static func build_technology_status_chip(country_tag: String) -> String:
 		var slots := TechnologyManager.get_research_slots_max(tag)
 		var suffix := _support_bonus_plain(tag)
 		if suffix.is_empty():
-			return "%s🔬 %d/%d slots[/color]" % [COLOR_TECH, n, slots]
-		return "%s🔬 %d/%d · %s[/color]" % [COLOR_TECH, n, slots, suffix]
+			return "%s[SCI] %d/%d slots[/color]" % [COLOR_TECH, n, slots]
+		return "%s[SCI] %d/%d · %s[/color]" % [COLOR_TECH, n, slots, suffix]
 	if n > 0:
 		return build_country_research_glance_bbcode(tag, true)
 	return build_support_radio_compact_chip(tag)
@@ -374,7 +374,7 @@ static func _support_bonus_plain(country_tag: String) -> String:
 	var parts := _support_bonus_parts(country_tag)
 	if parts.is_empty():
 		return ""
-	return "📡 " + " · ".join(parts)
+	return "[RAD] " + " · ".join(parts)
 
 
 static func build_support_radio_compact_chip(country_tag: String) -> String:
@@ -384,16 +384,16 @@ static func build_support_radio_compact_chip(country_tag: String) -> String:
 	var plan := TechnologyManager.get_effective_planning_speed(tag)
 	var recon := TechnologyManager.get_effective_reconnaissance(tag)
 	if absf(plan) >= 0.001 and absf(recon) >= 0.001:
-		return "%s📡 +%.0f%% plan · +%.0f%% recon[/color]" % [
+		return "%s[RAD] +%.0f%% plan · +%.0f%% recon[/color]" % [
 			COLOR_TECH, plan * 100.0, recon * 100.0,
 		]
 	if absf(plan) >= 0.001:
-		return "%s📡 +%.0f%% planning[/color]" % [COLOR_TECH, plan * 100.0]
-	return "%s📡 +%.0f%% recon[/color]" % [COLOR_TECH, recon * 100.0]
+		return "%s[RAD] +%.0f%% planning[/color]" % [COLOR_TECH, plan * 100.0]
+	return "%s[RAD] +%.0f%% recon[/color]" % [COLOR_TECH, recon * 100.0]
 
 
 static func build_support_route_summary_plain(country_tag: String) -> String:
-	## Short plain summary for national one-liner (no duplicate 📡 prefix).
+	## Short plain summary for national one-liner (no duplicate [RAD] prefix).
 	if not has_support_radio_bonuses(country_tag):
 		return ""
 	var tag := country_tag.strip_edges().to_upper()
@@ -418,7 +418,7 @@ static func build_national_support_line_bbcode(country_tag: String, compact: boo
 	var bonus := " · ".join(_support_bonus_parts(tag))
 	var routes := build_support_route_summary_plain(tag)
 	if compact:
-		var line := "📡 " + bonus
+		var line := "[RAD] " + bonus
 		if not routes.is_empty():
 			line += " · " + routes
 		var per_radio := build_per_completed_radio_modifier_lines(tag)
@@ -427,7 +427,7 @@ static func build_national_support_line_bbcode(country_tag: String, compact: boo
 		elif per_radio.size() > 1:
 			line += " · %d radio techs" % per_radio.size()
 		return "%s%s[/color]" % [COLOR_TECH, line]
-	var lines: PackedStringArray = ["%s📡 Support/Radio[/color]" % COLOR_TECH]
+	var lines: PackedStringArray = ["%s[RAD] Support/Radio[/color]" % COLOR_TECH]
 	lines.append(build_support_bonus_attribution_bbcode(tag, true))
 	if not routes.is_empty():
 		lines.append("%s  %s[/color]" % [COLOR_MUTED, routes])
@@ -440,7 +440,7 @@ static func build_support_recovery_hint_bbcode(country_tag: String) -> String:
 	var routes := build_support_route_summary_plain(country_tag)
 	if routes.is_empty():
 		return ""
-	return "%s📡 Support/Radio helps recovery: %s[/color]" % [COLOR_TECH, routes]
+	return "%s[RAD] Support/Radio helps recovery: %s[/color]" % [COLOR_TECH, routes]
 
 
 static func build_support_supply_effect_bbcode(country_tag: String) -> String:
@@ -456,7 +456,7 @@ static func build_support_supply_effect_bbcode(country_tag: String) -> String:
 	if absf(recon) >= 0.001:
 		var cut := (1.0 - maxf(0.55, 1.0 - recon * 1.2)) * 100.0
 		parts.append("route interdiction −%.0f%%" % cut)
-	return "%s📡 Routes: %s[/color]" % [COLOR_TECH, " · ".join(parts)]
+	return "%s[RAD] Routes: %s[/color]" % [COLOR_TECH, " · ".join(parts)]
 
 
 static func build_province_support_benefit_bbcode(province: Province, country_tag: String) -> String:
@@ -469,13 +469,13 @@ static func build_province_support_benefit_bbcode(province: Province, country_ta
 	var parts := _support_bonus_parts(tag)
 	var bonus := " · ".join(parts)
 	if bonus.is_empty():
-		return "%s📡 Support/Radio bonuses apply to routes through this province.[/color]" % COLOR_TECH
+		return "%s[RAD] Support/Radio bonuses apply to routes through this province.[/color]" % COLOR_TECH
 	var routes := build_support_route_summary_plain(tag)
 	var route_bit := ""
 	if not routes.is_empty():
 		route_bit = " · " + routes
 	return (
-		"%s📡 Support/Radio (%s)%s — bonuses apply on routes through here.[/color]"
+		"%s[RAD] Support/Radio (%s)%s — bonuses apply on routes through here.[/color]"
 		% [COLOR_TECH, bonus, route_bit]
 	)
 
@@ -502,8 +502,8 @@ static func build_country_research_glance_bbcode(country_tag: String, compact: b
 	var slots := TechnologyManager.get_research_slots_max(tag)
 	var rp := TechnologyManager.get_daily_rp(tag)
 	if compact:
-		return "%s🔬 %d/%d · %.1f RP[/color]" % [COLOR_TECH, n, slots, rp]
-	return "%s🔬 Research %d/%d slots · %.1f RP/day[/color]" % [COLOR_TECH, n, slots, rp]
+		return "%s[SCI] %d/%d · %.1f RP[/color]" % [COLOR_TECH, n, slots, rp]
+	return "%s[SCI] Research %d/%d slots · %.1f RP/day[/color]" % [COLOR_TECH, n, slots, rp]
 
 
 static func build_province_production_tech_bbcode(province: Province, country_tag: String) -> String:
@@ -529,11 +529,11 @@ static func build_province_production_tech_bbcode(province: Province, country_ta
 		if not name.is_empty() and name not in locked_names:
 			locked_names.append(name)
 	if locked_names.is_empty():
-		return "%s🔧 Factories: designs available[/color]" % COLOR_MUTED
+		return "%s[FIX] Factories: designs available[/color]" % COLOR_MUTED
 	if locked_names.size() == 1:
-		return "%s🔧 Factories need: %s[/color]" % [COLOR_MUTED, locked_names[0]]
+		return "%s[FIX] Factories need: %s[/color]" % [COLOR_MUTED, locked_names[0]]
 	return (
-		"%s🔧 Factories need: %s (+%d)[/color]"
+		"%s[FIX] Factories need: %s (+%d)[/color]"
 		% [COLOR_MUTED, locked_names[0], locked_names.size() - 1]
 	)
 
@@ -562,7 +562,7 @@ static func get_build_mode_preview(country_tag: String = "") -> Dictionary:
 		"target_tech_id": "",
 		"target_label": "Select technology",
 		"outline_color": Color(0.45, 0.85, 1.0, 0.9),
-		"legend_line": "[color=#8899aa]🔬 Build mode (planned): cyan outline = valid placement[/color]",
+		"legend_line": "[color=#8899aa][SCI] Build mode (planned): cyan outline = valid placement[/color]",
 	}
 	var tag := country_tag.strip_edges().to_upper()
 	if tag.is_empty() or typeof(TechnologyManager) == TYPE_NIL:
@@ -570,7 +570,7 @@ static func get_build_mode_preview(country_tag: String = "") -> Dictionary:
 	var unlocked := TechnologyManager.get_unlocked_factory_types(tag)
 	if not unlocked.is_empty():
 		preview["legend_line"] = (
-			"[color=#8899aa]🔬 Unlocks: [/color][color=#6ec8ff]%s[/color]"
+			"[color=#8899aa][SCI] Unlocks: [/color][color=#6ec8ff]%s[/color]"
 			% ", ".join(unlocked)
 		)
 	return preview
@@ -2843,7 +2843,7 @@ static func _lock_kind_icon(kind: String) -> String:
 		"catalog":
 			return "🌐"
 		_:
-			return "🔒"
+			return "[LOCK]"
 
 
 static func _format_locked_line_bbcode(
@@ -2943,11 +2943,11 @@ static func build_build_eligibility_hover_chip(
 	if int(kinds.get("terrain", 0)) > 0:
 		parts.append("🏔%d" % kinds["terrain"])
 	if int(kinds.get("tech", 0)) > 0:
-		parts.append("🔒%d" % kinds["tech"])
+		parts.append("[LOCK]%d" % kinds["tech"])
 	if int(kinds.get("factory", 0)) > 0:
 		parts.append("🏭%d" % kinds["factory"])
 	if parts.is_empty():
-		return "%s🔒 %d locked[/color]" % [COLOR_WARN, locked.size()]
+		return "%s[LOCK] %d locked[/color]" % [COLOR_WARN, locked.size()]
 	var reloc := build_relocate_prominence_chip(province, country_tag)
 	if not reloc.is_empty():
 		return "%s%s · %s lock[/color]" % [COLOR_WARN, _bbcode_inner(reloc), " ".join(parts)]
