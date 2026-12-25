@@ -19,6 +19,17 @@ const DEFAULT_TARGET_COUNTRY_TAGS: Array[String] = [
 	"USA", "GER", "ENG", "FRA", "SOV", "JAP", "ITA", "CHI",
 ]
 
+const MAJOR_POWER_TAGS: Array[String] = [
+	"USA", "GER", "ENG", "FRA", "SOV", "JAP", "ITA", "CHI",
+]
+const SUPERPOWER_TAGS: Array[String] = ["USA", "SOV", "CHI"]
+const DOMESTIC_TECH_MISSION_IDS: Array[String] = [
+	"secure_research_facilities",
+	"special_projects_talent_recruitment",
+]
+const RESEARCH_SPEED_BOOST_MIN := 0.10
+const DAYS_PER_MISSION_YEAR := 365.0
+
 ## Daily network sabotage tuning (light but strategic pressure).
 ## BASE/MAX control the scale of national debuffs + depot sabotage_level accumulation.
 ## DURATION is used as the "months" value when applying short-lived national debuffs via NMM.
@@ -39,6 +50,8 @@ var _current_year: int = 1936
 var _agent_seq: int = 0
 var _last_year_ticked: int = -1              # Dedup guard: both TM and Leader year signals may fire during clock migration
 var _agent_screen_cache: Dictionary = {}       # country_tag -> AgentScreenData
+## Intelligence-agency upgrade level per tag (0–5). Feeds dynamic roster/mission caps.
+var intel_agency_level: Dictionary = {}
 
 
 func _ready() -> void:
@@ -143,9 +156,21 @@ func get_agent(agent_id: String) -> Agent:
 	return null
 
 
-func recruit_agent(country_tag: String) -> Agent:
+func recruit_agent(country_tag: String, ignore_cap: bool = false) -> Agent:
 	var tag := country_tag.strip_edges().to_upper()
-	var new_agent := AgentGenerator.generate_agent(tag, _current_year)
+	if tag.is_empty():
+		return null
+	if not ignore_cap and is_roster_at_cap(tag):
+		push_warning("AgentManager: Roster cap reached for %s (%d/%d)" % [
+			tag, get_roster_count(tag), get_roster_cap(tag)
+		])
+		return null
+
+	var used_names := PackedStringArray()
+	for existing in get_agents_for_country(tag):
+		used_names.append(existing.name)
+
+	var new_agent := AgentGenerator.generate_agent(tag, _current_year, used_names)
 	new_agent.agent_id = alloc_agent_id(tag)
 
 	if not agents.has(tag):
@@ -201,11 +226,26 @@ func assign_agent_to_mission(
 		print("Agent %s does not meet the skill requirement for %s" % [agent.name, mission_id])
 		return false
 
+	if is_mission_cap_reached(agent.country_tag):
+		push_warning("AgentManager: Active mission cap reached for %s (%d/%d)" % [
+			agent.country_tag, count_active_missions(agent.country_tag), get_active_mission_cap(agent.country_tag)
+		])
+		return false
+
 	var target := target_tag.strip_edges().to_upper()
+	var theater := get_mission_theater(mission)
 	var allow_home := _mission_allows_home_target(mission)
 	if target.is_empty() and allow_home:
 		target = agent.country_tag
-	if target.is_empty() or (target == agent.country_tag and not allow_home):
+	if theater == "domestic":
+		if target.is_empty() or target != agent.country_tag:
+			push_warning("AgentManager: Domestic mission '%s' must target home nation" % mission_id)
+			return false
+	elif theater == "foreign":
+		if target.is_empty() or target == agent.country_tag:
+			push_warning("AgentManager: Foreign mission '%s' cannot target home nation" % mission_id)
+			return false
+	elif target.is_empty() or (target == agent.country_tag and not allow_home):
 		push_warning("AgentManager: Invalid mission target '%s'" % target_tag)
 		return false
 
@@ -234,11 +274,31 @@ func assign_agent_to_mission(
 		"Agent %s assigned to %s against %s%s"
 		% [agent.name, mission.get("name", mission_id), target, tech_note]
 	)
+	if is_domestic_tech_mission(mission_id):
+		_refresh_domestic_tech_boost(agent.country_tag)
 	return true
 
 
 func _mission_allows_home_target(mission: Dictionary) -> bool:
+	if get_mission_theater(mission) == "domestic":
+		return true
 	return bool(mission.get("allow_self_target", false))
+
+
+func get_mission_theater(mission: Dictionary) -> String:
+	var tagged := str(mission.get("theater", "")).strip_edges().to_lower()
+	if tagged == "domestic" or tagged == "foreign":
+		return tagged
+	if bool(mission.get("allow_self_target", false)):
+		return "domestic"
+	var mid := str(mission.get("id", "")).to_lower()
+	if mid in DOMESTIC_TECH_MISSION_IDS or mid.begins_with("lobby_") or "domestic" in mid:
+		return "domestic"
+	return "foreign"
+
+
+func is_domestic_tech_mission(mission_id: String) -> bool:
+	return str(mission_id) in DOMESTIC_TECH_MISSION_IDS
 
 
 ## T0-1: daily mission progress. One day = 1/365 of the old yearly +1.0 step, so a
@@ -256,9 +316,10 @@ func advance_missions_days(days: float = 1.0) -> void:
 		for agent in country_agents as Array[Agent]:
 			if not agent.is_on_mission():
 				continue
-			agent.mission_progress += days / 365.0
+			agent.mission_progress += days / DAYS_PER_MISSION_YEAR
 			if agent.mission_progress >= 1.0:
 				_resolve_mission(agent)
+	invalidate_agent_cache()
 
 
 func tick_daily_missions() -> void:
@@ -269,6 +330,7 @@ func tick_daily_missions() -> void:
 		return
 	_last_daily_mission_elapsed = elapsed
 	advance_missions_days(1.0)
+	_refresh_all_domestic_tech_boosts()
 
 
 func advance_missions(months: int = 1) -> void:
@@ -287,7 +349,15 @@ func advance_missions(months: int = 1) -> void:
 	advance_networks(months)
 
 
-func _resolve_mission(agent: Agent) -> void:
+func resolve_mission_with_tier(agent_id: String, success_tier: String) -> bool:
+	var agent := get_agent(agent_id)
+	if agent == null or not agent.is_on_mission():
+		return false
+	_resolve_mission(agent, success_tier.strip_edges().to_lower())
+	return true
+
+
+func _resolve_mission(agent: Agent, forced_tier: String = "") -> void:
 	var mission_id := agent.current_mission_id
 	if not mission_definitions.has(mission_id):
 		_reset_agent_after_mission(agent)
@@ -297,11 +367,10 @@ func _resolve_mission(agent: Agent) -> void:
 	var success_chance := agent.get_success_chance_for_mission(mission)
 	var roll := randf()
 
-	var outcome := "failure"
-	if roll < success_chance * 0.55:
-		outcome = "success"
-	elif roll < success_chance:
-		outcome = "partial"
+	var success_tier := forced_tier
+	if success_tier.is_empty():
+		success_tier = _roll_success_tier(success_chance, roll)
+	var outcome := _outcome_from_success_tier(success_tier)
 
 	# === Detection Risk ===
 	var detection_chance := float(mission.get("detection_risk", 0.3))
@@ -331,7 +400,11 @@ func _resolve_mission(agent: Agent) -> void:
 	agent.total_missions_completed += 1
 	if outcome in ["success", "partial"]:
 		agent.successful_missions += 1
-		agent.add_experience(90 if outcome == "success" else 45)
+		if is_domestic_tech_mission(mission_id):
+			agent.add_experience(_xp_for_success_tier(success_tier))
+			_apply_domestic_tech_completion_boost(agent, mission, success_tier)
+		else:
+			agent.add_experience(90 if outcome == "success" else 45)
 
 		# Hone skills from missions - "missions agents go on to matter and help them hone their skills"
 		var skill_req := str(mission.get("skill_requirement", "intelligence"))
@@ -359,6 +432,8 @@ func _resolve_mission(agent: Agent) -> void:
 	_append_mission_history(agent, mission_id, outcome, detected)
 
 	_reset_agent_after_mission(agent)
+	if is_domestic_tech_mission(mission_id):
+		_refresh_domestic_tech_boost(agent.country_tag)
 	invalidate_agent_cache(agent.country_tag)
 
 
@@ -426,6 +501,8 @@ func _apply_mission_outcome(agent: Agent, mission: Dictionary, outcome: String, 
 			_apply_stability_damage(country, magnitude)
 		"research_progress":
 			_apply_research_theft(agent, mission, outcome, magnitude, detected)
+		"research_speed_boost":
+			pass  # Applied via _apply_domestic_tech_completion_boost (tier-scaled, min +10%).
 		"long_term_tech_intel":
 			_establish_long_term_tech_intel(agent, mission, outcome)
 		"temporary_intel_bonus":
@@ -607,6 +684,270 @@ func set_current_year(year: int) -> void:
 
 func get_current_year() -> int:
 	return _current_year
+
+
+func _cap_calendar_year() -> int:
+	var live := 0
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_current_year"):
+		live = int(TimeManager.get_current_year())
+	var y := maxi(_current_year, live)
+	return y if y > 0 else 1936
+
+
+func get_nation_size_tier(country_tag: String) -> int:
+	var tag := country_tag.strip_edges().to_upper()
+	var province_n := 0
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_provinces_by_owner"):
+		province_n = int(MapManager.get_provinces_by_owner(tag).size())
+	if province_n >= 200 or tag in SUPERPOWER_TAGS:
+		return 3
+	if province_n >= 40 or tag in MAJOR_POWER_TAGS:
+		return 2
+	return 1
+
+
+func get_intel_agency_level(country_tag: String) -> int:
+	var tag := country_tag.strip_edges().to_upper()
+	return clampi(int(intel_agency_level.get(tag, 0)), 0, 5)
+
+
+func set_intel_agency_level(country_tag: String, level: int) -> void:
+	var tag := country_tag.strip_edges().to_upper()
+	intel_agency_level[tag] = clampi(level, 0, 5)
+	invalidate_agent_cache(tag)
+
+
+func upgrade_intel_agency(country_tag: String) -> int:
+	var next_level := get_intel_agency_level(country_tag) + 1
+	set_intel_agency_level(country_tag, next_level)
+	return get_intel_agency_level(country_tag)
+
+
+func _intel_tech_cap_bonus(country_tag: String) -> int:
+	if typeof(TechnologyManager) == TYPE_NIL:
+		return 0
+	var tag := country_tag.strip_edges().to_upper()
+	var bonus := 0
+	if TechnologyManager.has_method("is_tech_completed"):
+		if bool(TechnologyManager.is_tech_completed(tag, "radio_ii")):
+			bonus += 1
+		if bool(TechnologyManager.is_tech_completed(tag, "radio_iii")):
+			bonus += 1
+	if TechnologyManager.has_method("has_rule_flag"):
+		if bool(TechnologyManager.has_rule_flag(tag, "advanced_sensors")):
+			bonus += 1
+		if bool(TechnologyManager.has_rule_flag(tag, "secret_funding")):
+			bonus += 1
+	return mini(bonus, 3)
+
+
+func get_roster_cap(country_tag: String) -> int:
+	var tag := country_tag.strip_edges().to_upper()
+	var tier := get_nation_size_tier(tag)
+	var cap := 3
+	if tier == 2:
+		cap = 6
+	elif tier == 3:
+		cap = 8
+	var year := _cap_calendar_year()
+	if year >= 2020:
+		cap += 3
+	elif year >= 1970:
+		cap += 2
+	elif year >= 1945:
+		cap += 1
+	elif year >= 1930:
+		cap += 1
+	cap += _intel_tech_cap_bonus(tag)
+	cap += get_intel_agency_level(tag)
+	return clampi(cap, 2, 16)
+
+
+func get_active_mission_cap(country_tag: String) -> int:
+	var tag := country_tag.strip_edges().to_upper()
+	var tier := get_nation_size_tier(tag)
+	var cap := 1
+	if tier == 2:
+		cap = 4
+	elif tier == 3:
+		cap = 5
+	var year := _cap_calendar_year()
+	if year >= 2020:
+		cap += 2
+	elif year >= 1970:
+		cap += 1
+	if _intel_tech_cap_bonus(tag) > 0:
+		cap += 1
+	cap += int(get_intel_agency_level(tag) / 2)
+	return clampi(cap, 1, 8)
+
+
+func get_roster_count(country_tag: String) -> int:
+	var n := 0
+	for agent in get_agents_for_country(country_tag):
+		if agent.status != "killed":
+			n += 1
+	return n
+
+
+func count_active_missions(country_tag: String) -> int:
+	var n := 0
+	for agent in get_agents_for_country(country_tag):
+		if agent.is_on_mission():
+			n += 1
+	return n
+
+
+func is_roster_at_cap(country_tag: String) -> bool:
+	return get_roster_count(country_tag) >= get_roster_cap(country_tag)
+
+
+func is_mission_cap_reached(country_tag: String) -> bool:
+	return count_active_missions(country_tag) >= get_active_mission_cap(country_tag)
+
+
+func roster_cap_tooltip(country_tag: String) -> String:
+	var cur := get_roster_count(country_tag)
+	var cap := get_roster_cap(country_tag)
+	if cur >= cap:
+		return "Roster full (%d/%d). Cannot hire another agent until a slot opens (nation size, era, techs, and intelligence-agency upgrades raise this cap)." % [cur, cap]
+	return "Hire a new operative (%d/%d roster slots)." % [cur, cap]
+
+
+func mission_cap_tooltip(country_tag: String) -> String:
+	var cur := count_active_missions(country_tag)
+	var cap := get_active_mission_cap(country_tag)
+	if cur >= cap:
+		return "Active mission cap reached (%d/%d). Finish or recall an operation before assigning another. Caps grow with nation size, era, techs, and intelligence-agency upgrades." % [cur, cap]
+	return "Assign a mission (%d/%d active operations)." % [cur, cap]
+
+
+func _roll_success_tier(success_chance: float, roll: float) -> String:
+	if roll < success_chance * 0.22:
+		return "critical"
+	if roll < success_chance * 0.55:
+		return "great"
+	if roll < success_chance:
+		return "standard"
+	return "failure"
+
+
+func _outcome_from_success_tier(success_tier: String) -> String:
+	match success_tier:
+		"critical", "great", "success":
+			return "success"
+		"standard", "partial":
+			return "partial"
+		_:
+			return "failure"
+
+
+func _xp_for_success_tier(success_tier: String) -> int:
+	match success_tier:
+		"critical":
+			return 150
+		"great", "success":
+			return 100
+		"standard", "partial":
+			return 60
+		_:
+			return 15
+
+
+func compute_domestic_tech_research_boost(
+	agent: Agent,
+	success_tier: String = "standard",
+	with_variance: bool = false,
+) -> float:
+	if agent == null:
+		return RESEARCH_SPEED_BOOST_MIN
+	var intel_s := float(agent.intelligence)
+	var tech_s := float(agent.technology)
+	var skill_avg := (intel_s + tech_s) / 20.0
+	var extra := skill_avg * 0.12 + float(maxi(agent.level - 1, 0)) * 0.02
+	var tier_bonus := 0.0
+	match success_tier:
+		"great", "success":
+			tier_bonus = 0.05
+		"critical":
+			tier_bonus = 0.10
+		_:
+			tier_bonus = 0.0
+	var variance := 0.0
+	if with_variance and success_tier != "failure":
+		variance = randf_range(0.0, 0.04)
+	return maxf(RESEARCH_SPEED_BOOST_MIN, RESEARCH_SPEED_BOOST_MIN + extra + tier_bonus + variance)
+
+
+func get_research_speed_bonus(country_tag: String) -> float:
+	var tag := country_tag.strip_edges().to_upper()
+	var bonus := 0.0
+	for agent in get_agents_for_country(tag):
+		if agent.is_on_mission() and is_domestic_tech_mission(agent.current_mission_id):
+			bonus += compute_domestic_tech_research_boost(agent, "standard", false)
+	if typeof(NationalModifierManager) != TYPE_NIL:
+		var nmm := NationalModifierManager.get_national_modifier(tag, "research_speed")
+		if nmm > 0.0 and nmm < 2.0:
+			bonus += nmm
+	return bonus
+
+
+func _apply_domestic_tech_completion_boost(agent: Agent, mission: Dictionary, success_tier: String) -> void:
+	if success_tier == "failure":
+		return
+	var boost := compute_domestic_tech_research_boost(agent, success_tier, true)
+	if typeof(NationalModifierManager) == TYPE_NIL:
+		return
+	var mid := str(mission.get("id", agent.current_mission_id))
+	NationalModifierManager.apply_national_effect(agent.country_tag, {
+		"effect_id": "%s_domestic_tech_%s" % [agent.country_tag, mid],
+		"source": "agent_mission",
+		"source_detail": str(mission.get("name", mid)),
+		"modifiers": {"research_speed": boost},
+		"duration_months": 8,
+		"remaining_months": 8,
+		"is_debuff": false,
+	})
+	print(
+		"  [DOMESTIC TECH] %s granted %s +%.0f%% research speed (%s)"
+		% [agent.name, agent.country_tag, boost * 100.0, success_tier]
+	)
+
+
+func _refresh_domestic_tech_boost(country_tag: String) -> void:
+	invalidate_agent_cache(country_tag)
+
+
+func _refresh_all_domestic_tech_boosts() -> void:
+	invalidate_agent_cache()
+
+
+func _prepend_research_speed_effect(data: AgentScreenData) -> void:
+	var bonus := data.research_speed_bonus
+	if bonus < RESEARCH_SPEED_BOOST_MIN - 0.0001:
+		return
+	var pct := int(roundf(bonus * 100.0))
+	var chip := {
+		"source_label": "Agent tech ops",
+		"name": "Research speed",
+		"modifier_lines": PackedStringArray(["Research speed +%d%%" % pct]),
+		"remaining_months": -1,
+		"tooltip_text": "Domestic technology agent missions grant at least +10%% research speed while active and after a successful completion. Scales with agent Intel/Tech/level and success tier.",
+		"id": "agent_research_speed",
+	}
+	var existing: Array[Dictionary] = []
+	existing.append(chip)
+	for row in data.national_effects:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var other: Dictionary = row as Dictionary
+		if str(other.get("id", "")) == "agent_research_speed":
+			continue
+		var blob := str(other.get("modifier_lines", [])).to_lower()
+		if "research speed" in blob:
+			continue
+		existing.append(other)
+	data.national_effects = existing
 
 
 func get_available_agents(country_tag: String) -> Array[Agent]:
@@ -966,20 +1307,25 @@ func _handle_network_detection(net: AgentNetwork) -> void:
 			LeaderEventUI.post_news("Network Dismantled", "Agent network in pid %d fully dismantled by detection/counter-intel." % net.province_id, "espionage")
 
 
-func get_target_countries_for(country_tag: String) -> Array[String]:
+func get_target_countries_for(country_tag: String, theater: String = "") -> Array[String]:
 	var owner := country_tag.strip_edges().to_upper()
-	var targets: Array[String] = [owner]
+	var want := theater.strip_edges().to_lower()
+	if want == "domestic":
+		return [owner] as Array[String]
+	var foreign: Array[String] = []
 	for tag in DEFAULT_TARGET_COUNTRY_TAGS:
 		if tag != owner:
-			targets.append(tag)
+			foreign.append(tag)
+	if want == "foreign":
+		return foreign
+	var targets: Array[String] = [owner]
+	targets.append_array(foreign)
 	return targets
 
 
 func get_mission_categories() -> Array[String]:
 	var categories: Dictionary = {}
-	var year := 1936
-	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_current_year"):
-		year = int(TimeManager.get_current_year())
+	var year := _cap_calendar_year()
 	for mission in mission_definitions.values():
 		if typeof(mission) != TYPE_DICTIONARY:
 			continue
@@ -1007,25 +1353,48 @@ func _mission_in_calendar_era(mission: Dictionary, year: int) -> bool:
 	var cat := UiLabels.canonical_mission_category(str(mission.get("category", "")))
 	if cat == "biotech" and year < 1970:
 		return false
+	var mid := str(mission.get("id", "")).to_lower()
+	var mname := str(mission.get("name", "")).to_lower()
+	# 1936 must not show Space Program ops or the 1912 Balkan League mission.
+	if year < 1945:
+		if "space_program" in mid or "space program" in mname or mid == "steal_space_intel":
+			return false
+	if year >= 1918 and (mid == "balkan_league_intel" or "balkan league" in mname):
+		return false
 	return true
+
+
+func list_visible_mission_ids(year: int = -1) -> PackedStringArray:
+	var y := year if year > 0 else _cap_calendar_year()
+	var out := PackedStringArray()
+	for mission_id in mission_definitions.keys():
+		var mission: Dictionary = mission_definitions[mission_id] as Dictionary
+		if _mission_in_calendar_era(mission, y):
+			out.append(str(mission_id))
+	return out
 
 
 func get_eligible_missions_for_agent(
 	agent_id: String,
 	category_filter: String = "",
+	target_tag: String = "",
 ) -> Array[Dictionary]:
 	var agent := get_agent(agent_id)
 	if agent == null:
 		return []
 
 	var category_needle := UiLabels.canonical_mission_category(category_filter)
-	var year := 1936
-	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("get_current_year"):
-		year = int(TimeManager.get_current_year())
+	var year := _cap_calendar_year()
+	var theater_need := ""
+	var target := target_tag.strip_edges().to_upper()
+	if not target.is_empty():
+		theater_need = "domestic" if target == agent.country_tag else "foreign"
 	var rows: Array[Dictionary] = []
 	for mission_id in mission_definitions.keys():
 		var mission: Dictionary = mission_definitions[mission_id] as Dictionary
 		if not _mission_in_calendar_era(mission, year):
+			continue
+		if not theater_need.is_empty() and get_mission_theater(mission) != theater_need:
 			continue
 		var mission_category := UiLabels.canonical_mission_category(str(mission.get("category", "")))
 		if not category_needle.is_empty() and mission_category != category_needle:
@@ -1117,8 +1486,12 @@ func _build_agent_screen_data(country_tag: String) -> AgentScreenData:
 	data.mission_categories = get_mission_categories()
 	data.intel_reports = get_intel_reports(country_tag)
 	data.recent_operations = get_recent_operations(country_tag, RECENT_OPERATIONS_UI_LIMIT)
+	data.roster_cap = get_roster_cap(country_tag)
+	data.mission_cap = get_active_mission_cap(country_tag)
+	data.research_speed_bonus = get_research_speed_bonus(country_tag)
 	if typeof(NationalSpiritManager) != TYPE_NIL:
 		data.national_effects = NationalSpiritManager.get_national_effects_snippet(country_tag, 5)
+	_prepend_research_speed_effect(data)
 	return data
 
 
@@ -1170,6 +1543,7 @@ func _agent_to_summary(agent: Agent) -> Dictionary:
 		"successful_missions": agent.successful_missions,
 		"compromised_until_year": agent.compromised_until_year,
 		"portrait_path": agent.portrait_path,
+		"gender": agent.gender,
 		"mission_history": history_slice,
 		"record_bonus": agent.get_mission_record_bonus(),  # World-class: record hones performance, affects Ascendancy/story impact
 		"veteran_status": "Legendary" if agent.get_mission_record_bonus() > 0.2 else ("Veteran" if agent.total_missions_completed > 5 else "Rookie"),
@@ -1194,9 +1568,13 @@ func _agent_to_summary(agent: Agent) -> Dictionary:
 func _mission_row_for_agent(agent: Agent, mission_id: String, mission: Dictionary) -> Dictionary:
 	var skill_req := str(mission.get("skill_requirement", "intelligence"))
 	var impact_preview := AgentMissionImpact.get_impact_preview(mission)
+	var theater := get_mission_theater(mission)
+	var theater_tag := "[Domestic]" if theater == "domestic" else "[Foreign]"
 	return {
 		"mission_id": mission_id,
 		"name": str(mission.get("name", mission_id)),
+		"theater": theater,
+		"theater_tag": theater_tag,
 		"category": UiLabels.canonical_mission_category(str(mission.get("category", ""))),
 		"description": str(mission.get("description", "")),
 		"duration_months": int(mission.get("duration_months", 3)),

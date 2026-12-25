@@ -4,105 +4,154 @@ extends Node
 
 const NATION_NAME_POOLS := {
 	"USA": {
-		"first": ["Ethan", "Sophia", "Marcus", "Jordan", "Lila", "Harper", "Nathaniel", "Aisha"],
+		"male_first": ["Ethan", "Marcus", "Nathaniel", "Jordan"],
+		"female_first": ["Sophia", "Lila", "Aisha", "Harper"],
 		"last": ["Brooks", "Ramirez", "Hale", "Pierce", "Chen", "Kline", "Monroe", "Caldwell"],
 	},
 	"GER": {
-		"first": ["Klaus", "Elena", "Hans", "Greta", "Felix", "Ingrid", "Otto", "Nina"],
+		"male_first": ["Klaus", "Hans", "Felix", "Otto"],
+		"female_first": ["Elena", "Greta", "Ingrid", "Nina"],
 		"last": ["Weber", "Richter", "Brandt", "Hoffmann", "Kruger", "Holtz", "Steiner", "Falk"],
 	},
 	"ENG": {
-		"first": ["Oliver", "Charlotte", "Thomas", "Amelia", "Henry", "Evelyn", "James", "Grace"],
+		"male_first": ["Oliver", "Thomas", "Henry", "James"],
+		"female_first": ["Charlotte", "Amelia", "Evelyn", "Grace"],
 		"last": ["Ashford", "Reid", "Greer", "Shaw", "Talbot", "Moore", "Whitaker", "Palmer"],
 	},
 	"ITA": {
-		"first": ["Marco", "Giulia", "Alessandro", "Chiara", "Luca", "Elena", "Paolo", "Francesca"],
+		"male_first": ["Marco", "Alessandro", "Luca", "Paolo"],
+		"female_first": ["Giulia", "Chiara", "Elena", "Francesca"],
 		"last": ["Bellini", "Conti", "Ricci", "Esposito", "Moretti", "Ferrari", "Gentile", "Bianchi"],
 	},
 	"FRA": {
-		"first": ["Henri", "Claire", "Jean", "Sophie", "Louis", "Isabelle", "Pierre", "Camille"],
+		"male_first": ["Henri", "Jean", "Louis", "Pierre"],
+		"female_first": ["Claire", "Sophie", "Isabelle", "Camille"],
 		"last": ["Moreau", "Dubois", "Lefevre", "Martin", "Bernard", "Laurent", "Petit", "Roux"],
 	},
 	"SOV": {
-		"first": ["Ivan", "Olga", "Dmitri", "Nadia", "Alexei", "Elena", "Yuri", "Tatiana"],
+		"male_first": ["Ivan", "Dmitri", "Alexei", "Yuri"],
+		"female_first": ["Olga", "Nadia", "Elena", "Tatiana"],
 		"last": ["Petrov", "Sokolova", "Volkov", "Kuznetsova", "Morozov", "Orlov", "Smirnov", "Ivanov"],
 	},
 	"JAP": {
-		"first": ["Hiroshi", "Yuki", "Kenji", "Aiko", "Takeshi", "Mei", "Haruto", "Hana"],
+		"male_first": ["Hiroshi", "Kenji", "Takeshi", "Haruto"],
+		"female_first": ["Yuki", "Aiko", "Mei", "Hana"],
 		"last": ["Tanaka", "Nakamura", "Yamamoto", "Suzuki", "Watanabe", "Kobayashi", "Saito", "Ito"],
 	},
 	"POL": {
-		"first": ["Jakub", "Anna", "Piotr", "Ewa", "Marek", "Magdalena", "Tomasz"],
-		"last": ["Nowak", "Kowalska", "Wisniewski", "Zielinski", "Lewandowska", "Kaminski", "Wozniak"],
+		"male_first": ["Jakub", "Piotr", "Marek", "Tomasz"],
+		"female_first": ["Anna", "Ewa", "Magdalena", "Zofia"],
+		"last": ["Nowak", "Kowalski", "Wisniewski", "Zielinski", "Lewandowski", "Kaminski", "Wozniak"],
 	},
 }
 
+const FEMALE_PORTRAIT := "res://assets/graphics/portraits/agents/agent_female.png"
+const MALE_PORTRAIT := "res://assets/graphics/portraits/agents/agent_male.png"
+const ITA_MALE_PORTRAIT := "res://assets/graphics/portraits/agents/agent_italian.png"
+const MALE_FALLBACK_PORTRAITS: Array[String] = [
+	"res://assets/graphics/portraits/agents/agent_male.png",
+	"res://assets/graphics/portraits/agents/double_agent.png",
+	"res://assets/graphics/portraits/agents/elite_spy.png",
+	"res://assets/graphics/portraits/agents/visionary_scientist.png",
+]
 
-static func generate_agent(country_tag: String, year: int = 1936) -> Agent:
+
+static func generate_agent(
+	country_tag: String,
+	year: int = 1936,
+	used_names: PackedStringArray = PackedStringArray(),
+) -> Agent:
 	var agent := Agent.new()
+	var tag := country_tag.strip_edges().to_upper()
 
-	agent.agent_id = "%s_agent_unset" % country_tag.to_lower()
-	agent.country_tag = country_tag
-	agent.name = _generate_name(country_tag)
+	agent.agent_id = "%s_agent_unset" % tag.to_lower()
+	agent.country_tag = tag
+	var female: bool = (randi() % 2) == 0
+	agent.gender = "female" if female else "male"
+	agent.name = _generate_unique_name(tag, female, used_names)
 	agent.birth_year = year - randi_range(25, 42)
 	agent.start_year = year
 	agent.level = randi_range(1, 3)
 	agent.experience = randi_range(50, 250) * agent.level
 
-	# Generate varied skill profiles
 	agent.intelligence = randi_range(3, 8)
 	agent.sabotage = randi_range(2, 7)
 	agent.influence = randi_range(3, 8)
 	agent.technology = randi_range(2, 7)
 	agent.counter_intelligence = randi_range(2, 6)
 
-	# Give some agents a specialty (enhanced for role diversity: diplomacy ~ influence, research/tech, spying/intel, sabotage, counter/stealth, hidden ops)
 	var specialty := randi() % 6
 	match specialty:
 		0:
-			agent.intelligence = min(10, agent.intelligence + 3)  # Master Spy / Intel
+			agent.intelligence = mini(10, agent.intelligence + 3)
 		1:
-			agent.sabotage = min(10, agent.sabotage + 3)  # Saboteur
+			agent.sabotage = mini(10, agent.sabotage + 3)
 		2:
-			agent.influence = min(10, agent.influence + 3)  # Diplomat / Influencer (Ascendancy lobbying, policy)
+			agent.influence = mini(10, agent.influence + 3)
 		3:
-			agent.technology = min(10, agent.technology + 3)  # Researcher / Tech Specialist (projects, steal research)
+			agent.technology = mini(10, agent.technology + 3)
 		4:
-			agent.counter_intelligence = min(10, agent.counter_intelligence + 3)  # Counter-Intel / Security (stay hidden, turn agents, secure)
+			agent.counter_intelligence = mini(10, agent.counter_intelligence + 3)
 		5:
-			# Hybrid "Ghost" - balanced stealth boost + minor to intel/counter
-			agent.intelligence = min(10, agent.intelligence + 1)
-			agent.counter_intelligence = min(10, agent.counter_intelligence + 2)
+			agent.intelligence = mini(10, agent.intelligence + 1)
+			agent.counter_intelligence = mini(10, agent.counter_intelligence + 2)
 
 	agent.status = "available"
 	agent.current_mission_id = ""
 	agent.mission_progress = 0.0
-
-	# Wire new art-batch agent portraits
-	var agent_portraits: Array[String] = [
-		"res://assets/graphics/portraits/agents/double_agent.png",
-		"res://assets/graphics/portraits/agents/elite_spy.png",
-		"res://assets/graphics/portraits/agents/visionary_scientist.png",
-		"res://assets/graphics/portraits/agents/agent_male.png",
-		"res://assets/graphics/portraits/agents/agent_female.png",
-	]
-	var tag := country_tag.strip_edges().to_upper()
-	if tag == "ITA" and ResourceLoader.exists("res://assets/graphics/portraits/agents/agent_italian.png"):
-		agent.portrait_path = "res://assets/graphics/portraits/agents/agent_italian.png"
-	else:
-		agent.portrait_path = agent_portraits[randi() % agent_portraits.size()]
+	agent.portrait_path = _portrait_for(tag, female)
 	if agent.portrait_path.is_empty() or not ResourceLoader.exists(agent.portrait_path):
-		agent.portrait_path = "res://assets/graphics/portraits/agents/agent_male.png"
+		agent.portrait_path = FEMALE_PORTRAIT if female else MALE_PORTRAIT
 
 	return agent
 
 
-static func _generate_name(country_tag: String) -> String:
+static func _portrait_for(country_tag: String, female: bool) -> String:
+	if female:
+		return FEMALE_PORTRAIT
+	var tag := country_tag.strip_edges().to_upper()
+	if tag == "ITA" and ResourceLoader.exists(ITA_MALE_PORTRAIT):
+		return ITA_MALE_PORTRAIT
+	var pool: Array[String] = []
+	for path in MALE_FALLBACK_PORTRAITS:
+		if ResourceLoader.exists(path):
+			pool.append(path)
+	if pool.is_empty():
+		return MALE_PORTRAIT
+	return pool[randi() % pool.size()]
+
+
+static func _generate_unique_name(
+	country_tag: String,
+	female: bool,
+	used_names: PackedStringArray,
+) -> String:
+	var taken: Dictionary = {}
+	for existing in used_names:
+		taken[str(existing).strip_edges()] = true
+	var name_txt := _generate_name(country_tag, female)
+	var guard := 0
+	while taken.has(name_txt) and guard < 80:
+		name_txt = _generate_name(country_tag, female)
+		guard += 1
+	if taken.has(name_txt):
+		var suffix := 2
+		var base := name_txt
+		while taken.has(name_txt) and suffix < 40:
+			name_txt = "%s %d" % [base, suffix]
+			suffix += 1
+	return name_txt
+
+
+static func _generate_name(country_tag: String, female: bool) -> String:
 	var tag := country_tag.strip_edges().to_upper()
 	var pool: Dictionary = NATION_NAME_POOLS.get(tag, {}) as Dictionary
 	if pool.is_empty():
 		pool = NATION_NAME_POOLS.get("USA", {}) as Dictionary
-	var firsts: Array = pool.get("first", []) as Array
+	var first_key := "female_first" if female else "male_first"
+	var firsts: Array = pool.get(first_key, []) as Array
+	if firsts.is_empty():
+		firsts = pool.get("first", []) as Array
 	var lasts: Array = pool.get("last", []) as Array
 	if firsts.is_empty() or lasts.is_empty():
 		return "%s Operative %d" % [tag, randi_range(100, 999)]

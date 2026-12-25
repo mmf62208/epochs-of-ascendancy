@@ -28,6 +28,7 @@ const MODIFIER_HELP: Dictionary = {
 	"rapid_deployment": "Instant teleport/rapid deployment logistics (matter transporters).",
 	"detection_range": "Advanced multi-spectral scanner/sensor awareness.",
 	"ethics_risk": "Increased research ethics backlash/cohesion hit risk (biotech/CB/sonic).",
+	"research_speed": "National research speed. Domestic technology agent missions grant at least +10%.",
 }
 
 

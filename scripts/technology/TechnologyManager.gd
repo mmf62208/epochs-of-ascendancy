@@ -658,8 +658,19 @@ func get_daily_rp(country_tag: String) -> float:
 	var state := _ensure_country(tag)
 	var total := BASE_RP_PER_DAY
 	total += float(state.get("tech_intel_rp_bonus", 0.0))
+	var nmm_research := 0.0
 	if typeof(NationalModifierManager) != TYPE_NIL:
-		total += NationalModifierManager.get_national_modifier(tag, "research_speed")
+		nmm_research = NationalModifierManager.get_national_modifier(tag, "research_speed")
+	# Fractional research_speed is a percent (agent domestic tech ops: min +10%).
+	# Values >= 2.0 stay the legacy additive RP bonus.
+	if absf(nmm_research) >= 2.0:
+		total += nmm_research
+	var pct := 0.0
+	if typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("get_research_speed_bonus"):
+		pct = float(AgentManager.get_research_speed_bonus(tag))
+	elif absf(nmm_research) < 2.0:
+		pct = nmm_research
+	total *= (1.0 + pct)
 
 	# Special Project sites give research speed (Phase 2)
 	if typeof(MapManager) != TYPE_NIL:
