@@ -140,7 +140,7 @@ func _ready() -> void:
 		if not close_button.pressed.is_connected(_on_close_pressed):
 			close_button.pressed.connect(_on_close_pressed)
 	recruit_button.pressed.connect(_on_recruit_pressed)
-	recruit_button.tooltip_text = "Recruit a new operative into your intelligence service."
+	recruit_button.tooltip_text = "Hire a new operative into your intelligence service."
 	if assign_mission_button != null:
 		assign_mission_button.visible = false
 		assign_mission_button.disabled = true
@@ -178,7 +178,16 @@ func _apply_content_margins() -> void:
 	var intel := get_node_or_null("MarginContainer/VBoxContainer/MainArea/IntelColumn") as Control
 	if intel != null:
 		intel.clip_contents = true
-		intel.custom_minimum_size = Vector2(180.0, 0.0)
+		intel.custom_minimum_size = Vector2(220.0, 0.0)
+	var effects_scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/IntelColumn/NationalEffectsScroll"
+	) as ScrollContainer
+	if effects_scroll != null:
+		effects_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		effects_scroll.clip_contents = true
+		effects_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if national_effects_list != null:
+		national_effects_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_layout_lists_column()
 
 
@@ -523,11 +532,30 @@ func _selected_mission_category_filter() -> String:
 func _update_summary_bar() -> void:
 	if current_data == null:
 		return
-	total_agents_label.text = "Total Agents: %d" % current_data.total_agents
+	var roster_cap := current_data.roster_cap
+	if roster_cap <= 0 and typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("get_roster_cap"):
+		roster_cap = int(AgentManager.get_roster_cap(country_tag))
+	var mission_cap := current_data.mission_cap
+	if mission_cap <= 0 and typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("get_active_mission_cap"):
+		mission_cap = int(AgentManager.get_active_mission_cap(country_tag))
+	total_agents_label.text = "Roster %d/%d" % [current_data.total_agents, roster_cap]
 	available_agents_label.text = "Available: %d" % current_data.available_agents
-	on_mission_label.text = "On Mission: %d" % current_data.on_mission_agents
+	on_mission_label.text = "Active Missions %d/%d" % [current_data.on_mission_agents, mission_cap]
 	compromised_label.text = "Compromised: %d" % current_data.compromised_agents
 	inactive_label.text = "Lost: %d" % current_data.inactive_agents
+	total_agents_label.tooltip_text = "Hired agents vs the dynamic roster cap (nation size, era, techs, intelligence agency)."
+	on_mission_label.tooltip_text = "Simultaneous deployed missions vs the dynamic operations cap."
+
+	var at_roster_cap := roster_cap > 0 and current_data.total_agents >= roster_cap
+	recruit_button.disabled = at_roster_cap
+	if at_roster_cap and typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("roster_cap_tooltip"):
+		recruit_button.tooltip_text = str(AgentManager.roster_cap_tooltip(country_tag))
+	elif at_roster_cap:
+		recruit_button.tooltip_text = "Roster full (%d/%d). Cannot hire another agent until a slot opens." % [
+			current_data.total_agents, roster_cap
+		]
+	else:
+		recruit_button.tooltip_text = "Hire a new operative into your intelligence service."
 
 	if current_data.compromised_agents > 0:
 		compromised_label.modulate = RetrowaveTheme.WARNING
@@ -705,14 +733,15 @@ func _create_agent_row(summary: Dictionary) -> PanelContainer:
 	text_col.add_child(title)
 
 	# Major status / mission line
-	var status_text := str(summary.get("status_detail", _format_status(summary)))
-	var mission_text := "Available"
-	if not str(summary.get("mission_name", "")).is_empty():
-		mission_text = str(summary.get("mission_name", ""))
-		if float(summary.get("mission_progress", 0.0)) > 0.0:
-			mission_text += "  ·  %d%%" % int(float(summary.get("mission_progress", 0.0)) * 100.0)
+	var status_text := str(summary.get("status_detail", _format_status(summary))).strip_edges()
+	var mission_text := str(summary.get("mission_name", "")).strip_edges()
+	if not mission_text.is_empty() and float(summary.get("mission_progress", 0.0)) > 0.0:
+		mission_text += "  ·  %d%%" % int(float(summary.get("mission_progress", 0.0)) * 100.0)
 	var benefit := Label.new()
-	benefit.text = "%s  ·  %s" % [status_text, mission_text]
+	if mission_text.is_empty() or mission_text.to_lower() == status_text.to_lower():
+		benefit.text = status_text
+	else:
+		benefit.text = "%s  ·  %s" % [status_text, mission_text]
 	benefit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	benefit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_body_label(benefit)
@@ -829,7 +858,8 @@ func _populate_targets() -> void:
 		RetrowaveTheme.style_detail_label(title)
 		col.add_child(title)
 		var sub := Label.new()
-		sub.text = "Mission target country"
+		var is_home := str(target_tag).strip_edges().to_upper() == country_tag.strip_edges().to_upper()
+		sub.text = "[Domestic] Own nation" if is_home else "[Foreign] Rival nation"
 		RetrowaveTheme.style_body_label(sub)
 		sub.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 		col.add_child(sub)
@@ -1055,12 +1085,15 @@ func _populate_recent_operations() -> void:
 func _create_national_effect_chip(row: Dictionary) -> PanelContainer:
 	var panel := PanelContainer.new()
 	RetrowaveTheme.style_detail_panel_flat(panel)
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.clip_contents = false
 	panel.tooltip_text = str(row.get("tooltip_text", ""))
 	if bool(row.get("is_debuff", false)):
 		panel.modulate = Color(1.0, 0.82, 0.75)
 
-	var box := HBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.add_child(box)
 
 	var text := Label.new()
@@ -1073,6 +1106,7 @@ func _create_national_effect_chip(row: Dictionary) -> PanelContainer:
 		text.text = "%s · %s (%d mo)" % [row.get("source_label", "Effect"), mod_text, months]
 	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.clip_text = false
 	RetrowaveTheme.style_body_label(text)
 	if bool(row.get("is_debuff", false)):
 		text.add_theme_color_override("font_color", RetrowaveTheme.WARNING)
@@ -1287,7 +1321,9 @@ func _update_detail_panel() -> void:
 		return
 
 	var category_filter := _selected_mission_category_filter()
-	var missions: Array = AgentManager.get_eligible_missions_for_agent(_selected_agent_id, category_filter)
+	var missions: Array = AgentManager.get_eligible_missions_for_agent(
+		_selected_agent_id, category_filter, _selected_target_tag
+	)
 	if missions.is_empty():
 		var empty := Label.new()
 		if category_filter.is_empty():
@@ -1515,8 +1551,13 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 	header.add_theme_constant_override("separation", 8)
 	box.add_child(header)
 
+	var theater := str(mission_row.get("theater", "foreign"))
+	var theater_tag := str(mission_row.get("theater_tag", "")).strip_edges()
+	if theater_tag.is_empty():
+		theater_tag = "[Domestic]" if theater == "domestic" else "[Foreign]"
 	var title := Label.new()
-	title.text = "%s (%s) — %d%% success · %d mo" % [
+	title.text = "%s %s (%s) — %d%% success · %d mo" % [
+		theater_tag,
 		mission_row.get("name", ""),
 		UiLabels.category(str(mission_row.get("category", ""))),
 		chance_pct,
@@ -1531,8 +1572,32 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 	assign_btn.name = "AssignMissionCardButton"
 	assign_btn.text = "Assign"
 	assign_btn.custom_minimum_size = Vector2(72, 28)
-	assign_btn.tooltip_text = "Deploy this mission with the selected agent against %s." % UiLabels.nation(_selected_target_tag)
-	assign_btn.disabled = _selected_agent_id.is_empty() or _selected_target_tag.is_empty() or mission_id.is_empty()
+	var at_mission_cap := false
+	if typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("is_mission_cap_reached"):
+		at_mission_cap = bool(AgentManager.is_mission_cap_reached(country_tag))
+	var home := country_tag.strip_edges().to_upper()
+	var target := _selected_target_tag.strip_edges().to_upper()
+	var theater_mismatch := (
+		(theater == "domestic" and target != home)
+		or (theater == "foreign" and (target.is_empty() or target == home))
+	)
+	assign_btn.disabled = (
+		_selected_agent_id.is_empty()
+		or _selected_target_tag.is_empty()
+		or mission_id.is_empty()
+		or at_mission_cap
+		or theater_mismatch
+	)
+	if at_mission_cap and typeof(AgentManager) != TYPE_NIL and AgentManager.has_method("mission_cap_tooltip"):
+		assign_btn.tooltip_text = str(AgentManager.mission_cap_tooltip(country_tag))
+	elif theater_mismatch:
+		assign_btn.tooltip_text = (
+			"This [Domestic] mission targets your own nation only."
+			if theater == "domestic"
+			else "This [Foreign] mission targets a foreign nation only."
+		)
+	else:
+		assign_btn.tooltip_text = "Deploy this mission with the selected agent against %s." % UiLabels.nation(_selected_target_tag)
 	RetrowaveTheme.style_primary_button(assign_btn)
 	assign_btn.pressed.connect(_assign_mission_from_card.bind(mission_id))
 	header.add_child(assign_btn)
@@ -1541,9 +1606,15 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 		var desc_lbl := Label.new()
 		desc_lbl.text = desc
 		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.clip_text = false
 		RetrowaveTheme.style_body_label(desc_lbl)
 		desc_lbl.add_theme_color_override("font_color", RetrowaveTheme.TEXT_PRIMARY)
-		box.add_child(desc_lbl)
+		# Plain-English brief sits up front, before outcome lines.
+		if box.get_child_count() > 1:
+			box.add_child(desc_lbl)
+			box.move_child(desc_lbl, 1)
+		else:
+			box.add_child(desc_lbl)
 
 	for outcome_key in ["success", "partial", "failure"]:
 		var impact_key := "impact_%s" % outcome_key
@@ -1605,8 +1676,14 @@ func _on_target_selected(target_tag: String) -> void:
 func _on_recruit_pressed() -> void:
 	if typeof(AgentManager) == TYPE_NIL:
 		return
+	if AgentManager.has_method("is_roster_at_cap") and bool(AgentManager.is_roster_at_cap(country_tag)):
+		recruit_button.disabled = true
+		if AgentManager.has_method("roster_cap_tooltip"):
+			recruit_button.tooltip_text = str(AgentManager.roster_cap_tooltip(country_tag))
+		return
 	var agent: Agent = AgentManager.recruit_agent(country_tag)
 	if agent == null:
+		refresh_screen()
 		return
 	_selected_agent_id = agent.agent_id
 	if typeof(LeaderEventUI) != TYPE_NIL:
@@ -1654,15 +1731,15 @@ func _finalize_direct_assignment(mission_id: String, tech_id: String) -> void:
 	if typeof(LeaderEventUI) != TYPE_NIL:
 		var mission: Dictionary = AgentManager.get_mission_definition(mission_id)
 		var agent_name := str(AgentManager.get_agent_summary(_selected_agent_id).get("name", _selected_agent_id))
-		var extra := "."
+		var extra := ""
 		if not tech_id.is_empty() and typeof(TechnologyManager) != TYPE_NIL:
-			extra = " targeting %s." % TechnologyManager.get_tech_display_name(tech_id)
+			extra = " targeting %s" % TechnologyManager.get_tech_display_name(tech_id)
 		LeaderEventUI.post_news(
 			"Mission Assigned",
-			"%s began %s in %s%s" % [
+			"%s began %s in %s%s." % [
 				agent_name,
 				mission.get("name", mission_id),
-				_selected_target_tag,
+				UiLabels.nation(_selected_target_tag),
 				extra,
 			],
 			"espionage",

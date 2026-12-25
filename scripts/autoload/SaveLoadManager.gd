@@ -2216,7 +2216,12 @@ func _sync_sim_years_from_clock() -> void:
 ## --- Agents (most complex because of Resource instances) ---
 
 func _serialize_agent_state() -> Dictionary:
-	var out := { "agents": {}, "networks": {}, "agent_seq": int(AgentManager._agent_seq) }
+	var out := {
+		"agents": {},
+		"networks": {},
+		"agent_seq": int(AgentManager._agent_seq),
+		"intel_agency_level": (AgentManager.intel_agency_level as Dictionary).duplicate(true),
+	}
 
 	# Agents
 	for ctag in AgentManager.agents.keys():
@@ -2266,6 +2271,9 @@ func _dict_to_agent(d: Dictionary) -> Agent:
 	a.birth_year = int(d.get("birth_year", 1900))
 	a.start_year = int(d.get("start_year", 1930))
 	a.portrait_path = str(d.get("portrait_path", ""))
+	a.gender = str(d.get("gender", ""))
+	if a.gender.is_empty():
+		a.gender = "female" if "female" in a.portrait_path.to_lower() else "male"
 
 	# Runtime
 	a.compromised_until_year = int(d.get("compromised_until_year", 0))
@@ -2337,6 +2345,11 @@ func _apply_agent_state(a: Dictionary) -> void:
 	# Note: We do not re-emit every signal here; UI that cares can refresh on demand
 	# or we can emit a single "agents_state_restored" if we add the signal later.
 	AgentManager._agent_seq = int(a.get("agent_seq", 0))
+	var agency: Variant = a.get("intel_agency_level", {})
+	if typeof(agency) == TYPE_DICTIONARY:
+		AgentManager.intel_agency_level = (agency as Dictionary).duplicate(true)
+	else:
+		AgentManager.intel_agency_level = {}
 	for ctag2 in AgentManager.agents.keys():
 		var restored: Variant = AgentManager.agents[ctag2]
 		if restored is Array:
