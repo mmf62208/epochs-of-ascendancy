@@ -21,6 +21,7 @@ const LOD_SCREEN_PX := 2.0
 const LOD_HOME_MAX_PTS := 6
 const LOD_RDP_MAX_SRC := 24
 const MITER_LIMIT := 4.0
+const _MapZoomLOD := preload("res://scripts/map/MapZoomLOD.gd")
 
 var _items: Array[Dictionary] = []
 var _src_points: Dictionary[int, PackedVector2Array] = {}
@@ -95,6 +96,8 @@ var _gpu_upload_in_progress: bool = false
 ## Product default 1.0. Line2D AA on 5df8e7fc reads thicker at the same style
 ## width; raise this (e.g. 1.35) to match visual weight without changing roles.
 var width_scale: float = 1.0
+## Fix R1: zoom bucket the chunk meshes were extruded for (screen-px width caps).
+var _width_zoom_bucket: float = snappedf(log(HOME_ZOOM) / log(1.06), 1.0)
 
 
 func _ready() -> void:
@@ -458,8 +461,20 @@ func set_skip_pids(skip: Dictionary) -> void:
 	queue_redraw()
 
 
+## Fix R1: bucket zoom (~6% steps) so capped ring widths track zoom without
+## rebuilding meshes on every tiny zoom tick.
+func _zoom_bucket(zoom: float) -> float:
+	var z := maxf(zoom, 0.02)
+	return snappedf(log(z) / log(1.06), 1.0)
+
+
 func set_view(zoom: float, view_rect: Rect2) -> void:
 	_zoom = zoom
+	var bucket := _zoom_bucket(zoom)
+	if not is_equal_approx(bucket, _width_zoom_bucket):
+		_width_zoom_bucket = bucket
+		if _item_count > 0:
+			_rebuild_dirty_chunks(_all_chunk_keys(), false)
 	_view_rect = view_rect
 	_view_rect_valid = true
 	if _item_count <= 0:
@@ -862,8 +877,15 @@ func _rebuild_chunk(key: String) -> void:
 			width = float(meta.get("width", 1.8))
 			glow_extra = float(meta.get("glow_extra", 2.0))
 		var ring := _points_for_lod(pid)
-		var scaled_w := width * width_scale
-		var hw_glow := scaled_w + glow_extra * width_scale
+		# Fix R1: supply outline rings are world-unit strokes (~3u core + 3u glow);
+		# at close zoom they became 30-40px neon beams. Cap core/glow in screen px.
+		var z_w := maxf(_zoom, 0.02)
+		var scaled_w := _MapZoomLOD.cap_world_width_screen_px(
+			width * width_scale, z_w, _MapZoomLOD.SUPPLY_OUTLINE_CORE_SCREEN_PX_CAP
+		)
+		var hw_glow := _MapZoomLOD.cap_world_width_screen_px(
+			(width + glow_extra) * width_scale, z_w, _MapZoomLOD.SUPPLY_OUTLINE_GLOW_SCREEN_PX_CAP
+		)
 		if radial:
 			glow_at = _write_radial(ring, hw_glow, glow_v, glow_at)
 			core_at = _write_radial(ring, scaled_w, core_v, core_at)
