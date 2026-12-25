@@ -416,7 +416,12 @@ const SELECT_OUTLINE_Z := 22
 var _select_outline_layer: Node2D = null
 var _select_outline_line: Line2D = null
 var _select_outline_glow: Line2D = null
-var _march_path_line: Line2D = null
+var _march_path_line: Node2D = null
+## Item 9: formation whose committed march / assault the arrow follows.
+var _march_arrow_fid: String = ""
+var _march_arrow_assault_dest: int = -1
+var _march_arrow_sig: String = ""
+const _MARCH_ARROW_SCRIPT := "res://scripts/map/MarchArrowLayer.gd"
 ## MV-1: one reused hover preview (never recreate per hover; never antialiased).
 var _march_preview_line: Line2D = null
 var _march_preview_chip: Label = null
@@ -4567,6 +4572,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_backstop_missed_escape()
+	# Item 9: keep the march arrow anchored / trimmed, and clear it on arrival.
+	if not _march_arrow_fid.is_empty() or _march_arrow_assault_dest > 0:
+		_sync_march_arrow()
 	if _perf != null and _perf.enabled:
 		_perf_frame_start_usec = Time.get_ticks_usec()
 		_perf.begin("process_total")
@@ -22746,7 +22754,7 @@ func _select_map_unit(formation: Object) -> void:
 	if pid >= 0:
 		attack_staging_province_id = pid
 		debug_combat_attacker_province_id = pid
-	var toast := "Unit selected · %s · click friendly province to MARCH (days) · Ctrl+click enemy to ASSAULT · Esc clears" % name_s
+	var toast := "Unit selected · %s · click friendly province to MARCH (days) · at war: click adjacent enemy to ASSAULT (Ctrl+click also works) · Esc clears" % name_s
 	# One toast only. DebugOverlay's map toast also calls LeaderEventUI.show_toast,
 	# which painted a second "Unit selected" notice. SAVE-FULL-1 cherry-pick: MapRenderer._select_map_unit.
 	_show_inspector_toast(toast, 5.5)
@@ -22876,6 +22884,114 @@ func _cycle_selected_stack_unit(delta: int) -> bool:
 
 ## Order selected unit to a friendly (or owned) province. Returns true if handled.
 ## Enqueues own-land march (calendar hops). Instant move_formation_to_province is hop-commit only.
+## Item 9: controller/owner tag of a province (uppercase).
+func _item9_province_holder_tag(province: Province) -> String:
+	if province == null:
+		return ""
+	var ctrl := str(province.controller_tag).strip_edges().to_upper() if "controller_tag" in province else ""
+	if not ctrl.is_empty():
+		return ctrl
+	return str(province.owner_tag).strip_edges().to_upper() if "owner_tag" in province else ""
+
+
+## Item 9: selected player land unit is adjacent to `province`, which is held by
+## a country the player is ALREADY at war with. Read-only.
+func _item9_adjacent_war_enemy(province: Province, p_tag: String) -> bool:
+	if province == null or p_tag.is_empty() or selected_formation_id.is_empty():
+		return false
+	if "is_sea" in province and bool(province.is_sea):
+		return false
+	if _province_controlled_by(province, p_tag):
+		return false
+	var holder := _item9_province_holder_tag(province)
+	if holder.is_empty() or holder == p_tag:
+		return false
+	if typeof(WarStateDomain) == TYPE_NIL or not bool(WarStateDomain.is_at_war(p_tag, holder)):
+		return false
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return false
+	var fo: Object = LeaderManager.get_formation(selected_formation_id)
+	if fo == null or not _formation_is_player_tag(fo) or _formation_type_blocks_land_open(fo):
+		return false
+	var from_pid := int(fo.stationed_province_id) if "stationed_province_id" in fo else -1
+	if from_pid <= 0 or from_pid == province.id:
+		return false
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("are_provinces_adjacent"):
+		if bool(MapManager.are_provinces_adjacent(from_pid, province.id)):
+			return true
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_adjacent_provinces"):
+		for nv in MapManager.get_adjacent_provinces(from_pid, true):
+			if int(nv) == province.id:
+				return true
+	return false
+
+
+## Item 9: estimated days for an assault into `target_pid` (preview only).
+func _item9_assault_days(p_tag: String, target_pid: int, from_pid: int, fid: String) -> int:
+	# Undefended enemy: the advance order's own calendar ETA (same as march preview).
+	if typeof(FormationMovement) != TYPE_NIL:
+		var pv: Dictionary = FormationMovement.preview_own_land_march(fid, target_pid, p_tag)
+		if bool(pv.get("ok", false)) and int(pv.get("calendar_days", 0)) > 0:
+			return int(pv.get("calendar_days", 0))
+	# Defended enemy: multi-day battle; empty-hex capture days are the floor readout.
+	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("empty_hex_capture_days_needed"):
+		var d := int(BattleManager.empty_hex_capture_days_needed(target_pid))
+		if d > 0:
+			return d
+	return 1
+
+
+func item9_assault_hover_text(days: int, pname: String) -> String:
+	var base := "Assault"
+	if days > 0:
+		base = "Assault · %d day%s" % [days, "" if days == 1 else "s"]
+	if pname.strip_edges().is_empty():
+		return base
+	return "%s · %s" % [base, pname]
+
+
+## Item 9: normal click on an adjacent enemy province while at war issues the
+## assault on THAT exact province through BattleManager.start_land_battle
+## (the same command Ctrl+click → Open fight → Start battle uses).
+func _item9_try_normal_click_assault(province: Province, p_tag: String) -> bool:
+	if not _item9_adjacent_war_enemy(province, p_tag):
+		return false
+	var fid := selected_formation_id
+	var fo: Object = LeaderManager.get_formation(fid)
+	var from_pid := int(fo.stationed_province_id) if fo != null and "stationed_province_id" in fo else -1
+	var target_pid := province.id
+	_skip_inspector_after_march = true
+	_clear_march_destination_arm()
+	_clear_march_preview()
+	if typeof(BattleManager) == TYPE_NIL or not BattleManager.has_method("start_land_battle"):
+		return false
+	if BattleManager.has_method("can_assault_province"):
+		var can: Dictionary = BattleManager.can_assault_province(p_tag, target_pid, from_pid)
+		if not bool(can.get("ok", false)):
+			var why := str(can.get("reason", "")).strip_edges()
+			_show_inspector_toast("Assault blocked · %s" % (why if not why.is_empty() else _province_display_name(target_pid)), 3.2, true)
+			return true
+	var assault: Dictionary = BattleManager.start_land_battle(p_tag, target_pid, from_pid, fid)
+	var opened := bool(assault.get("opened", false))
+	var occupied := bool(assault.get("instant", false)) or bool(assault.get("success", false))
+	if opened or occupied:
+		var audio_atk := _audio_manager()
+		if audio_atk != null and audio_atk.has_method("notify_assault_ordered"):
+			audio_atk.call("notify_assault_ordered")
+		_sync_land_battle_bubbles()
+		if opened:
+			_show_assault_arrow(fid, from_pid, target_pid)
+			_show_inspector_toast("Assault · %s · battle opened" % _province_display_name(target_pid), 4.0)
+		elif open_fight_start_shows_toast(assault):
+			_show_inspector_toast(open_fight_start_toast(assault), 3.2, open_fight_start_is_error(assault))
+		else:
+			_show_inspector_toast("Occupied · %s" % _province_display_name(target_pid), 3.2)
+	else:
+		_show_inspector_toast(open_fight_start_toast(assault), 3.2, true)
+	_refresh_open_unit_card_for_selected()
+	return true
+
+
 func _try_move_selected_unit_to_province(province: Province) -> bool:
 	if province == null or selected_formation_id.is_empty():
 		return false
@@ -22892,6 +23008,11 @@ func _try_move_selected_unit_to_province(province: Province) -> bool:
 			selected_formation_id, province.id, p_tag
 		)
 		if not bool(hop_preview.get("ok", false)) or not bool(hop_preview.get("capture_on_arrival", false)):
+			# Item 9: already at war + adjacent defended enemy → a normal click
+			# issues the assault on that exact province (same as Ctrl+click).
+			# Not at war: stay safe (never auto-declare) and fall through.
+			if _item9_try_normal_click_assault(province, p_tag):
+				return true
 			return false
 	var fid := selected_formation_id
 	var dest := province.id
@@ -22923,6 +23044,8 @@ func _try_move_selected_unit_to_province(province: Province) -> bool:
 	var hops_n := int(res.get("hops", 1))
 	var cal := int(res.get("calendar_days", 1))
 	var path: Array = res.get("path", []) as Array
+	_march_arrow_fid = fid
+	_march_arrow_assault_dest = -1
 	_highlight_march_path(path)
 	var audio_mv := _audio_manager()
 	if audio_mv != null and audio_mv.has_method("notify_mv1_move_committed"):
@@ -22998,35 +23121,230 @@ func _refresh_march_select_hint() -> void:
 		_march_select_hint.text = "Selected · click own land to March (N days on hover) · Esc clears"
 
 
+## Item 9: province held by someone other than `tag` (land only).
+func _item9_province_is_enemy(province: Province, tag: String) -> bool:
+	if province == null or tag.is_empty():
+		return false
+	if "is_sea" in province and bool(province.is_sea):
+		return false
+	var holder := _item9_province_holder_tag(province)
+	return not holder.is_empty() and holder != tag
+
+
+## Item 9: Open fight sheet for the selected unit against the exact clicked
+## enemy province, with the assault arrow drawn straight into it.
+func _item9_open_fight_exact(fid: String, target_pid: int) -> void:
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return
+	var fo: Object = LeaderManager.get_formation(fid)
+	if fo == null:
+		_open_fight_from_formation_id(fid)
+		return
+	var from_pid := int(fo.stationed_province_id) if "stationed_province_id" in fo else -1
+	var tag := str(fo.country_tag).strip_edges().to_upper() if "country_tag" in fo else _player_tag()
+	selected_formation_id = fid
+	if from_pid > 0:
+		attack_staging_province_id = from_pid
+	_show_open_fight_sheet(fid, fo, from_pid, target_pid, tag)
+	if from_pid > 0 and target_pid > 0:
+		_show_assault_arrow(fid, from_pid, target_pid)
+
+
+func _item9_battle_open_at(pid: int) -> bool:
+	if typeof(BattleManager) == TYPE_NIL or not BattleManager.has_method("get_open_land_battles"):
+		return false
+	var battles: Array = BattleManager.get_open_land_battles()
+	for b in battles:
+		if b is Dictionary and (int((b as Dictionary).get("to_id", -1)) == pid or int((b as Dictionary).get("province_id", -1)) == pid):
+			return true
+	return false
+
+
+func _march_arrow_centroid(pid: int) -> Vector2:
+	if pid <= 0:
+		return Vector2(INF, INF)
+	if province_centroids.has(pid):
+		var c: Variant = province_centroids[pid]
+		if c is Vector2:
+			return c
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province_centroid"):
+		var c2: Vector2 = MapManager.get_province_centroid(pid)
+		if c2 != Vector2.ZERO:
+			return c2
+	return Vector2(INF, INF)
+
+
+## Rendered position of the formation's land counter (falls back to its station centroid).
+func _march_arrow_unit_pos(fid: String, station_pid: int) -> Vector2:
+	if station_pid > 0:
+		for c_v in _iter_demo_unit_icons_at_pid(station_pid):
+			var counter: Node2D = c_v as Node2D
+			if counter == null or not is_instance_valid(counter) or not counter.is_inside_tree():
+				continue
+			var cfid := str(counter.get_meta("formation_id", ""))
+			if cfid.is_empty() or cfid == fid:
+				return to_local(counter.global_position)
+	return _march_arrow_centroid(station_pid)
+
+
+func _clear_march_arrow() -> void:
+	if _march_path_line != null and is_instance_valid(_march_path_line):
+		_march_path_line.queue_free()
+	_march_path_line = null
+	_march_arrow_fid = ""
+	_march_arrow_assault_dest = -1
+	_march_arrow_sig = ""
+
+
+func _ensure_march_arrow_node() -> Node2D:
+	if _march_path_line != null and is_instance_valid(_march_path_line) and _march_path_line.has_method("set_route"):
+		return _march_path_line
+	if _march_path_line != null and is_instance_valid(_march_path_line):
+		_march_path_line.queue_free()
+	_march_path_line = null
+	var scr: Script = load(_MARCH_ARROW_SCRIPT) as Script
+	if scr == null:
+		return null
+	var node := scr.new() as Node2D
+	if node == null:
+		return null
+	node.name = "MarchPathLine"
+	node.z_index = 24
+	add_child(node)
+	_march_path_line = node
+	return node
+
+
+## Item 9: rebuild the directional arrow from the live order.
+## - anchored at the moving unit's rendered position, tip in the destination province
+## - completed hops are trimmed (route starts at the unit's current province)
+## - progress fill = fraction of the remaining route already marched
+## - cleared as soon as the march order is gone (arrival, halt, cancel)
+func _sync_march_arrow() -> void:
+	var fid := _march_arrow_fid
+	if fid.is_empty():
+		if _march_arrow_assault_dest > 0:
+			# Assault arrow stays while that exact battle is open; clears after.
+			if not _item9_battle_open_at(_march_arrow_assault_dest):
+				_clear_march_arrow()
+		elif _march_path_line != null:
+			_clear_march_arrow()
+		return
+	if typeof(FormationMovement) == TYPE_NIL:
+		return
+	var order: Dictionary = FormationMovement.get_march(fid)
+	var fo: Object = null
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+		fo = LeaderManager.get_formation(fid)
+	if order.is_empty() or fo == null:
+		# Arrived / halted / unit gone: no stuck trail.
+		_clear_march_arrow()
+		return
+	var path: Array = order.get("path", []) as Array
+	var hop_i := int(order.get("hop_index", 1))
+	var station := int(fo.stationed_province_id) if "stationed_province_id" in fo else -1
+	if path.size() < 2 or hop_i >= path.size():
+		_clear_march_arrow()
+		return
+	# Trim completed hops: start the route at the province the unit stands in now.
+	var start_i := clampi(hop_i - 1, 0, path.size() - 2)
+	if station > 0:
+		var idx := path.find(station)
+		if idx >= 0 and idx < path.size() - 1:
+			start_i = idx
+	var pts := PackedVector2Array()
+	var unit_pos := _march_arrow_unit_pos(fid, station)
+	if unit_pos.is_finite():
+		pts.append(unit_pos)
+	for i in range(start_i + 1, path.size()):
+		var c := _march_arrow_centroid(int(path[i]))
+		if c.is_finite():
+			pts.append(c)
+	if pts.size() < 2:
+		return
+	# Progress across the remaining route (current hop fraction + later hops).
+	var hop_cost := maxf(float(order.get("hop_cost", 1.0)), 0.001)
+	var hop_frac := clampf(float(order.get("progress", 0.0)) / hop_cost, 0.0, 1.0)
+	var remaining_hops := maxi(path.size() - 1 - start_i, 1)
+	var prog := clampf(hop_frac / float(remaining_hops), 0.0, 1.0)
+	var dest_pid := int(order.get("dest_id", path[path.size() - 1]))
+	var is_assault := bool(order.get("capture_on_arrival", false))
+	if not is_assault and dest_pid > 0 and provinces.has(dest_pid):
+		var dp: Province = provinces[dest_pid] as Province
+		if dp != null and not _province_controlled_by(dp, _player_tag()):
+			is_assault = true
+	var sig := "%s|%d|%d|%.3f|%s|%.1f,%.1f|%d" % [fid, start_i, hop_i, prog, str(is_assault), pts[0].x, pts[0].y, pts.size()]
+	if sig == _march_arrow_sig and _march_path_line != null and is_instance_valid(_march_path_line):
+		return
+	var node := _ensure_march_arrow_node()
+	if node == null:
+		return
+	node.set_meta("march_fid", fid)
+	node.set_meta("march_dest", dest_pid)
+	node.set_meta("march_start_index", start_i)
+	node.call("set_route", pts, prog, is_assault)
+	node.visible = true
+	_march_arrow_sig = sig
+
+
+## Assault arrow straight from the attacking unit into the exact target province.
+func _show_assault_arrow(fid: String, from_pid: int, target_pid: int) -> void:
+	var a := _march_arrow_unit_pos(fid, from_pid)
+	var b := _march_arrow_centroid(target_pid)
+	if not a.is_finite() or not b.is_finite():
+		return
+	if _march_path_line != null and is_instance_valid(_march_path_line):
+		_march_path_line.queue_free()
+	_march_path_line = null
+	var node := _ensure_march_arrow_node()
+	if node == null:
+		return
+	_march_arrow_fid = ""
+	_march_arrow_assault_dest = target_pid
+	_march_arrow_sig = ""
+	node.set_meta("march_fid", fid)
+	node.set_meta("march_dest", target_pid)
+	node.set_meta("assault", true)
+	node.call("set_route", PackedVector2Array([a, b]), 0.0, true)
+	node.visible = true
+
+
 func _highlight_march_path(province_path: Array) -> void:
+	if _march_arrow_fid.is_empty():
+		_march_arrow_fid = selected_formation_id
+	if province_path.size() < 2:
+		_clear_march_arrow()
+		return
 	if _march_path_line != null and is_instance_valid(_march_path_line):
 		_march_path_line.queue_free()
 		_march_path_line = null
-	if province_path.size() < 2:
-		return
-	var pts := PackedVector2Array()
-	for pid_v in province_path:
-		var pid := int(pid_v)
-		if province_centroids.has(pid):
-			pts.append(province_centroids[pid] as Vector2)
-		elif typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province_centroid"):
-			var c: Vector2 = MapManager.get_province_centroid(pid)
-			if c != Vector2.ZERO:
+	_march_arrow_sig = ""
+	_sync_march_arrow()
+	if _march_path_line == null or not is_instance_valid(_march_path_line):
+		# Order not readable (e.g. test harness): still draw unit → destination.
+		var pts := PackedVector2Array()
+		for pid_v in province_path:
+			var c := _march_arrow_centroid(int(pid_v))
+			if c.is_finite():
 				pts.append(c)
-	if pts.size() < 2:
-		return
-	var line := Line2D.new()
-	line.name = "MarchPathLine"
-	line.width = 3.2
-	line.default_color = Color(1.0, 0.82, 0.22, 0.88)
-	line.joint_mode = Line2D.LINE_JOINT_ROUND
-	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
-	line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	line.points = pts
-	line.z_index = 24
-	line.antialiased = false
-	add_child(line)
-	_march_path_line = line
+		if pts.size() < 2:
+			return
+		var node := _ensure_march_arrow_node()
+		if node != null:
+			node.call("set_route", pts, 0.0, false)
+
+
+## Read-only arrow report for tests / diagnostics.
+func item9_march_arrow_report() -> Dictionary:
+	var out := {"present": false, "fid": _march_arrow_fid, "assault_dest": _march_arrow_assault_dest}
+	if _march_path_line != null and is_instance_valid(_march_path_line) and not _march_path_line.is_queued_for_deletion():
+		out["present"] = true
+		out["name"] = str(_march_path_line.name)
+		out["dest"] = int(_march_path_line.get_meta("march_dest", -1))
+		out["start_index"] = int(_march_path_line.get_meta("march_start_index", 0))
+		if _march_path_line.has_method("geometry"):
+			out.merge(_march_path_line.call("geometry") as Dictionary, true)
+	return out
 
 
 func _mv1_preview_day() -> int:
@@ -23204,7 +23522,7 @@ func _apply_march_preview_result(result: Dictionary, province: Province) -> void
 		var cal := int(result.get("calendar_days", 0))
 		_set_march_preview_line(result.get("path", []) as Array)
 		_set_march_preview_chip_text(
-			"%d hops · arrives in %d days · %s" % [hops_n, cal, pname]
+			"%d hop%s · arrives in %d day%s · %s" % [hops_n, "" if hops_n == 1 else "s", cal, "" if cal == 1 else "s", pname]
 		)
 		return
 	_hide_march_preview_line()
@@ -23214,6 +23532,17 @@ func _apply_march_preview_result(result: Dictionary, province: Province) -> void
 			reason = "already here"
 		else:
 			reason = "no own-land path"
+	# Item 9: at war + adjacent enemy held by that belligerent → show the assault
+	# action instead of "Can't march · not your land".
+	if reason == "not your land" and province != null:
+		var p_tag_h := _player_tag()
+		if _item9_adjacent_war_enemy(province, p_tag_h):
+			var fo_h: Object = LeaderManager.get_formation(selected_formation_id)
+			var from_h := int(fo_h.stationed_province_id) if fo_h != null and "stationed_province_id" in fo_h else -1
+			var days_h := _item9_assault_days(p_tag_h, province.id, from_h, selected_formation_id)
+			_hide_march_preview_line()
+			_set_march_preview_chip_text(item9_assault_hover_text(days_h, pname))
+			return
 	if reason == "not your unit":
 		var foreign_name := ""
 		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
@@ -23522,16 +23851,18 @@ func _on_march_hop_ui(to_pid: int, arrived: bool, dest_id: int = -1, hop: Dictio
 		_refresh_open_unit_card_for_selected()
 		return
 	if arrived:
-		if _march_path_line != null and is_instance_valid(_march_path_line):
-			_march_path_line.queue_free()
-			_march_path_line = null
+		# Item 9: arrival clears the arrow completely (no stuck trail).
+		_clear_march_arrow()
 		_play_unit_loop_sfx("arrive", _formation_for_sfx())
-		_show_inspector_toast("Arrived · %s · Ctrl+click enemy to assault" % pname, 4.0)
+		_show_inspector_toast("Arrived · %s · click an adjacent enemy to assault (while at war)" % pname, 4.0)
 		attack_staging_province_id = to_pid
 		debug_combat_attacker_province_id = to_pid
 	else:
 		_play_unit_loop_sfx("move", _formation_for_sfx())
 		_show_inspector_toast("Marching · now at %s" % pname, 2.8)
+		# Item 9: trim completed hops behind the unit.
+		_march_arrow_sig = ""
+		_sync_march_arrow()
 	_refresh_open_unit_card_for_selected()
 
 
@@ -24134,9 +24465,7 @@ func _show_unit_detail_popup(formation: Object) -> void:
 			_arm_unit_card_press_consume()
 			if typeof(FormationMovement) != TYPE_NIL:
 				FormationMovement.clear_march(fid)
-			if _march_path_line != null and is_instance_valid(_march_path_line):
-				_march_path_line.queue_free()
-				_march_path_line = null
+			_clear_march_arrow()
 			_show_inspector_toast("March halted · %s" % name_s, 3.0)
 			_show_unit_detail_popup(formation)
 		)
@@ -24239,7 +24568,7 @@ func _show_unit_detail_popup(formation: Object) -> void:
 		var hint := Label.new()
 		hint.name = "MarchHint"
 		hint.text = "Selected · click own land to March (N days on hover) · Esc clears"
-		hint.tooltip_text = "SELECTED · click own or undefended enemy land to MARCH (arrives in N days on hover) · Ctrl+click enemy to ASSAULT · Esc clears. Right-click pans."
+		hint.tooltip_text = "SELECTED · click own or undefended enemy land to MARCH (arrives in N days on hover) · at war: click adjacent enemy to ASSAULT (Ctrl+click also works) · Esc clears. Right-click pans."
 		hint.autowrap_mode = TextServer.AUTOWRAP_OFF
 		hint.custom_minimum_size = Vector2(290, 0)
 		RetrowaveTheme.style_body_label(hint)
@@ -26215,11 +26544,17 @@ func _open_fight_from_inspector() -> void:
 		if not row_tag.is_empty():
 			tag = row_tag
 	var enemy := -1
-	if from_pid > 0:
+	# Item 9: Open fight on an inspected enemy province targets that exact
+	# province, never another neighbor picked by _adjacent_enemy_province_id.
+	if pid > 0 and provinces.has(pid) and _item9_province_is_enemy(provinces[pid] as Province, tag):
+		enemy = pid
+	elif from_pid > 0:
 		enemy = _adjacent_enemy_province_id(from_pid, tag)
 	selected_formation_id = fid
 	attack_staging_province_id = from_pid
 	_show_open_fight_sheet(fid, fo, from_pid, enemy, tag, rows)
+	if enemy == pid and pid > 0 and from_pid > 0:
+		_show_assault_arrow(fid, from_pid, pid)
 
 
 func _open_fight_block_reason(can_ok: bool, can_reason: String, enemy_pid: int) -> String:
@@ -26600,6 +26935,10 @@ func _open_fight_from_formation_id(fid: String) -> void:
 		var tag_here := str(fo.country_tag).strip_edges().to_upper()
 		var here := int(fo.stationed_province_id) if "stationed_province_id" in fo else -1
 		var local_enemy := _adjacent_enemy_province_id(here, tag_here)
+		# Item 9: if the player has an enemy province selected, Open fight from the
+		# unit card targets that exact province instead of a preferred neighbor.
+		if selected_province_id > 0 and provinces.has(selected_province_id) and _item9_province_is_enemy(provinces[selected_province_id] as Province, tag_here):
+			local_enemy = selected_province_id
 		if here > 0:
 			# FIRST20-UX-WAR: a stationed unit keeps its hex. Empty enemy
 			# opens the existing "No adjacent enemy" sheet — do not teleport
@@ -27157,6 +27496,11 @@ func _try_execute_province_attack(target_pid: int, target_province: Province) ->
 	# (including the Maginot sheet when that unit is the selection). Every other
 	# Attack / Ctrl+click uses the selected province and the player's unit.
 	if p_tag == "GER" and _attack_selected_is_player_land(p_tag):
+		# Item 9: the clicked enemy province is the target — never a preferred
+		# neighbor / NEXT suggestion.
+		if _item9_province_is_enemy(target_province, p_tag):
+			_item9_open_fight_exact(selected_formation_id, target_pid)
+			return true
 		_open_fight_from_formation_id(selected_formation_id)
 		return true
 	_attack_route_selected_target(p_tag, target_pid, target_province)
