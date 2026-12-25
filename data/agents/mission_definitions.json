@@ -23,7 +23,8 @@
       "failure": {
         "description": "The operation failed to yield meaningful intelligence."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "assess_military_readiness": {
     "id": "assess_military_readiness",
@@ -49,7 +50,8 @@
       "failure": {
         "description": "Failed to gather reliable military intelligence."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "sabotage_factory": {
     "id": "sabotage_factory",
@@ -77,7 +79,8 @@
       "failure": {
         "description": "Sabotage attempt was unsuccessful."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "disrupt_supply": {
     "id": "disrupt_supply",
@@ -105,7 +108,8 @@
       "failure": {
         "description": "The operation was detected and neutralized."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "boost_production": {
     "id": "boost_production",
@@ -133,7 +137,9 @@
       "failure": {
         "description": "The optimization efforts had little effect."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true
   },
   "explore_resources": {
     "id": "explore_resources",
@@ -161,7 +167,9 @@
       "failure": {
         "description": "Exploration yielded no significant results."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true
   },
   "industrial_espionage": {
     "id": "industrial_espionage",
@@ -189,7 +197,8 @@
       "failure": {
         "description": "The espionage attempt failed."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "influence_propaganda": {
     "id": "influence_propaganda",
@@ -217,7 +226,8 @@
       "failure": {
         "description": "The influence operation had little effect."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "corrupt_officials": {
     "id": "corrupt_officials",
@@ -243,7 +253,8 @@
       "failure": {
         "description": "The corruption attempt was rebuffed or exposed."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "steal_research": {
     "id": "steal_research",
@@ -272,7 +283,8 @@
       "failure": {
         "description": "The technology theft operation failed."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "infiltrate_research_lab": {
     "id": "infiltrate_research_lab",
@@ -297,7 +309,8 @@
       "failure": {
         "description": "The infiltration attempt was detected."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "counter_intel_sweep": {
     "id": "counter_intel_sweep",
@@ -325,7 +338,9 @@
       "failure": {
         "description": "The sweep turned up little of value."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true
   },
   "double_agent_recruitment": {
     "id": "double_agent_recruitment",
@@ -351,7 +366,9 @@
       "failure": {
         "description": "The operation backfired and exposed friendly assets."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true
   },
   "secure_research_facility": {
     "id": "secure_research_facility",
@@ -378,7 +395,8 @@
       "failure": {
         "description": "The security review was largely ineffective."
       }
-    }
+    },
+    "theater": "domestic"
   },
   "defend_tech_secrecy": {
     "id": "defend_tech_secrecy",
@@ -407,7 +425,9 @@
       "failure": {
         "description": "The secrecy effort failed or was compromised."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true
   },
   "secure_inclusion": {
     "id": "secure_inclusion",
@@ -425,7 +445,7 @@
         "effect": "inclusion_leverage",
         "magnitude": 55,
         "prestige_gain": 12,
-        "description": "Major diplomatic breakthrough \u2014 your side gains real negotiating weight or forces observer/full participant status."
+        "description": "Major diplomatic breakthrough — your side gains real negotiating weight or forces observer/full participant status."
       },
       "partial": {
         "effect": "inclusion_leverage",
@@ -438,7 +458,8 @@
         "magnitude": 15,
         "description": "The attempt was exposed or rebuffed. Historical path hardens and grievance increases."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "bribe_influential_minister": {
     "id": "bribe_influential_minister",
@@ -467,7 +488,8 @@
       "failure": {
         "description": "The approach failed or was quietly rejected. No change, minor prestige cost possible."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "honeypot_operation": {
     "id": "honeypot_operation",
@@ -498,7 +520,8 @@
         "magnitude": 20,
         "description": "Operation blown. Major scandal risk. Your own position weakened and historical gravity increases."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "shape_public_narrative": {
     "id": "shape_public_narrative",
@@ -526,7 +549,8 @@
       "failure": {
         "description": "Counter-narratives dominate. Little or no shift."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "leak_negotiating_position": {
     "id": "leak_negotiating_position",
@@ -555,7 +579,8 @@
       "failure": {
         "description": "No useful material or the leak backfired."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "counter_conference_influence": {
     "id": "counter_conference_influence",
@@ -584,13 +609,14 @@
       "failure": {
         "description": "Counter-effort had little effect."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "lobby_domestic_law": {
     "id": "lobby_domestic_law",
     "name": "Lobby / Campaign for Policy or Law Change",
     "category": "influence",
-    "description": "Long-duration domestic influence operation: bribe parliamentarians, run propaganda campaigns, twist arms, plant stories, or directly influence a king/court to pass or block a major policy/law (pro-natal, borders, conscription, police type, money supply, justice, welfare/social services, etc.). Ties up the agent(s) for months \u2014 real trade-off vs Tech development, Intel, Trade, Vision (Initiatives), or Diplomacy work. Changing laws is a big deal; this is the primary lever for most players. Includes cultural war policies (elite 'healthcare' control vs traditional family).",
+    "description": "Long-duration domestic influence operation: bribe parliamentarians, run propaganda campaigns, twist arms, plant stories, or directly influence a king/court to pass or block a major policy/law (pro-natal, borders, conscription, police type, money supply, justice, welfare/social services, etc.). Ties up the agent(s) for months — real trade-off vs Tech development, Intel, Trade, Vision (Initiatives), or Diplomacy work. Changing laws is a big deal; this is the primary lever for most players. Includes cultural war policies (elite 'healthcare' control vs traditional family).",
     "base_success_chance": 0.48,
     "duration_months": 8,
     "detection_risk": 0.15,
@@ -605,12 +631,14 @@
       "partial": {
         "effect": "policy_shift",
         "magnitude": 0,
-        "description": "Modest progress \u2014 player change cost reduced or public opinion moved slightly."
+        "description": "Modest progress — player change cost reduced or public opinion moved slightly."
       },
       "failure": {
         "description": "Effort exposed or blocked. Possible small backlash or wasted agent time."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true
   },
   "expand_secret_police_network": {
     "id": "expand_secret_police_network",
@@ -631,7 +659,9 @@
       "failure": {
         "description": "Network compromised or public backlash."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true
   },
   "fund_secret_space_program": {
     "id": "fund_secret_space_program",
@@ -660,7 +690,10 @@
       "failure": {
         "description": "Funding attempt exposed or diverted. Minor scandal risk if secret_funding active."
       }
-    }
+    },
+    "theater": "domestic",
+    "allow_self_target": true,
+    "era_min": 1945
   },
   "steal_space_intel": {
     "id": "steal_space_intel",
@@ -689,7 +722,9 @@
       "failure": {
         "description": "Space intel op failed or backfired."
       }
-    }
+    },
+    "theater": "foreign",
+    "era_min": 1945
   },
   "pre_battle_sabotage": {
     "id": "pre_battle_sabotage",
@@ -717,7 +752,8 @@
       "failure": {
         "description": "Sabotage network compromised or ineffective."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "july_crisis_infiltrate": {
     "id": "july_crisis_infiltrate",
@@ -745,7 +781,10 @@
       "failure": {
         "description": "Crisis manipulation exposed; may worsen escalation for your side."
       }
-    }
+    },
+    "theater": "foreign",
+    "era_min": 1910,
+    "era_max": 1915
   },
   "balkan_league_intel": {
     "id": "balkan_league_intel",
@@ -773,7 +812,10 @@
       "failure": {
         "description": "Balkan networks remain opaque."
       }
-    }
+    },
+    "theater": "foreign",
+    "era_min": 1910,
+    "era_max": 1914
   },
   "steal_genetic_research": {
     "id": "steal_genetic_research",
@@ -800,7 +842,8 @@
       "failure": {
         "description": "Lab security prevented theft; ethics backlash risk."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "sabotage_clone_vat": {
     "id": "sabotage_clone_vat",
@@ -825,7 +868,8 @@
       "failure": {
         "description": "Failed; exposure increases Hand."
       }
-    }
+    },
+    "theater": "foreign"
   },
   "scanner_bio_intel": {
     "id": "scanner_bio_intel",
@@ -851,6 +895,67 @@
       },
       "failure": {
         "description": "No useful scan data."
+      }
+    },
+    "theater": "foreign"
+  },
+  "secure_research_facilities": {
+    "id": "secure_research_facilities",
+    "name": "Secure Research Facilities",
+    "category": "technology",
+    "theater": "domestic",
+    "allow_self_target": true,
+    "description": "Guard laboratories, archives, and design bureaus at home so scientists can work without interruption. Speeds national research while the operation is active, and the boost grows with the agent's Intel, Tech, and skill.",
+    "base_success_chance": 0.62,
+    "duration_months": 3,
+    "detection_risk": 0.12,
+    "skill_requirement": "technology",
+    "min_skill_level": 2,
+    "outcomes": {
+      "success": {
+        "effect": "research_speed_boost",
+        "magnitude": 0.1,
+        "prestige_gain": 3,
+        "description": "Research sites are secured. National research speed rises by at least 10%, more with a skilled agent or a great/critical success."
+      },
+      "partial": {
+        "effect": "research_speed_boost",
+        "magnitude": 0.1,
+        "prestige_gain": 1,
+        "description": "Facilities are tighter. A standard research-speed boost of at least 10% takes hold."
+      },
+      "failure": {
+        "description": "Security lapses; no lasting research-speed gain."
+      }
+    }
+  },
+  "special_projects_talent_recruitment": {
+    "id": "special_projects_talent_recruitment",
+    "name": "Special Projects / Talent Recruitment",
+    "category": "technology",
+    "theater": "domestic",
+    "allow_self_target": true,
+    "description": "Recruit scientists, engineers, and special-project staff into national laboratories. Grants a research-speed bonus of at least +10% that scales with the assigned agent's stats and the operation's success tier.",
+    "base_success_chance": 0.58,
+    "duration_months": 4,
+    "detection_risk": 0.1,
+    "skill_requirement": "influence",
+    "min_skill_level": 2,
+    "outcomes": {
+      "success": {
+        "effect": "research_speed_boost",
+        "magnitude": 0.1,
+        "prestige_gain": 4,
+        "description": "Talent joins the special-projects pipeline. Research speed rises by at least 10%."
+      },
+      "partial": {
+        "effect": "research_speed_boost",
+        "magnitude": 0.1,
+        "prestige_gain": 2,
+        "description": "A handful of specialists sign on. Standard research-speed boost of at least 10%."
+      },
+      "failure": {
+        "description": "Recruiting drive fizzled; no research-speed gain."
       }
     }
   }
