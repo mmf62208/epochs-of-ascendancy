@@ -477,7 +477,7 @@ func show_toast(message: String, duration_sec: float = 6.0, is_error: bool = fal
 	}
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(380, 0)
-	var icon2 := "📢" if not is_error else "⛔"
+	var icon2 := UiSafeGlyphs.NOTICE if not is_error else UiSafeGlyphs.WARN
 	var cat2 := "system" if not is_error else "error"
 	# Flat panels only — ornamented 9-slice frame (panel_frame_512) eats ~48px corners
 	# with unreadable "scroll" chrome; notices must stay legible.
@@ -502,7 +502,7 @@ func show_toast(message: String, duration_sec: float = 6.0, is_error: bool = fal
 		hand_style.set_corner_radius_all(4)
 		panel.add_theme_stylebox_override("panel", hand_style)
 		# Add simple icon for system toasts
-		icon2 = "ℹ️"
+		icon2 = UiSafeGlyphs.SPARK
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 10)
@@ -833,21 +833,21 @@ func _show_toast(entry: Dictionary) -> void:
 
 	# Better per-category styling + icons (unicode for event visual polish; tie to portraits later in lists)
 	var cat := str(entry.get("category", "general")).to_lower()
-	var icon := "📰"
+	var icon := UiSafeGlyphs.NOTICE
 	match cat:
-		"war", "combat", "military": icon = "⚔️"
-		"diplomatic", "espionage", "hand_event", "revelation": icon = "🤝"
-		"crisis", "death", "capture": icon = "⚠️"
-		"infrastructure", "econ": icon = "🏗️"
-		"technology", "training": icon = "🔬"
-		"hand_glimmer", "revelation_aid_player", "targeted", "narrative_escalation": icon = "👁️"
-		"system", "golden": icon = "✨"
-		"retirement", "intro": icon = "👤"
-		"separatism", "independence": icon = "🏴"
-		"sabotage", "sabotage_event": icon = "🛠️"
-		"scandal", "manufactured": icon = "📰"
-		"mutiny", "naval", "coastal": icon = "⚓"
-		"famine", "weather_extreme": icon = "🌾"
+		"war", "combat", "military": icon = UiSafeGlyphs.WAR
+		"diplomatic", "espionage", "hand_event", "revelation": icon = UiSafeGlyphs.DIPLO
+		"crisis", "death", "capture": icon = UiSafeGlyphs.WARN
+		"infrastructure", "econ": icon = UiSafeGlyphs.BUILD
+		"technology", "training": icon = UiSafeGlyphs.SCI
+		"hand_glimmer", "revelation_aid_player", "targeted", "narrative_escalation": icon = UiSafeGlyphs.HAND
+		"system", "golden": icon = UiSafeGlyphs.SPARK
+		"retirement", "intro": icon = UiSafeGlyphs.PERSON
+		"separatism", "independence": icon = UiSafeGlyphs.FLAG
+		"sabotage", "sabotage_event": icon = UiSafeGlyphs.SABOTAGE
+		"scandal", "manufactured": icon = UiSafeGlyphs.NOTICE
+		"mutiny", "naval", "coastal": icon = UiSafeGlyphs.NAVAL
+		"famine", "weather_extreme": icon = UiSafeGlyphs.GRAIN
 	var cat_color := Color(0.8, 0.85, 0.95)
 	if cat in ["war", "combat", "crisis", "death"]: cat_color = Color(0.95, 0.6, 0.55)
 	elif cat in ["diplomatic", "revelation", "golden"]: cat_color = Color(0.5, 0.85, 0.7)

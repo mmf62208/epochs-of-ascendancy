@@ -42,7 +42,7 @@ func _ready() -> void:
 	_rich.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_rich.bbcode_enabled = true
 	_rich.fit_content = true
-	_rich.scroll_active = true
+	_rich.scroll_active = false
 	_rich.custom_minimum_size = Vector2(max_width - 12.0, 0)
 	_rich.add_theme_font_size_override("normal_font_size", font_size)
 	_rich.meta_clicked.connect(_on_meta_clicked)
@@ -355,14 +355,15 @@ func show_text(
 	set_support_accent(support_accent and not compare_active and not candidate_accent)
 	set_engineer_accent(engineer_accent and not compare_active and not candidate_accent)
 	set_engineers_needed_accent(engineers_needed_accent and not compare_active and not candidate_accent)
+	var shown := UiSafeGlyphs.cap_tooltip_lines(UiSafeGlyphs.sanitize(text), UiSafeGlyphs.HOVER_MAX_LINES)
 	if use_bbcode:
 		_rich.bbcode_enabled = true
-		_rich.text = text
+		_rich.text = shown
 	else:
 		_rich.bbcode_enabled = false
-		_rich.text = text
+		_rich.text = shown
 
-	visible = not text.is_empty()
+	visible = not shown.is_empty()
 	if not visible:
 		return
 
@@ -374,11 +375,12 @@ func show_text(
 	reset_size()
 	var size := get_minimum_size()
 	if size.y > max_height:
-		_rich.fit_content = false
-		_rich.custom_minimum_size = Vector2(inner_w, max_height - 12.0)
-		_rich.scroll_active = true
+		_rich.fit_content = true
+		_rich.scroll_active = false
+		_rich.custom_minimum_size = Vector2(inner_w, 0)
 		reset_size()
 		size = get_minimum_size()
+		size.y = minf(size.y, max_height)
 	# Cap reported size so positioning never assumes a huge card.
 	size.x = minf(size.x, max_width)
 	size.y = minf(size.y, max_height)

@@ -64,12 +64,27 @@ const WIDTH_NARROW := 1100
 const WIDTH_SHOW_RESOURCES := 1280
 const WIDTH_SHOW_ALL_SPEEDS := 900
 const SEARCH_WIDTH_WIDE := 308.0
-const SEARCH_WIDTH_COMPACT := 168.0
-const SEARCH_WIDTH_NARROW := 148.0
+const SEARCH_WIDTH_COMPACT := 108.0
+const SEARCH_WIDTH_NARROW := 96.0
 ## Floor that still keeps a LineEdit + Go inside the chip row at 1280.
 const SEARCH_WIDTH_FLOOR := 96.0
+## Compact 1280: nav text-only so Stab/War + resource size bump still fits Menu.
 const WAR_CHIP_MAX_COMPACT := 72.0
 const WAR_CHIP_MAX_WIDE := 160.0
+## RC4b vs origin/main 81206a82 (~18%): Stab/War pills 74×26 font 11 → 87×31
+## font 13; compact min width 70 → 83; resource numbers 12/13 → 14/15; icons
+## 16 → 19. Matches date-text visual weight without crowding 1280 nav/search.
+const STAB_WAR_PILL_SIZE := Vector2(87.0, 31.0)
+const STAB_WAR_PILL_SIZE_COMPACT := Vector2(83.0, 31.0)
+const STAB_WAR_FONT_SIZE := 13
+const STAB_WAR_GLYPH_SIZE := Vector2(13.0, 14.0)
+const RESOURCE_FONT_COMPACT := 14
+const RESOURCE_FONT_WIDE := 15
+const RESOURCE_ICON_PX := 19
+const RESOURCE_ICON_TEX_PX := 28
+const RESOURCE_DECORATE_PX := 19
+const RESOURCE_CHIP_HEIGHT := 26.0
+const RESOURCE_LABEL_HEIGHT := 21.0
 ## Fitted Search width for one viewport. Cleared at the start of each layout.
 var _fitted_search_width: float = -1.0
 var _fitted_search_vp: float = -1.0
@@ -382,13 +397,13 @@ func _apply_responsive_layout() -> void:
 		_content_row.offset_right = -8.0
 		_content_row.offset_top = 6.0
 		_content_row.offset_bottom = -6.0
-		_content_row.add_theme_constant_override("separation", 4 if narrow else 6)
+		_content_row.add_theme_constant_override("separation", 2 if compact else (4 if narrow else 6))
 		_content_row.clip_contents = false
 		_content_row.alignment = BoxContainer.ALIGNMENT_BEGIN
 		_content_row.grow_horizontal = Control.GROW_DIRECTION_END
 
 	if _left_container:
-		_left_container.add_theme_constant_override("separation", 4)
+		_left_container.add_theme_constant_override("separation", 2 if compact else 4)
 		_left_container.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		_left_container.clip_contents = false
 		if date_time_label and date_time_label.get_parent() != _left_container:
@@ -399,7 +414,7 @@ func _apply_responsive_layout() -> void:
 		_time_speed_container.clip_contents = false
 
 	if _right_container:
-		_right_container.add_theme_constant_override("separation", 6)
+		_right_container.add_theme_constant_override("separation", 2 if compact else 6)
 		_right_container.size_flags_horizontal = Control.SIZE_SHRINK_END
 		_right_container.clip_contents = false
 		if _menu_container:
@@ -415,7 +430,7 @@ func _apply_responsive_layout() -> void:
 
 	if _resources_container:
 		_resources_container.visible = show_resources
-		_resources_container.add_theme_constant_override("separation", 6 if compact else 8)
+		_resources_container.add_theme_constant_override("separation", 2 if compact else 8)
 		_resources_container.clip_contents = false
 		_resources_container.size_flags_horizontal = Control.SIZE_SHRINK_END
 
@@ -442,7 +457,7 @@ func _apply_responsive_layout() -> void:
 
 	if menu_button and is_instance_valid(menu_button):
 		menu_button.text = "Menu" if not narrow else "M"
-		menu_button.custom_minimum_size = Vector2(40 if narrow else 56, 28)
+		menu_button.custom_minimum_size = Vector2(40 if narrow else 52, 26 if compact else 28)
 		menu_button.clip_text = false
 		menu_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 		menu_button.tooltip_text = "Command Center\nSave, load, settings, help, policies.\n[Esc] · [Ctrl+S] save · [Ctrl+L] load · [Ctrl+Shift+S] save list"
@@ -450,6 +465,10 @@ func _apply_responsive_layout() -> void:
 	# Slim single-row bar (no second-row hotseat chrome cutting into buttons).
 	custom_minimum_size.y = 48.0 if compact else 52.0
 	offset_bottom = custom_minimum_size.y
+	if compact:
+		_shrink_clock_buttons()
+		_tighten_date_padding()
+		_shrink_nav_to(40.0, 26.0)
 	_refresh_hotseat_visibility()
 	_protect_search_from_resource_overflow()
 	_keep_search_chrome_sticky()
@@ -548,8 +567,10 @@ func _apply_primary_nav_layout(compact: bool, narrow: bool) -> void:
 			_nav_overflow.visible = false
 		else:
 			_nav_overflow.visible = true
-			_nav_overflow.text = "More" if narrow else "More +"
-			_nav_overflow.custom_minimum_size = Vector2(52 if narrow else 64, 26 if compact else 28)
+			_nav_overflow.text = "More"
+			_nav_overflow.custom_minimum_size = Vector2(40 if compact else (52 if narrow else 64), 26 if compact else 28)
+			if compact:
+				_nav_overflow.icon = null
 	var pairs: Array[Array] = [
 		[production_button, "Production", "Prod", "production"],
 		[leaders_button, "Leaders", "Lead", "leaders"],
@@ -558,7 +579,7 @@ func _apply_primary_nav_layout(compact: bool, narrow: bool) -> void:
 		[agents_button, "Agents", "Agnt", "agents"],
 	]
 	var h := 26 if compact else 28
-	var w := 52 if narrow else (60 if compact else 72)
+	var w := 40 if compact else (52 if narrow else 72)
 	for row in pairs:
 		var btn: Button = row[0] as Button
 		if btn == null:
@@ -567,9 +588,17 @@ func _apply_primary_nav_layout(compact: bool, narrow: bool) -> void:
 		btn.text = str(row[2])  # always short — frees left/right for Pause + Menu
 		btn.custom_minimum_size = Vector2(w, h)
 		btn.tooltip_text = str(row[1])
-		var tex: Texture2D = _HudIcons.hud_icon(str(row[3]), 32)
-		if tex != null:
-			_HudIcons.apply_button_icon(btn, tex, true)
+		if compact:
+			# Icons + 60px pads overflow 1280 after the Stab/War / resource bump.
+			btn.icon = null
+			btn.expand_icon = false
+			btn.add_theme_constant_override("h_separation", 0)
+			btn.add_theme_font_size_override("font_size", 11)
+			_shrink_button_box(btn, w, h, 1.0)
+		else:
+			var tex: Texture2D = _HudIcons.hud_icon(str(row[3]), 32)
+			if tex != null:
+				_HudIcons.apply_button_icon(btn, tex, true)
 	# Hide secondary flat buttons — reachable via More ▾
 	if map_button:
 		map_button.visible = false
@@ -633,9 +662,9 @@ func _apply_hud_icons() -> void:
 		var lab: Label = row[0] as Label
 		if lab == null:
 			continue
-		var rtex: Texture2D = _HudIcons.resource_icon(str(row[1]), 24)
+		var rtex: Texture2D = _HudIcons.resource_icon(str(row[1]), RESOURCE_ICON_TEX_PX)
 		if rtex != null:
-			_HudIcons.decorate_label_with_icon(lab, rtex, 18)
+			_HudIcons.decorate_label_with_icon(lab, rtex, RESOURCE_DECORATE_PX)
 
 
 func _refresh_pause_icon() -> void:
@@ -779,6 +808,7 @@ func _setup_compact_menu() -> void:
 	var mb: MenuButton = null
 	if menu_button == null or not is_instance_valid(menu_button):
 		mb = MenuButton.new()
+		mb.name = "MenuButton"
 		mb.text = "Menu"
 		mb.custom_minimum_size = Vector2(70, 28)
 		mb.clip_text = false
@@ -1572,7 +1602,8 @@ func _fit_date_label() -> void:
 	if font != null:
 		w = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
 		w = maxf(w, font.get_string_size(probe, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x)
-	date_time_label.custom_minimum_size = Vector2(w + 10.0, 28.0)
+	var pad := 2.0 if _viewport_layout_width() < WIDTH_COMPACT else 10.0
+	date_time_label.custom_minimum_size = Vector2(w + pad, 26.0 if pad < 5.0 else 28.0)
 
 
 func refresh_campaign_war_readout() -> void:
@@ -1638,7 +1669,7 @@ class _StatPillGlyph extends Control:
 
 	func _init(p_kind: String) -> void:
 		kind = p_kind
-		custom_minimum_size = Vector2(11.0, 12.0)
+		custom_minimum_size = TopInfoBar.STAB_WAR_GLYPH_SIZE
 		size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -1650,41 +1681,41 @@ class _StatPillGlyph extends Control:
 	func _draw() -> void:
 		if kind == "shield":
 			var pts := PackedVector2Array([
-				Vector2(5.5, 1.0),
-				Vector2(10.0, 2.8),
-				Vector2(9.2, 7.6),
-				Vector2(5.5, 11.0),
-				Vector2(1.8, 7.6),
-				Vector2(1.0, 2.8),
+				Vector2(6.5, 1.2),
+				Vector2(11.8, 3.3),
+				Vector2(10.9, 9.0),
+				Vector2(6.5, 13.0),
+				Vector2(2.1, 9.0),
+				Vector2(1.2, 3.3),
 			])
 			draw_colored_polygon(pts, glyph_color)
 			var inner := PackedVector2Array([
-				Vector2(5.5, 2.6),
-				Vector2(8.3, 3.8),
-				Vector2(7.7, 7.0),
-				Vector2(5.5, 9.2),
-				Vector2(3.3, 7.0),
-				Vector2(2.7, 3.8),
+				Vector2(6.5, 3.1),
+				Vector2(9.8, 4.5),
+				Vector2(9.1, 8.3),
+				Vector2(6.5, 10.9),
+				Vector2(3.9, 8.3),
+				Vector2(3.2, 4.5),
 			])
 			draw_colored_polygon(inner, Color("#131B2A"))
-			draw_line(Vector2(5.5, 2.8), Vector2(5.5, 9.0), glyph_color, 1.2, true)
+			draw_line(Vector2(6.5, 3.3), Vector2(6.5, 10.6), glyph_color, 1.4, true)
 		else:
 			var outer := PackedVector2Array([
-				Vector2(5.5, 0.8),
-				Vector2(8.8, 4.8),
-				Vector2(9.6, 8.2),
-				Vector2(7.4, 11.0),
-				Vector2(3.6, 11.0),
-				Vector2(1.4, 8.2),
-				Vector2(2.4, 4.6),
+				Vector2(6.5, 0.9),
+				Vector2(10.4, 5.7),
+				Vector2(11.3, 9.7),
+				Vector2(8.7, 13.0),
+				Vector2(4.3, 13.0),
+				Vector2(1.7, 9.7),
+				Vector2(2.8, 5.4),
 			])
 			draw_colored_polygon(outer, glyph_color)
 			var core := PackedVector2Array([
-				Vector2(5.5, 4.5),
-				Vector2(7.2, 7.4),
-				Vector2(6.4, 9.8),
-				Vector2(4.6, 9.8),
-				Vector2(3.8, 7.4),
+				Vector2(6.5, 5.3),
+				Vector2(8.5, 8.7),
+				Vector2(7.6, 11.6),
+				Vector2(5.4, 11.6),
+				Vector2(4.5, 8.7),
 			])
 			draw_colored_polygon(core, Color("#131B2A"))
 
@@ -1721,7 +1752,7 @@ func _load_scenario_national_stats_cache() -> void:
 func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text: String, val_label_name: String) -> Dictionary:
 	var pill := PanelContainer.new()
 	pill.name = pill_name
-	pill.custom_minimum_size = Vector2(74.0, 26.0)
+	pill.custom_minimum_size = STAB_WAR_PILL_SIZE
 	pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pill.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1730,14 +1761,14 @@ func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text
 	sb.border_color = Color("#2B3B54")
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 6.0
-	sb.content_margin_right = 6.0
-	sb.content_margin_top = 2.0
-	sb.content_margin_bottom = 2.0
+	sb.content_margin_left = 7.0
+	sb.content_margin_right = 7.0
+	sb.content_margin_top = 3.0
+	sb.content_margin_bottom = 3.0
 	pill.add_theme_stylebox_override("panel", sb)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 3)
+	hbox.add_theme_constant_override("separation", 4)
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.add_child(hbox)
@@ -1748,7 +1779,7 @@ func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text
 	var prefix := Label.new()
 	prefix.name = "PrefixLabel"
 	prefix.text = prefix_text
-	prefix.add_theme_font_size_override("font_size", 11)
+	prefix.add_theme_font_size_override("font_size", STAB_WAR_FONT_SIZE)
 	prefix.add_theme_color_override("font_color", Color("#94A3B8"))
 	prefix.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(prefix)
@@ -1756,7 +1787,7 @@ func _make_national_stat_pill(pill_name: String, glyph_kind: String, prefix_text
 	var val := Label.new()
 	val.name = val_label_name
 	val.text = "--%"
-	val.add_theme_font_size_override("font_size", 11)
+	val.add_theme_font_size_override("font_size", STAB_WAR_FONT_SIZE)
 	val.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(val)
 
@@ -1797,12 +1828,12 @@ func _apply_national_stats_layout(vp_w: float) -> void:
 		return
 	var show_pills := vp_w >= WIDTH_NARROW
 	_national_stats_container.visible = show_pills
-	_national_stats_container.add_theme_constant_override("separation", 4 if vp_w < WIDTH_COMPACT else 6)
-	var min_w := 70.0 if vp_w < WIDTH_COMPACT else 74.0
+	_national_stats_container.add_theme_constant_override("separation", 2 if vp_w < WIDTH_COMPACT else 6)
+	var min_w := STAB_WAR_PILL_SIZE_COMPACT.x if vp_w < WIDTH_COMPACT else STAB_WAR_PILL_SIZE.x
 	if _stability_pill != null and is_instance_valid(_stability_pill):
-		_stability_pill.custom_minimum_size = Vector2(min_w, 26.0)
+		_stability_pill.custom_minimum_size = Vector2(min_w, STAB_WAR_PILL_SIZE.y)
 	if _war_support_pill != null and is_instance_valid(_war_support_pill):
-		_war_support_pill.custom_minimum_size = Vector2(min_w, 26.0)
+		_war_support_pill.custom_minimum_size = Vector2(min_w, STAB_WAR_PILL_SIZE.y)
 
 
 func _stability_color_for_value(pct: float) -> Color:
@@ -1894,7 +1925,7 @@ func _apply_search_compact(_compact: bool) -> void:
 
 func _apply_resource_icon_compact(compact: bool) -> void:
 	_ensure_resource_chips()
-	var fsize := 12 if compact else 13
+	var fsize := RESOURCE_FONT_COMPACT if compact else RESOURCE_FONT_WIDE
 	for lab in _resource_labels():
 		lab.add_theme_font_size_override("font_size", fsize)
 		lab.clip_text = false
@@ -1906,7 +1937,7 @@ func _apply_resource_icon_compact(compact: bool) -> void:
 		var icon := parent.get_node_or_null("Icon_%s" % lab.name) as TextureRect
 		if icon != null:
 			icon.visible = true
-			icon.custom_minimum_size = Vector2(16, 16)
+			icon.custom_minimum_size = Vector2(RESOURCE_ICON_PX, RESOURCE_ICON_PX)
 			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
@@ -2100,10 +2131,10 @@ func _order_resource_chips() -> void:
 func _attach_resource_icon(lab: Label, key: String) -> void:
 	if lab == null:
 		return
-	var tex: Texture2D = _HudIcons.resource_icon(key, 24)
+	var tex: Texture2D = _HudIcons.resource_icon(key, RESOURCE_ICON_TEX_PX)
 	if tex == null:
 		return
-	_HudIcons.decorate_label_with_icon(lab, tex, 16)
+	_HudIcons.decorate_label_with_icon(lab, tex, RESOURCE_DECORATE_PX)
 	var parent := lab.get_parent()
 	if parent == null:
 		return
@@ -2111,7 +2142,7 @@ func _attach_resource_icon(lab: Label, key: String) -> void:
 	if icon == null:
 		return
 	icon.visible = true
-	icon.custom_minimum_size = Vector2(16, 16)
+	icon.custom_minimum_size = Vector2(RESOURCE_ICON_PX, RESOURCE_ICON_PX)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -2160,16 +2191,16 @@ func _fit_chip_label(lab: Label) -> void:
 	lab.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var fsize := lab.get_theme_font_size("font_size")
 	if fsize <= 0:
-		fsize = 12
+		fsize = RESOURCE_FONT_COMPACT
 	var font := lab.get_theme_font("font")
 	var w := float(lab.text.length()) * float(fsize) * 0.55
 	if font != null:
 		w = font.get_string_size(lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
-	lab.custom_minimum_size = Vector2(ceili(w) + 1, 18)
+	lab.custom_minimum_size = Vector2(ceili(w) + 1, RESOURCE_LABEL_HEIGHT)
 	var chip := lab.get_parent() as Control
 	if chip != null and str(chip.name).ends_with("Chip"):
 		chip.clip_contents = false
-		chip.custom_minimum_size = Vector2(ceili(w) + 20.0, 22.0)
+		chip.custom_minimum_size = Vector2(ceili(w) + 24.0, RESOURCE_CHIP_HEIGHT)
 		chip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 
 
@@ -2184,6 +2215,10 @@ func _restore_strip_button_styles() -> void:
 			RetrowaveTheme.style_secondary_button(btn)
 	if menu_button != null and is_instance_valid(menu_button):
 		RetrowaveTheme.style_secondary_button(menu_button)
+
+
+func get_row_min_x() -> float:
+	return _row_min_x()
 
 
 func _content_budget(vp_w: float) -> float:
@@ -2255,10 +2290,14 @@ func _apply_search_width(search_w: float) -> void:
 	if search.has_method("ensure_chrome_visible"):
 		search.call("ensure_chrome_visible", w)
 	# Keep typed Search text from widening the field and squeezing Menu.
+	# Do not force a 80px LineEdit floor — that made children 120px while the
+	# chip was 96px and overflowed Menu off 1280 (Play 4ff0dc96 row min 1429).
 	var hosted_line := search.get_node_or_null("SearchLineEdit") as LineEdit
 	if hosted_line != null and is_instance_valid(hosted_line):
 		hosted_line.expand_to_text_length = false
-		hosted_line.custom_minimum_size.x = maxf(hosted_line.custom_minimum_size.x, 80.0)
+		hosted_line.custom_minimum_size.x = line_w
+	if line != null:
+		line.custom_minimum_size = Vector2(line_w, 28.0)
 
 
 func _shrink_button_box(btn: BaseButton, w: float, h: float, margin: float) -> void:
@@ -2286,12 +2325,16 @@ func _shrink_nav_to(w: float, h: float) -> void:
 	for btn in [production_button, leaders_button, technology_button, diplomacy_button, agents_button]:
 		if btn == null:
 			continue
-		_shrink_button_box(btn, w, h, 2.0)
-		btn.add_theme_font_size_override("font_size", 12)
+		btn.icon = null
+		btn.expand_icon = false
+		btn.add_theme_constant_override("h_separation", 0)
+		_shrink_button_box(btn, w, h, 1.0)
+		btn.add_theme_font_size_override("font_size", 11)
 	if _nav_overflow != null and is_instance_valid(_nav_overflow):
 		_nav_overflow.text = "More"
-		_shrink_button_box(_nav_overflow, maxf(w, 46.0), h, 2.0)
-		_nav_overflow.add_theme_font_size_override("font_size", 12)
+		_nav_overflow.icon = null
+		_shrink_button_box(_nav_overflow, maxf(w, 40.0), h, 1.0)
+		_nav_overflow.add_theme_font_size_override("font_size", 11)
 
 
 func _shrink_clock_buttons() -> void:
@@ -2348,13 +2391,14 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 			return
 	var search_w := _search_width_for_viewport(vp_w)
 	if vp_w < WIDTH_COMPACT:
-		search_w = minf(search_w, 128.0)
-		_set_row_separations(2)
-		_shrink_nav_to(44.0, 26.0)
+		search_w = minf(search_w, SEARCH_WIDTH_COMPACT)
+		_set_row_separations(1)
+		_shrink_nav_to(40.0, 26.0)
 		_shrink_clock_buttons()
 		if menu_button != null and is_instance_valid(menu_button):
-			# 1280 (below WIDTH_COMPACT but not narrow) keeps "Menu" readable at 56.
-			_shrink_button_box(menu_button, 44.0 if vp_w < WIDTH_NARROW else 56.0, 26.0, 2.0)
+			# 1280 keeps the full "Menu" label inside the viewport.
+			menu_button.text = "M" if vp_w < WIDTH_NARROW else "Menu"
+			_shrink_button_box(menu_button, 40.0 if vp_w < WIDTH_NARROW else 52.0, 26.0, 2.0)
 			menu_button.clip_text = false
 			menu_button.add_theme_font_size_override("font_size", 12)
 		_tighten_date_padding()
@@ -2367,8 +2411,8 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 		_apply_search_width(search_w)
 		guard += 1
 	if _row_min_x() > budget + 0.5:
-		_set_row_separations(2)
-		_shrink_nav_to(40.0, 26.0)
+		_set_row_separations(1)
+		_shrink_nav_to(36.0, 26.0)
 		_shrink_clock_buttons()
 		_tighten_date_padding()
 		if menu_button != null and is_instance_valid(menu_button):
@@ -2378,7 +2422,7 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 			elif vp_w < WIDTH_COMPACT:
 				# Keep the full "Menu" label at 1280 instead of collapsing it.
 				menu_button.text = "Menu"
-				_shrink_button_box(menu_button, 56.0, 26.0, 2.0)
+				_shrink_button_box(menu_button, 52.0, 26.0, 2.0)
 			else:
 				_shrink_button_box(menu_button, 48.0, 26.0, 2.0)
 			menu_button.clip_text = false

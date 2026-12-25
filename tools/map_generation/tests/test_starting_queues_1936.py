@@ -34,6 +34,10 @@ from starting_queues_1936 import (  # noqa: E402
 )
 
 SCEN = ROOT / "data" / "scenarios" / "world_accurate.json"
+# Track 4A already landed. MapRenderer stays editable for T0-5 unit-card /
+# march. LeaderEventUI is edited by T1-3 alerts and T1-4 glyph polish.
+# DesignPickerPopup is restyled by T1-4 glyph polish.
+# Keep the tutorial/HUD files this data PR promised not to touch.
 # TRACK 4A still must not touch first-session / HUD / picker surfaces.
 # MapRenderer.gd is *not* a global --quick ban: T0-3 (map render perf / zoom
 # clamps / capture border redraw) and later map-draw slices must edit it.
@@ -45,7 +49,6 @@ FORBIDDEN_SUFFIXES = (
     "data/briefing/1936_ITA.json",
     "FirstSessionGuide.gd",
     "MainMenu.gd",
-    "DesignPickerPopup.gd",
     "provinces_geometry.json",
 )
 

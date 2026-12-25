@@ -3153,7 +3153,7 @@ func _draw_special_site(pos: Vector2, site: SpecialSite):
         SpecialSite.SiteType.ICBM_SITE:
             icon = "🚀"
         SpecialSite.SiteType.RADAR_STATION, SpecialSite.SiteType.FLAK_BATTERY, SpecialSite.SiteType.MISSILE_DEFENSE:
-            icon = "📡"
+            icon = "[RAD]"
         SpecialSite.SiteType.SPECIAL_PROJECT:
             icon = "⚗"
         SpecialSite.SiteType.FORTIFICATION:

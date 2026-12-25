@@ -7,7 +7,7 @@ extends SceneTree
 ##
 ## Headless is NOT live Play.
 
-const LEGEND := "[color=#8899aa]🔬 Unlocks: [/color][color=#6ec8ff]refinery[/color]"
+const LEGEND := "[color=#8899aa][SCI] Unlocks: [/color][color=#6ec8ff]refinery[/color]"
 const SRC_SCREEN := "res://scripts/ui/TechnologyScreen.gd"
 const SRC_CTX := "res://scripts/map/MapTechnologyContext.gd"
 

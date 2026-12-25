@@ -13,6 +13,9 @@ func _ready() -> void:
 	var tree := get_tree()
 	if tree != null and not tree.node_added.is_connected(_on_node_added):
 		tree.node_added.connect(_on_node_added)
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_signal("province_selected"):
+		if not MapManager.province_selected.is_connected(_on_province_selected):
+			MapManager.province_selected.connect(_on_province_selected)
 	call_deferred("_scan")
 
 
@@ -37,6 +40,8 @@ func _scan() -> void:
 
 
 func _mount_on_panel(panel: Control) -> void:
+	if not panel.visibility_changed.is_connected(_on_info_panel_visibility_changed):
+		panel.visibility_changed.connect(_on_info_panel_visibility_changed)
 	var host: Node = panel.get_parent()
 	if host == null:
 		host = panel
@@ -74,6 +79,37 @@ func _reorder_content(content: VBoxContainer) -> void:
 	ProvincePanelLayout.apply_three_tier(content)
 
 
+func _on_info_panel_visibility_changed() -> void:
+	# Inspector Close must drop Search LineEdit focus and MapRenderer Close-camera
+	# lock so edge-pan / WASD / drag resume (Play 4ff0dc96 camera freeze).
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var panel := tree.root.find_child("InfoPanel", true, false)
+	if panel is CanvasItem and (panel as CanvasItem).visible:
+		return
+	MapViewInput.restore_map_nav_after_chrome(tree.root.get_viewport())
+
+
+func _on_province_selected(_pid: int) -> void:
+	reset_info_scroll()
+
+
+static func reset_info_scroll(panel: Control = null) -> void:
+	var scroll: ScrollContainer = null
+	if panel != null:
+		scroll = panel.get_node_or_null("InfoScroll") as ScrollContainer
+	if scroll == null:
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree != null and tree.root != null:
+			var found := tree.root.find_child("InfoScroll", true, false)
+			if found is ScrollContainer:
+				scroll = found as ScrollContainer
+	if scroll != null:
+		scroll.scroll_vertical = 0
+		scroll.scroll_horizontal = 0
+
+
 func _bind_selected(cons: Node) -> void:
 	var tree := get_tree()
 	if tree == null:
@@ -83,3 +119,4 @@ func _bind_selected(cons: Node) -> void:
 		mr = tree.root.find_child("MapRenderer", true, false)
 	if mr != null and "selected_province_id" in mr and cons.has_method("bind_province"):
 		cons.call("bind_province", int(mr.get("selected_province_id")))
+	reset_info_scroll()

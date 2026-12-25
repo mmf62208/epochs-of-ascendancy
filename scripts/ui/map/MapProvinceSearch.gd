@@ -155,13 +155,25 @@ func _grab_search_line_focus() -> void:
 ## after `pressed`, so hotkeys are not left inside the search chrome.
 func _release_line_focus() -> void:
 	_block_line_grab()
+	_keep_line_focus_frame = -1
 	if _line != null and is_instance_valid(_line) and _line.has_focus():
 		_line.release_focus()
+	if _go != null and is_instance_valid(_go) and _go.has_focus():
+		_go.release_focus()
 	var vp := get_viewport()
 	if vp != null:
 		var fo: Control = vp.gui_get_focus_owner()
-		if fo != null and is_instance_valid(fo) and (_line == fo or fo is LineEdit or fo is TextEdit or fo is CodeEdit or is_ancestor_of(fo)):
+		if fo != null and is_instance_valid(fo) and (_line == fo or _go == fo or fo is LineEdit or fo is TextEdit or fo is CodeEdit or is_ancestor_of(fo)):
 			vp.gui_release_focus()
+	MapViewInput.restore_map_nav_after_chrome(vp)
+	if not is_queued_for_deletion():
+		call_deferred("_deferred_restore_map_nav")
+
+
+func _deferred_restore_map_nav() -> void:
+	if keep_click_focus() or _typing_session:
+		return
+	MapViewInput.restore_map_nav_after_chrome(get_viewport())
 
 
 func _release_focus_after_result_pick() -> void:
@@ -355,7 +367,7 @@ func _force_child_geometry() -> void:
 	var widths := _chrome_widths()
 	if _line != null and is_instance_valid(_line):
 		_line.expand_to_text_length = false
-		_line.custom_minimum_size = Vector2(maxf(widths.x, 80.0), 28)
+		_line.custom_minimum_size = Vector2(widths.x, 28)
 		_line.size = Vector2(_line.custom_minimum_size.x, 28)
 		_line.visible = true
 	if _go != null and is_instance_valid(_go):
@@ -408,7 +420,7 @@ func _style_search_go(btn: Button) -> void:
 	btn.custom_minimum_size = Vector2(widths.y, 28)
 	btn.size = Vector2(widths.y, 28)
 	btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	btn.focus_mode = Control.FOCUS_ALL
+	btn.focus_mode = Control.FOCUS_NONE
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.12, 0.22, 0.34, 0.98)
 	sb.border_color = Color(0.2, 0.9, 1, 0.9)
@@ -549,7 +561,9 @@ func _pid_rows(raw: Variant) -> Array:
 
 func _on_go_pressed() -> void:
 	_ensure_live_controls()
+	_typing_session = false
 	_on_submit(_line.text if _line != null else "")
+	_release_line_focus()
 
 
 func _printable_char(key: InputEventKey) -> String:
@@ -709,6 +723,7 @@ func _on_submit(text: String) -> void:
 		return
 	_go_to_province(pid)
 	_release_line_focus()
+	call_deferred("_deferred_restore_map_nav")
 
 
 func submit_from_live_ui(text: String) -> int:
@@ -956,6 +971,29 @@ func _go_to_province(pid: int) -> void:
 	var vp := get_viewport()
 	if vp != null:
 		vp.gui_release_focus()
+	MapViewInput.restore_map_nav_after_chrome(vp)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	# Map click outside Search chrome ends the typing session so LineEdit
+	# cannot keep WASD / edge-pan / drag blocked after Go or inspector Close.
+	if not (event is InputEventMouseButton):
+		return
+	var mb: InputEventMouseButton = event
+	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if keep_click_focus():
+		return
+	if not _typing_session and not has_typable_focus() and not esc_layer_open():
+		return
+	var gp: Vector2 = mb.global_position
+	if get_global_rect().grow(6.0).has_point(gp):
+		return
+	var results := get_node_or_null("SearchResults") as Control
+	if results != null and results.visible and results.get_global_rect().grow(4.0).has_point(gp):
+		return
+	dismiss_esc_layer()
+	MapViewInput.restore_map_nav_after_chrome(get_viewport())
 
 
 func _toast_search_miss(text: String) -> void:

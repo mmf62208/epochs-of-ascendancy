@@ -11,12 +11,18 @@ const _PAUSE_DELTA_MAX := 0.05
 
 ## True outer-window edge-pan strip, in screen pixels (not viewport / content-scale).
 ## Play 1280x740: a 64px HUD-offset band at y≈200 and y>676 was the wrong strip.
+## RC4b: north is still this 6px thickness, but live play places it immediately
+## below the top HUD (see `north_origin_y` / `live_top_hud_bottom_viewport_px`).
 const EDGE_PAN_SCREEN_PX := 6.0
 ## Far-right Play hover is ≈x=1270 on a 1280 window (10px inset). The 6px strip
 ## starts at 1274, so that hover — and the top-right corner (1270, 1) east
 ## component — missed. Left / top / bottom stay 6px so UI-1 rest (97,731)
 ## still does not pan.
 const EDGE_PAN_RIGHT_SCREEN_PX := 10.0
+## Scale the 6/10px rim vs 1280×800 so 4K keeps the same feel without changing
+## Edge-1 / UI-1 math at play resolution (scale is floored at 1.0).
+const EDGE_PAN_REF_WIDTH := 1280.0
+const EDGE_PAN_REF_HEIGHT := 800.0
 ## EDGE-2: 250 ms of continuous rim contact before any edge pan starts.
 const EDGE_PAN_RIM_DWELL_SEC := 0.250
 ## EDGE-2: after dwell, speed rises 0→full over this many seconds of contact.
@@ -52,7 +58,10 @@ static func motion_delta(scaled_delta: float) -> float:
 	return maxf(dt, _PAUSE_DELTA_FALLBACK * 0.25)
 
 
-## Pure strip math: window client pixels, independent of zoom / stretch / HUD offset.
+## Pure strip math: window client pixels, independent of zoom / stretch.
+## `north_origin_y` is the top of the north strip (default 0 = window top so
+## Edge-1 / UI-1 keep y=0..6). Live play passes the top HUD bottom edge so the
+## 6px (resolution-scaled) strip sits in the map chrome immediately below the bar.
 ## `top_bar_only`: hovered UI is TopInfoBar (not a toast/panel). Exempt only when
 ## y is inside the north strip so the full-width bar cannot swallow north pan.
 ## `left_hud_only`: hovered UI is left chrome (toolbar / legend / InfoPanel /
@@ -65,7 +74,8 @@ static func edge_pan_direction_at(
 	window_focused: bool = true,
 	mouse_inside_window: bool = true,
 	top_bar_only: bool = false,
-	left_hud_only: bool = false
+	left_hud_only: bool = false,
+	north_origin_y: float = 0.0
 ) -> Vector2:
 	if not window_focused or not mouse_inside_window:
 		return Vector2.ZERO
@@ -75,9 +85,11 @@ static func edge_pan_direction_at(
 		return Vector2.ZERO
 	if mouse_window.x > window_size.x or mouse_window.y > window_size.y:
 		return Vector2.ZERO
-	var strip: float = EDGE_PAN_SCREEN_PX
-	var right_strip: float = maxf(strip, EDGE_PAN_RIGHT_SCREEN_PX)
-	var in_north_strip: bool = mouse_window.y <= strip
+	var strip: float = edge_pan_strip_px(window_size)
+	var right_strip: float = maxf(strip, edge_pan_right_strip_px(window_size))
+	var north_lo: float = maxf(0.0, north_origin_y)
+	var north_hi: float = north_lo + strip
+	var in_north_strip: bool = mouse_window.y >= north_lo and mouse_window.y <= north_hi
 	var in_left_strip: bool = mouse_window.x <= strip
 	var blocks: bool = hovered_blocks
 	if blocks and top_bar_only and in_north_strip:
@@ -96,6 +108,53 @@ static func edge_pan_direction_at(
 	elif mouse_window.y >= window_size.y - strip:
 		dir.y += 1.0
 	return dir
+
+
+static func edge_pan_resolution_scale(window_size: Vector2) -> float:
+	if window_size.x < 2.0 or window_size.y < 2.0:
+		return 1.0
+	var sx: float = window_size.x / EDGE_PAN_REF_WIDTH
+	var sy: float = window_size.y / EDGE_PAN_REF_HEIGHT
+	return maxf(1.0, minf(sx, sy))
+
+
+static func edge_pan_strip_px(window_size: Vector2) -> float:
+	return EDGE_PAN_SCREEN_PX * edge_pan_resolution_scale(window_size)
+
+
+static func edge_pan_right_strip_px(window_size: Vector2) -> float:
+	return EDGE_PAN_RIGHT_SCREEN_PX * edge_pan_resolution_scale(window_size)
+
+
+## Viewport/canvas Y of the live TopInfoBar bottom edge. 0 when no bar is up
+## (pure-function tests and pre-HUD boot keep the y=0..6 north rim).
+static func live_top_hud_bottom_viewport_px(viewport: Viewport) -> float:
+	if viewport == null or viewport.get_tree() == null:
+		return 0.0
+	var bars: Array = viewport.get_tree().get_nodes_in_group("top_info_bar")
+	var bottom: float = 0.0
+	for n in bars:
+		if n == null or not (n is Control):
+			continue
+		var c: Control = n as Control
+		if not c.is_visible_in_tree():
+			continue
+		var r := c.get_global_rect()
+		bottom = maxf(bottom, r.position.y + r.size.y)
+	if bottom <= 0.5:
+		return 0.0
+	return bottom
+
+
+static func live_top_hud_bottom_window_px(viewport: Viewport) -> float:
+	var origin := live_top_hud_bottom_viewport_px(viewport)
+	if origin <= 0.5:
+		return 0.0
+	var vis := viewport.get_visible_rect().size
+	var win: Window = viewport.get_window()
+	if win == null or vis.y < 1.0:
+		return origin
+	return origin * (float(win.size.y) / vis.y)
 
 
 ## EDGE-2: 0 until 250 ms of contact, then lerp 0→1 over the next 600 ms.
@@ -240,8 +299,10 @@ static func non_topbar_overlay_contains_mouse(viewport: Viewport) -> bool:
 	return true
 
 
-## TopInfoBar in the true north strip (y 0..EDGE_PAN_SCREEN_PX) does not block.
-## Other UI on that strip still blocks. Unfocused window never pans.
+## TopInfoBar in the live north strip does not block. Other UI on that strip
+## still blocks. Unfocused window never pans. When no HUD is mounted the strip
+## stays y 0..EDGE_PAN_SCREEN_PX (Edge-1 / UI-1). With a TopInfoBar it sits
+## immediately below the bar's bottom edge.
 static func north_strip_top_bar_exempt(viewport: Viewport) -> bool:
 	if viewport == null:
 		return false
@@ -251,7 +312,9 @@ static func north_strip_top_bar_exempt(viewport: Viewport) -> bool:
 	if win == null:
 		return false
 	var mouse: Vector2 = win.get_mouse_position()
-	if mouse.y < 0.0 or mouse.y > EDGE_PAN_SCREEN_PX:
+	var origin: float = live_top_hud_bottom_window_px(viewport)
+	var strip: float = edge_pan_strip_px(Vector2(win.size))
+	if mouse.y < origin or mouse.y > origin + strip:
 		return false
 	if not hovered_is_top_info_bar_only(viewport.gui_get_hovered_control()):
 		return false
@@ -269,7 +332,8 @@ static func left_strip_hud_exempt(viewport: Viewport) -> bool:
 	if win == null:
 		return false
 	var mouse: Vector2 = win.get_mouse_position()
-	if mouse.x < 0.0 or mouse.x > EDGE_PAN_SCREEN_PX:
+	var strip: float = edge_pan_strip_px(Vector2(win.size))
+	if mouse.x < 0.0 or mouse.x > strip:
 		return false
 	if not hovered_is_left_hud_only(viewport.gui_get_hovered_control()):
 		return false
@@ -321,7 +385,8 @@ static func edge_pan_direction_screen(viewport: Viewport) -> Vector2:
 		window_allows_edge_pan(viewport),
 		inside,
 		top_bar_only,
-		left_hud_only
+		left_hud_only,
+		live_top_hud_bottom_window_px(viewport)
 	)
 
 
@@ -359,6 +424,41 @@ static func release_gui_focus(viewport: Viewport) -> void:
 		return
 	viewport.gui_release_focus()
 	note_nav_focus_lost()
+
+
+## After Search Go/Enter/Esc or inspector Close: drop LineEdit focus and any
+## MapRenderer Close-camera lock so edge-pan / WASD / drag resume. Does not
+## latch WASD (that latch is for a leftover key-down after a text field).
+static func restore_map_nav_after_chrome(viewport: Viewport) -> void:
+	if viewport != null:
+		var fo: Control = viewport.gui_get_focus_owner()
+		if fo != null and is_instance_valid(fo):
+			if fo is LineEdit or fo is TextEdit or fo is CodeEdit:
+				fo.release_focus()
+			viewport.gui_release_focus()
+	if not _any_wasd_held():
+		_wasd_needs_fresh_press = false
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	var mr: Node = tree.get_first_node_in_group("map_renderer")
+	if mr == null and tree.root != null:
+		mr = tree.root.find_child("MapRenderer", true, false)
+	if mr == null or not is_instance_valid(mr):
+		return
+	if mr.has_method("_unlock_close_camera"):
+		mr.call("_unlock_close_camera")
+	if mr.has_method("_clear_camera_hold_timers_for_nav"):
+		mr.call("_clear_camera_hold_timers_for_nav")
+	for prop in [
+		"_close_click_guard", "_close_suppress_edge", "_close_click_was_north_strip",
+		"_close_camera_locked", "_inspector_held_closed",
+	]:
+		if prop in mr:
+			mr.set(prop, false)
+	for msec_prop in ["_hold_camera_until_msec", "_map_pick_block_until_msec"]:
+		if msec_prop in mr:
+			mr.set(msec_prop, 0)
 
 
 static func note_nav_focus_lost() -> void:
@@ -620,6 +720,17 @@ static func _visible_control_contains_mouse(ctrl: Node, mouse: Vector2) -> bool:
 	return c.get_global_rect().has_point(mouse)
 
 
+## Viewport-space north rim after the live HUD. False when no bar is mounted
+## (the y 0..6 check already covers that case).
+static func _mouse_in_live_north_edge_strip(viewport: Viewport, mouse_viewport: Vector2) -> bool:
+	var origin: float = live_top_hud_bottom_viewport_px(viewport)
+	if origin <= 0.5:
+		return false
+	var vis := viewport.get_visible_rect().size
+	var strip: float = edge_pan_strip_px(vis)
+	return mouse_viewport.y >= origin and mouse_viewport.y <= origin + strip
+
+
 ## Fallback when gui_get_hovered_control is null at the screen edge: mouse
 ## still sits on InfoPanel / UnitDetailPopup / docked card Close.
 static func _mouse_over_map_chrome_blocks_edge_pan(viewport: Viewport) -> bool:
@@ -635,6 +746,14 @@ static func _mouse_over_map_chrome_blocks_edge_pan(viewport: Viewport) -> bool:
 	if mouse.y >= 0.0 and mouse.y <= EDGE_PAN_SCREEN_PX:
 		return false
 	if mouse.x >= 0.0 and mouse.x <= EDGE_PAN_SCREEN_PX:
+		return false
+	var vis := viewport.get_visible_rect().size
+	var strip: float = edge_pan_strip_px(vis)
+	if mouse.x >= 0.0 and mouse.x <= strip:
+		return false
+	# RC4b: after a TopInfoBar mounts, the north rim is the 6px (scaled) strip
+	# immediately below the bar — do not let left-dock InfoPanel swallow it.
+	if _mouse_in_live_north_edge_strip(viewport, mouse):
 		return false
 	var mrs: Array = viewport.get_tree().get_nodes_in_group("map_renderer")
 	for mr_v in mrs:
