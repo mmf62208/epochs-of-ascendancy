@@ -19,6 +19,22 @@ const SHIP_LINE := "t12_ship_vv"
 const EQUIP_PID := 887910
 const SHIP_PID := 887911
 const IDLE_PID := 887912
+const SWITCH_PID := 887920
+const SWITCH_LINE := "t12_switch_cv33"
+const SWITCH_DESIGN := "ita_armor_1918"
+const FOREIGN_DOMESTIC_NEEDLES: PackedStringArray = [
+	"nzef",
+	"rnzaf",
+	"saaf",
+	"south african",
+	"argentine",
+	"chilean",
+	"dutch",
+	"ukrainian",
+	"mandate",
+	"lt vz",
+	"r-2",
+]
 
 var _failures: int = 0
 var _pm: Node = null
@@ -83,6 +99,7 @@ func _run() -> void:
 	_test_source_needles()
 	_test_nation_tags()
 	_test_output_views()
+	await _test_design_switch_type_and_detail()
 	await _test_live_ui_and_picker()
 	_cleanup_all()
 
@@ -129,6 +146,21 @@ func _test_nation_tags() -> void:
 		{"id": "grl_fighter_1936", "tag": "GRL", "needle": "Greenland"},
 		{"id": "dnk_fighter_1936", "tag": "DNK", "needle": "Danish"},
 		{"id": "danish_coastal_1936", "tag": "DNK", "needle": "Danish"},
+		{"id": "nzl_armor_1918", "tag": "NZL", "needle": "NZEF"},
+		{"id": "nzl_fighter_1918", "tag": "NZL", "needle": "NZEF"},
+		{"id": "nzl_fighter_1936", "tag": "NZL", "needle": "RNZAF"},
+		{"id": "saf_armor_1918", "tag": "SAF", "needle": "South African"},
+		{"id": "saf_fighter_1936", "tag": "SAF", "needle": "SAAF"},
+		{"id": "arg_armor_1918", "tag": "ARG", "needle": "Argentine"},
+		{"id": "chl_armor_1918", "tag": "CHL", "needle": "Chilean"},
+		{"id": "chl_fighter_1918", "tag": "CHL", "needle": "Chilean"},
+		{"id": "chl_fighter_1936", "tag": "CHL", "needle": "Chilean"},
+		{"id": "nld_armor_1918", "tag": "HOL", "needle": "Dutch"},
+		{"id": "ukr_fighter_1918", "tag": "UKR", "needle": "Ukrainian"},
+		{"id": "pal_armor_1918", "tag": "PAL", "needle": "Mandate"},
+		{"id": "syr_fighter_1936", "tag": "SYR", "needle": "Mandate"},
+		{"id": "romanian_r2_light", "tag": "ROM", "needle": "R-2"},
+		{"id": "lt_vz_35_light", "tag": "CZE", "needle": "LT vz"},
 	]
 	var bad_tags: PackedStringArray = []
 	var leaked_use: PackedStringArray = []
@@ -164,6 +196,21 @@ func _test_nation_tags() -> void:
 		"grl_fighter_1936",
 		"dnk_fighter_1936",
 		"danish_coastal_1936",
+		"nzl_armor_1918",
+		"nzl_fighter_1918",
+		"nzl_fighter_1936",
+		"saf_armor_1918",
+		"saf_fighter_1936",
+		"arg_armor_1918",
+		"chl_armor_1918",
+		"chl_fighter_1918",
+		"chl_fighter_1936",
+		"nld_armor_1918",
+		"ukr_fighter_1918",
+		"pal_armor_1918",
+		"syr_fighter_1936",
+		"romanian_r2_light",
+		"lt_vz_35_light",
 	]
 	var seen: Dictionary = {}
 	_collect_ids(catalog, seen)
@@ -174,6 +221,7 @@ func _test_nation_tags() -> void:
 		_fail("ITA 1936 picker catalog leaked %s" % ", ".join(leaked_picker))
 	else:
 		_pass("ITA 1936 picker catalog excludes mis-tagged foreign designs")
+	_assert_majors_domestic_clean()
 
 
 func _collect_ids(node: Variant, seen: Dictionary) -> void:
@@ -372,8 +420,10 @@ func _test_live_ui_and_picker() -> void:
 	var visible: PackedStringArray = PackedStringArray()
 	if picker.has_method("get_visible_design_ids"):
 		visible = picker.get_visible_design_ids()
+	print("HeadlessT12ProductionShipyardUiTest: ITA_DOMESTIC_COUNT=", visible.size())
 	var leaked: PackedStringArray = []
 	var needles: PackedStringArray = ["egyptian", "persian", "greenland", "danish"]
+	needles.append_array(FOREIGN_DOMESTIC_NEEDLES)
 	for did in visible:
 		var blob := did.to_lower()
 		for n in needles:
@@ -384,6 +434,8 @@ func _test_live_ui_and_picker() -> void:
 	if design_list != null:
 		for i in design_list.item_count:
 			var row := design_list.get_item_text(i).to_lower()
+			if row.begins_with("domestic") or row.begins_with("—") or row.begins_with("-"):
+				continue
 			for n2 in needles:
 				if n2 in row:
 					leaked.append(design_list.get_item_text(i))
@@ -391,8 +443,139 @@ func _test_live_ui_and_picker() -> void:
 	if not leaked.is_empty():
 		_fail("ITA Domestic picker leaked %s" % ", ".join(leaked))
 	else:
-		_pass("ITA 1936 Domestic picker excludes Egyptian/Persian/Greenland/Danish designs")
+		_pass("ITA 1936 Domestic picker excludes foreign Universal variants")
+	_assert_continue_unclipped(picker)
 	picker.queue_free()
+
+
+func _assert_majors_domestic_clean() -> void:
+	if _dm == null or not _dm.has_method("get_designs_for_picker"):
+		_fail("cannot audit majors Domestic list")
+		return
+	var majors: PackedStringArray = ["GER", "FRA", "ENG", "USA", "SOV", "JAP"]
+	var leaked: PackedStringArray = []
+	for tag in majors:
+		var catalog: Dictionary = _dm.get_designs_for_picker(tag)
+		var seen: Dictionary = {}
+		_collect_ids(catalog, seen)
+		for did_v in seen.keys():
+			var did := str(did_v)
+			if _dm.has_method("is_design_domestic_for") and not bool(
+				_dm.is_design_domestic_for(tag, did)
+			):
+				continue
+			var blob := did.to_lower()
+			var gd: Node = _n("GameData")
+			if gd != null and gd.get("design_data") != null:
+				var tpl: Variant = gd.design_data.get_template(did)
+				if tpl != null:
+					blob += " " + str(tpl.display_name).to_lower()
+			for n in FOREIGN_DOMESTIC_NEEDLES:
+				if n in blob:
+					leaked.append("%s:%s" % [tag, did])
+					break
+	if not leaked.is_empty():
+		_fail("major Domestic leaked foreign Universal: %s" % ", ".join(leaked))
+	else:
+		_pass("GER/FRA/ENG/USA/SOV/JAP Domestic lists have no NZEF/SAAF/Chilean/Mandate/R-2 leaks")
+
+
+func _test_design_switch_type_and_detail() -> void:
+	if _pm == null or _fm == null:
+		_fail("ProductionManager or FactoryManager missing for design switch")
+		return
+	var fac := _make_factory(SWITCH_PID, "standard", "")
+	if fac == null:
+		_fail("switch factory create failed")
+		return
+	if _pm.has_method("remove_line"):
+		_pm.remove_line(SWITCH_LINE)
+	if not bool(_pm.bootstrap_line_on_factory(SWITCH_LINE, EQUIP_DESIGN, fac.factory_id)):
+		_fail("bootstrap L3/33 for switch test failed")
+		return
+	fac.factory_type = "standard"
+	fac.current_production_design = EQUIP_DESIGN
+	_pm.invalidate_production_cache(TAG)
+	var before: Dictionary = _pm.get_factory_summary(fac.factory_id)
+	var before_type := str(before.get("factory_type", "")).strip_edges().to_lower()
+	if before_type != "tank_factory":
+		_fail("Milano-style L3/33 factory type is %s want tank_factory" % before_type)
+	else:
+		_pass("L3/33 line is Tank Factory before design switch")
+	if not bool(_pm.reassign_factory(fac.factory_id, SWITCH_DESIGN)):
+		_fail("reassign L3/33 → Fiat 3000 failed")
+		return
+	_pm.invalidate_production_cache(TAG)
+	var after: Dictionary = _pm.get_factory_summary(fac.factory_id)
+	var after_type := str(after.get("factory_type", "")).strip_edges().to_lower()
+	var metrics := str(after.get("roster_metrics", ""))
+	if after_type != "tank_factory":
+		_fail("after Fiat 3000 switch type is %s want tank_factory (%s)" % [after_type, metrics])
+	else:
+		_pass("factory type stays Tank Factory after Fiat 3000 switch")
+	if "general factory" in metrics.to_lower():
+		_fail("row relabeled General Factory after tank switch: %s" % metrics)
+	var retool_hits := metrics.to_lower().split("retooling").size() - 1
+	var eff_hits := metrics.to_lower().split("eff ").size() - 1
+	if retool_hits > 1 or eff_hits > 1:
+		_fail("duplicated Retooling/eff in roster: %s" % metrics)
+	else:
+		_pass("Retooling / eff appears once on switched tank row")
+	var packed: PackedScene = load("res://scenes/ui/ProductionAssignmentScreen.tscn") as PackedScene
+	if packed == null:
+		_fail("ProductionAssignmentScreen.tscn missing for detail refresh")
+		return
+	var screen: Node = packed.instantiate()
+	screen.set("country_tag", TAG)
+	root.add_child(screen)
+	await _flush()
+	if screen.has_method("refresh_screen"):
+		screen.refresh_screen()
+	await _flush()
+	if screen.has_method("_on_details_pressed"):
+		screen._on_details_pressed(before)
+		await _flush()
+		if screen.has_method("refresh_screen"):
+			screen.refresh_screen()
+		await _flush()
+	var detail := ""
+	var headline := ""
+	var detail_node: Label = screen.get("detail_label") as Label
+	var headline_node: Label = screen.get("detail_headline") as Label
+	if detail_node != null:
+		detail = detail_node.text
+	if headline_node != null:
+		headline = headline_node.text
+	var blob := ("%s\n%s" % [headline, detail]).to_lower()
+	if "cv33_tankette" in blob or "oob_ita_cv33" in blob:
+		_fail("detail panel still shows stale L3/33 line after Fiat 3000: %s" % blob)
+	elif "fiat 3000" not in blob and "ita_armor_1918" not in blob:
+		_fail("detail panel missing Fiat 3000 after switch: %s" % blob)
+	else:
+		_pass("detail panel updates to Fiat 3000 after design switch")
+	screen.queue_free()
+
+
+func _assert_continue_unclipped(picker: Node) -> void:
+	var confirm: Button = picker.get("confirm_button") as Button
+	if confirm == null:
+		confirm = picker.find_child("ConfirmButton", true, false) as Button
+	if confirm == null:
+		_fail("Select Production Design Continue button missing")
+		return
+	if confirm.clip_text:
+		_fail("Continue button clip_text is true (would clip to Conti)")
+		return
+	if confirm.text.strip_edges() != "Continue":
+		_fail("Continue button text is '%s'" % confirm.text)
+		return
+	if confirm.custom_minimum_size.x < 110.0:
+		_fail("Continue min width %.0f too small for 1280x800" % confirm.custom_minimum_size.x)
+		return
+	if confirm.size.x > 1.0 and confirm.size.x + 0.5 < 72.0:
+		_fail("Continue laid out width %.0f clips label" % confirm.size.x)
+		return
+	_pass("Continue button is unclipped at 1280×800")
 
 
 func _scan_label_flags(node: Node, flags: Dictionary) -> void:
@@ -446,10 +629,12 @@ func _cleanup_all() -> void:
 		_pm.remove_line(EQUIP_LINE)
 		_pm.remove_line(SHIP_LINE)
 		_pm.remove_line("t12_rifle_carcano")
+		_pm.remove_line(SWITCH_LINE)
 	_cleanup_factory(EQUIP_PID * 100 + 1)
 	_cleanup_factory(SHIP_PID * 100 + 1)
 	_cleanup_factory(IDLE_PID * 100 + 1)
 	_cleanup_factory((EQUIP_PID + 3) * 100 + 1)
+	_cleanup_factory(SWITCH_PID * 100 + 1)
 
 
 func _cleanup_factory(factory_id: int) -> void:

@@ -86,6 +86,7 @@ func _ready() -> void:
 	RetrowaveTheme.style_item_list(design_list)
 	RetrowaveTheme.style_primary_button(confirm_button)
 	RetrowaveTheme.style_secondary_button(cancel_button)
+	_ensure_footer_buttons_unclipped()
 	RetrowaveTheme.style_body_label(lock_hint_label)
 	RetrowaveTheme.style_body_label(legend_label)
 	lock_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -173,6 +174,7 @@ func _clamp_window_to_viewport() -> void:
 	_apply_three_band_layout()
 	if cancel_button != null:
 		cancel_button.text = "Cancel"
+	_ensure_footer_buttons_unclipped()
 
 
 func _apply_three_band_layout() -> void:
@@ -217,6 +219,8 @@ func _apply_three_band_layout() -> void:
 	if footer != null:
 		footer.size_flags_vertical = Control.SIZE_SHRINK_END
 		footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		footer.clip_contents = false
+	_ensure_footer_buttons_unclipped()
 
 
 func _host_size() -> Vector2i:
@@ -360,6 +364,7 @@ func _setup_idle_count_row() -> void:
 	row.add_child(_idle_count_spin)
 	row.move_child(_idle_count_spin, 1)
 	_refresh_idle_count_spin()
+	_ensure_footer_buttons_unclipped()
 
 
 func _refresh_idle_count_spin() -> void:
@@ -375,10 +380,30 @@ func _refresh_idle_count_spin() -> void:
 	if _idle_count_spin.value > _idle_count_spin.max_value:
 		_idle_count_spin.value = _idle_count_spin.max_value
 	if _idle_count_label != null:
-		_idle_count_label.text = "Factories (1 + idle):"
+		_idle_count_label.text = "Idle:"
+		_idle_count_label.clip_text = false
+		_idle_count_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_idle_count_spin.tooltip_text = (
 		"This factory plus up to %d idle factories of a matching type." % maxi(idle_n - 1, 0)
 	)
+
+
+func _ensure_footer_buttons_unclipped() -> void:
+	## 1280×800 used to clip the bottom-right Continue label to "Conti".
+	for btn in [cancel_button, confirm_button]:
+		if btn == null:
+			continue
+		btn.clip_text = false
+		btn.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		btn.autowrap_mode = TextServer.AUTOWRAP_OFF
+		btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+		btn.size_flags_vertical = Control.SIZE_SHRINK_END
+		var min_w := 112.0 if btn == confirm_button else 88.0
+		btn.custom_minimum_size = Vector2(min_w, 32.0)
+	if confirm_button != null:
+		confirm_button.text = "Continue"
+	if cancel_button != null:
+		cancel_button.text = "Cancel"
 
 
 func _setup_domain_filter() -> void:
@@ -454,7 +479,7 @@ func _origin_allows(design_id: String, key: String) -> bool:
 	if typeof(DesignManager) == TYPE_NIL:
 		return key == "domestic"
 	if key == "domestic":
-		return not DesignManager.is_design_foreign_for(country_tag, design_id)
+		return DesignManager.is_design_domestic_for(country_tag, design_id)
 	if key == "licensed":
 		var kind := DesignManager.get_acquisition_kind(country_tag, design_id)
 		return kind == DesignManager.ACQUISITION_LICENSED or kind == DesignManager.ACQUISITION_PURCHASED

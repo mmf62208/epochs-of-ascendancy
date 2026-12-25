@@ -3381,8 +3381,9 @@ func build_factory_output_view(factory: Factory) -> Dictionary:
 	view["progress_pct"] = pct
 	view["eta_days"] = eta
 
+	# Status already prints "Retooling"; do not append a second Retooling/eff bit.
 	var retool_bit := ""
-	if retool:
+	if retool and status != "retooling":
 		retool_bit = "  ·  Retooling · eff %.0f%%" % float(view["retooling_eff_pct"])
 		if retool_pct > 0.0:
 			retool_bit = "  ·  Retooling · %.0f%% · eff %.0f%%" % [retool_pct, float(view["retooling_eff_pct"])]
@@ -3630,21 +3631,68 @@ func _get_factory_status(factory: Factory) -> String:
 
 
 func _get_factory_type(factory: Factory) -> String:
-	if not factory.factory_type.is_empty() and factory.factory_type != "standard":
-		return factory.factory_type
+	var stored := str(factory.factory_type).strip_edges().to_lower()
+	if not stored.is_empty() and stored != "standard" and stored != "general_factory":
+		return stored
 
-	var design := factory.current_production_design.to_lower()
+	var inferred := _infer_factory_type_from_design(factory.current_production_design)
+	if inferred != "general_factory":
+		return inferred
+	var previous := str(factory.previous_design).strip_edges()
+	if factory.is_retooling or not previous.is_empty():
+		var prev_type := _infer_factory_type_from_design(previous)
+		if prev_type != "general_factory":
+			return prev_type
+	return inferred
+
+
+func _infer_factory_type_from_design(design_id: String) -> String:
+	var design := design_id.strip_edges().to_lower()
+	if design.is_empty():
+		return "general_factory"
+	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var template: UnitTemplate = GameData.design_data.get_template(design_id)
+		if template != null:
+			if template.is_infantry_equipment() or str(template.production_category) == "infantry_equipment":
+				return "general_factory"
+			var cat := str(template.production_category).strip_edges().to_lower()
+			var bt := str(template.base_type).strip_edges().to_lower()
+			var vis := str(template.visual_archetype).strip_edges().to_lower()
+			if (
+				"tank" in cat
+				or "tank" in vis
+				or "tankette" in vis
+				or "armor" in bt
+				or "armour" in bt
+				or "armor" in cat
+			):
+				return "tank_factory"
+			if (
+				"fighter" in cat
+				or "bomber" in cat
+				or "aircraft" in cat
+				or "air" in bt
+				or "fighter" in vis
+			):
+				return "aircraft_factory"
+			if ProductionNavalRules.is_naval_template(template):
+				return "shipyard"
 	if (
-		"ship" in design
-		or "carrier" in design
-		or "destroyer" in design
-		or "battleship" in design
+		"tankette" in design
+		or "tank" in design
+		or "armor" in design
+		or "armour" in design
+		or "panzer" in design
+		or "vehicle" in design
+		or "halftrack" in design
 	):
-		return "shipyard"
-	if "tank" in design or "vehicle" in design or "halftrack" in design:
 		return "tank_factory"
 	if "fighter" in design or "bomber" in design or "aircraft" in design:
 		return "aircraft_factory"
+	if "battleship" in design or "destroyer" in design or "carrier" in design:
+		return "shipyard"
+	if "ship" in design and "halftrack" not in design:
+		return "shipyard"
 	return "general_factory"
 
 

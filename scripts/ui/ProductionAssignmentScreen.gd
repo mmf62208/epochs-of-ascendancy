@@ -355,6 +355,23 @@ func refresh_screen() -> void:
 	current_data = ProductionManager.get_production_screen_data(country_tag, false)
 	_update_summary_bar()
 	_apply_filters()
+	_refresh_selected_detail()
+
+
+func _find_factory_summary(fid: String) -> Dictionary:
+	if current_data == null or fid.strip_edges().is_empty():
+		return {}
+	for factory in current_data.factories:
+		if str(factory.get("factory_id", "")) == fid:
+			return factory
+	return {}
+
+
+func _refresh_selected_detail() -> void:
+	var summary := _find_factory_summary(_selected_factory_id)
+	if summary.is_empty():
+		return
+	_refresh_detail_output(summary)
 
 
 func _update_summary_bar() -> void:
@@ -699,23 +716,31 @@ func _refresh_detail_output(summary: Dictionary) -> void:
 			lines.append("— Production layers —")
 			for lid in layers:
 				var lyr := str(layers[lid])
-				lines.append("  Line %s: %s" % [str(lid), lyr])
+				var line_name := _format_design_label(str(summary.get("current_design", "")))
+				var ln: Variant = null
 				if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("get_line"):
-					var ln = ProductionManager.get_line(str(lid))
-					if ln and ln.has_method("get_layer_trades_preview"):
-						var tr := ln.get_layer_trades_preview()
-						lines.append(
-							"    trades  speed×%.2f  qual×%.2f  cost×%.2f  retool×%.2f"
-							% [
-								float(tr.get("speed", 1)),
-								float(tr.get("quality", 1)),
-								float(tr.get("cost", 1)),
-								float(tr.get("retool", 1)),
-							]
-						)
-						var desc := str(tr.get("desc", "")).strip_edges()
-						if not desc.is_empty():
-							lines.append("    %s" % desc)
+					ln = ProductionManager.get_line(str(lid))
+				if ln != null and "design_id" in ln:
+					var live_did := str(ln.design_id).strip_edges()
+					if not live_did.is_empty():
+						line_name = _format_design_label(live_did)
+				if line_name.is_empty() or line_name == "(idle)":
+					line_name = str(lid)
+				lines.append("  Line %s: %s" % [line_name, lyr])
+				if ln != null and ln.has_method("get_layer_trades_preview"):
+					var tr: Dictionary = ln.get_layer_trades_preview()
+					lines.append(
+						"    trades  speed×%.2f  qual×%.2f  cost×%.2f  retool×%.2f"
+						% [
+							float(tr.get("speed", 1)),
+							float(tr.get("quality", 1)),
+							float(tr.get("cost", 1)),
+							float(tr.get("retool", 1)),
+						]
+					)
+					var desc := str(tr.get("desc", "")).strip_edges()
+					if not desc.is_empty():
+						lines.append("    %s" % desc)
 		detail_label.text = "\n".join(lines)
 		if detail_scroll != null:
 			detail_scroll.scroll_vertical = 0
@@ -753,7 +778,9 @@ func _on_details_pressed(summary: Dictionary) -> void:
 					if r.get("success", false):
 						_toast_layer("Line %s → %s" % [first_lid, lyr])
 						refresh_screen()
-						_on_details_pressed(summary)
+						var fresh := _find_factory_summary(_selected_factory_id)
+						if not fresh.is_empty():
+							_on_details_pressed(fresh)
 					else:
 						_toast_layer("Cannot set %s: %s" % [lyr, str(r.get("error", r))])
 			else:
@@ -769,6 +796,7 @@ func _on_details_pressed(summary: Dictionary) -> void:
 
 
 func _on_change_pressed(summary: Dictionary) -> void:
+	_selected_factory_id = str(summary.get("factory_id", ""))
 	var tree := get_tree()
 	if tree != null and tree.root != null:
 		for c in tree.root.get_children():
