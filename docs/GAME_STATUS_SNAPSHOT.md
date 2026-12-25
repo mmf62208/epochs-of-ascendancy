@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **T0-3 map render** | Draft HOLD `cursor/t0-3-map-render-perf-0262`: paused pan overlay/border/unit cull; screen-space supply/border/banner clamps; capture invalidates country frontiers (`controller_tag`). Guards `test_map_t0_3_render_clamp_product` + `HeadlessT03MapRenderClampTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **T0-5 unit cards** | Draft HOLD `cursor/t0-5-unit-cards-march-supply-7a39` (rebased onto `origin/main` `460cb2ee`): branch-filtered assign, Officer Training exclusivity, air-card copy, frame-1 Fill%, undefended enemy march + capture, encircled/OOS badge + reinforcement line, Open fight dock/Occupy/retake days. Guard `HeadlessT05UnitCardMarchSupplyTest`. |
 | **M1 RC v4 T0-4** | Merged **#267**. Agents 1-click Assign (no clipped mission popup) · selected roster cyan/`Selected` · Province 3-tier (glance → Player Actions → secondary) · AI planner dumps gated OFF. Guard `HeadlessT04AgentsProvincePanelTest`. |
 | **M1 RC v2 HUD** | Draft HOLD PR **#260** live-smoke r3: `MarchSelectHint` stacked below Map: Political; cyan strip + NEXT below that; Airfield Build keeps `special_site_id` so Queued vs Busy is correct; SettingsPin 8px left pad. Guards `HeadlessNotificationLog1Test` / `HeadlessProvinceConstruction1Test`. MapRenderer / FirstSessionGuide / MainMenu / MapViewInput / ProvinceInsight unedited. |

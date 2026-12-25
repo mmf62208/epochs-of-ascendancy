@@ -241,7 +241,10 @@ def map_war_path_surface_integrity() -> Dict[str, Any]:
         hang_fn = ren[hgi : hgn if hgn > 0 else hgi + 2000]
     if (
         "func _supply_route_polyline_width" in ren
-        and "26.0 / z" in ren
+        and (
+            "supply_corridor_world_width" in ren
+            or "26.0 / z" in ren
+        )
         and "_apply_visible_supply_route_polyline" in highlight_fn
         and "highlight_supply_route_path" in hang_fn
         and "follow_viewport_enabled = true" in ren
