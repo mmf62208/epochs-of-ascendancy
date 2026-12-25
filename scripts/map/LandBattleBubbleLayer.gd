@@ -5,10 +5,14 @@
 class_name LandBattleBubbleLayer
 extends Node2D
 
+const _MapZoomLOD := preload("res://scripts/map/MapZoomLOD.gd")
+
 const Z_BUBBLE := 25
 const MAX_BUBBLES := 24
 const PULSE_EVERY_FRAMES := 8
 const PULSE_SPEED := 2.8
+const PLATE_SCREEN_W := 54.0
+const PLATE_SCREEN_H := 20.0
 
 const COL_PLATE := Color(0.06, 0.07, 0.10, 0.90)
 const COL_EDGE := Color(0.22, 0.24, 0.28, 0.92)
@@ -22,6 +26,9 @@ var _battles: Array = []
 var _phase: float = 0.0
 var _day_labels: Array[Label] = []
 var _last_n: int = 0
+var _view_rect: Rect2 = Rect2()
+var _cull_active: bool = false
+var _last_zoom: float = -1.0
 
 
 func setup(centroids: Dictionary) -> void:
@@ -58,10 +65,41 @@ func _ready() -> void:
 	set_process(false)
 
 
+func _canvas_zoom() -> float:
+	var vp := get_viewport()
+	if vp != null:
+		var cam := vp.get_camera_2d()
+		if cam != null:
+			return maxf(absf(cam.zoom.x), absf(cam.zoom.y))
+	return 1.0
+
+
+func sync_camera_zoom(zoom: float = -1.0) -> void:
+	var z := zoom if zoom > 0.0 else _canvas_zoom()
+	if absf(z - _last_zoom) < 0.008:
+		_sync_day_labels()
+		return
+	_last_zoom = z
+	_sync_day_labels()
+	queue_redraw()
+
+
+func cull_to_rect(world_rect: Rect2, enabled: bool = true) -> void:
+	_view_rect = world_rect
+	_cull_active = enabled and world_rect.size.x > 1.0 and world_rect.size.y > 1.0
+	_sync_day_labels()
+	queue_redraw()
+
+
 func _process(delta: float) -> void:
 	if _battles.is_empty():
 		set_process(false)
 		return
+	var z := _canvas_zoom()
+	if absf(z - _last_zoom) > 0.008:
+		_last_zoom = z
+		_sync_day_labels()
+		queue_redraw()
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("is_paused") and bool(TimeManager.is_paused()):
 		return
 	_phase = fmod(_phase + delta * PULSE_SPEED, TAU)
@@ -78,6 +116,8 @@ func _draw() -> void:
 		var pos := _bubble_pos(entry)
 		if not pos.is_finite():
 			continue
+		if _cull_active and not _MapZoomLOD.point_in_cull_rect(pos, _view_rect):
+			continue
 		var att_org := clampf(float(entry.get("att_org", 0.0)), 0.0, 1.0)
 		var def_org := clampf(float(entry.get("def_org", 0.0)), 0.0, 1.0)
 		var lean := str(entry.get("lean", "even")).strip_edges().to_lower()
@@ -86,8 +126,9 @@ func _draw() -> void:
 
 
 func _draw_org_plate(pos: Vector2, att_org: float, def_org: float, pulse: float, lean: String) -> void:
-	var w := 54.0
-	var h := 20.0
+	var z := _last_zoom if _last_zoom > 0.0 else _canvas_zoom()
+	var w := _MapZoomLOD.battle_banner_plate_world_size(PLATE_SCREEN_W, z)
+	var h := _MapZoomLOD.battle_banner_plate_world_size(PLATE_SCREEN_H, z)
 	var plate := Rect2(pos.x - w * 0.5, pos.y - h * 0.5, w, h)
 	var plate_col := Color(COL_PLATE.r, COL_PLATE.g, COL_PLATE.b, COL_PLATE.a * pulse)
 	draw_rect(plate, plate_col, true)
@@ -158,10 +199,12 @@ func _as_vec(v: Variant) -> Vector2:
 
 
 func _sync_day_labels() -> void:
+	var z := _last_zoom if _last_zoom > 0.0 else _canvas_zoom()
+	var banner_scale := _MapZoomLOD.battle_banner_node_scale(z)
 	while _day_labels.size() < _battles.size():
 		var lb := Label.new()
 		lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lb.add_theme_font_size_override("font_size", 9)
+		lb.add_theme_font_size_override("font_size", _MapZoomLOD.BATTLE_BANNER_FONT_PX)
 		lb.add_theme_color_override("font_color", Color(0.92, 0.94, 0.90, 0.95))
 		lb.add_theme_color_override("font_outline_color", Color(0.05, 0.06, 0.08, 0.92))
 		lb.add_theme_constant_override("outline_size", 3)
@@ -176,6 +219,9 @@ func _sync_day_labels() -> void:
 		var entry: Dictionary = _battles[i]
 		var pos := _bubble_pos(entry)
 		if not pos.is_finite():
+			lb.visible = false
+			continue
+		if _cull_active and not _MapZoomLOD.point_in_cull_rect(pos, _view_rect):
 			lb.visible = false
 			continue
 		var day_n := int(entry.get("days_elapsed", 0))
@@ -199,5 +245,6 @@ func _sync_day_labels() -> void:
 			lb.text += " WD"
 		elif str(entry.get("att_stance", "")).to_lower() == "hold":
 			lb.text += " HOLD"
-		lb.position = pos + Vector2(-22.0, -22.0)
+		lb.scale = Vector2(banner_scale, banner_scale)
+		lb.position = pos + Vector2(-22.0, -22.0) * banner_scale
 		lb.visible = true

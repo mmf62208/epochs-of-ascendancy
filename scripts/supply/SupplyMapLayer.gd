@@ -1,6 +1,8 @@
 class_name SupplyMapLayer
 extends Node2D
 
+const _MapZoomLOD := preload("res://scripts/map/MapZoomLOD.gd")
+
 ## Draws land / sea / air supply routes on the map.
 ## Canvas `z_index` is driven from `MapRenderer.supply_route_layer_z_order` — keep polylines below
 ## floating province name Labels and above raw `Polygon2D` fills. Per-province supply/engineer rings
@@ -409,15 +411,29 @@ func _draw() -> void:
 		_draw_route_highlight()
 
 
-func _highlight_polyline_width() -> float:
-	# Camera-space: ~26 screen px at Europe Home (matches MapRenderer G overlay).
+func _supply_camera_zoom() -> float:
 	var z := 1.0
 	var vp := get_viewport()
 	if vp != null:
 		var cam := vp.get_camera_2d()
 		if cam != null:
 			z = maxf(absf(cam.zoom.x), 0.045)
-	return clampf(26.0 / z, 24.0, 480.0)
+	return z
+
+
+## Fix R1: any authored world-unit supply stroke is capped at
+## SUPPLY_STROKE_SCREEN_PX_CAP screen px, so close zoom stays a thin corridor.
+func _supply_screen_capped_width(world_w: float) -> float:
+	return _MapZoomLOD.supply_stroke_world_width(world_w, _supply_camera_zoom())
+
+
+func _supply_screen_capped_radius(world_r: float) -> float:
+	return _MapZoomLOD.supply_node_world_radius(world_r, _supply_camera_zoom())
+
+
+func _highlight_polyline_width() -> float:
+	# T0-3: clamp in screen pixels so close zoom is a thin corridor, not a neon beam.
+	return _MapZoomLOD.supply_corridor_world_width(_supply_camera_zoom())
 
 
 func _draw_route_highlight() -> void:
@@ -427,12 +443,13 @@ func _draw_route_highlight() -> void:
 	var pulse := 0.70 + 0.30 * sin(_flash_phase * 1.7)
 	var col := Color(0.12, 1.0, 0.82, 0.80 + 0.20 * t * pulse)
 	var w := _highlight_polyline_width()
-	draw_polyline(_highlight_pts, Color(0.02, 0.05, 0.10, 0.90), w * 2.8, true)
-	draw_polyline(_highlight_pts, Color(0.08, 0.75, 0.95, 0.50 * t), w * 1.6, true)
-	draw_polyline(_highlight_pts, col, w, true)
-	draw_polyline(_highlight_pts, Color(1.0, 1.0, 0.96, 0.95), maxf(4.0, w * 0.30), true)
-	# Endpoint gems
-	var gem_r := maxf(12.0, w * 0.55)
+	draw_polyline(_highlight_pts, Color(0.02, 0.05, 0.10, 0.90), _supply_screen_capped_width(w * 2.8), true)
+	draw_polyline(_highlight_pts, Color(0.08, 0.75, 0.95, 0.50 * t), _supply_screen_capped_width(w * 1.6), true)
+	draw_polyline(_highlight_pts, col, _supply_screen_capped_width(w), true)
+	# Fix R1: the 4.0 world-unit spine floor became a 32px beam at z=8; cap in screen px.
+	draw_polyline(_highlight_pts, Color(1.0, 1.0, 0.96, 0.95), _supply_screen_capped_width(maxf(4.0, w * 0.30)), true)
+	# Endpoint gems — screen-space, not a 12-world-unit floor that balloons at close zoom.
+	var gem_r := _supply_screen_capped_radius(maxf(w * 0.55, w * 0.9))
 	draw_circle(_highlight_pts[0], gem_r, Color(1.0, 0.98, 0.55, 0.95))
 	draw_circle(_highlight_pts[_highlight_pts.size() - 1], gem_r * 1.1, Color(0.20, 1.0, 0.75, 1.0))
 
@@ -440,33 +457,34 @@ func _draw_route_highlight() -> void:
 func _draw_route_compare() -> void:
 	var t := clampf(_compare_ttl / 7.0, 0.0, 1.0)
 	var pulse := 0.55 + 0.45 * sin(_flash_phase * 1.4)
-	var w := line_width * (2.0 + pulse * 0.5)
+	# Fix R1: raw world-unit compare width blew up at close zoom; cap in screen px.
+	var w := _supply_screen_capped_width(line_width * (2.0 + pulse * 0.5))
 	if _compare_a.size() >= 2:
 		var ca := Color(0.35, 0.9, 1.0, 0.4 + 0.45 * t * pulse)
-		draw_polyline(_compare_a, Color(0.15, 0.45, 0.7, 0.3 * t), w * 1.5, true)
+		draw_polyline(_compare_a, Color(0.15, 0.45, 0.7, 0.3 * t), _supply_screen_capped_width(w * 1.5), true)
 		draw_polyline(_compare_a, ca, w, true)
-		draw_circle(_compare_a[0], 4.5, Color(0.5, 0.95, 1.0, 0.75 * t))
-		draw_circle(_compare_a[_compare_a.size() - 1], 5.0, Color(0.3, 0.85, 1.0, 0.85 * t))
+		draw_circle(_compare_a[0], _supply_screen_capped_radius(4.5), Color(0.5, 0.95, 1.0, 0.75 * t))
+		draw_circle(_compare_a[_compare_a.size() - 1], _supply_screen_capped_radius(5.0), Color(0.3, 0.85, 1.0, 0.85 * t))
 	if _compare_b.size() >= 2:
 		var cb := Color(1.0, 0.4, 0.85, 0.4 + 0.45 * t * pulse)
-		draw_polyline(_compare_b, Color(0.55, 0.15, 0.45, 0.3 * t), w * 1.5, true)
+		draw_polyline(_compare_b, Color(0.55, 0.15, 0.45, 0.3 * t), _supply_screen_capped_width(w * 1.5), true)
 		draw_polyline(_compare_b, cb, w, true)
-		draw_circle(_compare_b[0], 4.5, Color(1.0, 0.55, 0.9, 0.75 * t))
-		draw_circle(_compare_b[_compare_b.size() - 1], 5.0, Color(0.95, 0.35, 0.75, 0.85 * t))
+		draw_circle(_compare_b[0], _supply_screen_capped_radius(4.5), Color(1.0, 0.55, 0.9, 0.75 * t))
+		draw_circle(_compare_b[_compare_b.size() - 1], _supply_screen_capped_radius(5.0), Color(0.95, 0.35, 0.75, 0.85 * t))
 	# Pass 26: route C amber.
 	if _compare_c.size() >= 2:
 		var cc := Color(1.0, 0.78, 0.28, 0.4 + 0.45 * t * pulse)
-		draw_polyline(_compare_c, Color(0.55, 0.35, 0.08, 0.3 * t), w * 1.5, true)
+		draw_polyline(_compare_c, Color(0.55, 0.35, 0.08, 0.3 * t), _supply_screen_capped_width(w * 1.5), true)
 		draw_polyline(_compare_c, cc, w, true)
-		draw_circle(_compare_c[0], 4.5, Color(1.0, 0.9, 0.45, 0.75 * t))
-		draw_circle(_compare_c[_compare_c.size() - 1], 5.0, Color(0.95, 0.7, 0.2, 0.85 * t))
+		draw_circle(_compare_c[0], _supply_screen_capped_radius(4.5), Color(1.0, 0.9, 0.45, 0.75 * t))
+		draw_circle(_compare_c[_compare_c.size() - 1], _supply_screen_capped_radius(5.0), Color(0.95, 0.7, 0.2, 0.85 * t))
 	# Pass 27: route D green.
 	if _compare_d.size() >= 2:
 		var cd := Color(0.4, 0.95, 0.55, 0.4 + 0.45 * t * pulse)
-		draw_polyline(_compare_d, Color(0.1, 0.4, 0.2, 0.3 * t), w * 1.5, true)
+		draw_polyline(_compare_d, Color(0.1, 0.4, 0.2, 0.3 * t), _supply_screen_capped_width(w * 1.5), true)
 		draw_polyline(_compare_d, cd, w, true)
-		draw_circle(_compare_d[0], 4.5, Color(0.55, 1.0, 0.65, 0.75 * t))
-		draw_circle(_compare_d[_compare_d.size() - 1], 5.0, Color(0.3, 0.9, 0.45, 0.85 * t))
+		draw_circle(_compare_d[0], _supply_screen_capped_radius(4.5), Color(0.55, 1.0, 0.65, 0.75 * t))
+		draw_circle(_compare_d[_compare_d.size() - 1], _supply_screen_capped_radius(5.0), Color(0.3, 0.9, 0.45, 0.85 * t))
 
 
 func _draw_single_route(plan: SupplyRoutePlan, colors_cfg: Dictionary, is_trade_corridor: bool) -> void:
@@ -488,12 +506,14 @@ func _draw_single_route(plan: SupplyRoutePlan, colors_cfg: Dictionary, is_trade_
 			if prot > 0.0:
 				color.a = clampf(color.a * (1.0 + prot * 0.8), 0.08, 0.8)
 				w = maxf(w, line_width * (1.0 + prot * 0.4))
+	# Fix R1: raw world-unit line_width (3u = 24px at z=8) became a neon beam; cap in screen px.
+	w = _supply_screen_capped_width(w)
 	var points: PackedVector2Array = _path_points(plan)
 	if points.size() >= 2:
 		if is_trade_corridor and trade_corridor_underglow_alpha_mul > 0.02:
 			var glow := color
 			glow.a = clampf(color.a * trade_corridor_underglow_alpha_mul, 0.04, 0.28)
-			var gw := maxf(w * trade_corridor_underglow_width_mul, w + 1.2)
+			var gw := _supply_screen_capped_width(maxf(w * trade_corridor_underglow_width_mul, w + 1.2))
 			draw_polyline(points, glow, gw, true)
 		draw_polyline(points, color, w, true)
 		_draw_route_nodes(points, color, is_trade_corridor)
@@ -518,9 +538,10 @@ func _color_for_plan(plan: SupplyRoutePlan, colors_cfg: Dictionary) -> Color:
 
 
 func _draw_route_nodes(points: PackedVector2Array, color: Color, small: bool = false) -> void:
-	var r := 2.6 if small else 4.0
-	var r2 := 4.2 if small else 6.0
-	var lw := 1.0 if small else 1.5
+	# Fix R1: node dots/rings are world units too; cap radius in screen px.
+	var r := _supply_screen_capped_radius(2.6 if small else 4.0)
+	var r2 := _supply_screen_capped_radius(4.2 if small else 6.0)
+	var lw := _supply_screen_capped_width(1.0 if small else 1.5)
 	# Trade: only endpoints when path is long — reduces sparkle along the corridor.
 	if small and points.size() > 2:
 		var tc := color.darkened(0.07)

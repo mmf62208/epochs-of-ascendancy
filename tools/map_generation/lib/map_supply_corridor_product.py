@@ -260,7 +260,13 @@ def g_polyline_visibility_wiring(renderer_src: str = "") -> Dict[str, Any]:
     width_fn = _slice_func(ren, "_supply_route_polyline_width")
     request = _slice_func(ren, "_request_hang_safe_supply_corridor")
     deferred = _slice_func(ren, "_deferred_hang_safe_corridor_line")
-    if "func _supply_route_polyline_width" in ren and "26.0 / z" in width_fn:
+    if (
+        "func _supply_route_polyline_width" in ren
+        and (
+            "supply_corridor_world_width" in width_fn
+            or "26.0 / z" in width_fn
+        )
+    ):
         passes.append("camera_space_width")
     else:
         fails.append("missing_camera_space_width")
@@ -295,7 +301,10 @@ def g_polyline_visibility_wiring(renderer_src: str = "") -> Dict[str, Any]:
         fails.append("g_hang_class_regressed")
     draw_hl = _slice_func(sml, "_draw_route_highlight")
     width_sml = _slice_func(sml, "_highlight_polyline_width")
-    if "26.0 / z" in width_sml and "Color(0.12, 1.0, 0.82" in draw_hl:
+    if (
+        ("supply_corridor_world_width" in width_sml or "26.0 / z" in width_sml)
+        and "Color(0.12, 1.0, 0.82" in draw_hl
+    ):
         passes.append("sml_highlight_camera_space")
     else:
         fails.append("sml_highlight_thin")
