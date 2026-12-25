@@ -4,10 +4,16 @@ extends Node
 ## Connects LeaderManager signals to retirement popups and on-screen news toasts.
 
 signal news_posted(entry: Dictionary)
+signal persistent_alert_changed()
 
 const MAX_NEWS_ITEMS := 80
 const TOAST_DURATION_SEC := 12.0
 const TOAST_LAYER_DEFAULT := 90
+const PERSISTENT_ALERT_LAYER := 91
+const WAR_GOAL_READY_KIND := "war_goal_ready"
+const RESEARCH_COMPLETE_KIND := "research_complete"
+const AGENT_OP_KIND := "agent_op"
+const CONSTRUCTION_COMPLETE_KIND := "construction_complete"
 ## Above FirstSessionGuide (118), below the campaign end screen (125).
 const READY_NOTICE_LAYER := 119
 const READY_NOTICE_TITLE := "Justification ready"
@@ -17,6 +23,11 @@ const TOAST_PTR_MOVE_PX: float = 6.0
 const TOAST_PTR_PREV_FILTER_META := "eoa_toast_ptr_prev_filter"
 
 var news_history: Array[Dictionary] = []
+## Player-initiated milestones stay until click/dismiss — never toast-timeout.
+var persistent_alerts: Array[Dictionary] = []
+var _alert_seq: int = 0
+var _alert_layer: CanvasLayer
+var _alert_strip: HBoxContainer
 var _retirement_queue: Array[String] = []
 var _active_retirement_popup: RetirementOfferPopup = null
 var _replacement_queue: Array[String] = []
@@ -51,6 +62,7 @@ func _ready() -> void:
 	_ensure_toast_layer()
 	_ensure_playtest_hud()
 	_connect_leader_signals()
+	_connect_milestone_signals()
 	if _riot_crowd_icon == null:
 		_riot_crowd_icon = load("res://assets/graphics/icons/events/riot_crowd_64.png") as Texture2D
 		if _riot_crowd_icon == null:
@@ -116,6 +128,277 @@ func _connect_leader_signals() -> void:
 	LeaderManager.leader_captured.connect(_on_leader_captured)
 	LeaderManager.leader_introduced.connect(_on_leader_introduced)
 	LeaderManager.officer_training_quality_notice.connect(_on_officer_training_quality_notice)
+
+
+func _connect_milestone_signals() -> void:
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
+		if not TimeManager.game_day_advanced.is_connected(_on_persistent_alert_day):
+			TimeManager.game_day_advanced.connect(_on_persistent_alert_day)
+
+
+func post_persistent_alert(
+	kind: String,
+	title: String,
+	body: String,
+	target: String = "",
+	payload: Dictionary = {},
+) -> String:
+	var k := kind.strip_edges().to_lower()
+	if k.is_empty():
+		return ""
+	var dedupe := _persistent_alert_dedupe_key(k, payload)
+	for row in persistent_alerts:
+		if bool(row.get("dismissed", false)):
+			continue
+		if str(row.get("dedupe", "")) == dedupe:
+			row["title"] = title
+			row["body"] = body
+			row["target"] = target if not target.is_empty() else str(row.get("target", ""))
+			row["payload"] = payload.duplicate(true)
+			_rebuild_persistent_alert_strip()
+			persistent_alert_changed.emit()
+			return str(row.get("id", ""))
+	_alert_seq += 1
+	var alert_id := "alert_%d" % _alert_seq
+	var entry := {
+		"id": alert_id,
+		"kind": k,
+		"title": title,
+		"body": body,
+		"target": target,
+		"payload": payload.duplicate(true),
+		"dedupe": dedupe,
+		"dismissed": false,
+		"created_day": _persistent_alert_day(),
+	}
+	persistent_alerts.append(entry)
+	_rebuild_persistent_alert_strip()
+	persistent_alert_changed.emit()
+	return alert_id
+
+
+func get_persistent_alerts() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for row in persistent_alerts:
+		if bool(row.get("dismissed", false)):
+			continue
+		out.append(row)
+	return out
+
+
+func find_persistent_alert(kind: String, extra_key: String = "") -> Dictionary:
+	var k := kind.strip_edges().to_lower()
+	var extra := extra_key.strip_edges()
+	for row in get_persistent_alerts():
+		if str(row.get("kind", "")) != k:
+			continue
+		if extra.is_empty():
+			return row
+		var payload: Dictionary = row.get("payload", {}) as Dictionary
+		var blob := "%s %s %s %s" % [
+			str(row.get("title", "")),
+			str(row.get("body", "")),
+			str(payload.get("tag", "")),
+			str(payload.get("tech_id", payload.get("mission_id", ""))),
+		]
+		if extra in blob or extra.to_upper() in blob.to_upper():
+			return row
+	return {}
+
+
+func dismiss_persistent_alert(alert_id: String) -> bool:
+	var want := alert_id.strip_edges()
+	if want.is_empty():
+		return false
+	for row in persistent_alerts:
+		if str(row.get("id", "")) != want:
+			continue
+		if bool(row.get("dismissed", false)):
+			return false
+		row["dismissed"] = true
+		_rebuild_persistent_alert_strip()
+		persistent_alert_changed.emit()
+		return true
+	return false
+
+
+func activate_persistent_alert(alert_id: String) -> bool:
+	var want := alert_id.strip_edges()
+	for row in persistent_alerts:
+		if str(row.get("id", "")) != want:
+			continue
+		if bool(row.get("dismissed", false)):
+			return false
+		_open_persistent_alert_target(row)
+		dismiss_persistent_alert(want)
+		return true
+	return false
+
+
+func clear_persistent_alerts() -> void:
+	persistent_alerts.clear()
+	_rebuild_persistent_alert_strip()
+	persistent_alert_changed.emit()
+
+
+func tick_persistent_alerts_for_test() -> void:
+	_on_persistent_alert_day(1936, 1, 1)
+
+
+func war_goal_ready_body(defender_tag: String) -> String:
+	var left := 60
+	if typeof(WarStateDomain) != TYPE_NIL:
+		var n := int(WarStateDomain.player_war_goal_expire_days_left(defender_tag))
+		if n >= 0:
+			left = n
+	return "War Goal Ready (expires in %d days)" % left
+
+
+func _persistent_alert_dedupe_key(kind: String, payload: Dictionary) -> String:
+	return "%s|%s|%s" % [
+		kind,
+		str(payload.get("tag", "")).strip_edges().to_upper(),
+		str(payload.get("tech_id", payload.get("mission_id", payload.get("design_id", payload.get("province_id", ""))))),
+	]
+
+
+func _persistent_alert_day() -> int:
+	if typeof(TimeManager) != TYPE_NIL and "total_days_elapsed" in TimeManager:
+		return int(TimeManager.total_days_elapsed)
+	return 0
+
+
+func _on_persistent_alert_day(_year: int, _month: int, _day: int) -> void:
+	var changed := false
+	for row in persistent_alerts:
+		if bool(row.get("dismissed", false)):
+			continue
+		if str(row.get("kind", "")) != WAR_GOAL_READY_KIND:
+			continue
+		var payload: Dictionary = row.get("payload", {}) as Dictionary
+		var tag := str(payload.get("tag", "")).strip_edges().to_upper()
+		if tag.is_empty():
+			continue
+		if bool(payload.get("live", false)) and typeof(WarStateDomain) != TYPE_NIL:
+			if not bool(WarStateDomain.player_justify_is_ready_for(tag)):
+				row["dismissed"] = true
+				changed = true
+				continue
+		row["body"] = war_goal_ready_body(tag)
+		changed = true
+	if changed:
+		_rebuild_persistent_alert_strip()
+		persistent_alert_changed.emit()
+
+
+func _ensure_alert_strip() -> void:
+	if _should_skip_toast_ui() and not force_toast_ui:
+		return
+	if _alert_strip != null and is_instance_valid(_alert_strip):
+		return
+	if _alert_layer == null or not is_instance_valid(_alert_layer):
+		_alert_layer = CanvasLayer.new()
+		_alert_layer.name = "MilestoneAlertLayer"
+		_alert_layer.layer = PERSISTENT_ALERT_LAYER
+		add_child(_alert_layer)
+	_alert_strip = HBoxContainer.new()
+	_alert_strip.name = "MilestoneAlertStrip"
+	_alert_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alert_strip.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_alert_strip.offset_left = -720.0
+	_alert_strip.offset_top = 52.0
+	_alert_strip.offset_right = -12.0
+	_alert_strip.offset_bottom = 92.0
+	_alert_strip.alignment = BoxContainer.ALIGNMENT_END
+	_alert_strip.add_theme_constant_override("separation", 6)
+	_alert_layer.add_child(_alert_strip)
+
+
+func _rebuild_persistent_alert_strip() -> void:
+	if _should_skip_toast_ui() and not force_toast_ui:
+		return
+	_ensure_alert_strip()
+	if _alert_strip == null or not is_instance_valid(_alert_strip):
+		return
+	for child in _alert_strip.get_children():
+		_alert_strip.remove_child(child)
+		child.queue_free()
+	var live := get_persistent_alerts()
+	_alert_strip.mouse_filter = (
+		Control.MOUSE_FILTER_STOP if not live.is_empty() else Control.MOUSE_FILTER_IGNORE
+	)
+	for row in live:
+		_alert_strip.add_child(_make_persistent_alert_badge(row))
+
+
+func _make_persistent_alert_badge(row: Dictionary) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.name = "Alert_%s" % str(row.get("id", ""))
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.set_meta("eoa_persistent_alert", true)
+	panel.set_meta("eoa_alert_id", str(row.get("id", "")))
+	RetrowaveTheme.style_detail_panel_flat(panel)
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(box)
+	var open_btn := Button.new()
+	open_btn.name = "AlertOpen"
+	open_btn.text = str(row.get("title", "Alert"))
+	open_btn.tooltip_text = str(row.get("body", ""))
+	open_btn.focus_mode = Control.FOCUS_NONE
+	open_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	open_btn.custom_minimum_size = Vector2(160, 28)
+	open_btn.clip_text = true
+	RetrowaveTheme.style_primary_button(open_btn)
+	var alert_id := str(row.get("id", ""))
+	open_btn.pressed.connect(func() -> void:
+		activate_persistent_alert(alert_id)
+	)
+	box.add_child(open_btn)
+	var x_btn := Button.new()
+	x_btn.name = "AlertDismiss"
+	x_btn.text = "×"
+	x_btn.tooltip_text = "Dismiss"
+	x_btn.focus_mode = Control.FOCUS_NONE
+	x_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	x_btn.custom_minimum_size = Vector2(28, 28)
+	RetrowaveTheme.style_secondary_button(x_btn)
+	x_btn.pressed.connect(func() -> void:
+		dismiss_persistent_alert(alert_id)
+	)
+	box.add_child(x_btn)
+	return panel
+
+
+func _open_persistent_alert_target(row: Dictionary) -> void:
+	var target := str(row.get("target", "")).strip_edges().to_lower()
+	var kind := str(row.get("kind", "")).strip_edges().to_lower()
+	if target.is_empty():
+		match kind:
+			WAR_GOAL_READY_KIND:
+				target = "diplomacy"
+			RESEARCH_COMPLETE_KIND:
+				target = "research"
+			AGENT_OP_KIND:
+				target = "agents"
+			CONSTRUCTION_COMPLETE_KIND:
+				target = "production"
+			_:
+				target = kind
+	var payload: Dictionary = row.get("payload", {}) as Dictionary
+	var focus := str(payload.get("tag", "")).strip_edges().to_upper()
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var bar: Node = tree.root.find_child("TopInfoBar", true, false)
+	if bar != null and bar.has_method("ensure_living_surface"):
+		bar.call("ensure_living_surface", target, focus)
+		return
+	if target == "diplomacy":
+		var dip: Node = tree.root.find_child("DiplomacyView", true, false)
+		if dip != null and dip.has_method("focus_country") and not focus.is_empty():
+			dip.call("focus_country", focus)
 
 
 func _ensure_toast_layer() -> void:

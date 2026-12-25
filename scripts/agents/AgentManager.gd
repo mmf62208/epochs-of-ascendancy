@@ -424,6 +424,7 @@ func _resolve_mission(agent: Agent, forced_tier: String = "") -> void:
 				print("  -> Veteran agent %s boosts internal Ascendancy by %d (mission record matters)" % [agent.name, extra])
 
 	mission_completed.emit(agent.agent_id, mission_id, outcome)
+	_post_resolved_operation_alert(agent, mission_id, outcome)
 
 	# Handle post-mission agent state (risk & consequences)
 	_handle_post_mission_risk(agent, detected, outcome)
@@ -434,6 +435,29 @@ func _resolve_mission(agent: Agent, forced_tier: String = "") -> void:
 	if is_domestic_tech_mission(mission_id):
 		_refresh_domestic_tech_boost(agent.country_tag)
 	invalidate_agent_cache(agent.country_tag)
+
+
+func _post_resolved_operation_alert(agent: Agent, mission_id: String, outcome: String) -> void:
+	if typeof(LeaderEventUI) == TYPE_NIL or not LeaderEventUI.has_method("post_persistent_alert"):
+		return
+	if agent == null:
+		return
+	var player_tag := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player_tag = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	var agent_tag := str(agent.country_tag).strip_edges().to_upper()
+	if not player_tag.is_empty() and agent_tag != player_tag:
+		return
+	var mission_name := mission_id
+	if mission_definitions.has(mission_id):
+		mission_name = str((mission_definitions[mission_id] as Dictionary).get("name", mission_id))
+	LeaderEventUI.post_persistent_alert(
+		"agent_op",
+		"Resolved Operation: %s" % mission_name,
+		"%s — %s" % [str(agent.name), outcome],
+		"agents",
+		{"tag": agent_tag, "mission_id": mission_id, "agent_id": str(agent.agent_id), "outcome": outcome},
+	)
 
 
 func _apply_mission_outcome(agent: Agent, mission: Dictionary, outcome: String, detected: bool = false) -> void:

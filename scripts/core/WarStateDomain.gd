@@ -18,6 +18,7 @@ static var _reject_counters: Dictionary = {}
 const DEMOCRACY_TAGS := ["FRA", "ENG", "USA"]
 const DECLARE_EXTRA_TARGETS := ["POL", "CHI"]
 const REJECT_LOG_ENV := "EOA_AI_REJECT_LOG"
+const PLAYER_WAR_GOAL_EXPIRE_DAYS := 60
 
 
 static func loop_enabled() -> bool:
@@ -568,6 +569,16 @@ static func player_justify_days_left(defender: String) -> int:
 	if not _justifies().has(key):
 		return int(rules()["player_justify_days"]) if loop_enabled() else 0
 	return maxi(0, int((_justifies()[key] as Dictionary).get("ready_day", 0)) - _day())
+
+
+static func player_war_goal_expire_days_left(defender: String) -> int:
+	if not player_justify_is_ready_for(defender):
+		return -1
+	var key := "%s>%s" % [_player(), _tag(defender)]
+	if not _justifies().has(key):
+		return -1
+	var ready_day := int((_justifies()[key] as Dictionary).get("ready_day", 0))
+	return maxi(0, ready_day + PLAYER_WAR_GOAL_EXPIRE_DAYS - _day())
 
 
 static func suggest_player_target() -> Dictionary:
