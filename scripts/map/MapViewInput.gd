@@ -426,6 +426,41 @@ static func release_gui_focus(viewport: Viewport) -> void:
 	note_nav_focus_lost()
 
 
+## After Search Go/Enter/Esc or inspector Close: drop LineEdit focus and any
+## MapRenderer Close-camera lock so edge-pan / WASD / drag resume. Does not
+## latch WASD (that latch is for a leftover key-down after a text field).
+static func restore_map_nav_after_chrome(viewport: Viewport) -> void:
+	if viewport != null:
+		var fo: Control = viewport.gui_get_focus_owner()
+		if fo != null and is_instance_valid(fo):
+			if fo is LineEdit or fo is TextEdit or fo is CodeEdit:
+				fo.release_focus()
+			viewport.gui_release_focus()
+	if not _any_wasd_held():
+		_wasd_needs_fresh_press = false
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	var mr: Node = tree.get_first_node_in_group("map_renderer")
+	if mr == null and tree.root != null:
+		mr = tree.root.find_child("MapRenderer", true, false)
+	if mr == null or not is_instance_valid(mr):
+		return
+	if mr.has_method("_unlock_close_camera"):
+		mr.call("_unlock_close_camera")
+	if mr.has_method("_clear_camera_hold_timers_for_nav"):
+		mr.call("_clear_camera_hold_timers_for_nav")
+	for prop in [
+		"_close_click_guard", "_close_suppress_edge", "_close_click_was_north_strip",
+		"_close_camera_locked", "_inspector_held_closed",
+	]:
+		if prop in mr:
+			mr.set(prop, false)
+	for msec_prop in ["_hold_camera_until_msec", "_map_pick_block_until_msec"]:
+		if msec_prop in mr:
+			mr.set(msec_prop, 0)
+
+
 static func note_nav_focus_lost() -> void:
 	_wasd_needs_fresh_press = true
 

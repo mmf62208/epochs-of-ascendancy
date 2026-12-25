@@ -40,6 +40,8 @@ func _scan() -> void:
 
 
 func _mount_on_panel(panel: Control) -> void:
+	if not panel.visibility_changed.is_connected(_on_info_panel_visibility_changed):
+		panel.visibility_changed.connect(_on_info_panel_visibility_changed)
 	var host: Node = panel.get_parent()
 	if host == null:
 		host = panel
@@ -75,6 +77,18 @@ func _reorder_content(content: VBoxContainer) -> void:
 	if content == null:
 		return
 	ProvincePanelLayout.apply_three_tier(content)
+
+
+func _on_info_panel_visibility_changed() -> void:
+	# Inspector Close must drop Search LineEdit focus and MapRenderer Close-camera
+	# lock so edge-pan / WASD / drag resume (Play 4ff0dc96 camera freeze).
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var panel := tree.root.find_child("InfoPanel", true, false)
+	if panel is CanvasItem and (panel as CanvasItem).visible:
+		return
+	MapViewInput.restore_map_nav_after_chrome(tree.root.get_viewport())
 
 
 func _on_province_selected(_pid: int) -> void:

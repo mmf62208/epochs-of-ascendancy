@@ -99,6 +99,7 @@ func _run() -> void:
 	_test_no_tofu_in_ui_strings()
 	_test_edge_pan_hud_strip()
 	await _test_top_bar_rc4b_layout()
+	await _test_post_search_camera_nav()
 	await _test_province_panel()
 	await _test_leaders_panel()
 	_cleanup()
@@ -128,8 +129,20 @@ func _test_source_needles() -> void:
 		_fail("MapViewInput missing HUD-relative north edge-pan origin")
 	elif "edge_pan_strip_px" not in inp or "EDGE_PAN_REF_WIDTH" not in inp:
 		_fail("MapViewInput missing resolution-scaled edge-pan strip helpers")
+	elif "restore_map_nav_after_chrome" not in inp:
+		_fail("MapViewInput missing restore_map_nav_after_chrome (Fix R1 camera freeze)")
 	else:
 		_pass("north edge-pan strip is HUD-bottom-relative and resolution-scaled")
+	var search_src := _read("res://scripts/ui/map/MapProvinceSearch.gd")
+	if "restore_map_nav_after_chrome" not in search_src:
+		_fail("MapProvinceSearch does not restore map nav after Go/submit")
+	else:
+		_pass("MapProvinceSearch releases search focus and restores map nav")
+	var mount_src := _read("res://scripts/ui/ProvinceHudMount.gd")
+	if "restore_map_nav_after_chrome" not in mount_src:
+		_fail("ProvinceHudMount does not restore map nav on inspector hide")
+	else:
+		_pass("inspector Close restores map nav via ProvinceHudMount")
 	var theme := _read("res://scripts/ui/RetrowaveTheme.gd")
 	if "progress_bar_fill.png" in theme or "progress_bar_frame.png" in theme:
 		_fail("RetrowaveTheme still uses tan stipple progress textures")
@@ -149,8 +162,10 @@ func _test_source_needles() -> void:
 		_fail("Leaders panel missing (No naval fleets available) hint")
 	elif '"text": "Type", "width": 110' not in lead:
 		_fail("Available Leaders Type column was not widened")
+	elif "GenerateCadetButton" not in lead or "generate_btn.clip_text = false" not in lead:
+		_fail("Generate Cadet button still clips text on Officer Training")
 	else:
-		_pass("Leaders Available columns widened; Admiral empty-fleet hint present")
+		_pass("Leaders Available columns widened; Admiral empty-fleet hint present; Cadet unclipped")
 	var drag := _read("res://scripts/ui/DraggablePanel.gd")
 	if "RESIZE_GRIP_PX" not in drag:
 		_fail("DraggablePanel missing clamped resize-grip width")
@@ -313,6 +328,7 @@ func _test_top_bar_rc4b_layout() -> void:
 	await _flush()
 	_assert_stab_war_resource_sizes("1280")
 	_assert_top_bar_no_clip_or_overlap("1280")
+	_assert_top_bar_fits_1280()
 	var hud_h: float = HUD_H_WIDE
 	if _bar.has_method("get_bar_height"):
 		hud_h = float(_bar.call("get_bar_height"))
@@ -356,11 +372,11 @@ func _test_top_bar_rc4b_layout() -> void:
 func _host_search_stub() -> void:
 	var search := HBoxContainer.new()
 	search.name = "MapProvinceSearch"
-	search.custom_minimum_size = Vector2(308, 32)
+	search.custom_minimum_size = Vector2(108, 32)
 	search.size_flags_horizontal = Control.SIZE_SHRINK_END
 	var line := LineEdit.new()
 	line.name = "SearchLineEdit"
-	line.custom_minimum_size = Vector2(240, 28)
+	line.custom_minimum_size = Vector2(68, 28)
 	line.placeholder_text = "Search"
 	var go := Button.new()
 	go.name = "SearchGoButton"
@@ -474,6 +490,170 @@ func _assert_top_bar_no_clip_or_overlap(label: String) -> void:
 		if c.clip_contents and (c == stats or c == resources):
 			_fail("%s %s clip_contents=true would crop Stab/War or resources" % [label, c.name])
 	_pass("%s Stab/War + resources do not clip or overlap nav/search" % label)
+
+
+func _test_post_search_camera_nav() -> void:
+	var search_scr: GDScript = load("res://scripts/ui/map/MapProvinceSearch.gd") as GDScript
+	if search_scr == null:
+		_fail("MapProvinceSearch.gd failed to load")
+		return
+	var search_node: Node = search_scr.new() as Node
+	if search_node == null or not (search_node is HBoxContainer):
+		_fail("MapProvinceSearch instantiate failed")
+		return
+	var search: HBoxContainer = search_node as HBoxContainer
+	search.name = "MapProvinceSearch"
+	root.add_child(search)
+	await _flush()
+	if search.has_method("ensure_chrome_visible"):
+		search.call("ensure_chrome_visible", 108.0)
+	var line: LineEdit = null
+	if search.has_method("get_search_line"):
+		line = search.call("get_search_line") as LineEdit
+	if line == null:
+		_fail("Search LineEdit missing")
+		search.queue_free()
+		return
+	line.grab_focus()
+	await _flush()
+	if not MapViewInput.gui_text_field_has_focus(root):
+		_fail("Search LineEdit did not take focus before submit")
+		search.queue_free()
+		return
+	if search.has_method("submit_from_live_ui"):
+		search.call("submit_from_live_ui", "Roma")
+	await _flush()
+	await _flush()
+	if MapViewInput.gui_text_field_has_focus(root):
+		_fail("Search LineEdit still focused after Roma submit")
+		search.queue_free()
+		return
+	if MapViewInput.wasd_blocked_by_text_focus(root):
+		_fail("WASD still blocked by text focus after Roma submit")
+		search.queue_free()
+		return
+	var dummy_scr := GDScript.new()
+	dummy_scr.source_code = """
+extends Node
+var _close_camera_locked := true
+var _close_click_guard := true
+var _close_suppress_edge := true
+var _close_click_was_north_strip := false
+var _inspector_held_closed := true
+var _hold_camera_until_msec := 900
+var _map_pick_block_until_msec := 800
+func _unlock_close_camera() -> void:
+	_close_camera_locked = false
+	_close_click_guard = false
+	_close_suppress_edge = false
+func _clear_camera_hold_timers_for_nav() -> void:
+	_hold_camera_until_msec = 0
+	_inspector_held_closed = false
+	_map_pick_block_until_msec = 0
+"""
+	var dummy_err: Error = dummy_scr.reload()
+	if dummy_err != OK:
+		_fail("dummy MapRenderer script failed to compile")
+		search.queue_free()
+		return
+	var mr_node: Node = dummy_scr.new() as Node
+	if mr_node == null:
+		_fail("dummy MapRenderer instantiate failed")
+		search.queue_free()
+		return
+	var mr: Node = mr_node
+	mr.name = "MapRenderer"
+	mr.add_to_group("map_renderer")
+	root.add_child(mr)
+	var panel := Panel.new()
+	panel.name = "InfoPanel"
+	panel.visible = true
+	root.add_child(panel)
+	var mount_scr: GDScript = load("res://scripts/ui/ProvinceHudMount.gd") as GDScript
+	var mount: Node = null
+	if mount_scr != null:
+		mount = mount_scr.new() as Node
+		if mount != null:
+			root.add_child(mount)
+	await _flush()
+	panel.visible = false
+	await _flush()
+	MapViewInput.restore_map_nav_after_chrome(root)
+	await _flush()
+	if bool(mr.get("_close_camera_locked")) or bool(mr.get("_close_click_guard")):
+		_fail("inspector close left camera lock (locked=%s guard=%s)" % [
+			str(mr.get("_close_camera_locked")), str(mr.get("_close_click_guard"))
+		])
+		search.queue_free()
+		mr.queue_free()
+		panel.queue_free()
+		if mount != null and is_instance_valid(mount):
+			mount.queue_free()
+		return
+	if MapViewInput.wasd_blocked_by_text_focus(root):
+		_fail("WASD blocked after inspector close")
+		search.queue_free()
+		mr.queue_free()
+		panel.queue_free()
+		if mount != null and is_instance_valid(mount):
+			mount.queue_free()
+		return
+	if MapViewInput.gui_text_field_has_focus(root):
+		_fail("text field still focused after inspector close")
+		search.queue_free()
+		mr.queue_free()
+		panel.queue_free()
+		if mount != null and is_instance_valid(mount):
+			mount.queue_free()
+		return
+	var sz := Vector2(float(PLAY_SIZE.x), float(PLAY_SIZE.y))
+	var north: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(640.0, 49.0), sz, false, true, true, true, false, 48.0)
+	var west: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(1.0, 400.0), sz, false, true, true)
+	var south: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(640.0, 799.0), sz, false, true, true)
+	var east: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(1279.0, 400.0), sz, false, true, true)
+	if north.y >= 0.0 or west.x >= 0.0 or south.y <= 0.0 or east.x <= 0.0:
+		_fail("post-search edge-pan blocked (n=%s w=%s s=%s e=%s)" % [north, west, south, east])
+	else:
+		_pass("Roma submit + inspector close releases focus; camera edge/WASD/drag not blocked")
+	search.queue_free()
+	mr.queue_free()
+	panel.queue_free()
+	if mount != null and is_instance_valid(mount):
+		mount.queue_free()
+
+
+func _assert_top_bar_fits_1280() -> void:
+	if _bar == null:
+		_fail("1280 TopInfoBar missing for row-min assertion")
+		return
+	var row_min := 9999.0
+	if _bar.has_method("get_row_min_x"):
+		row_min = float(_bar.call("get_row_min_x"))
+	elif _bar.has_method("_row_min_x"):
+		row_min = float(_bar.call("_row_min_x"))
+	if row_min > 1264.0:
+		_fail("TopInfoBar row min %.1f > budget 1264.0 at 1280×800" % row_min)
+		return
+	var menu := _bar.find_child("MenuButton", true, false) as Control
+	if menu == null:
+		for n in _bar.find_children("*", "MenuButton", true, false):
+			if n is MenuButton and str((n as MenuButton).text) == "Menu":
+				menu = n as Control
+				break
+	if menu == null:
+		_fail("Menu button missing on TopInfoBar")
+		return
+	if menu is BaseButton and (menu as BaseButton).clip_text:
+		_fail("Menu button clip_text=true")
+		return
+	if menu is MenuButton and str((menu as MenuButton).text) != "Menu":
+		_fail("Menu button text is '%s' (want full 'Menu')" % (menu as MenuButton).text)
+		return
+	var right_edge: float = menu.global_position.x + menu.size.x
+	if right_edge > 1280.0:
+		_fail("Menu right edge %.1f > 1280 (clipped)" % right_edge)
+		return
+	_pass("1280 TopInfoBar row min %.1f <= 1264; Menu right edge %.1f inside 1280" % [row_min, right_edge])
 
 
 func _rects_overlap(a: Rect2, b: Rect2, eps: float = 1.0) -> bool:
@@ -599,6 +779,7 @@ func _test_leaders_panel() -> void:
 		_fail("Available Leaders Type column width %.0f clips at 1280 (want >= 80)" % type_w)
 	else:
 		_pass("Available Leaders Type/Name columns are wide enough at 1280 (type=%.0f name=%.0f)" % [type_w, name_w])
+	_assert_cadet_button_unclipped()
 	var admiral_id := _find_admiral_id()
 	if admiral_id.is_empty():
 		_pass("no GER admiral in roster; empty-fleet hint covered by source needle")
@@ -614,6 +795,31 @@ func _test_leaders_panel() -> void:
 		_pass("Admiral selected with existing fleets (unassigned-empty copy)")
 	else:
 		_fail("Admiral empty-fleet hint missing after select (%s)" % blob)
+
+
+func _assert_cadet_button_unclipped() -> void:
+	if _leaders == null:
+		return
+	var btn := _leaders.find_child("GenerateCadetButton", true, false) as Button
+	if btn == null:
+		_fail("GenerateCadetButton missing on Officer Training card")
+		return
+	if btn.clip_text:
+		_fail("Generate Cadet still clip_text=true")
+		return
+	if not ("Prestige" in btn.text):
+		_fail("Generate Cadet label truncated ('%s')" % btn.text)
+		return
+	var need: float = 180.0
+	var font := btn.get_theme_font("font")
+	var fsize := btn.get_theme_font_size("font_size")
+	if font != null and fsize > 0:
+		need = font.get_string_size(btn.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
+	var got: float = maxf(btn.custom_minimum_size.x, btn.size.x)
+	if got + 0.5 < need:
+		_fail("Generate Cadet width %.1f < string %.1f (clipped)" % [got, need])
+		return
+	_pass("Generate Cadet full label unclipped ('%s' w=%.0f)" % [btn.text, got])
 
 
 func _header_width(title: String) -> float:

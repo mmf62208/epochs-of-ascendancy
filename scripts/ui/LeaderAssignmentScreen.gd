@@ -722,19 +722,23 @@ func _create_officer_training_card() -> Control:
 	RetrowaveTheme.style_secondary_button(change_btn)
 	change_btn.pressed.connect(_on_assign_officer_training_pressed)
 	hbox.add_child(change_btn)
+	vbox.add_child(hbox)
 
 	var generate_btn := Button.new()
-	# Show the Prestige cost directly on the button
+	generate_btn.name = "GenerateCadetButton"
+	# Own row so "Generate Cadet (-3 Prestige)" is unclipped at 1280×800.
 	generate_btn.text = "Generate Cadet (-%d Prestige)" % int(cadet_cost)
-	generate_btn.clip_text = true
+	generate_btn.clip_text = false
+	generate_btn.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	generate_btn.autowrap_mode = TextServer.AUTOWRAP_OFF
 	generate_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	generate_btn.custom_minimum_size = Vector2(0, 24)
+	generate_btn.custom_minimum_size = Vector2(220, 26)
 	generate_btn.tooltip_text = generate_btn.text
 	RetrowaveTheme.style_primary_button(generate_btn)
 	generate_btn.pressed.connect(_on_generate_cadet_pressed)
-	hbox.add_child(generate_btn)
-
-	vbox.add_child(hbox)
+	vbox.add_child(generate_btn)
+	panel.clip_contents = false
+	panel.custom_minimum_size = Vector2(maxi(int(panel.custom_minimum_size.x), 220), 185)
 
 	return panel
 

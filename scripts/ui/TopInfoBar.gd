@@ -64,10 +64,11 @@ const WIDTH_NARROW := 1100
 const WIDTH_SHOW_RESOURCES := 1280
 const WIDTH_SHOW_ALL_SPEEDS := 900
 const SEARCH_WIDTH_WIDE := 308.0
-const SEARCH_WIDTH_COMPACT := 168.0
-const SEARCH_WIDTH_NARROW := 148.0
+const SEARCH_WIDTH_COMPACT := 108.0
+const SEARCH_WIDTH_NARROW := 96.0
 ## Floor that still keeps a LineEdit + Go inside the chip row at 1280.
 const SEARCH_WIDTH_FLOOR := 96.0
+## Compact 1280: nav text-only so Stab/War + resource size bump still fits Menu.
 const WAR_CHIP_MAX_COMPACT := 72.0
 const WAR_CHIP_MAX_WIDE := 160.0
 ## RC4b vs origin/main 81206a82 (~18%): Stab/War pills 74×26 font 11 → 87×31
@@ -396,13 +397,13 @@ func _apply_responsive_layout() -> void:
 		_content_row.offset_right = -8.0
 		_content_row.offset_top = 6.0
 		_content_row.offset_bottom = -6.0
-		_content_row.add_theme_constant_override("separation", 4 if narrow else 6)
+		_content_row.add_theme_constant_override("separation", 2 if compact else (4 if narrow else 6))
 		_content_row.clip_contents = false
 		_content_row.alignment = BoxContainer.ALIGNMENT_BEGIN
 		_content_row.grow_horizontal = Control.GROW_DIRECTION_END
 
 	if _left_container:
-		_left_container.add_theme_constant_override("separation", 4)
+		_left_container.add_theme_constant_override("separation", 2 if compact else 4)
 		_left_container.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		_left_container.clip_contents = false
 		if date_time_label and date_time_label.get_parent() != _left_container:
@@ -413,7 +414,7 @@ func _apply_responsive_layout() -> void:
 		_time_speed_container.clip_contents = false
 
 	if _right_container:
-		_right_container.add_theme_constant_override("separation", 6)
+		_right_container.add_theme_constant_override("separation", 2 if compact else 6)
 		_right_container.size_flags_horizontal = Control.SIZE_SHRINK_END
 		_right_container.clip_contents = false
 		if _menu_container:
@@ -429,7 +430,7 @@ func _apply_responsive_layout() -> void:
 
 	if _resources_container:
 		_resources_container.visible = show_resources
-		_resources_container.add_theme_constant_override("separation", 6 if compact else 8)
+		_resources_container.add_theme_constant_override("separation", 2 if compact else 8)
 		_resources_container.clip_contents = false
 		_resources_container.size_flags_horizontal = Control.SIZE_SHRINK_END
 
@@ -456,7 +457,7 @@ func _apply_responsive_layout() -> void:
 
 	if menu_button and is_instance_valid(menu_button):
 		menu_button.text = "Menu" if not narrow else "M"
-		menu_button.custom_minimum_size = Vector2(40 if narrow else 56, 28)
+		menu_button.custom_minimum_size = Vector2(40 if narrow else 52, 26 if compact else 28)
 		menu_button.clip_text = false
 		menu_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 		menu_button.tooltip_text = "Command Center\nSave, load, settings, help, policies.\n[Esc] · [Ctrl+S] save · [Ctrl+L] load · [Ctrl+Shift+S] save list"
@@ -464,6 +465,10 @@ func _apply_responsive_layout() -> void:
 	# Slim single-row bar (no second-row hotseat chrome cutting into buttons).
 	custom_minimum_size.y = 48.0 if compact else 52.0
 	offset_bottom = custom_minimum_size.y
+	if compact:
+		_shrink_clock_buttons()
+		_tighten_date_padding()
+		_shrink_nav_to(40.0, 26.0)
 	_refresh_hotseat_visibility()
 	_protect_search_from_resource_overflow()
 	_keep_search_chrome_sticky()
@@ -562,8 +567,10 @@ func _apply_primary_nav_layout(compact: bool, narrow: bool) -> void:
 			_nav_overflow.visible = false
 		else:
 			_nav_overflow.visible = true
-			_nav_overflow.text = "More" if narrow else "More +"
-			_nav_overflow.custom_minimum_size = Vector2(52 if narrow else 64, 26 if compact else 28)
+			_nav_overflow.text = "More"
+			_nav_overflow.custom_minimum_size = Vector2(40 if compact else (52 if narrow else 64), 26 if compact else 28)
+			if compact:
+				_nav_overflow.icon = null
 	var pairs: Array[Array] = [
 		[production_button, "Production", "Prod", "production"],
 		[leaders_button, "Leaders", "Lead", "leaders"],
@@ -572,7 +579,7 @@ func _apply_primary_nav_layout(compact: bool, narrow: bool) -> void:
 		[agents_button, "Agents", "Agnt", "agents"],
 	]
 	var h := 26 if compact else 28
-	var w := 52 if narrow else (60 if compact else 72)
+	var w := 40 if compact else (52 if narrow else 72)
 	for row in pairs:
 		var btn: Button = row[0] as Button
 		if btn == null:
@@ -581,9 +588,17 @@ func _apply_primary_nav_layout(compact: bool, narrow: bool) -> void:
 		btn.text = str(row[2])  # always short — frees left/right for Pause + Menu
 		btn.custom_minimum_size = Vector2(w, h)
 		btn.tooltip_text = str(row[1])
-		var tex: Texture2D = _HudIcons.hud_icon(str(row[3]), 32)
-		if tex != null:
-			_HudIcons.apply_button_icon(btn, tex, true)
+		if compact:
+			# Icons + 60px pads overflow 1280 after the Stab/War / resource bump.
+			btn.icon = null
+			btn.expand_icon = false
+			btn.add_theme_constant_override("h_separation", 0)
+			btn.add_theme_font_size_override("font_size", 11)
+			_shrink_button_box(btn, w, h, 1.0)
+		else:
+			var tex: Texture2D = _HudIcons.hud_icon(str(row[3]), 32)
+			if tex != null:
+				_HudIcons.apply_button_icon(btn, tex, true)
 	# Hide secondary flat buttons — reachable via More ▾
 	if map_button:
 		map_button.visible = false
@@ -793,6 +808,7 @@ func _setup_compact_menu() -> void:
 	var mb: MenuButton = null
 	if menu_button == null or not is_instance_valid(menu_button):
 		mb = MenuButton.new()
+		mb.name = "MenuButton"
 		mb.text = "Menu"
 		mb.custom_minimum_size = Vector2(70, 28)
 		mb.clip_text = false
@@ -1586,7 +1602,8 @@ func _fit_date_label() -> void:
 	if font != null:
 		w = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x
 		w = maxf(w, font.get_string_size(probe, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize).x)
-	date_time_label.custom_minimum_size = Vector2(w + 10.0, 28.0)
+	var pad := 2.0 if _viewport_layout_width() < WIDTH_COMPACT else 10.0
+	date_time_label.custom_minimum_size = Vector2(w + pad, 26.0 if pad < 5.0 else 28.0)
 
 
 func refresh_campaign_war_readout() -> void:
@@ -1811,7 +1828,7 @@ func _apply_national_stats_layout(vp_w: float) -> void:
 		return
 	var show_pills := vp_w >= WIDTH_NARROW
 	_national_stats_container.visible = show_pills
-	_national_stats_container.add_theme_constant_override("separation", 4 if vp_w < WIDTH_COMPACT else 6)
+	_national_stats_container.add_theme_constant_override("separation", 2 if vp_w < WIDTH_COMPACT else 6)
 	var min_w := STAB_WAR_PILL_SIZE_COMPACT.x if vp_w < WIDTH_COMPACT else STAB_WAR_PILL_SIZE.x
 	if _stability_pill != null and is_instance_valid(_stability_pill):
 		_stability_pill.custom_minimum_size = Vector2(min_w, STAB_WAR_PILL_SIZE.y)
@@ -2200,6 +2217,10 @@ func _restore_strip_button_styles() -> void:
 		RetrowaveTheme.style_secondary_button(menu_button)
 
 
+func get_row_min_x() -> float:
+	return _row_min_x()
+
+
 func _content_budget(vp_w: float) -> float:
 	return maxf(320.0, vp_w - 16.0)
 
@@ -2269,10 +2290,14 @@ func _apply_search_width(search_w: float) -> void:
 	if search.has_method("ensure_chrome_visible"):
 		search.call("ensure_chrome_visible", w)
 	# Keep typed Search text from widening the field and squeezing Menu.
+	# Do not force a 80px LineEdit floor — that made children 120px while the
+	# chip was 96px and overflowed Menu off 1280 (Play 4ff0dc96 row min 1429).
 	var hosted_line := search.get_node_or_null("SearchLineEdit") as LineEdit
 	if hosted_line != null and is_instance_valid(hosted_line):
 		hosted_line.expand_to_text_length = false
-		hosted_line.custom_minimum_size.x = maxf(hosted_line.custom_minimum_size.x, 80.0)
+		hosted_line.custom_minimum_size.x = line_w
+	if line != null:
+		line.custom_minimum_size = Vector2(line_w, 28.0)
 
 
 func _shrink_button_box(btn: BaseButton, w: float, h: float, margin: float) -> void:
@@ -2300,12 +2325,16 @@ func _shrink_nav_to(w: float, h: float) -> void:
 	for btn in [production_button, leaders_button, technology_button, diplomacy_button, agents_button]:
 		if btn == null:
 			continue
-		_shrink_button_box(btn, w, h, 2.0)
-		btn.add_theme_font_size_override("font_size", 12)
+		btn.icon = null
+		btn.expand_icon = false
+		btn.add_theme_constant_override("h_separation", 0)
+		_shrink_button_box(btn, w, h, 1.0)
+		btn.add_theme_font_size_override("font_size", 11)
 	if _nav_overflow != null and is_instance_valid(_nav_overflow):
 		_nav_overflow.text = "More"
-		_shrink_button_box(_nav_overflow, maxf(w, 46.0), h, 2.0)
-		_nav_overflow.add_theme_font_size_override("font_size", 12)
+		_nav_overflow.icon = null
+		_shrink_button_box(_nav_overflow, maxf(w, 40.0), h, 1.0)
+		_nav_overflow.add_theme_font_size_override("font_size", 11)
 
 
 func _shrink_clock_buttons() -> void:
@@ -2362,13 +2391,14 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 			return
 	var search_w := _search_width_for_viewport(vp_w)
 	if vp_w < WIDTH_COMPACT:
-		search_w = minf(search_w, 128.0)
-		_set_row_separations(2)
-		_shrink_nav_to(44.0, 26.0)
+		search_w = minf(search_w, SEARCH_WIDTH_COMPACT)
+		_set_row_separations(1)
+		_shrink_nav_to(40.0, 26.0)
 		_shrink_clock_buttons()
 		if menu_button != null and is_instance_valid(menu_button):
-			# 1280 (below WIDTH_COMPACT but not narrow) keeps "Menu" readable at 56.
-			_shrink_button_box(menu_button, 44.0 if vp_w < WIDTH_NARROW else 56.0, 26.0, 2.0)
+			# 1280 keeps the full "Menu" label inside the viewport.
+			menu_button.text = "M" if vp_w < WIDTH_NARROW else "Menu"
+			_shrink_button_box(menu_button, 40.0 if vp_w < WIDTH_NARROW else 52.0, 26.0, 2.0)
 			menu_button.clip_text = false
 			menu_button.add_theme_font_size_override("font_size", 12)
 		_tighten_date_padding()
@@ -2381,8 +2411,8 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 		_apply_search_width(search_w)
 		guard += 1
 	if _row_min_x() > budget + 0.5:
-		_set_row_separations(2)
-		_shrink_nav_to(40.0, 26.0)
+		_set_row_separations(1)
+		_shrink_nav_to(36.0, 26.0)
 		_shrink_clock_buttons()
 		_tighten_date_padding()
 		if menu_button != null and is_instance_valid(menu_button):
@@ -2392,7 +2422,7 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 			elif vp_w < WIDTH_COMPACT:
 				# Keep the full "Menu" label at 1280 instead of collapsing it.
 				menu_button.text = "Menu"
-				_shrink_button_box(menu_button, 56.0, 26.0, 2.0)
+				_shrink_button_box(menu_button, 52.0, 26.0, 2.0)
 			else:
 				_shrink_button_box(menu_button, 48.0, 26.0, 2.0)
 			menu_button.clip_text = false
