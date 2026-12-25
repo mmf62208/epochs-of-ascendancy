@@ -576,8 +576,8 @@ func _test_available_filter_runtime() -> void:
 
 func _test_1280_layout_guards() -> void:
 	var picker_gd := _read("res://scripts/ui/DesignPickerPopup.gd")
-	if "DEFAULT_WINDOW_SIZE := Vector2i(680, 620)" not in picker_gd:
-		_fail("DesignPickerPopup DEFAULT_WINDOW_SIZE is not 680x620")
+	if "DEFAULT_WINDOW_SIZE := Vector2i(1120, 640)" not in picker_gd:
+		_fail("DesignPickerPopup DEFAULT_WINDOW_SIZE is not 1120x640")
 	elif "MIN_LIST_HEIGHT := 260" not in picker_gd:
 		_fail("DesignPickerPopup list min height is not 260")
 	elif "_info_expanded" not in picker_gd or "_apply_three_band_layout" not in picker_gd:
@@ -592,7 +592,7 @@ func _test_1280_layout_guards() -> void:
 		elif "configure_list_picker_window" not in clamp_fn:
 			_fail("DesignPickerPopup clamp dropped configure_list_picker_window")
 		else:
-			_pass("Design picker three-band 680x620, list min 260, Info/Legend collapsed")
+			_pass("Design picker three-band 1120x640, list min 260, Info/Legend collapsed")
 	var agents_gd := _read("res://scripts/ui/AgentAssignmentScreen.gd")
 	if "_layout_lists_column" not in agents_gd:
 		_fail("AgentAssignmentScreen missing left-column layout split")

@@ -6,7 +6,7 @@
 transparent_bg = false
 title = "Select Production Design"
 initial_position = 1
-size = Vector2i(680, 620)
+size = Vector2i(1120, 640)
 wrap_controls = false
 unresizable = false
 always_on_top = true

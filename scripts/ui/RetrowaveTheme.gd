@@ -807,7 +807,12 @@ static func configure_list_picker_window(
 	var hug_w := text_w + chrome
 	if default_w > 0:
 		hug_w = maxi(hug_w, default_w)
-	var target_w := clampi(hug_w, min_w, mini(host_size.x - 64, maxi(min_w, int(host_size.x * 0.52))))
+	# Honor an explicit default_w so wide pickers (DesignPicker at 1280×800)
+	# are not crushed by the compact 52% hug used for smaller list windows.
+	var host_cap := mini(host_size.x - 64, maxi(min_w, int(host_size.x * 0.52)))
+	if default_w >= 800:
+		host_cap = mini(host_size.x - 48, maxi(min_w, default_w))
+	var target_w := clampi(hug_w, min_w, host_cap)
 	var row_h := font_size + 10
 	# Default height must fit 1280×800 with the top bar visible (max 640).
 	var max_h := mini(640, maxi(min_h, host_size.y - 160))

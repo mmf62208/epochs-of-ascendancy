@@ -416,7 +416,13 @@ func get_design_ownership(country_tag: String, design_id: String) -> DesignOwner
 func is_design_domestic_for(country_tag: String, design_id: String) -> bool:
 	var tag := _norm_tag(country_tag)
 	var nation := get_design_nation_tag(design_id)
-	return nation.is_empty() or nation == tag
+	if nation == tag:
+		return true
+	if not nation.is_empty():
+		return false
+	# Empty nation is domestic only for truly generic templates — never for
+	# foreign-named Universal variants (NZEF, SAAF, Chilean, Mandate, …).
+	return not _looks_like_foreign_named_variant(design_id)
 
 
 func is_design_foreign_for(country_tag: String, design_id: String) -> bool:
@@ -1456,11 +1462,86 @@ func _merge_ids(a: Array, b: Array) -> Array[String]:
 	return out
 
 
+func _looks_like_foreign_named_variant(design_id: String) -> bool:
+	var blob := design_id.strip_edges().to_lower()
+	if GameData.design_data != null:
+		var template: UnitTemplate = GameData.design_data.get_template(design_id)
+		if template != null:
+			blob += " " + str(template.display_name).to_lower()
+			blob += " " + str(template.design_family).to_lower()
+	const MARKERS: PackedStringArray = [
+		"nzef",
+		"rnzaf",
+		"saaf",
+		"south african",
+		"south_african",
+		"(argentine)",
+		"argentine",
+		"(chilean)",
+		"chilean",
+		"(dutch)",
+		"ukrainian",
+		"mandate ",
+		"mandate_",
+		"lt vz",
+		"lt_vz",
+		"r-2 (",
+		"nzl_",
+		"saf_",
+		"chl_",
+		"arg_",
+		"ukr_",
+		"nld_",
+		"pal_",
+		"isr_",
+		"syr_",
+		"nga_",
+		"romanian_r2",
+		"norwegian",
+		"nor_",
+		"landsverk",
+		"stuart",
+		"m3_stuart",
+		"australian",
+		"aus_",
+		"(polish)",
+		"(canadian)",
+		"(finnish)",
+		"(brazilian)",
+		"(mexican)",
+		"(iraqi)",
+		"(indian)",
+		"(colombian)",
+		"(azerbaijani)",
+		"hms_",
+		"brazilian",
+		"brazil_",
+		"canadian",
+		"finnish",
+		"finland_",
+		"mexican",
+		"mexico_",
+		"polish",
+		"poland_",
+		"spanish",
+		"turkish",
+	]
+	for marker in MARKERS:
+		if marker in blob:
+			return true
+	return false
+
+
 func _infer_nation_from_template(template: UnitTemplate, design_id: String) -> String:
 	var family := template.design_family.strip_edges().to_lower()
-	if family.is_empty():
-		return _infer_nation_from_id(design_id)
-	return _nation_from_family_token(family)
+	if not family.is_empty():
+		var from_family := _nation_from_family_token(family)
+		if not from_family.is_empty():
+			return from_family
+	var from_id := _infer_nation_from_id(design_id)
+	if not from_id.is_empty():
+		return from_id
+	return _infer_nation_from_id(str(template.display_name))
 
 
 func _infer_nation_from_id(design_id: String) -> String:
@@ -1505,6 +1586,104 @@ func _infer_nation_from_id(design_id: String) -> String:
 		{"prefix": "ast_", "tag": "AST"},
 		{"prefix": "bra_", "tag": "BRA"},
 		{"prefix": "mex_", "tag": "MEX"},
+		{"prefix": "egy_", "tag": "EGY"},
+		{"prefix": "egypt_", "tag": "EGY"},
+		{"prefix": "egyptian_", "tag": "EGY"},
+		{"prefix": "iranian_", "tag": "IRN"},
+		{"prefix": "persian_", "tag": "IRN"},
+		{"prefix": "persia_", "tag": "IRN"},
+		{"prefix": "irn_", "tag": "IRN"},
+		{"prefix": "greenland_", "tag": "GRL"},
+		{"prefix": "grl_", "tag": "GRL"},
+		{"prefix": "danish_", "tag": "DNK"},
+		{"prefix": "denmark_", "tag": "DNK"},
+		{"prefix": "dnk_", "tag": "DNK"},
+		{"prefix": "iceland_", "tag": "ISL"},
+		{"prefix": "isl_", "tag": "ISL"},
+		{"prefix": "new_zealand_", "tag": "NZL"},
+		{"prefix": "nzl_", "tag": "NZL"},
+		{"prefix": "south_african_", "tag": "SAF"},
+		{"prefix": "saf_", "tag": "SAF"},
+		{"prefix": "chilean_", "tag": "CHL"},
+		{"prefix": "chile_", "tag": "CHL"},
+		{"prefix": "chl_", "tag": "CHL"},
+		{"prefix": "argentine_", "tag": "ARG"},
+		{"prefix": "argentina_", "tag": "ARG"},
+		{"prefix": "arg_", "tag": "ARG"},
+		{"prefix": "ukrainian_", "tag": "UKR"},
+		{"prefix": "ukraine_", "tag": "UKR"},
+		{"prefix": "ukr_", "tag": "UKR"},
+		{"prefix": "netherlands_", "tag": "HOL"},
+		{"prefix": "holland_", "tag": "HOL"},
+		{"prefix": "dutch_", "tag": "HOL"},
+		{"prefix": "nld_", "tag": "HOL"},
+		{"prefix": "palestinian_", "tag": "PAL"},
+		{"prefix": "mandate_", "tag": "PAL"},
+		{"prefix": "pal_", "tag": "PAL"},
+		{"prefix": "israeli_", "tag": "ISR"},
+		{"prefix": "isr_", "tag": "ISR"},
+		{"prefix": "syrian_", "tag": "SYR"},
+		{"prefix": "syria_", "tag": "SYR"},
+		{"prefix": "syr_", "tag": "SYR"},
+		{"prefix": "nigerian_", "tag": "NGA"},
+		{"prefix": "nga_", "tag": "NGA"},
+		{"prefix": "romanian_", "tag": "ROM"},
+		{"prefix": "lt_vz_", "tag": "CZE"},
+		{"prefix": "czechoslovak_", "tag": "CZE"},
+		{"prefix": "norwegian_", "tag": "NOR"},
+		{"prefix": "norway_", "tag": "NOR"},
+		{"prefix": "nor_", "tag": "NOR"},
+		{"prefix": "australian_", "tag": "AST"},
+		{"prefix": "australia_", "tag": "AST"},
+		{"prefix": "aus_", "tag": "AST"},
+		{"prefix": "m3_stuart", "tag": "USA"},
+		{"prefix": "hms_", "tag": "ENG"},
+		{"prefix": "russian_", "tag": "SOV"},
+		{"prefix": "rus_", "tag": "SOV"},
+		{"prefix": "indian_", "tag": "RAJ"},
+		{"prefix": "ind_", "tag": "RAJ"},
+		{"prefix": "ins_", "tag": "RAJ"},
+		{"prefix": "malaysian_", "tag": "MAL"},
+		{"prefix": "malaysia_", "tag": "MAL"},
+		{"prefix": "mys_", "tag": "MAL"},
+		{"prefix": "thai_", "tag": "SIA"},
+		{"prefix": "thailand_", "tag": "SIA"},
+		{"prefix": "tha_", "tag": "SIA"},
+		{"prefix": "colombian_", "tag": "COL"},
+		{"prefix": "colombia_", "tag": "COL"},
+		{"prefix": "col_", "tag": "COL"},
+		{"prefix": "iraqi_", "tag": "IRQ"},
+		{"prefix": "iraq_", "tag": "IRQ"},
+		{"prefix": "irq_", "tag": "IRQ"},
+		{"prefix": "panamanian_", "tag": "PAN"},
+		{"prefix": "panama_", "tag": "PAN"},
+		{"prefix": "pan_", "tag": "PAN"},
+		{"prefix": "azerbaijani_", "tag": "AZR"},
+		{"prefix": "azerbaijan_", "tag": "AZR"},
+		{"prefix": "aze_", "tag": "AZR"},
+		{"prefix": "indonesian_", "tag": "INS"},
+		{"prefix": "indonesia_", "tag": "INS"},
+		{"prefix": "idn_", "tag": "INS"},
+		{"prefix": "saudi_", "tag": "SAU"},
+		{"prefix": "sau_", "tag": "SAU"},
+		{"prefix": "korean_", "tag": "KOR"},
+		{"prefix": "korea_", "tag": "KOR"},
+		{"prefix": "kor_", "tag": "KOR"},
+		{"prefix": "brazilian_", "tag": "BRA"},
+		{"prefix": "brazil_", "tag": "BRA"},
+		{"prefix": "canadian_", "tag": "CAN"},
+		{"prefix": "canada_", "tag": "CAN"},
+		{"prefix": "finnish_", "tag": "FIN"},
+		{"prefix": "finland_", "tag": "FIN"},
+		{"prefix": "mexican_", "tag": "MEX"},
+		{"prefix": "mexico_", "tag": "MEX"},
+		{"prefix": "polish_", "tag": "POL"},
+		{"prefix": "poland_", "tag": "POL"},
+		{"prefix": "sweden_", "tag": "SWE"},
+		{"prefix": "spanish_", "tag": "SPA"},
+		{"prefix": "spain_", "tag": "SPA"},
+		{"prefix": "turkish_", "tag": "TUR"},
+		{"prefix": "turkey_", "tag": "TUR"},
 	]
 	for entry in PREFIX_TAGS:
 		if id_lower.begins_with(str(entry.get("prefix", ""))):
@@ -1567,6 +1746,41 @@ func _infer_nation_from_id(design_id: String) -> String:
 		{"need": "arisaka", "tag": "JAP"},
 		{"need": "chi_ha", "tag": "JAP"},
 		{"need": "yamato", "tag": "JAP"},
+		{"need": "egyptian", "tag": "EGY"},
+		{"need": "egypt_", "tag": "EGY"},
+		{"need": "persian", "tag": "IRN"},
+		{"need": "persia", "tag": "IRN"},
+		{"need": "iranian", "tag": "IRN"},
+		{"need": "greenland", "tag": "GRL"},
+		{"need": "danish", "tag": "DNK"},
+		{"need": "iceland", "tag": "ISL"},
+		{"need": "nzef", "tag": "NZL"},
+		{"need": "rnzaf", "tag": "NZL"},
+		{"need": "new_zealand", "tag": "NZL"},
+		{"need": "saaf", "tag": "SAF"},
+		{"need": "south african", "tag": "SAF"},
+		{"need": "south_african", "tag": "SAF"},
+		{"need": "chilean", "tag": "CHL"},
+		{"need": "argentine", "tag": "ARG"},
+		{"need": "ukrainian", "tag": "UKR"},
+		{"need": "(dutch)", "tag": "HOL"},
+		{"need": "palestinian", "tag": "PAL"},
+		{"need": "mandate", "tag": "PAL"},
+		{"need": "lt vz", "tag": "CZE"},
+		{"need": "lt_vz", "tag": "CZE"},
+		{"need": "r-2 (", "tag": "ROM"},
+		{"need": "norwegian", "tag": "NOR"},
+		{"need": "landsverk", "tag": "NOR"},
+		{"need": "m3_stuart", "tag": "USA"},
+		{"need": "stuart", "tag": "USA"},
+		{"need": "australian", "tag": "AST"},
+		{"need": "brazilian", "tag": "BRA"},
+		{"need": "canadian", "tag": "CAN"},
+		{"need": "finnish", "tag": "FIN"},
+		{"need": "mexican", "tag": "MEX"},
+		{"need": "polish", "tag": "POL"},
+		{"need": "spanish", "tag": "SPA"},
+		{"need": "turkish", "tag": "TUR"},
 	]
 	for entry in TOKEN_TAGS:
 		if str(entry.get("need", "")) in id_lower:
@@ -1595,6 +1809,44 @@ func _nation_from_family_token(token: String) -> String:
 		{"need": "chinese", "tag": "CHN"},
 		{"need": "ottoman", "tag": "TUR"},
 		{"need": "swedish", "tag": "SWE"},
+		{"need": "egyptian", "tag": "EGY"},
+		{"need": "persian", "tag": "IRN"},
+		{"need": "iranian", "tag": "IRN"},
+		{"need": "greenland", "tag": "GRL"},
+		{"need": "danish", "tag": "DNK"},
+		{"need": "icelandic", "tag": "ISL"},
+		{"need": "iceland", "tag": "ISL"},
+		{"need": "new_zealand", "tag": "NZL"},
+		{"need": "south_african", "tag": "SAF"},
+		{"need": "chilean", "tag": "CHL"},
+		{"need": "argentine", "tag": "ARG"},
+		{"need": "argentina", "tag": "ARG"},
+		{"need": "ukrainian", "tag": "UKR"},
+		{"need": "ukraine", "tag": "UKR"},
+		{"need": "netherlands", "tag": "HOL"},
+		{"need": "holland", "tag": "HOL"},
+		{"need": "dutch", "tag": "HOL"},
+		{"need": "palestinian", "tag": "PAL"},
+		{"need": "mandate", "tag": "PAL"},
+		{"need": "israeli", "tag": "ISR"},
+		{"need": "syrian", "tag": "SYR"},
+		{"need": "nigerian", "tag": "NGA"},
+		{"need": "romanian", "tag": "ROM"},
+		{"need": "czechoslovak", "tag": "CZE"},
+		{"need": "czech", "tag": "CZE"},
+		{"need": "norwegian", "tag": "NOR"},
+		{"need": "australian", "tag": "AST"},
+		{"need": "us_armored", "tag": "USA"},
+		{"need": "us_army", "tag": "USA"},
+		{"need": "us_air", "tag": "USA"},
+		{"need": "us_naval", "tag": "USA"},
+		{"need": "brazilian", "tag": "BRA"},
+		{"need": "canadian", "tag": "CAN"},
+		{"need": "finnish", "tag": "FIN"},
+		{"need": "mexican", "tag": "MEX"},
+		{"need": "polish", "tag": "POL"},
+		{"need": "spanish", "tag": "SPA"},
+		{"need": "turkish", "tag": "TUR"},
 	]
 	for rule in RULES:
 		if str(rule.get("need", "")) in t:
