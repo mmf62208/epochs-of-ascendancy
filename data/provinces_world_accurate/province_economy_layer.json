@@ -1235,7 +1235,8 @@
       "factories": 4,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "710206": {
       "population": 20000,
@@ -1806,7 +1807,8 @@
       "factories": 8,
       "infrastructure": 7,
       "development_level": 4,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "710301": {
       "population": 20000,
@@ -1926,14 +1928,17 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710321": {
       "population": 800000,
       "factories": 5,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "710322": {
       "population": 20000,
@@ -1946,7 +1951,8 @@
       "factories": 4,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 2
     },
     "710324": {
       "population": 20000,
@@ -2336,7 +2342,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710389": {
       "population": 20000,
@@ -2511,7 +2518,8 @@
       "factories": 4,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 2
     },
     "710418": {
       "population": 20000,
@@ -3153,7 +3161,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710525": {
       "population": 20000,
@@ -3483,7 +3492,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 3
     },
     "710580": {
       "population": 20000,
@@ -3507,7 +3517,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710584": {
       "population": 20000,
@@ -3783,7 +3794,8 @@
       "population": 23226,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710630": {
       "population": 29028,
@@ -3867,7 +3879,8 @@
       "population": 400000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 3
     },
     "710644": {
       "population": 22998,
@@ -4035,13 +4048,15 @@
       "population": 20091,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711520": {
       "population": 20000,
       "factories": 1,
       "infrastructure": 5,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710672": {
       "population": 38023,
@@ -4077,13 +4092,15 @@
       "population": 37936,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "710678": {
       "population": 30958,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710679": {
       "population": 20000,
@@ -4258,7 +4275,8 @@
       "factories": 8,
       "infrastructure": 7,
       "development_level": 4,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "710708": {
       "population": 20000,
@@ -4403,7 +4421,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710731": {
       "population": 20000,
@@ -4448,7 +4467,8 @@
       "population": 22032,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710736": {
       "population": 24769,
@@ -4472,7 +4492,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "711518": {
       "population": 20000,
@@ -4508,7 +4529,8 @@
       "population": 26435,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "710744": {
       "population": 20346,
@@ -4598,7 +4620,8 @@
       "population": 21467,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710756": {
       "population": 22346,
@@ -4622,7 +4645,9 @@
       "population": 30863,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "710760": {
       "population": 29121,
@@ -4821,7 +4846,8 @@
       "factories": 5,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 2
     },
     "710793": {
       "population": 20000,
@@ -4851,20 +4877,24 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710798": {
       "population": 800000,
       "factories": 4,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "710799": {
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710800": {
       "population": 20000,
@@ -5224,7 +5254,8 @@
       "population": 21872,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "710860": {
       "population": 20000,
@@ -5290,13 +5321,15 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710871": {
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710872": {
       "population": 20000,
@@ -5363,7 +5396,8 @@
       "factories": 5,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "710883": {
       "population": 20000,
@@ -5424,7 +5458,9 @@
       "factories": 4,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "710893": {
       "population": 20000,
@@ -5442,7 +5478,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "710896": {
       "population": 20000,
@@ -5526,13 +5563,16 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "710910": {
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710911": {
       "population": 20000,
@@ -5556,7 +5596,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "710915": {
       "population": 20000,
@@ -5640,7 +5681,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710929": {
       "population": 20000,
@@ -5676,7 +5718,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710935": {
       "population": 20000,
@@ -5766,7 +5809,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "710950": {
       "population": 20000,
@@ -5851,7 +5895,8 @@
       "factories": 8,
       "infrastructure": 7,
       "development_level": 4,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "710964": {
       "population": 20000,
@@ -6031,7 +6076,9 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "710994": {
       "population": 20000,
@@ -6151,7 +6198,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "711014": {
       "population": 20000,
@@ -6187,7 +6235,8 @@
       "population": 400000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "711020": {
       "population": 20000,
@@ -6223,7 +6272,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711026": {
       "population": 20000,
@@ -6362,7 +6412,8 @@
       "factories": 5,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 2
     },
     "711049": {
       "population": 20000,
@@ -6482,7 +6533,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "711069": {
       "population": 20000,
@@ -6591,7 +6643,9 @@
       "population": 27077,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "711087": {
       "population": 37958,
@@ -6609,7 +6663,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711090": {
       "population": 800000,
@@ -6749,7 +6804,8 @@
       "factories": 8,
       "infrastructure": 7,
       "development_level": 4,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "711113": {
       "population": 20000,
@@ -7355,7 +7411,9 @@
       "population": 400000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "711214": {
       "population": 37740,
@@ -7601,7 +7659,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711255": {
       "population": 20000,
@@ -7637,7 +7696,8 @@
       "population": 31498,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "711261": {
       "population": 21298,
@@ -7733,7 +7793,8 @@
       "population": 71924,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 3
     },
     "711277": {
       "population": 111917,
@@ -8142,7 +8203,8 @@
       "factories": 5,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 2
     },
     "711345": {
       "population": 400000,
@@ -8232,7 +8294,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711360": {
       "population": 20000,
@@ -8425,7 +8488,8 @@
       "factories": 4,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 2
     },
     "711392": {
       "population": 20000,
@@ -8564,7 +8628,8 @@
       "factories": 8,
       "infrastructure": 7,
       "development_level": 4,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "711415": {
       "population": 20000,
@@ -8762,7 +8827,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711446": {
       "population": 20000,
@@ -8804,13 +8870,15 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711453": {
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "711454": {
       "population": 20000,
@@ -8882,7 +8950,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711466": {
       "population": 20000,
@@ -9002,7 +9071,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "711486": {
       "population": 20000,
@@ -9020,7 +9090,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "711489": {
       "population": 20000,
@@ -9032,7 +9103,8 @@
       "population": 20000,
       "factories": 3,
       "infrastructure": 4,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "711491": {
       "population": 20000,
@@ -9213,7 +9285,8 @@
       "population": 598313,
       "factories": 48,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "800024": {
       "population": 582974,
@@ -9285,7 +9358,9 @@
       "population": 103439,
       "factories": 10,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "800095": {
       "population": 417458,
@@ -9357,7 +9432,8 @@
       "population": 560000,
       "factories": 56,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "800170": {
       "population": 1240000,
@@ -9459,7 +9535,8 @@
       "population": 280000,
       "factories": 28,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "800283": {
       "population": 620000,
@@ -9735,7 +9812,8 @@
       "population": 1780000,
       "factories": 178,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "800536": {
       "population": 1047895,
@@ -9771,7 +9849,8 @@
       "population": 900000,
       "factories": 90,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "800606": {
       "population": 373274,
@@ -9813,7 +9892,8 @@
       "population": 235199,
       "factories": 22,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "800627": {
       "population": 220000,
@@ -9867,7 +9947,8 @@
       "population": 2000000,
       "factories": 8,
       "infrastructure": 7,
-      "development_level": 4
+      "development_level": 4,
+      "airfield_level": 3
     },
     "800860": {
       "population": 401493,
@@ -9939,7 +10020,9 @@
       "population": 1082130,
       "factories": 18,
       "infrastructure": 5,
-      "development_level": 3
+      "development_level": 3,
+      "port_level": 2,
+      "airfield_level": 3
     },
     "802629": {
       "population": 30023,
@@ -9951,7 +10034,9 @@
       "population": 1480000,
       "factories": 73,
       "infrastructure": 5,
-      "development_level": 3
+      "development_level": 3,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "900211": {
       "population": 20000,
@@ -10809,7 +10894,9 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "902458": {
       "population": 80000,
@@ -10905,7 +10992,8 @@
       "population": 250000,
       "factories": 3,
       "infrastructure": 6,
-      "development_level": 3
+      "development_level": 3,
+      "port_level": 3
     },
     "902487": {
       "population": 557946,
@@ -11007,7 +11095,8 @@
       "population": 560000,
       "factories": 11,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "902598": {
       "population": 220000,
@@ -11151,7 +11240,8 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "902788": {
       "population": 20000,
@@ -11811,7 +11901,8 @@
       "population": 60000,
       "factories": 3,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "902972": {
       "population": 200000,
@@ -11889,7 +11980,8 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "903022": {
       "population": 67119,
@@ -12231,7 +12323,8 @@
       "population": 114277,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "903079": {
       "population": 331164,
@@ -12297,7 +12390,9 @@
       "population": 276485,
       "factories": 6,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "903103": {
       "population": 378254,
@@ -12873,7 +12968,9 @@
       "population": 325821,
       "factories": 10,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "903367": {
       "population": 404410,
@@ -12909,7 +13006,8 @@
       "population": 189968,
       "factories": 9,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "903420": {
       "population": 61724,
@@ -12981,7 +13079,8 @@
       "population": 3282535,
       "factories": 3,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "903500": {
       "population": 10853998,
@@ -12993,21 +13092,26 @@
       "population": 5104594,
       "factories": 5,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "903532": {
       "population": 800000,
       "factories": 5,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "port_level": 3,
+      "airfield_level": 3
     },
     "903534": {
       "population": 2000000,
       "factories": 8,
       "infrastructure": 7,
       "development_level": 4,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "airfield_level": 3
     },
     "903544": {
       "population": 5000000,
@@ -13805,7 +13909,8 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "903923": {
       "population": 20000,
@@ -13925,7 +14030,8 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "903943": {
       "population": 20000,
@@ -13979,7 +14085,8 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "903952": {
       "population": 20000,
@@ -14099,7 +14206,9 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "903972": {
       "population": 20000,
@@ -14159,7 +14268,8 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "903982": {
       "population": 20000,
@@ -14190,7 +14300,9 @@
       "factories": 5,
       "infrastructure": 5,
       "development_level": 3,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "port_level": 2,
+      "airfield_level": 3
     },
     "903987": {
       "population": 20000,
@@ -14245,7 +14357,9 @@
       "factories": 8,
       "infrastructure": 7,
       "development_level": 4,
-      "industrial_hub": true
+      "industrial_hub": true,
+      "port_level": 3,
+      "airfield_level": 3
     },
     "903996": {
       "population": 20000,
@@ -14275,7 +14389,8 @@
       "population": 28717,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "904001": {
       "population": 20000,
@@ -14287,7 +14402,9 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "904003": {
       "population": 20000,
@@ -14336,13 +14453,15 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "904011": {
       "population": 20377,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "904012": {
       "population": 20000,
@@ -14420,7 +14539,8 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "904025": {
       "population": 20000,
@@ -14462,7 +14582,8 @@
       "population": 239285,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "airfield_level": 2
     },
     "904032": {
       "population": 20000,
@@ -14624,13 +14745,16 @@
       "population": 857404,
       "factories": 19,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2
     },
     "904135": {
       "population": 537301,
       "factories": 22,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "904172": {
       "population": 267647,
@@ -14660,7 +14784,9 @@
       "population": 574608,
       "factories": 8,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "904204": {
       "population": 529939,
@@ -14678,7 +14804,9 @@
       "population": 729601,
       "factories": 7,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 2,
+      "airfield_level": 2
     },
     "904224": {
       "population": 584967,
@@ -16334,7 +16462,9 @@
       "population": 20000,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "904688": {
       "population": 20000,
@@ -21248,19 +21378,22 @@
       "population": 0,
       "factories": 0,
       "infrastructure": 1,
-      "development_level": 1
+      "development_level": 1,
+      "airfield_level": 2
     },
     "906001": {
       "population": 0,
       "factories": 0,
       "infrastructure": 1,
-      "development_level": 1
+      "development_level": 1,
+      "port_level": 3
     },
     "906002": {
       "population": 0,
       "factories": 0,
       "infrastructure": 1,
-      "development_level": 1
+      "development_level": 1,
+      "airfield_level": 2
     },
     "906003": {
       "population": 0,
@@ -21272,7 +21405,9 @@
       "population": 0,
       "factories": 0,
       "infrastructure": 1,
-      "development_level": 1
+      "development_level": 1,
+      "port_level": 3,
+      "airfield_level": 2
     },
     "906005": {
       "population": 0,
@@ -21332,7 +21467,8 @@
       "population": 0,
       "factories": 0,
       "infrastructure": 1,
-      "development_level": 1
+      "development_level": 1,
+      "port_level": 2
     },
     "906015": {
       "population": 0,
@@ -21518,7 +21654,8 @@
       "population": 0,
       "factories": 1,
       "infrastructure": 3,
-      "development_level": 2
+      "development_level": 2,
+      "port_level": 3
     },
     "906125": {
       "population": 0,
