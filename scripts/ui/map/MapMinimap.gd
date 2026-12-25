@@ -81,6 +81,7 @@ func _ready() -> void:
 	_draw_area.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_draw_area)
 	_apply_minimap_frame()
+	_mark_minimap_dirty()
 
 
 func bind(map_renderer: Node, camera: Camera2D) -> void:
@@ -97,7 +98,7 @@ func bind(map_renderer: Node, camera: Camera2D) -> void:
 		set_pack_pins(_map_renderer.call("get_pack_slot_pins"))
 	if _map_renderer != null and _map_renderer.has_method("get_pack_slot_legend"):
 		set_pack_legend(_map_renderer.call("get_pack_slot_legend"))
-	_draw_area.queue_redraw()
+	_mark_minimap_dirty()
 
 
 ## Pass 30: set/clear pack slot pins on minimap.
@@ -282,16 +283,19 @@ func invalidate_political_cache() -> void:
 	_dots_built = false
 	invalidate_weather_cache()
 	invalidate_munitions_cache()
+	_mark_minimap_dirty()
 
 
 func invalidate_weather_cache() -> void:
 	_weather_dots.clear()
 	_weather_dots_built = false
+	_mark_minimap_dirty()
 
 
 func invalidate_convoy_cache() -> void:
 	_convoy_pips.clear()
 	_convoy_pips_built = false
+	_mark_minimap_dirty()
 
 
 func invalidate_munitions_cache() -> void:
@@ -383,10 +387,10 @@ func set_show_convoy_pips(enable: bool) -> void:
 
 
 func _ensure_political_dots() -> void:
-	if _dots_built:
+	if _dots_built and not _political_dots.is_empty():
 		return
-	_dots_built = true
 	if typeof(MapManager) == TYPE_NIL:
+		_dots_built = false
 		return
 	var centroids: Dictionary = {}
 	if MapManager.has_method("get_all_centroids"):
@@ -396,7 +400,11 @@ func _ensure_political_dots() -> void:
 			for pid_var in MapManager.provinces.keys():
 				centroids[int(pid_var)] = MapManager.get_province_centroid(int(pid_var))
 	if centroids.is_empty():
+		# Data not ready yet. Leave the cache unbuilt so a later redraw retries.
+		_dots_built = false
 		return
+	_dots_built = true
+	_political_dots.clear()
 
 	for pid_var in centroids.keys():
 		var pid := int(pid_var)
@@ -655,6 +663,29 @@ func _world_to_minimap(p: Vector2, xf: Dictionary) -> Vector2:
 	return Vector2(xf["ox"] + p.x * xf["s"], xf["oy"] + p.y * xf["s"])
 
 
+
+func clamped_viewport_indicator_rect(r: Rect2, xf: Dictionary, vp_override: Vector2 = Vector2.ZERO) -> Rect2:
+	if _camera == null:
+		return Rect2()
+	var vp := vp_override if vp_override.x > 1.0 and vp_override.y > 1.0 else get_viewport().get_visible_rect().size
+	var zoom := absf(_camera.zoom.x)
+	var half := vp * 0.5 / maxf(zoom, 0.01)
+	var cam_center := _camera.global_position
+	var view := Rect2(cam_center - half, half * 2.0)
+	var raw := Rect2(
+		xf["ox"] + view.position.x * xf["s"],
+		xf["oy"] + view.position.y * xf["s"],
+		view.size.x * xf["s"],
+		view.size.y * xf["s"]
+	)
+	# Extreme far zoom (z=0.035) makes the camera view larger than the world,
+	# so the pink indicator would otherwise overflow the minimap, including above it.
+	var bounds := r.grow(-1.0)
+	if bounds.size.x < 1.0 or bounds.size.y < 1.0:
+		bounds = r
+	return raw.intersection(bounds)
+
+
 func _on_draw_minimap() -> void:
 	if _draw_area == null:
 		return
@@ -824,18 +855,9 @@ func _on_draw_minimap() -> void:
 				_draw_area.draw_circle(mpm, mr * 0.45, Color(1.0, 0.9, 0.5, 0.9))
 
 	if _camera != null:
-		var vp := get_viewport().get_visible_rect().size
-		var zoom := absf(_camera.zoom.x)
-		var half := vp * 0.5 / maxf(zoom, 0.01)
-		var cam_center := _camera.global_position
-		var view := Rect2(cam_center - half, half * 2.0)
-		_viewport_rect = Rect2(
-			xf["ox"] + view.position.x * xf["s"],
-			xf["oy"] + view.position.y * xf["s"],
-			view.size.x * xf["s"],
-			view.size.y * xf["s"]
-		)
-		_draw_area.draw_rect(_viewport_rect, Color(1.0, 0.35, 0.55, 0.55), false, 2.0)
+		_viewport_rect = clamped_viewport_indicator_rect(r, xf)
+		if _viewport_rect.size.x > 0.0 and _viewport_rect.size.y > 0.0:
+			_draw_area.draw_rect(_viewport_rect, Color(1.0, 0.35, 0.55, 0.55), false, 2.0)
 
 	var tier_name := MapZoomLODScript.tier_name(_lod_tier)
 	var tier_col := Color(0.55, 0.82, 0.98, 0.92)
@@ -1022,6 +1044,16 @@ func _on_draw_minimap() -> void:
 			7,
 			Color(1.0, 0.45, 0.35, 0.85)
 		)
+
+
+	_minimap_drawn_once = true
+	if (
+		MapZoomLODScript.show_minimap_political_dots(_lod_tier)
+		and _political_dots.is_empty()
+	):
+		_minimap_dirty = true
+	else:
+		_minimap_dirty = false
 
 
 func _on_minimap_input(event: InputEvent) -> void:
@@ -1342,20 +1374,56 @@ func _try_focus_convoy_pip(local: Vector2, xf: Dictionary) -> bool:
 var _last_cam_redraw_pos: Vector2 = Vector2(-999999.0, -999999.0)
 var _last_cam_redraw_zoom: Vector2 = Vector2(-1.0, -1.0)
 var _last_cam_redraw_vp: Vector2 = Vector2(-1.0, -1.0)
+var _minimap_dirty: bool = true
+var _minimap_drawn_once: bool = false
+var _last_minimap_size: Vector2 = Vector2(-1.0, -1.0)
+var _last_minimap_visible: bool = false
+
+
+func _mark_minimap_dirty() -> void:
+	_minimap_dirty = true
+	if _draw_area != null and is_instance_valid(_draw_area):
+		_draw_area.queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if (
+		what == NOTIFICATION_RESIZED
+		or what == NOTIFICATION_VISIBILITY_CHANGED
+		or what == NOTIFICATION_ENTER_TREE
+	):
+		_mark_minimap_dirty()
 
 
 func _process(_delta: float) -> void:
-	if _draw_area == null or _camera == null:
+	if _draw_area == null:
 		return
-	var cam_pos: Vector2 = _camera.global_position
-	var cam_zoom: Vector2 = _camera.zoom
-	var vp_sz: Vector2 = get_viewport().get_visible_rect().size if get_viewport() else Vector2.ZERO
-	if (
-		cam_pos.distance_squared_to(_last_cam_redraw_pos) > 0.25
-		or cam_zoom.distance_squared_to(_last_cam_redraw_zoom) > 0.00001
-		or vp_sz.distance_squared_to(_last_cam_redraw_vp) > 0.25
-	):
-		_last_cam_redraw_pos = cam_pos
-		_last_cam_redraw_zoom = cam_zoom
-		_last_cam_redraw_vp = vp_sz
+	var size_now: Vector2 = _draw_area.size
+	var vis_now: bool = is_visible_in_tree()
+	if size_now.distance_squared_to(_last_minimap_size) > 0.25 or vis_now != _last_minimap_visible:
+		_last_minimap_size = size_now
+		_last_minimap_visible = vis_now
+		_minimap_dirty = true
+	# Political dots can be requested before centroids exist. Keep redrawing until
+	# the cache is actually populated, including the first deferred texture draw.
+	var waiting_for_dots := (
+		MapZoomLODScript.show_minimap_political_dots(_lod_tier)
+		and (not _dots_built or _political_dots.is_empty())
+	)
+	if not _minimap_drawn_once or waiting_for_dots:
+		_minimap_dirty = true
+	if _camera != null:
+		var cam_pos: Vector2 = _camera.global_position
+		var cam_zoom: Vector2 = _camera.zoom
+		var vp_sz: Vector2 = get_viewport().get_visible_rect().size if get_viewport() else Vector2.ZERO
+		if (
+			cam_pos.distance_squared_to(_last_cam_redraw_pos) > 0.25
+			or cam_zoom.distance_squared_to(_last_cam_redraw_zoom) > 0.00001
+			or vp_sz.distance_squared_to(_last_cam_redraw_vp) > 0.25
+		):
+			_last_cam_redraw_pos = cam_pos
+			_last_cam_redraw_zoom = cam_zoom
+			_last_cam_redraw_vp = vp_sz
+			_minimap_dirty = true
+	if _minimap_dirty:
 		_draw_area.queue_redraw()

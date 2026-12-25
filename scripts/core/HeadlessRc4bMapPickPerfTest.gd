@@ -106,6 +106,7 @@ func _check_live_board() -> void:
 	await _test_unit_hitbox_and_max_zoom(mr, cam)
 	_test_unit_and_sea_scale_consistency(mr, cam)
 	_test_aabb_viewport_culling(mr, mm, cam)
+	await _test_fix_r1_minimap_and_far_zoom(mr, cam)
 
 
 func _test_capital_snap(mr: Node, mm: Node, cam: Camera2D) -> void:
@@ -320,3 +321,115 @@ func _test_aabb_viewport_culling(mr: Node, mm: Node, cam: Camera2D) -> void:
 			"Viewport cull z=%.2f: on-screen Italy 100%% visible (%d/%d), total_visible=%d/%d" % [z, visible_in_view_it, in_view_it, total_visible, pnodes.size()],
 			in_view_it > 0 and visible_in_view_it == in_view_it and (z < 0.65 or total_visible < pnodes.size())
 		)
+
+
+func _count_visible_fills(pnodes: Dictionary) -> int:
+	var n := 0
+	for pid_k in pnodes.keys():
+		var nd: Node2D = pnodes[pid_k] as Node2D
+		if nd != null and is_instance_valid(nd) and nd.visible:
+			n += 1
+	return n
+
+
+func _test_fix_r1_minimap_and_far_zoom(mr: Node, cam: Camera2D) -> void:
+	var mini_src := _read_src("res://scripts/ui/map/MapMinimap.gd")
+	_check("MapMinimap marks dirty on resize/visibility", mini_src.contains("NOTIFICATION_RESIZED") and mini_src.contains("NOTIFICATION_VISIBILITY_CHANGED"))
+	_check("MapMinimap retries political dots until built", mini_src.contains("waiting_for_dots"))
+	_check("MapMinimap clamps pink viewport rect", mini_src.contains("raw.intersection(bounds)"))
+
+	var mini: Node = mr.get("_map_minimap") as Node
+	_check("MapMinimap instance exists", mini != null and is_instance_valid(mini))
+	if mini == null or not is_instance_valid(mini):
+		return
+
+	# Initial / deferred texture readiness: dirty flag must request a redraw even if the camera is still.
+	mini.set("_minimap_drawn_once", false)
+	mini.set("_minimap_dirty", false)
+	mini.call("_process", 0.0)
+	_check("Minimap redraws before its first completed draw", bool(mini.get("_minimap_dirty")))
+
+	mini.set("_minimap_drawn_once", true)
+	mini.set("_minimap_dirty", false)
+	mini.notification(Control.NOTIFICATION_RESIZED)
+	_check("Minimap dirty after resize", bool(mini.get("_minimap_dirty")))
+
+	mini.set("_minimap_dirty", false)
+	mini.notification(Control.NOTIFICATION_VISIBILITY_CHANGED)
+	_check("Minimap dirty after visibility change", bool(mini.get("_minimap_dirty")))
+
+	if mini.has_method("invalidate_political_cache"):
+		mini.set("_minimap_dirty", false)
+		mini.call("invalidate_political_cache")
+		_check("Minimap dirty after political cache invalidation", bool(mini.get("_minimap_dirty")))
+
+	var before_pos: Vector2 = mini.get("_last_cam_redraw_pos") as Vector2
+	cam.global_position += Vector2(40.0, 0.0)
+	mini.set("_minimap_dirty", false)
+	mini.call("_process", 0.0)
+	_check("Minimap dirty after camera movement", bool(mini.get("_minimap_dirty")) or (mini.get("_last_cam_redraw_pos") as Vector2).distance_squared_to(before_pos) > 0.25)
+
+	var draw_area: Control = mini.get("_draw_area") as Control
+	_check("Minimap draw area exists", draw_area != null)
+	if draw_area == null:
+		return
+
+	for z in [0.035, 0.40, 1.0, 2.6]:
+		cam.zoom = Vector2(z, z)
+		if mini.has_method("set_lod_tier"):
+			mini.call("set_lod_tier", 0)
+		var xf: Dictionary = mini.call("_minimap_transform", draw_area.get_rect()) as Dictionary
+		var vp_for_test := Vector2(1280, 800) if z <= 0.04 else Vector2.ZERO
+		var vr: Rect2 = mini.call("clamped_viewport_indicator_rect", draw_area.get_rect(), xf, vp_for_test) as Rect2
+		mini.set("_viewport_rect", vr)
+		var bounds: Rect2 = draw_area.get_rect().grow(-1.0)
+		if bounds.size.x < 1.0 or bounds.size.y < 1.0:
+			bounds = draw_area.get_rect()
+		var inside := (
+			vr.size.x >= 0.0
+			and vr.size.y >= 0.0
+			and vr.position.x >= bounds.position.x - 0.05
+			and vr.position.y >= bounds.position.y - 0.05
+			and vr.end.x <= bounds.end.x + 0.05
+			and vr.end.y <= bounds.end.y + 0.05
+		)
+		_check(
+			"Pink viewport rect clamped inside minimap at z=%.3f rect=%s bounds=%s" % [z, str(vr), str(bounds)],
+			inside
+		)
+
+	if mini.has_method("_ensure_political_dots"):
+		mini.call("_ensure_political_dots")
+	var dots: Array = mini.get("_political_dots") as Array
+	_check("Minimap political dots populated after cache build (%d)" % dots.size(), dots.size() > 0)
+
+	# Zoom in so fills cull, then zoom straight out to 0.035. First sync must restore every fill.
+	var pnodes: Dictionary = mr.get("province_nodes")
+	var cents: Dictionary = mr.get("province_centroids")
+	var central_italy: Array[int] = []
+	for pid in range(710859, 710966):
+		if cents.has(pid) and pnodes.has(pid):
+			central_italy.append(pid)
+	cam.zoom = Vector2(2.6, 2.6)
+	if not central_italy.is_empty():
+		cam.global_position = cents[central_italy[0]] as Vector2
+	mr.call("_sync_viewport_culling", true)
+	var culled_visible := _count_visible_fills(pnodes)
+	_check("Close zoom culls some fills before far zoom-out (%d/%d)" % [culled_visible, pnodes.size()], culled_visible < pnodes.size())
+
+	mr.set("_viewport_cull_suspend_until_msec", Time.get_ticks_msec() + 5000)
+	mr.set("_viewport_cull_hold_after_close", true)
+	cam.zoom = Vector2(0.035, 0.035)
+	mr.call("_sync_viewport_culling", true)
+	var far_visible := _count_visible_fills(pnodes)
+	var italy_visible := 0
+	for pid in central_italy:
+		var nd: Node2D = pnodes[pid] as Node2D
+		if nd != null and nd.visible:
+			italy_visible += 1
+	_check(
+		"First far-zoom sync at z=0.035 shows all fills (%d/%d), Italy %d/%d" % [far_visible, pnodes.size(), italy_visible, central_italy.size()],
+		far_visible == pnodes.size() and italy_visible == central_italy.size() and pnodes.size() >= 3596
+	)
+	mr.set("_viewport_cull_suspend_until_msec", 0)
+	mr.set("_viewport_cull_hold_after_close", false)

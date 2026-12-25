@@ -3945,6 +3945,10 @@ func _refresh_terrain_zoom_light() -> void:
 	# Camera-space G stroke: keep ~26 screen px after Home wheel-zoom (no path rebuild).
 	_refresh_visible_supply_route_polyline_width()
 	_feed_supply_outline_batch_view()
+	# Wheel zoom does not wait for the every-6th-frame detail pass. If this notch
+	# crossed below the fill-cull threshold, un-cull every fill before this frame draws.
+	if z < MapZoomLODScript.ACCURATE_FILL_CULL_MIN_ZOOM:
+		_sync_viewport_culling(true)
 	# Do not rebuild 3520 fills on a wheel notch — LOD/counters only. Fill bucket
 	# updates happen on mapmode change / boot, not per zoom tick (Rhine chip carpet hang).
 
@@ -4590,6 +4594,16 @@ func _process(delta: float) -> void:
 	if not _left_pan_active and _left_drag_should_pan():
 		_activate_left_drag_pan_from_slop()
 	_handle_camera_input(delta)
+	# Same-frame un-cull for any zoom path that lands below the fill-cull threshold.
+	if (
+		_viewport_culling_active
+		and _get_camera_zoom() < MapZoomLODScript.ACCURATE_FILL_CULL_MIN_ZOOM
+		and (
+			province_nodes.size() >= MapZoomLODScript.ACCURATE_BOARD_CULL_THRESHOLD
+			or _is_gis_board_active()
+		)
+	):
+		_restore_fill_visibility_only()
 	# Active empty-area drag must apply; Close lock cannot snap the camera back.
 	# CLOSE-1b: first top-edge after a mid-panel Close must also stick — do not
 	# reassert GIS lock on the same frame edge-pan applied a delta (Play
@@ -17349,6 +17363,18 @@ func _get_camera_world_rect(margin_ratio: float = 0.10) -> Rect2:
 
 
 func _sync_viewport_culling(force: bool = false) -> void:
+	# Far zoom must restore fills even while Close suspend/hold would skip this pass.
+	# Otherwise a zoom-out below ACCURATE_FILL_CULL_MIN_ZOOM can leave one frame of
+	# scattered culled fragments (Play z=0.035, 06_pan_sea_end).
+	if (
+		_viewport_culling_active
+		and _get_camera_zoom() < MapZoomLODScript.ACCURATE_FILL_CULL_MIN_ZOOM
+		and (
+			province_nodes.size() >= MapZoomLODScript.ACCURATE_BOARD_CULL_THRESHOLD
+			or _is_gis_board_active()
+		)
+	):
+		_restore_fill_visibility_only()
 	if Time.get_ticks_msec() < _viewport_cull_suspend_until_msec:
 		return
 	if _viewport_cull_hold_after_close:
