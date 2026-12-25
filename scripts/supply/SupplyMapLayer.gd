@@ -92,6 +92,20 @@ func _filter_routes_to_player(plans: Array) -> Array:
 
 
 var _foreign_highlight_watch: bool = false
+var _cached_highlight_host: Node2D = null
+var _cached_map_renderer: Node = null
+var _cached_leader_ui: Node = null
+var _cached_toast_container: VBoxContainer = null
+var _toast_dirty: bool = true
+var _last_news_history_size: int = -1
+var _last_news_history_tail_body: String = ""
+var _last_toast_count: int = -1
+var _last_toast_tail_id: int = 0
+var _notice_sweep_runs: int = 0
+
+
+func register_corridor_highlight_host(host: Node2D) -> void:
+	_cached_highlight_host = host
 
 
 ## T0-1: the hang-safe G corridor in MapRenderer draws a fixed Berlin → Baden-Baden
@@ -99,8 +113,10 @@ var _foreign_highlight_watch: bool = false
 ## human player, hide that corridor overlay instead of showing a foreign beam.
 func _hide_foreign_corridor_highlight() -> void:
 	var host := _corridor_highlight_host()
-	var host_showing := host != null and host.is_visible_in_tree() and _host_has_line(host)
 	var layer_showing := _highlight_pts.size() >= 2 and _highlight_ttl > 0.0
+	if host == null and not layer_showing:
+		return
+	var host_showing := host != null and host.is_visible_in_tree() and _host_has_line(host)
 	if host != null and not host.visible and host.has_meta("eoa_t01_hidden_foreign"):
 		# Previously hidden foreign beam: restore once the beam is cleared or replaced.
 		if not _host_has_line(host) or not _corridor_is_foreign_ger_beam(host):
@@ -128,11 +144,32 @@ func _host_has_line(host: Node2D) -> bool:
 
 
 func _corridor_highlight_host() -> Node2D:
+	if _cached_highlight_host != null:
+		if is_instance_valid(_cached_highlight_host):
+			return _cached_highlight_host
+		_cached_highlight_host = null
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return null
-	var found := tree.root.find_child("SupplyRouteHighlightHost", true, false)
-	return found as Node2D if found is Node2D else null
+	# O(1) direct lookups only — never walk the full scene tree per frame.
+	if _cached_map_renderer == null or not is_instance_valid(_cached_map_renderer):
+		_cached_map_renderer = tree.get_first_node_in_group("map_renderer")
+	if _cached_map_renderer != null:
+		var mr_host := _cached_map_renderer.get_node_or_null("SupplyRouteHighlightLayer/SupplyRouteHighlightHost")
+		if mr_host is Node2D:
+			_cached_highlight_host = mr_host as Node2D
+			return _cached_highlight_host
+	var p := get_parent()
+	if p != null:
+		var sib_host := p.get_node_or_null("SupplyRouteHighlightHost")
+		if sib_host is Node2D:
+			_cached_highlight_host = sib_host as Node2D
+			return _cached_highlight_host
+	var root_host := tree.root.get_node_or_null("SupplyRouteHighlightHost")
+	if root_host is Node2D:
+		_cached_highlight_host = root_host as Node2D
+		return _cached_highlight_host
+	return null
 
 
 ## True when the shown corridor is the fixed hang-safe Berlin (710300) →
@@ -185,15 +222,48 @@ func _corridor_is_foreign_ger_beam(host: Node2D) -> bool:
 ##    and from LeaderEventUI.news_history (notification log);
 ##  - a second identical war notice ("War declared on X." / "At war with X")
 ##    stacked while the first is still visible is removed.
+func _on_toast_child_entered(_child: Node) -> void:
+	_toast_dirty = true
+
+
 func _sweep_notice_stack() -> void:
-	var tree := get_tree()
-	if tree == null or tree.root == null:
+	if _cached_leader_ui == null or not is_instance_valid(_cached_leader_ui):
+		var tree := get_tree()
+		if tree == null or tree.root == null:
+			return
+		_cached_leader_ui = tree.root.get_node_or_null("LeaderEventUI")
+		if _cached_leader_ui == null:
+			return
+	var ui := _cached_leader_ui
+	var has_hist := "news_history" in ui
+	var hist: Array = ui.get("news_history") if has_hist else []
+	var hist_size := hist.size()
+	var tail_body := ""
+	if hist_size > 0 and hist[hist_size - 1] is Dictionary:
+		tail_body = str((hist[hist_size - 1] as Dictionary).get("body", ""))
+	var box: VBoxContainer = null
+	if "_toast_container" in ui:
+		var box_v: Variant = ui.get("_toast_container")
+		if box_v is VBoxContainer and is_instance_valid(box_v):
+			box = box_v as VBoxContainer
+			if box != _cached_toast_container:
+				_cached_toast_container = box
+				_toast_dirty = true
+				if not box.child_entered_tree.is_connected(_on_toast_child_entered):
+					box.child_entered_tree.connect(_on_toast_child_entered)
+	var toast_count := box.get_child_count() if box != null else -1
+	var toast_tail_id := box.get_child(toast_count - 1).get_instance_id() if (box != null and toast_count > 0) else 0
+	if (
+		not _toast_dirty
+		and hist_size == _last_news_history_size
+		and tail_body == _last_news_history_tail_body
+		and toast_count == _last_toast_count
+		and toast_tail_id == _last_toast_tail_id
+	):
 		return
-	var ui := tree.root.get_node_or_null("LeaderEventUI")
-	if ui == null:
-		return
-	if "news_history" in ui:
-		var hist: Array = ui.get("news_history")
+	_notice_sweep_runs += 1
+	_toast_dirty = false
+	if has_hist:
 		for i in range(hist.size() - 1, -1, -1):
 			if hist[i] is Dictionary:
 				var e: Dictionary = hist[i]
@@ -201,13 +271,16 @@ func _sweep_notice_stack() -> void:
 					continue
 				if NotificationFilter.is_foreign_world_notice(str(e.get("body", ""))):
 					hist.remove_at(i)
-	if not ("_toast_container" in ui):
-		return
-	var box: Variant = ui.get("_toast_container")
-	if not (box is VBoxContainer) or not is_instance_valid(box):
+	_last_news_history_size = hist.size()
+	_last_news_history_tail_body = ""
+	if _last_news_history_size > 0 and hist[_last_news_history_size - 1] is Dictionary:
+		_last_news_history_tail_body = str((hist[_last_news_history_size - 1] as Dictionary).get("body", ""))
+	if box == null:
+		_last_toast_count = -1
+		_last_toast_tail_id = 0
 		return
 	var seen: Dictionary = {}
-	for child in (box as VBoxContainer).get_children():
+	for child in box.get_children():
 		if child == null or not is_instance_valid(child) or child.is_queued_for_deletion():
 			continue
 		var texts: PackedStringArray = []
@@ -229,6 +302,8 @@ func _sweep_notice_stack() -> void:
 			else:
 				seen[t] = true
 			break
+	_last_toast_count = box.get_child_count()
+	_last_toast_tail_id = box.get_child(_last_toast_count - 1).get_instance_id() if _last_toast_count > 0 else 0
 
 
 ## Pass 18: pulse-highlight a route path (world polyline).

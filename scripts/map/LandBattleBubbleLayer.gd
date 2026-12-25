@@ -29,6 +29,7 @@ var _last_n: int = 0
 var _view_rect: Rect2 = Rect2()
 var _cull_active: bool = false
 var _last_zoom: float = -1.0
+var _cull_redraw_count: int = 0
 
 
 func setup(centroids: Dictionary) -> void:
@@ -85,8 +86,20 @@ func sync_camera_zoom(zoom: float = -1.0) -> void:
 
 
 func cull_to_rect(world_rect: Rect2, enabled: bool = true) -> void:
+	var next_active := enabled and world_rect.size.x > 1.0 and world_rect.size.y > 1.0
+	if next_active == _cull_active:
+		if not next_active:
+			return
+		if (
+			_view_rect.position.distance_squared_to(world_rect.position) < 1.0
+			and _view_rect.size.distance_squared_to(world_rect.size) < 1.0
+		):
+			return
 	_view_rect = world_rect
-	_cull_active = enabled and world_rect.size.x > 1.0 and world_rect.size.y > 1.0
+	_cull_active = next_active
+	if _battles.is_empty():
+		return
+	_cull_redraw_count += 1
 	_sync_day_labels()
 	queue_redraw()
 

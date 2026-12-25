@@ -571,9 +571,16 @@ var _border_lod_tier_built: int = -999  # last tier used when frontiers were reb
 var _border_geom_cache: Dictionary = {}
 var _border_geom_ready: bool = false
 var _border_pid_keys: Dictionary = {}
+const _BORDER_CHAIN_MAX_SEGMENTS := 48
 var _border_line_by_key: Dictionary = {}
 var _border_kind_by_key: Dictionary = {}
+var _border_chains: Array = []
+var _border_chain_by_line: Dictionary = {}
+var _border_chain_seq: int = 0
 var _border_rebuild_pids: Array = []
+var _last_overlay_cull_pos: Vector2 = Vector2(-99999, -99999)
+var _last_overlay_cull_zoom: float = -1.0
+var _last_overlay_cull_tier: int = -999
 var _political_labels_layer: Node2D = null
 var _political_labels_rebuild_pending: bool = false
 var _region_highlight_layer: Node2D = null
@@ -4682,10 +4689,6 @@ func _sync_paused_map_draw() -> void:
 				_land_battle_bubble_layer.call("sync_camera_zoom", z)
 	else:
 		_sync_unit_counter_visibility(z)
-		_cull_border_segments(_get_camera_world_rect(0.14))
-		if _land_battle_bubble_layer != null and is_instance_valid(_land_battle_bubble_layer):
-			if _land_battle_bubble_layer.has_method("cull_to_rect"):
-				_land_battle_bubble_layer.call("cull_to_rect", _get_camera_world_rect(0.14), true)
 
 
 func _mount_peak_snow_overlay() -> void:
@@ -17367,19 +17370,31 @@ func _sync_viewport_culling(force: bool = false) -> void:
 		)
 		and not MapZoomLODScript.cull_fills_on_accurate_board(_map_lod_tier, zoom_now)
 	)
-	var overlay_rect := _get_camera_world_rect(0.14)
-	_cull_overlay_draw(overlay_rect)
+	var cam_now := get_viewport().get_camera_2d() if get_viewport() else null
+	var overlay_moved := force or _last_overlay_cull_zoom < 0.0 or _last_overlay_cull_tier != _map_lod_tier
+	if not overlay_moved and cam_now != null:
+		overlay_moved = (
+			cam_now.global_position.distance_squared_to(_last_overlay_cull_pos) > 64.0
+			or absf(zoom_now - _last_overlay_cull_zoom) > 0.008
+		)
+	var overlay_rect := _get_camera_world_rect(0.14) if overlay_moved else Rect2()
+	if overlay_moved:
+		if cam_now != null:
+			_last_overlay_cull_pos = cam_now.global_position
+		_last_overlay_cull_zoom = zoom_now
+		_last_overlay_cull_tier = _map_lod_tier
+		_cull_overlay_draw(overlay_rect)
 	if never_cull_fills:
 		if _viewport_culling_active:
 			_restore_fill_visibility_only()
-		var hold_cam2 := get_viewport().get_camera_2d() if get_viewport() else null
-		if hold_cam2 != null:
-			_last_viewport_cull_pos = hold_cam2.global_position
+		if cam_now != null:
+			_last_viewport_cull_pos = cam_now.global_position
 			_last_viewport_cull_zoom = zoom_now
-		if _political_labels_layer != null and is_instance_valid(_political_labels_layer):
-			if _political_labels_layer.has_method("sync_viewport"):
-				_political_labels_layer.call("sync_viewport", overlay_rect, true)
-		_pin_asia_end_china_label()
+		if overlay_moved:
+			if _political_labels_layer != null and is_instance_valid(_political_labels_layer):
+				if _political_labels_layer.has_method("sync_viewport"):
+					_political_labels_layer.call("sync_viewport", overlay_rect, true)
+			_pin_asia_end_china_label()
 		return
 	var use_cull := MapZoomLODScript.use_viewport_culling_for_board(_map_lod_tier, prov_count)
 	if not use_cull:
@@ -17442,6 +17457,9 @@ func _clear_viewport_culling() -> void:
 	_viewport_culling_active = false
 	_last_viewport_cull_pos = Vector2(-99999, -99999)
 	_last_viewport_cull_zoom = -1.0
+	_last_overlay_cull_pos = Vector2(-99999, -99999)
+	_last_overlay_cull_zoom = -1.0
+	_last_overlay_cull_tier = -999
 	_restore_fill_visibility_only()
 	_show_all_border_segments()
 	if _political_labels_layer != null and is_instance_valid(_political_labels_layer):
@@ -17477,16 +17495,14 @@ func _cull_border_segments(world_rect: Rect2) -> void:
 		return
 	var grown := world_rect.grow(64.0)
 	var want_internal := MapZoomLODScript.show_province_internal_borders(_map_lod_tier)
-	for child in border_layer.get_children():
-		if not (child is Line2D):
+	for chain_v in _border_chains:
+		var chain: Dictionary = chain_v
+		var seg: Line2D = chain.get("line") as Line2D
+		if seg == null or not is_instance_valid(seg):
 			continue
-		var seg := child as Line2D
-		var pts: PackedVector2Array = seg.points
-		if pts.size() < 2:
-			continue
-		var in_view := MapZoomLODScript.segment_aabb_intersects_rect(pts[0], pts[1], grown)
-		var nm := str(seg.name)
-		if nm.begins_with(PROVINCE_EDGE_PREFIX):
+		var crect: Rect2 = chain.get("rect", Rect2())
+		var in_view := grown.intersects(crect)
+		if bool(chain.get("is_internal", false)):
 			seg.visible = in_view and want_internal
 		else:
 			seg.visible = in_view
@@ -17496,12 +17512,12 @@ func _show_all_border_segments() -> void:
 	if border_layer == null or not is_instance_valid(border_layer):
 		return
 	var want_internal := MapZoomLODScript.show_province_internal_borders(_map_lod_tier)
-	for child in border_layer.get_children():
-		if not (child is Line2D):
+	for chain_v in _border_chains:
+		var chain: Dictionary = chain_v
+		var seg: Line2D = chain.get("line") as Line2D
+		if seg == null or not is_instance_valid(seg):
 			continue
-		var seg := child as Line2D
-		var nm := str(seg.name)
-		if nm.begins_with(PROVINCE_EDGE_PREFIX):
+		if bool(chain.get("is_internal", false)):
 			seg.visible = want_internal
 		else:
 			seg.visible = true
@@ -37824,6 +37840,10 @@ func _rebuild_border_geometry_cache() -> void:
 	_border_pid_keys.clear()
 	_border_line_by_key.clear()
 	_border_kind_by_key.clear()
+	_border_chains.clear()
+	_border_chain_by_line.clear()
+	_border_chain_seq = 0
+	_last_overlay_cull_zoom = -1.0
 	if border_layer != null and is_instance_valid(border_layer):
 		for child in border_layer.get_children():
 			var cname := str(child.name)
@@ -37895,16 +37915,17 @@ func _edge_kind_from_rec(rec: Dictionary) -> String:
 	return ""
 
 
+func _vertex_key(v: Vector2) -> String:
+	var step := _EDGE_KEY_PRECISION
+	return "%d,%d" % [int(roundf(v.x / step)), int(roundf(v.y / step))]
+
+
 func _reclassify_border_keys(keys: Array) -> void:
 	if border_layer == null:
 		return
 	var show_internal := MapZoomLODScript.show_province_internal_borders(_map_lod_tier)
-	var z := _get_camera_zoom()
-	var intl_w: float = MapZoomLODScript.country_border_world_width(_map_lod_tier, z)
-	var intl_a: float = MapZoomLODScript.country_border_alpha(_map_lod_tier)
-	var coast_w: float = MapZoomLODScript.coast_border_world_width(z)
-	var internal_w: float = MapZoomLODScript.province_internal_border_world_width(_map_lod_tier, z)
-	var idx := border_layer.get_child_count()
+	var changed_kinds: Dictionary = {}
+	var dirty_line_ids: Dictionary = {}
 	for key_v in keys:
 		var key := str(key_v)
 		if not _border_geom_cache.has(key):
@@ -37920,47 +37941,195 @@ func _reclassify_border_keys(keys: Array) -> void:
 				old = null
 		var old_kind := str(_border_kind_by_key.get(key, ""))
 		if kind.is_empty():
+			if old == null and old_kind.is_empty():
+				continue
+			changed_kinds[key] = ""
 			if old != null:
-				old.queue_free()
-			_border_line_by_key.erase(key)
-			_border_kind_by_key.erase(key)
+				dirty_line_ids[old.get_instance_id()] = old
 			continue
 		if old != null and old_kind == kind:
 			continue
+		changed_kinds[key] = kind
 		if old != null:
-			old.queue_free()
+			dirty_line_ids[old.get_instance_id()] = old
+	if changed_kinds.is_empty():
+		return
+
+	# Dissolve affected chains and collect their surviving sibling edges for re-chaining.
+	var rebuild_by_kind: Dictionary = {"intl": [], "coast": [], "internal": []}
+	var queued_rebuild: Dictionary = {}
+	if not dirty_line_ids.is_empty():
+		for lid in dirty_line_ids.keys():
+			var old_line: Line2D = dirty_line_ids[lid] as Line2D
+			if _border_chain_by_line.has(lid):
+				var chain_rec: Dictionary = _border_chain_by_line[lid]
+				var ckeys: Array = chain_rec.get("keys", [])
+				var ckind := str(chain_rec.get("kind", ""))
+				for ck_v in ckeys:
+					var ck := str(ck_v)
+					_border_line_by_key.erase(ck)
+					if not changed_kinds.has(ck) and not ckind.is_empty() and not queued_rebuild.has(ck):
+						queued_rebuild[ck] = true
+						(rebuild_by_kind[ckind] as Array).append(ck)
+				_border_chain_by_line.erase(lid)
+			if old_line != null and is_instance_valid(old_line):
+				old_line.queue_free()
+		var kept_chains: Array = []
+		for chain_v in _border_chains:
+			var chain: Dictionary = chain_v
+			var lid := int(chain.get("line_id", 0))
+			if not dirty_line_ids.has(lid):
+				kept_chains.append(chain)
+		_border_chains = kept_chains
+
+	for key_v in changed_kinds.keys():
+		var key := str(key_v)
+		var new_kind := str(changed_kinds[key])
+		_border_line_by_key.erase(key)
+		if new_kind.is_empty():
+			_border_kind_by_key.erase(key)
+		else:
+			_border_kind_by_key[key] = new_kind
+			if not queued_rebuild.has(key):
+				queued_rebuild[key] = true
+				(rebuild_by_kind[new_kind] as Array).append(key)
+
+	var z := _get_camera_zoom()
+	var intl_w: float = MapZoomLODScript.country_border_world_width(_map_lod_tier, z)
+	var intl_a: float = MapZoomLODScript.country_border_alpha(_map_lod_tier)
+	var coast_w: float = MapZoomLODScript.coast_border_world_width(z)
+	var internal_w: float = MapZoomLODScript.province_internal_border_world_width(_map_lod_tier, z)
+	for kind in ["intl", "coast", "internal"]:
+		var kind_keys: Array = rebuild_by_kind[kind]
+		if kind_keys.is_empty():
+			continue
+		_emit_chained_border_lines(kind, kind_keys, intl_w, intl_a, coast_w, internal_w)
+	_last_overlay_cull_zoom = -1.0
+
+
+func _emit_chained_border_lines(
+	kind: String,
+	kind_keys: Array,
+	intl_w: float,
+	intl_a: float,
+	coast_w: float,
+	internal_w: float,
+) -> void:
+	# Build vertex adjacency for connected-segment chaining of same-kind edges.
+	var adj: Dictionary = {}
+	var edge_va: Dictionary = {}
+	var edge_vb: Dictionary = {}
+	for key_v in kind_keys:
+		var key := str(key_v)
+		var rec: Dictionary = _border_geom_cache[key]
 		var a: Vector2 = rec.get("a", Vector2.ZERO)
 		var b: Vector2 = rec.get("b", Vector2.ZERO)
-		var seg := Line2D.new()
-		match kind:
-			"intl":
-				seg.name = COUNTRY_FRONTIER_PREFIX + str(idx)
-				var use_color := COUNTRY_BORDER_COLOR
-				use_color.a = intl_a
-				seg.default_color = use_color
-				seg.width = intl_w
-				seg.z_index = 2
-			"coast":
-				seg.name = COAST_FRONTIER_PREFIX + str(idx)
-				seg.default_color = COAST_BORDER_COLOR
-				seg.width = coast_w
-				seg.z_index = 1
-			_:
-				seg.name = PROVINCE_EDGE_PREFIX + str(idx)
-				seg.default_color = PROVINCE_INTERNAL_BORDER_COLOR
-				seg.width = internal_w
-				seg.z_index = 0
-		seg.points = PackedVector2Array([a, b])
-		seg.antialiased = true
-		seg.joint_mode = Line2D.LINE_JOINT_ROUND
-		seg.begin_cap_mode = Line2D.LINE_CAP_ROUND
-		seg.end_cap_mode = Line2D.LINE_CAP_ROUND
-		seg.set_meta("eoa_edge_key", key)
-		seg.set_meta("eoa_edge_kind", kind)
-		border_layer.add_child(seg)
-		_border_line_by_key[key] = seg
-		_border_kind_by_key[key] = kind
-		idx += 1
+		var va := _vertex_key(a)
+		var vb := _vertex_key(b)
+		edge_va[key] = va
+		edge_vb[key] = vb
+		if not adj.has(va):
+			adj[va] = []
+		(adj[va] as Array).append(key)
+		if vb != va:
+			if not adj.has(vb):
+				adj[vb] = []
+			(adj[vb] as Array).append(key)
+
+	var used: Dictionary = {}
+	var start_verts: Array = []
+	var loop_verts: Array = []
+	for vk in adj.keys():
+		if (adj[vk] as Array).size() != 2:
+			start_verts.append(vk)
+		else:
+			loop_verts.append(vk)
+
+	for pass_verts in [start_verts, loop_verts]:
+		for vk_v in pass_verts:
+			var start_vk := str(vk_v)
+			var inc: Array = adj[start_vk]
+			for first_ek_v in inc:
+				var ek := str(first_ek_v)
+				if used.has(ek):
+					continue
+				var pts := PackedVector2Array()
+				var ckeys: Array = []
+				var cur_vk := start_vk
+				var rec0: Dictionary = _border_geom_cache[ek]
+				var p_start: Vector2 = rec0.get("a", Vector2.ZERO) if str(edge_va[ek]) == cur_vk else rec0.get("b", Vector2.ZERO)
+				pts.append(p_start)
+				var min_x := p_start.x
+				var max_x := p_start.x
+				var min_y := p_start.y
+				var max_y := p_start.y
+				while not ek.is_empty() and ckeys.size() < _BORDER_CHAIN_MAX_SEGMENTS:
+					used[ek] = true
+					ckeys.append(ek)
+					var rec: Dictionary = _border_geom_cache[ek]
+					var next_vk: String
+					var p_next: Vector2
+					if str(edge_va[ek]) == cur_vk:
+						next_vk = str(edge_vb[ek])
+						p_next = rec.get("b", Vector2.ZERO)
+					else:
+						next_vk = str(edge_va[ek])
+						p_next = rec.get("a", Vector2.ZERO)
+					pts.append(p_next)
+					min_x = minf(min_x, p_next.x)
+					max_x = maxf(max_x, p_next.x)
+					min_y = minf(min_y, p_next.y)
+					max_y = maxf(max_y, p_next.y)
+					cur_vk = next_vk
+					var next_ek := ""
+					var next_inc: Array = adj.get(cur_vk, [])
+					for cand_v in next_inc:
+						var cand := str(cand_v)
+						if not used.has(cand):
+							next_ek = cand
+							break
+					ek = next_ek
+				var seg := Line2D.new()
+				match kind:
+					"intl":
+						seg.name = COUNTRY_FRONTIER_PREFIX + str(_border_chain_seq)
+						var use_color := COUNTRY_BORDER_COLOR
+						use_color.a = intl_a
+						seg.default_color = use_color
+						seg.width = intl_w
+						seg.z_index = 2
+					"coast":
+						seg.name = COAST_FRONTIER_PREFIX + str(_border_chain_seq)
+						seg.default_color = COAST_BORDER_COLOR
+						seg.width = coast_w
+						seg.z_index = 1
+					_:
+						seg.name = PROVINCE_EDGE_PREFIX + str(_border_chain_seq)
+						seg.default_color = PROVINCE_INTERNAL_BORDER_COLOR
+						seg.width = internal_w
+						seg.z_index = 0
+				_border_chain_seq += 1
+				seg.points = pts
+				seg.antialiased = true
+				seg.joint_mode = Line2D.LINE_JOINT_ROUND
+				seg.begin_cap_mode = Line2D.LINE_CAP_ROUND
+				seg.end_cap_mode = Line2D.LINE_CAP_ROUND
+				seg.set_meta("eoa_edge_kind", kind)
+				border_layer.add_child(seg)
+				var lid := seg.get_instance_id()
+				var crect := Rect2(min_x, min_y, maxf(1.0, max_x - min_x), maxf(1.0, max_y - min_y))
+				var chain_rec := {
+					"line": seg,
+					"line_id": lid,
+					"kind": kind,
+					"is_internal": kind == "internal",
+					"rect": crect,
+					"keys": ckeys,
+				}
+				_border_chains.append(chain_rec)
+				_border_chain_by_line[lid] = chain_rec
+				for ck_v in ckeys:
+					_border_line_by_key[str(ck_v)] = seg
 
 
 func _live_owner_tag(province_id: int) -> String:
