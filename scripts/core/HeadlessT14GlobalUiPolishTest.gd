@@ -1,7 +1,7 @@
 extends SceneTree
 
-## T1-4: 10% Opening Posture & Stab/War bump, glyph/theme cleanup,
-## Leaders & Province tidy.
+## T1-4: 10% Opening Posture, Stab/War/resource ~15–20% vs 81206a82,
+## HUD-relative top-edge pan, glyph/theme cleanup, Leaders & Province tidy.
 ##
 ## Does not load WorldMap / 3520 polygons.
 ##
@@ -34,9 +34,18 @@ const UI_SCAN_PATHS: PackedStringArray = [
 	"res://scripts/production/DesignManager.gd",
 ]
 const SRC_RENDERER := "res://scripts/map/MapRenderer.gd"
+const SRC_INPUT := "res://scripts/map/MapViewInput.gd"
+const K4_SIZE := Vector2i(3840, 2160)
+const HUD_H_WIDE := 52.0
+const BASE_PILL := Vector2(74.0, 26.0)
+const BASE_PILL_COMPACT := Vector2(70.0, 26.0)
+const BASE_PILL_FONT := 11.0
+const BASE_RES_ICON := 16.0
 
 var _failures: int = 0
 var _leaders: Control = null
+var _bar: Control = null
+var _ui: CanvasLayer = null
 
 
 func _init() -> void:
@@ -88,6 +97,8 @@ func _run() -> void:
 			(root as Window).gui_embed_subwindows = true
 	_test_source_needles()
 	_test_no_tofu_in_ui_strings()
+	_test_edge_pan_hud_strip()
+	await _test_top_bar_rc4b_layout()
 	await _test_province_panel()
 	await _test_leaders_panel()
 	_cleanup()
@@ -102,12 +113,23 @@ func _test_source_needles() -> void:
 	else:
 		_pass("Opening Posture modal is ~10% larger (572 / title 20)")
 	var bar := _read("res://scripts/ui/TopInfoBar.gd")
-	if "Vector2(81.0, 29.0)" not in bar:
-		_fail("Stab/War pill size was not bumped to 81x29")
-	elif 'add_theme_font_size_override("font_size", 12)' not in bar:
-		_fail("Stab/War pill font was not bumped to 12")
+	if "STAB_WAR_PILL_SIZE := Vector2(87.0, 31.0)" not in bar:
+		_fail("Stab/War pill size was not bumped to 87x31 (~18% vs 74x26)")
+	elif "STAB_WAR_FONT_SIZE := 13" not in bar:
+		_fail("Stab/War pill font was not bumped to 13 (~18% vs 11)")
+	elif "RESOURCE_ICON_PX := 19" not in bar:
+		_fail("resource icons were not bumped to 19px (~19% vs 16)")
+	elif "RESOURCE_FONT_COMPACT := 14" not in bar or "RESOURCE_FONT_WIDE := 15" not in bar:
+		_fail("resource number fonts were not bumped to 14/15 (~17% vs 12/13)")
 	else:
-		_pass("Stab/War indicator containers and text are ~10% larger")
+		_pass("Stab/War + resource icons/numbers are ~15–20% larger than 81206a82")
+	var inp := _read(SRC_INPUT)
+	if "live_top_hud_bottom_viewport_px" not in inp or "north_origin_y" not in inp:
+		_fail("MapViewInput missing HUD-relative north edge-pan origin")
+	elif "edge_pan_strip_px" not in inp or "EDGE_PAN_REF_WIDTH" not in inp:
+		_fail("MapViewInput missing resolution-scaled edge-pan strip helpers")
+	else:
+		_pass("north edge-pan strip is HUD-bottom-relative and resolution-scaled")
 	var theme := _read("res://scripts/ui/RetrowaveTheme.gd")
 	if "progress_bar_fill.png" in theme or "progress_bar_frame.png" in theme:
 		_fail("RetrowaveTheme still uses tan stipple progress textures")
@@ -174,6 +196,289 @@ func _test_no_tofu_in_ui_strings() -> void:
 		_fail("raw tofu emoji still in UI strings: %s" % ", ".join(hits))
 	else:
 		_pass("no 📡/🔬/🔧/🔒 tofu codepoints remain in scanned UI strings")
+
+
+func _test_edge_pan_hud_strip() -> void:
+	var sz := Vector2(float(PLAY_SIZE.x), float(PLAY_SIZE.y))
+	var strip: float = MapViewInput.EDGE_PAN_SCREEN_PX
+	var right_strip: float = MapViewInput.EDGE_PAN_RIGHT_SCREEN_PX
+	if not is_equal_approx(MapViewInput.edge_pan_strip_px(sz), strip):
+		_fail("1280×800 north/left/bottom strip must stay %.1f px (got %.2f)" % [
+			strip, MapViewInput.edge_pan_strip_px(sz)
+		])
+		return
+	if not is_equal_approx(MapViewInput.edge_pan_right_strip_px(sz), right_strip):
+		_fail("1280×800 right strip must stay %.1f px" % right_strip)
+		return
+	var y0: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(640.0, 0.0), sz, false, true, true)
+	if y0.y >= 0.0:
+		_fail("default north origin 0 must still pan at y=0 (Edge-1 / UI-1)")
+		return
+	var hud: float = HUD_H_WIDE
+	var behind: Vector2 = MapViewInput.edge_pan_direction_at(
+		Vector2(640.0, 0.0), sz, false, true, true, false, false, hud
+	)
+	if behind.y < 0.0:
+		_fail("y=0 behind the HUD must not north-pan once origin is HUD bottom")
+		return
+	var below_hud: Vector2 = MapViewInput.edge_pan_direction_at(
+		Vector2(640.0, hud + 1.0), sz, false, true, true, false, false, hud
+	)
+	if below_hud.y >= 0.0:
+		_fail("strip right below HUD (y=%.1f) must pan north" % (hud + 1.0))
+		return
+	var topbar_exempt: Vector2 = MapViewInput.edge_pan_direction_at(
+		Vector2(640.0, hud + 1.0), sz, true, true, true, true, false, hud
+	)
+	if topbar_exempt.y >= 0.0:
+		_fail("TopInfoBar hover in the HUD-bottom strip must still pan north")
+		return
+	var past: Vector2 = MapViewInput.edge_pan_direction_at(
+		Vector2(640.0, hud + strip + 4.0), sz, false, true, true, false, false, hud
+	)
+	if past.y < 0.0:
+		_fail("below the HUD north strip must not pan north")
+		return
+	var left: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(1.0, 400.0), sz, false, true, true)
+	var bottom: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(640.0, 799.0), sz, false, true, true)
+	var right: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(1279.0, 400.0), sz, false, true, true)
+	if left.x >= 0.0 or bottom.y <= 0.0 or right.x <= 0.0:
+		_fail("1280×800 left/bottom/right rims must pan (l=%s b=%s r=%s)" % [left, bottom, right])
+		return
+	var interior: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(640.0, 400.0), sz, false, true, true)
+	if interior != Vector2.ZERO:
+		_fail("1280×800 interior must not pan")
+		return
+	var k4 := Vector2(float(K4_SIZE.x), float(K4_SIZE.y))
+	var scale4: float = MapViewInput.edge_pan_resolution_scale(k4)
+	if scale4 < 2.5 or scale4 > 3.1:
+		_fail("4K edge-pan scale want ~2.7 got %.3f" % scale4)
+		return
+	var strip4: float = MapViewInput.edge_pan_strip_px(k4)
+	var right4: float = MapViewInput.edge_pan_right_strip_px(k4)
+	if strip4 < strip * 2.5 or right4 < right_strip * 2.5:
+		_fail("4K strips not scaled (north/left/bottom=%.1f right=%.1f)" % [strip4, right4])
+		return
+	var n4: Vector2 = MapViewInput.edge_pan_direction_at(
+		Vector2(1920.0, hud + 1.0), k4, false, true, true, false, false, hud
+	)
+	if n4.y >= 0.0:
+		_fail("4K HUD-bottom strip must pan north")
+		return
+	var l4: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(1.0, 1080.0), k4, false, true, true)
+	var b4: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(1920.0, float(K4_SIZE.y) - 1.0), k4, false, true, true)
+	var r4: Vector2 = MapViewInput.edge_pan_direction_at(Vector2(float(K4_SIZE.x) - 1.0, 1080.0), k4, false, true, true)
+	if l4.x >= 0.0 or b4.y <= 0.0 or r4.x <= 0.0:
+		_fail("4K left/bottom/right rims must pan (l=%s b=%s r=%s)" % [l4, b4, r4])
+		return
+	var mid4: Vector2 = MapViewInput.edge_pan_direction_at(
+		Vector2(1920.0, hud + strip4 + 8.0), k4, false, true, true, false, false, hud
+	)
+	if mid4 != Vector2.ZERO:
+		_fail("4K interior below HUD strip must not pan")
+		return
+	_pass(
+		"HUD-bottom north strip pans at 1280×800 + 4K; L/B=%.1f R=%.1f (4K ×%.2f)"
+		% [strip, right_strip, scale4]
+	)
+
+
+func _test_top_bar_rc4b_layout() -> void:
+	_ui = CanvasLayer.new()
+	_ui.name = "UILayerT14"
+	_ui.layer = 110
+	root.add_child(_ui)
+	var packed: PackedScene = load("res://scenes/ui/TopInfoBar.tscn") as PackedScene
+	if packed == null:
+		_fail("TopInfoBar.tscn missing")
+		return
+	var inst: Node = packed.instantiate()
+	if inst == null or not (inst is Control):
+		_fail("TopInfoBar instantiate failed")
+		return
+	_bar = inst as Control
+	_bar.name = "TopInfoBar"
+	if "player_country_tag" in _bar:
+		_bar.set("player_country_tag", "GER")
+	_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_bar.offset_left = 0.0
+	_bar.offset_top = 0.0
+	_bar.offset_right = 0.0
+	_bar.offset_bottom = HUD_H_WIDE
+	_ui.add_child(_bar)
+	_host_search_stub()
+	await _flush()
+	if _bar.has_method("_apply_responsive_layout"):
+		_bar.call("_apply_responsive_layout")
+	await _flush()
+	_assert_stab_war_resource_sizes("1280")
+	_assert_top_bar_no_clip_or_overlap("1280")
+	var hud_h: float = HUD_H_WIDE
+	if _bar.has_method("get_bar_height"):
+		hud_h = float(_bar.call("get_bar_height"))
+	if hud_h < 40.0:
+		_fail("live TopInfoBar height %.1f too small for HUD-relative north strip" % hud_h)
+	else:
+		var live_origin: float = MapViewInput.live_top_hud_bottom_viewport_px(root)
+		if live_origin < hud_h - 2.0:
+			_fail("live HUD bottom %.1f != bar height %.1f" % [live_origin, hud_h])
+		else:
+			var dir: Vector2 = MapViewInput.edge_pan_direction_at(
+				Vector2(640.0, live_origin + 1.0),
+				Vector2(float(PLAY_SIZE.x), float(PLAY_SIZE.y)),
+				false, true, true, false, false, live_origin
+			)
+			if dir.y >= 0.0:
+				_fail("live HUD-bottom strip did not pan north (origin=%.1f)" % live_origin)
+			else:
+				_pass("live TopInfoBar bottom %.1f px feeds north-pan strip" % live_origin)
+	# 4K-scaled layout: same chrome, wide viewport (resources use 15px font / 19px icons).
+	DisplayServer.window_set_size(K4_SIZE)
+	if root != null:
+		root.size = K4_SIZE
+	_bar.set_meta("eoa_layout_vp_w", float(K4_SIZE.x))
+	_bar.size = Vector2(float(K4_SIZE.x), HUD_H_WIDE)
+	if _bar.has_method("_apply_responsive_layout"):
+		_bar.call("_apply_responsive_layout")
+	await _flush()
+	_assert_stab_war_resource_sizes("4K")
+	_assert_top_bar_no_clip_or_overlap("4K")
+	DisplayServer.window_set_size(PLAY_SIZE)
+	if root != null:
+		root.size = PLAY_SIZE
+	_bar.queue_free()
+	_bar = null
+	if _ui != null and is_instance_valid(_ui):
+		_ui.queue_free()
+		_ui = null
+
+
+func _host_search_stub() -> void:
+	var search := HBoxContainer.new()
+	search.name = "MapProvinceSearch"
+	search.custom_minimum_size = Vector2(308, 32)
+	search.size_flags_horizontal = Control.SIZE_SHRINK_END
+	var line := LineEdit.new()
+	line.name = "SearchLineEdit"
+	line.custom_minimum_size = Vector2(240, 28)
+	line.placeholder_text = "Search"
+	var go := Button.new()
+	go.name = "SearchGoButton"
+	go.text = "Go"
+	go.custom_minimum_size = Vector2(44, 28)
+	search.add_child(line)
+	search.add_child(go)
+	if _bar != null and _bar.has_method("host_map_search_chrome"):
+		_bar.call("host_map_search_chrome", search)
+
+
+func _assert_stab_war_resource_sizes(label: String) -> void:
+	if _bar == null:
+		_fail("%s TopInfoBar missing" % label)
+		return
+	var stab := _bar.find_child("StabilityPill", true, false) as Control
+	var war := _bar.find_child("WarSupportPill", true, false) as Control
+	if stab == null or war == null:
+		_fail("%s Stab/War pills missing" % label)
+		return
+	var min_w: float = stab.custom_minimum_size.x
+	var min_h: float = stab.custom_minimum_size.y
+	var pill_w: float = maxf(min_w, stab.size.x)
+	var pill_h: float = maxf(min_h, stab.size.y)
+	var base_pill: Vector2 = BASE_PILL_COMPACT if label == "1280" else BASE_PILL
+	var grow_w: float = min_w / base_pill.x
+	var grow_h: float = min_h / base_pill.y
+	if grow_w < 1.14 or grow_w > 1.22 or grow_h < 1.14 or grow_h > 1.25:
+		_fail("%s Stab pill min %.0fx%.0f is not ~15–20%% over %.0fx%.0f (×%.2f ×%.2f)" % [
+			label, min_w, min_h, base_pill.x, base_pill.y, grow_w, grow_h
+		])
+		return
+	if pill_w + 0.5 < min_w or pill_h + 0.5 < min_h:
+		_fail("%s Stab pill clipped (size=%.0fx%.0f min=%.0fx%.0f)" % [label, pill_w, pill_h, min_w, min_h])
+		return
+	if war.custom_minimum_size.x < min_w - 0.5 or war.custom_minimum_size.y < min_h - 0.5:
+		_fail("%s War pill min %s != Stab min %.0fx%.0f" % [label, str(war.custom_minimum_size), min_w, min_h])
+		return
+	var prefix := stab.find_child("PrefixLabel", true, false) as Label
+	var font_n := 0
+	if prefix != null:
+		font_n = prefix.get_theme_font_size("font_size")
+	var font_grow := float(font_n) / BASE_PILL_FONT
+	if font_n != 13 or font_grow < 1.15:
+		_fail("%s Stab/War font %d is not 13 (~18%% over 11)" % [label, font_n])
+		return
+	var steel := _bar.find_child("SteelLabel", true, false) as Label
+	if steel == null:
+		_fail("%s SteelLabel missing" % label)
+		return
+	var rf := steel.get_theme_font_size("font_size")
+	var want_rf := 15 if label == "4K" else 14
+	if rf != want_rf:
+		_fail("%s resource font %d want %d (~15–20%% over 12/13)" % [label, rf, want_rf])
+		return
+	var icon := _find_resource_icon(steel)
+	if icon == null:
+		_fail("%s resource icon missing" % label)
+		return
+	var iw: float = maxf(icon.custom_minimum_size.x, icon.size.x)
+	var icon_grow: float = iw / BASE_RES_ICON
+	if iw < 18.5 or icon_grow < 1.14 or icon_grow > 1.30:
+		_fail("%s resource icon %.1fpx is not ~15–20%% over 16 (×%.2f)" % [label, iw, icon_grow])
+		return
+	_pass(
+		"%s Stab/War %.0fx%.0f font %d (×%.2f vs %.0fx%.0f/11); resources font %d icon %.0f (×%.2f vs 16)"
+		% [label, pill_w, pill_h, font_n, grow_w, base_pill.x, base_pill.y, rf, iw, icon_grow]
+	)
+
+
+func _find_resource_icon(lab: Label) -> TextureRect:
+	if lab == null or lab.get_parent() == null:
+		return null
+	return lab.get_parent().get_node_or_null("Icon_%s" % lab.name) as TextureRect
+
+
+func _assert_top_bar_no_clip_or_overlap(label: String) -> void:
+	if _bar == null:
+		return
+	var stats := _bar.find_child("NationalStatsContainer", true, false) as Control
+	var center := _bar.get_node_or_null("ContentRow/CenterContainer") as Control
+	var search := _bar.find_child("MapProvinceSearch", true, false) as Control
+	var resources := _bar.get_node_or_null("ContentRow/RightContainer/ResourcesContainer") as Control
+	var pairs: Array[Array] = [
+		[stats, center, "Stab/War vs center nav"],
+		[center, search, "center nav vs search"],
+		[search, resources, "search vs resources"],
+		[stats, search, "Stab/War vs search"],
+		[center, resources, "center nav vs resources"],
+	]
+	for row in pairs:
+		var a: Control = row[0] as Control
+		var b: Control = row[1] as Control
+		var what := str(row[2])
+		if a == null or b == null or not a.visible or not b.visible:
+			continue
+		if _rects_overlap(a.get_global_rect(), b.get_global_rect()):
+			_fail("%s overlap: %s (%s vs %s)" % [
+				label, what, str(a.get_global_rect()), str(b.get_global_rect())
+			])
+	var vp_w := float(PLAY_SIZE.x)
+	if label == "4K":
+		vp_w = float(K4_SIZE.x)
+	for ctrl_v in [stats, center, search, resources]:
+		var c: Control = ctrl_v as Control
+		if c == null or not c.visible:
+			continue
+		var r: Rect2 = c.get_global_rect()
+		if r.position.x < -1.0 or r.end.x > vp_w + 2.0:
+			_fail("%s %s clipped (rect=%s vp=%.0f)" % [label, c.name, str(r), vp_w])
+		if c.clip_contents and (c == stats or c == resources):
+			_fail("%s %s clip_contents=true would crop Stab/War or resources" % [label, c.name])
+	_pass("%s Stab/War + resources do not clip or overlap nav/search" % label)
+
+
+func _rects_overlap(a: Rect2, b: Rect2, eps: float = 1.0) -> bool:
+	var hit: Rect2 = a.intersection(b)
+	return hit.size.x > eps and hit.size.y > eps
 
 
 func _test_province_panel() -> void:
@@ -358,3 +663,9 @@ func _cleanup() -> void:
 	if _leaders != null and is_instance_valid(_leaders):
 		_leaders.queue_free()
 		_leaders = null
+	if _bar != null and is_instance_valid(_bar):
+		_bar.queue_free()
+		_bar = null
+	if _ui != null and is_instance_valid(_ui):
+		_ui.queue_free()
+		_ui = null
