@@ -152,7 +152,10 @@ static func fill_into(parent: Node) -> Control:
 	hint.name = "NotificationSettingsHint"
 	hint.text = "Default toast time is 12 seconds (doubled). Open Menu → Notification Log for missed items."
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.add_theme_font_size_override("font_size", 11)
+	if typeof(UiTextScale) != TYPE_NIL:
+		hint.add_theme_font_size_override("font_size", UiTextScale.secondary_px(14))
+	else:
+		hint.add_theme_font_size_override("font_size", 14)
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		hint.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 	block.add_child(hint)

@@ -113,9 +113,12 @@ static func _place_march_hint(search: Node, vp: Rect2) -> void:
 		if r.position.x < 520.0 and r.position.y < TOP_HUD_BAND:
 			min_y = maxf(min_y, r.end.y + GAP)
 	var x := 18.0
+	x = maxf(x, _info_panel_right(avoid_root) + GAP)
 	var y := min_y
 	if y + size.y > vp.size.y - GAP:
 		y = maxf(MIN_Y, vp.size.y - GAP - size.y)
+	if x + size.x > vp.size.x - GAP:
+		size.x = maxf(160.0, vp.size.x - GAP - x)
 	march.position = Vector2(x, y)
 	march.size = size
 	march.custom_minimum_size = Vector2(size.x, size.y)
@@ -151,6 +154,7 @@ static func _place_tip_strip(search: Node, vp: Rect2) -> void:
 		if r.position.x < 520.0 and r.position.y < TOP_HUD_BAND:
 			min_y = maxf(min_y, r.end.y + GAP)
 	var x := 220.0
+	x = maxf(x, _info_panel_right(avoid_root) + GAP)
 	if x + size.x > vp.size.x - GAP:
 		size.x = maxf(280.0, vp.size.x - GAP - x)
 	var y := min_y
@@ -231,6 +235,7 @@ static func _place_chip(chip: Control, search: Node) -> void:
 		if r.position.x < 640.0 and r.position.y < TOP_HUD_BAND + 80.0:
 			min_y = maxf(min_y, r.end.y + GAP)
 	var x := 18.0
+	x = maxf(x, _info_panel_right(avoid_root) + GAP)
 	if x + size.x > vp.size.x - GAP:
 		x = maxf(GAP, vp.size.x - GAP - size.x)
 	var y := maxf(min_y, MIN_Y)
@@ -239,6 +244,18 @@ static func _place_chip(chip: Control, search: Node) -> void:
 	if is_equal_approx(pos.x, x) and is_equal_approx(pos.y, y):
 		return
 	chip.position = Vector2(x, y)
+
+
+static func _info_panel_right(search: Node) -> float:
+	if search == null:
+		return 0.0
+	var panel := _find_named(search, "InfoPanel") as Control
+	if panel == null or not panel.is_visible_in_tree():
+		return 0.0
+	var box := panel.get_global_rect()
+	if box.size.x < 8.0 or box.size.y < 8.0:
+		return 0.0
+	return box.end.x
 
 
 static func _append_named_rect(root: Node, node_name: String, out_rects: Array[Rect2]) -> void:

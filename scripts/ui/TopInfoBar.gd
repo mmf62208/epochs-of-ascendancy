@@ -3232,6 +3232,7 @@ func _instance_command_center_now(refresh_list: bool = true) -> void:
 func _attach_ui_text_scale_to_menu(menu: Node) -> void:
 	if menu == null or not is_instance_valid(menu):
 		return
+	UiScaleSettings.attach_to_command_center(menu)
 	UiTextScale.attach_to_command_center(menu)
 
 
