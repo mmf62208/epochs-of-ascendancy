@@ -17363,6 +17363,17 @@ func _get_camera_world_rect(margin_ratio: float = 0.10) -> Rect2:
 
 
 func _sync_viewport_culling(force: bool = false) -> void:
+	# P0 (m1-rc5 Swiss-cheese Europe): Inspector/unit-card Close arms
+	# _viewport_cull_suspend_until_msec + _viewport_cull_hold_after_close, and the hold only
+	# releases on a pan > 500 world units. Close does not restore fills, so a close-zoom cull
+	# survived zooming back out to mid zoom (z >= 0.65) and left hundreds of on-screen European
+	# fills hidden. While Close suspend/hold would skip the cull pass, keep every fill painted
+	# (the hold's documented intent). Normal viewport fill culling is unchanged otherwise.
+	if _viewport_culling_active and (
+		Time.get_ticks_msec() < _viewport_cull_suspend_until_msec
+		or _viewport_cull_hold_after_close
+	):
+		_restore_fill_visibility_only()
 	# Far zoom must restore fills even while Close suspend/hold would skip this pass.
 	# Otherwise a zoom-out below ACCURATE_FILL_CULL_MIN_ZOOM can leave one frame of
 	# scattered culled fragments (Play z=0.035, 06_pan_sea_end).
