@@ -4,11 +4,11 @@
 #
 # Usage (from repo root):
 #   tools/eoa_full_test_gates.sh
-#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout, dr4 nation hints, dr4 focus tidy, dad build, jap guide, ita guide, history briefing, opening decisions 4b, 4c walkthrough, b4 dark gaps, notification log, province construction, m1 rc2 ui polish, t0-4 agents/province panel, t0-3 map render clamp, t1-4 global ui polish, t0-2 ui input z-order, t0-5 unit cards / march / supply, t1-2 production/shipyard ui, t1-3 alerts/tech/diplo, t1-5 agents caps/tech missions, t1-1 starting ports/airfields, ui scale/readability
+#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout, dr4 nation hints, dr4 focus tidy, dad build, jap guide, ita guide, history briefing, opening decisions 4b, 4c walkthrough, b4 dark gaps, notification log, province construction, m1 rc2 ui polish, t0-4 agents/province panel, t0-3 map render clamp, t1-4 global ui polish, t0-2 ui input z-order, t0-5 unit cards / march / supply, t1-2 production/shipyard ui, t1-3 alerts/tech/diplo, t1-5 agents caps/tech missions, t1-1 starting ports/airfields, ui scale/readability, rc5 panel tooltip ux
 #   tools/eoa_full_test_gates.sh --with-perf  # also map-tick perf sample
 #   tools/eoa_full_test_gates.sh --log DIR    # write logs under DIR (plus eoa-gates-step-timings.json)
 #
-# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (DR2-FU-10: cases a–f share one Godot process and free OrderCommandPanel between cases, so each case still opens a fresh panel; case g stays its own process for DesignManager cache invalidation with no panel; warm add_child budget is 620ms — typical 406–451 and loaded 510 pass, 1.5× typical high 676 fails; nothing moved out of --quick), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessRttInputLockup1Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest, then HeadlessDr3SupplyReadoutTest, then HeadlessDr4NationHintsTest, then HeadlessDr4FocusTidyTest, then HeadlessDadBuild1Test, then HeadlessJapGuide1Test, then HeadlessItaGuide1Test, then HeadlessHistoryBriefing1Test, then HeadlessOpeningDecisions4bTest, then HeadlessFirstSessionWalkthrough4cTest, then HeadlessB4DarkGaps1Test, then HeadlessNotificationLog1Test, then HeadlessProvinceConstruction1Test, then HeadlessM1Rc2UiPolishTest, then HeadlessT04AgentsProvincePanelTest, then HeadlessT03MapRenderClampTest, then HeadlessT14GlobalUiPolishTest, then HeadlessT02UiInputZOrderTest, then HeadlessT05UnitCardMarchSupplyTest, then HeadlessT12ProductionShipyardUiTest, then HeadlessT13AlertsTechDiploTest, then HeadlessT15AgentsCapsTechMissionsTest, then HeadlessT11StartingPortsAirfieldsTest, then HeadlessUiScaleReadabilityTest.
+# --quick launches HeadlessGarrison1Test, HeadlessAiWar1Test, HeadlessCl1SiegeHold1Test, HeadlessInkTooltips0Test, HeadlessCampaignSave1Test, HeadlessAutosave1Test, HeadlessOrdersPerf1Test (DR2-FU-10: cases a–f share one Godot process and free OrderCommandPanel between cases, so each case still opens a fresh panel; case g stays its own process for DesignManager cache invalidation with no panel; warm add_child budget is 620ms — typical 406–451 and loaded 510 pass, 1.5× typical high 676 fails; nothing moved out of --quick), HeadlessRttSmallfix1Test, HeadlessRttReset2Test, HeadlessRttInputLockup1Test, HeadlessAudio1Test, HeadlessAudio2Test, HeadlessStabilityJustice1Test, HeadlessVictoryPaths1Test, HeadlessSettingsToggles1Test, HeadlessFirst20P2StripPressTest, then FIRST20-UX-WAR Open fight / Justify / March, then HeadlessSearchHotkey1Test (r1 isolation + r2 click-focus / RtT AAR + r3 inspector-open / first-SOV click), then HeadlessTutorial1Test, then HeadlessAiProd1Test, then HeadlessDr1MenuLoadTest, HeadlessDr1EscTest, HeadlessDr1TitleTest, then HeadlessDr2AttackReadoutTest, then HeadlessDr3SupplyReadoutTest, then HeadlessDr4NationHintsTest, then HeadlessDr4FocusTidyTest, then HeadlessDadBuild1Test, then HeadlessJapGuide1Test, then HeadlessItaGuide1Test, then HeadlessHistoryBriefing1Test, then HeadlessOpeningDecisions4bTest, then HeadlessFirstSessionWalkthrough4cTest, then HeadlessB4DarkGaps1Test, then HeadlessNotificationLog1Test, then HeadlessProvinceConstruction1Test, then HeadlessM1Rc2UiPolishTest, then HeadlessT04AgentsProvincePanelTest, then HeadlessT03MapRenderClampTest, then HeadlessT14GlobalUiPolishTest, then HeadlessT02UiInputZOrderTest, then HeadlessT05UnitCardMarchSupplyTest, then HeadlessT12ProductionShipyardUiTest, then HeadlessT13AlertsTechDiploTest, then HeadlessT15AgentsCapsTechMissionsTest, then HeadlessT11StartingPortsAirfieldsTest, then HeadlessUiScaleReadabilityTest, then HeadlessRc5PanelTooltipUxTest.
 # DR2-FU-10 moved nothing out of --quick. test_eng_map_finish2.test_map_integrity_not_up still runs here; its invalid-polygon assert scans only the ids it checks (same predicate; full-board scan remains the default of count_invalid_polygons). The full gate (no --quick) still does not launch HeadlessOrdersPerf1Test or HeadlessGarrison1Test.
 # Full path (no --quick) runs full_board_invalid_polygons before Godot: count_invalid_polygons on the whole board (no only_ids), ceiling 58. That step is not in --quick. A higher count fails; a lower count warns and the step still passes.
 # Full path also runs launch_campaign_save1_identity (MW200 SaveStateHash identity + 60-day twin).
@@ -1229,6 +1229,24 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_rc5_panel_tooltip_ux bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . --resolution 1280x800 \
+        -s res://scripts/core/HeadlessRc5PanelTooltipUxTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_rc5_panel_tooltip_ux SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessRc5PanelTooltipUxTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_rc5_panel_tooltip_ux missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
   fi
   if [[ "$FAILED" -eq 0 ]]; then
     log "ALL PASSED (quick)"
@@ -2097,6 +2115,25 @@ else
     fi
     if ! grep -q "HeadlessUiScaleReadabilityTest: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_ui_scale_readability missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_rc5_panel_tooltip_ux bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . --resolution 1280x800 \
+      -s res://scripts/core/HeadlessRc5PanelTooltipUxTest.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_rc5_panel_tooltip_ux SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessRc5PanelTooltipUxTest: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_rc5_panel_tooltip_ux missing RESULT=PASS"
       exit 1
     fi
     exit "$code"

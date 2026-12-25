@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-rc5. Panel tooltip anchor, shared scrollbars, Agents UX, inline Leader assignment
+
+`HeadlessRc5PanelTooltipUxTest` covers four tightly coupled 4K playtest fixes: (1) global tooltip placement never spawns at `(0, 0)` over the speed bar — anchors near the hovered control and clamps inside 1280×800 and 3840×2160 at UI scale 1.0–2.0 on Agents, Leader Assignment, and Select Production Design; (2) shared `PanelScroll` sizing/wheel capture on Agents, National Spirits, Leaders, and Province, plus National Spirits hiding `+0%` agent passives and rendering `ita_autarky_iri` as `IRI Autarky Drive`; (3) Agents `Close` stays unclipped on resize, Target Countries remain scrollable, clicking the selected target deselects it, and `+0%` National Effects cards are omitted; (4) Leader Assignment National Position clicks stay inline (no `LeaderPickerPopup`), filter eligible leaders, show concrete `%` role benefits, and one-click assign. Wired on `--quick` after `headless_ui_scale_readability`. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`).
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessRc5PanelTooltipUxTest.gd
+```
+
 ### 0-ui-scale. Global UI Scale & Text Size / Readability
 
 `HeadlessUiScaleReadabilityTest` covers persisted **UI Scale** (`Auto` + 85/100/115/125/140/150%) and **Text Size / Readability** (`Standard` / `Large` / `Extra Large`) with live apply, plus hard font floors (Standard ≥14, Large ≥16, Extra Large ≥18) on secondary / bonus / tooltip text. Geometry asserts: unit card vs minimap and top-left hint banner vs open Province `InfoPanel` have zero global-rect overlap at 1280×800 and 3840×2160. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Wired on `--quick` after `headless_t11_starting_ports_airfields`.

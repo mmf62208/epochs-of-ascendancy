@@ -96,11 +96,13 @@ func _apply_screen_theme() -> void:
 		detail_margin.add_theme_constant_override("margin_bottom", 10)
 		detail_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if detail_scroll != null:
+		PanelScroll.harden(detail_scroll, 120.0)
 		detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		detail_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		detail_scroll.clip_contents = true
 		detail_scroll.custom_minimum_size = Vector2(0, 140)
 		detail_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_apply_wrap(detail_label)
 	_apply_wrap(filter_status_label)
 	var footer := $MarginContainer/VBoxContainer/MainScroll/MainVBox/FooterLabel as Label
@@ -115,13 +117,19 @@ func _apply_screen_theme() -> void:
 	_apply_wrap(footer)
 	var main_scroll := $MarginContainer/VBoxContainer/MainScroll as ScrollContainer
 	if main_scroll != null:
+		PanelScroll.harden(main_scroll, 160.0)
 		main_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		main_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		main_scroll.clip_contents = true
 		main_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var root_vbox := $MarginContainer/VBoxContainer as VBoxContainer
+	if root_vbox != null:
+		root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var main_vbox := $MarginContainer/VBoxContainer/MainScroll/MainVBox as VBoxContainer
 	if main_vbox != null:
 		main_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		main_vbox.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	search_edit.placeholder_text = "Search spirits and effects..."
 	# Re-wrap detail after layout settles.
 	call_deferred("_relayout_wrap")
@@ -299,6 +307,8 @@ func _filtered_permanent_rows() -> Array[Dictionary]:
 			continue
 		if not _matches_search(row, search, false):
 			continue
+		if not NationalModifierDisplay.row_has_visible_modifiers(row):
+			continue
 		result.append(row)
 	return result
 
@@ -318,6 +328,8 @@ func _filtered_temporary_rows() -> Array[Dictionary]:
 		if blob.contains("test agent boost") or blob.contains("mission test"):
 			continue
 		if not _passes_view_filter(row):
+			continue
+		if not NationalModifierDisplay.row_has_visible_modifiers(row):
 			continue
 		if not _matches_search(row, search, true):
 			continue
@@ -529,9 +541,11 @@ func _create_modifier_grid(row: Dictionary, wrap_w: float = -1.0) -> VBoxContain
 		if typeof(detail) != TYPE_DICTIONARY:
 			continue
 		var d := detail as Dictionary
+		var value_txt := str(d.get("value_text", ""))
+		if NationalModifierDisplay.is_zero_display_text(value_txt):
+			continue
 		var line := Label.new()
 		var label_txt := str(d.get("label", ""))
-		var value_txt := str(d.get("value_text", ""))
 		line.text = "%s  %s" % [label_txt, value_txt]
 		_apply_wrap(line, w)
 		RetrowaveTheme.style_body_label(line)
@@ -544,6 +558,8 @@ func _create_modifier_grid(row: Dictionary, wrap_w: float = -1.0) -> VBoxContain
 
 	if list.get_child_count() == 0:
 		for raw in row.get("modifier_lines", []) as Array:
+			if NationalModifierDisplay.is_zero_display_text(str(raw)):
+				continue
 			var fallback := Label.new()
 			fallback.text = "• %s" % str(raw)
 			_apply_wrap(fallback, w)

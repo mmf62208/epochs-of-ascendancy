@@ -108,6 +108,7 @@ static func reset_info_scroll(panel: Control = null) -> void:
 			if found is ScrollContainer:
 				scroll = found as ScrollContainer
 	if scroll != null:
+		PanelScroll.harden(scroll, 96.0)
 		scroll.scroll_vertical = 0
 		scroll.scroll_horizontal = 0
 

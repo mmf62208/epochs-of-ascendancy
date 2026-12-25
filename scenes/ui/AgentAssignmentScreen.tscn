@@ -308,4 +308,6 @@ text = "Agents"
 z_index = 21
 layout_mode = 2
 mouse_filter = 0
+custom_minimum_size = Vector2(72, 28)
+clip_text = false
 text = "Close"

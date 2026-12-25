@@ -137,8 +137,15 @@ func _ready() -> void:
 		close_button.mouse_filter = Control.MOUSE_FILTER_STOP
 		close_button.focus_mode = Control.FOCUS_NONE
 		close_button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+		close_button.clip_text = false
+		close_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		close_button.custom_minimum_size = Vector2(72, 28)
+		close_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+		close_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		if not close_button.pressed.is_connected(_on_close_pressed):
 			close_button.pressed.connect(_on_close_pressed)
+	if not resized.is_connected(_on_panel_resized):
+		resized.connect(_on_panel_resized)
 	recruit_button.pressed.connect(_on_recruit_pressed)
 	recruit_button.tooltip_text = "Hire a new operative into your intelligence service."
 	if assign_mission_button != null:
@@ -183,6 +190,7 @@ func _apply_content_margins() -> void:
 		"MarginContainer/VBoxContainer/MainArea/IntelColumn/NationalEffectsScroll"
 	) as ScrollContainer
 	if effects_scroll != null:
+		PanelScroll.harden(effects_scroll, 72.0)
 		effects_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		effects_scroll.clip_contents = true
 		effects_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -210,6 +218,7 @@ func _layout_lists_column() -> void:
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AgentsColumn/AgentsList"
 	) as ScrollContainer
 	if agents_list != null:
+		PanelScroll.harden(agents_list, 120.0)
 		agents_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		agents_list.clip_contents = true
 		agents_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -229,6 +238,7 @@ func _layout_lists_column() -> void:
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn/TargetsList"
 	) as ScrollContainer
 	if targets_list != null:
+		PanelScroll.harden(targets_list, 96.0)
 		targets_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		targets_list.clip_contents = true
 		targets_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -254,15 +264,27 @@ func _raise_title_chrome() -> void:
 		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title_label.clip_text = true
 		title_label.mouse_filter = Control.MOUSE_FILTER_PASS
+		title_label.custom_minimum_size.x = 64.0
 	if close_button != null:
 		close_button.z_index = 21
 		close_button.mouse_filter = Control.MOUSE_FILTER_STOP
+		close_button.clip_text = false
+		close_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		close_button.custom_minimum_size = Vector2(72, 28)
+		close_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 
 
 func _on_viewport_size_changed() -> void:
 	if user_placed:
+		_on_panel_resized()
 		return
 	_center_on_viewport()
+
+
+func _on_panel_resized() -> void:
+	_raise_title_chrome()
+	_layout_lists_column()
+	call_deferred("_relayout_agent_detail_wrap")
 
 
 func _notification(what: int) -> void:
@@ -370,6 +392,7 @@ func _apply_screen_theme() -> void:
 		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll"
 	) as ScrollContainer
 	if detail_scroll != null:
+		PanelScroll.harden(detail_scroll, 120.0)
 		detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		detail_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		detail_scroll.clip_contents = true
@@ -866,10 +889,11 @@ func _populate_targets() -> void:
 		var btn := Button.new()
 		btn.text = "Selected" if str(target_tag) == _selected_target_tag else "Use"
 		btn.custom_minimum_size = Vector2(80, 28)
-		btn.tooltip_text = "Set %s as the mission target. Eligible missions appear in the detail panel." % UiLabels.nation(str(target_tag))
 		if str(target_tag) == _selected_target_tag:
+			btn.tooltip_text = "Click to clear %s as the mission target." % UiLabels.nation(str(target_tag))
 			RetrowaveTheme.style_primary_button(btn)
 		else:
+			btn.tooltip_text = "Set %s as the mission target. Eligible missions appear in the detail panel." % UiLabels.nation(str(target_tag))
 			RetrowaveTheme.style_secondary_button(btn)
 		btn.pressed.connect(_on_target_selected.bind(str(target_tag)))
 		row.add_child(btn)
@@ -998,6 +1022,8 @@ func _visible_national_effects() -> Array[Dictionary]:
 			continue
 		var eff_d := eff_v as Dictionary
 		if _is_dev_test_effect(eff_d):
+			continue
+		if not NationalModifierDisplay.row_has_visible_modifiers(eff_d):
 			continue
 		out.append(eff_d)
 	if not out.is_empty():
@@ -1667,7 +1693,11 @@ func _on_agent_selected(agent_id: String) -> void:
 
 
 func _on_target_selected(target_tag: String) -> void:
-	_selected_target_tag = target_tag
+	var next := target_tag.strip_edges().to_upper()
+	if next == _selected_target_tag.strip_edges().to_upper():
+		_selected_target_tag = ""
+	else:
+		_selected_target_tag = target_tag
 	_populate_targets()
 	_update_feedback_hint()
 	_update_detail_panel()

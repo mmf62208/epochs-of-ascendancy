@@ -110,6 +110,24 @@ static func choice_by_id(tag: String, choice_id: String) -> Dictionary:
 	return {}
 
 
+## Catalog title for a choice id (`ita_autarky_iri` → `IRI Autarky Drive`).
+static func choice_title(choice_id: String) -> String:
+	var want := choice_id.strip_edges()
+	if want.is_empty():
+		return ""
+	var compact := want.replace(" ", "_")
+	for tag in supported_tags():
+		var row := choice_by_id(tag, want)
+		if row.is_empty() and compact != want:
+			row = choice_by_id(tag, compact)
+		if row.is_empty():
+			continue
+		var title := str(row.get("title", "")).strip_edges()
+		if not title.is_empty():
+			return title
+	return ""
+
+
 static func is_supported(tag: String) -> bool:
 	return supported_tags().has(tag.strip_edges().to_upper())
 

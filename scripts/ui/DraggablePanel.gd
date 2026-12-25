@@ -92,6 +92,7 @@ func _harden_scroll_and_bars(n: Node) -> void:
 		return
 	if n is ScrollContainer:
 		var sc := n as ScrollContainer
+		PanelScroll.harden(sc)
 		sc.mouse_filter = Control.MOUSE_FILTER_STOP
 		if not sc.gui_input.is_connected(_on_panel_consume_input):
 			sc.gui_input.connect(_on_panel_consume_input)
@@ -228,6 +229,15 @@ func _input(event: InputEvent) -> void:
 	## the cursor leaves the 40px bar — required for live 2D mouse drag.
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if visible and is_visible_in_tree():
+				var at_w := _mouse_event_pos(mb)
+				if get_global_rect().has_point(at_w):
+					var sc := PanelScroll.scroll_under_point(self, at_w)
+					if sc != null:
+						PanelScroll.apply_wheel(sc, mb.button_index == MOUSE_BUTTON_WHEEL_UP)
+					_mark_input_handled()
+			return
 		if mb.button_index != MOUSE_BUTTON_LEFT:
 			return
 		var at := _mouse_event_pos(mb)
