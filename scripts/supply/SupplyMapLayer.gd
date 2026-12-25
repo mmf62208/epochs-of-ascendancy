@@ -37,6 +37,7 @@ var _rules: SupplyRules = null
 var trade_corridor_supply_dim: float = 1.0
 var _convoy_tex: Texture2D = null
 var _convoy_tex_checked: bool = false
+var _convoy_redraw_accum: float = 0.0
 var _routes_to_draw: Array = []
 var _convoy_phase: float = 0.0
 ## Each entry: {pts: PackedVector2Array, interdiction: float, trade: bool}
@@ -412,11 +413,14 @@ func _process(delta: float) -> void:
 		if _highlight_ttl > 0.0 or _compare_ttl > 0.0:
 			return
 		return
-	# Animate even when sim paused — pure visual polish (matches stack pulse).
+	# Animate even when sim paused — throttle convoy redraw (~12 Hz) to avoid 4K pan overhead.
 	var loop_s := maxf(4.0, convoy_loop_seconds)
 	_convoy_phase = fmod(_convoy_phase + delta / loop_s, 1.0)
 	_flash_phase = fmod(_flash_phase + delta * 3.2, TAU)
-	queue_redraw()
+	_convoy_redraw_accum += delta
+	if _convoy_redraw_accum >= 0.08:
+		_convoy_redraw_accum = 0.0
+		queue_redraw()
 
 
 func _rebuild_trade_path_cache() -> void:

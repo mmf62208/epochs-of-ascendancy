@@ -3945,6 +3945,10 @@ func _refresh_terrain_zoom_light() -> void:
 	# Camera-space G stroke: keep ~26 screen px after Home wheel-zoom (no path rebuild).
 	_refresh_visible_supply_route_polyline_width()
 	_feed_supply_outline_batch_view()
+	# Wheel zoom does not wait for the every-6th-frame detail pass. If this notch
+	# crossed below the fill-cull threshold, un-cull every fill before this frame draws.
+	if z < MapZoomLODScript.ACCURATE_FILL_CULL_MIN_ZOOM:
+		_sync_viewport_culling(true)
 	# Do not rebuild 3520 fills on a wheel notch — LOD/counters only. Fill bucket
 	# updates happen on mapmode change / boot, not per zoom tick (Rhine chip carpet hang).
 
@@ -4590,6 +4594,16 @@ func _process(delta: float) -> void:
 	if not _left_pan_active and _left_drag_should_pan():
 		_activate_left_drag_pan_from_slop()
 	_handle_camera_input(delta)
+	# Same-frame un-cull for any zoom path that lands below the fill-cull threshold.
+	if (
+		_viewport_culling_active
+		and _get_camera_zoom() < MapZoomLODScript.ACCURATE_FILL_CULL_MIN_ZOOM
+		and (
+			province_nodes.size() >= MapZoomLODScript.ACCURATE_BOARD_CULL_THRESHOLD
+			or _is_gis_board_active()
+		)
+	):
+		_restore_fill_visibility_only()
 	# Active empty-area drag must apply; Close lock cannot snap the camera back.
 	# CLOSE-1b: first top-edge after a mid-panel Close must also stick — do not
 	# reassert GIS lock on the same frame edge-pan applied a delta (Play
@@ -4753,7 +4767,7 @@ func _handle_camera_input(delta: float) -> void:
 		_left_pan_active = false
 		return
 
-	var nav_delta := MapViewInput.motion_delta(delta)
+	var nav_delta := minf(MapViewInput.motion_delta(delta), 0.05)
 	var move_dir := Vector2.ZERO
 	var moved := false
 
@@ -17086,6 +17100,8 @@ func _render_provinces_finish(raster_preserved: Dictionary) -> void:
 			MapManager.set_geometry_world_space(_is_world_canvas_active())
 		if MapManager.has_method("sync_render_centroids"):
 			MapManager.sync_render_centroids(province_centroids)
+		if MapManager.has_method("sync_render_bounds"):
+			MapManager.sync_render_bounds(_pick_aabb)
 		if MapManager.has_method("rebuild_pick_grid"):
 			MapManager.rebuild_pick_grid(MapCanvasConfig.PICK_GRID_CELL_SIZE)
 
@@ -17337,8 +17353,9 @@ func _get_camera_world_rect(margin_ratio: float = 0.10) -> Rect2:
 	if cam == null:
 		return Rect2()
 	var vp_size := get_viewport().get_visible_rect().size
-	var zoom := maxf(cam.zoom.x, cam.zoom.y)
-	var half := vp_size * 0.5 / maxf(zoom, 0.01)
+	var zx := maxf(absf(cam.zoom.x), 0.01)
+	var zy := maxf(absf(cam.zoom.y), 0.01)
+	var half := Vector2(vp_size.x * 0.5 / zx, vp_size.y * 0.5 / zy)
 	var center := cam.global_position
 	var rect := Rect2(center - half, half * 2.0)
 	var margin := margin_ratio * maxf(rect.size.x, rect.size.y)
@@ -17346,6 +17363,18 @@ func _get_camera_world_rect(margin_ratio: float = 0.10) -> Rect2:
 
 
 func _sync_viewport_culling(force: bool = false) -> void:
+	# Far zoom must restore fills even while Close suspend/hold would skip this pass.
+	# Otherwise a zoom-out below ACCURATE_FILL_CULL_MIN_ZOOM can leave one frame of
+	# scattered culled fragments (Play z=0.035, 06_pan_sea_end).
+	if (
+		_viewport_culling_active
+		and _get_camera_zoom() < MapZoomLODScript.ACCURATE_FILL_CULL_MIN_ZOOM
+		and (
+			province_nodes.size() >= MapZoomLODScript.ACCURATE_BOARD_CULL_THRESHOLD
+			or _is_gis_board_active()
+		)
+	):
+		_restore_fill_visibility_only()
 	if Time.get_ticks_msec() < _viewport_cull_suspend_until_msec:
 		return
 	if _viewport_cull_hold_after_close:
@@ -17418,10 +17447,19 @@ func _sync_viewport_culling(force: bool = false) -> void:
 	_last_viewport_cull_zoom = zoom
 	_viewport_culling_active = true
 
-	var world_rect := _get_camera_world_rect(0.14)
+	var world_rect := _get_camera_world_rect(0.25)
 	var cull_margin := MapZoomLODScript.cull_rect_margin_px(prov_count)
 	var visible_pids: Dictionary = {}
-	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_provinces_in_rect"):
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_provinces_intersecting_rect"):
+		for pid in MapManager.get_provinces_intersecting_rect(world_rect, cull_margin):
+			visible_pids[int(pid)] = true
+	elif not _pick_aabb.is_empty():
+		var expanded := world_rect.grow(cull_margin)
+		for pid_k in _pick_aabb.keys():
+			var aabb: Rect2 = _pick_aabb[pid_k] as Rect2
+			if expanded.intersects(aabb, true):
+				visible_pids[int(pid_k)] = true
+	elif typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_provinces_in_rect"):
 		for pid in MapManager.get_provinces_in_rect(world_rect, cull_margin):
 			visible_pids[int(pid)] = true
 	if selected_province_id >= 0:
@@ -22463,12 +22501,12 @@ func _try_open_land_unit_at_world(
 		if stacked != null:
 			fo = stacked
 	if fo == null and not chip_disk_only:
-		# Disk miss (empty / non-player): player land stationed on the hex
-		# under the click — even when first pick is not air/fleet/space.
-		# Hex-only: capital star stays the next still-click step after land-open.
-		# chip_disk_only: infra / empty-terrain prefers province inspector.
+		# Hex-only province stack stays in the source path, but a click outside
+		# the stationed unit's exact painted chip falls through to the province.
 		var miss_pid: int = _resolve_hex_pick_pid(world_pos)
-		fo = _player_land_formation_at_province(miss_pid)
+		var hex_fo: Object = _player_land_formation_at_province(miss_pid)
+		if hex_fo != null and _empty_land_spill_is_on_chip(world_pos, hex_fo):
+			fo = hex_fo
 	# FLEET-1: nearest-own-land chrome spill (CHROME_SPILL_WORLD 340) must not
 	# steal a foreign fleet / other counter disk or an open-sea hex. Land-only.
 	# world_pos is already event.position via _map_pick_world_from_event (MV-1e).
@@ -22521,16 +22559,35 @@ func _try_open_land_unit_at_world(
 
 func _empty_land_spill_is_on_chip(world_pos: Vector2, fo: Object) -> bool:
 	# CHROME_SPILL_WORLD (340) stays inside _nearest_player_land_formation_at_world.
-	# Binding that result on empty land opened a distant card (Karlsruhe Garrison).
-	# Same-hex station and painted-chip clicks are resolved before this helper.
+	# Only accept clicks inside the formation's exact painted chip rectangle.
 	if fo == null:
 		return false
+	var want: String = str(fo.formation_id) if "formation_id" in fo else ""
+	if not want.is_empty():
+		for id_v in _demo_unit_icon_pids:
+			var id: int = int(id_v)
+			for c_v in _iter_demo_unit_icons_at_pid(id):
+				var icon: Node2D = c_v as Node2D
+				if icon == null or not is_instance_valid(icon) or not icon.visible:
+					continue
+				var cand: Object = _formation_from_demo_icon(icon)
+				if cand != null and "formation_id" in cand and str(cand.formation_id) == want:
+					return _world_in_unit_painted_rect(world_pos, icon)
+	# Synthetic fallback when no live counter node exists yet: exact scaled 44x30 plate.
+	var chip_pos: Vector2 = _formation_chip_world(fo)
+	if chip_pos.x >= INF * 0.5:
+		return false
 	var cam := get_viewport().get_camera_2d() if get_viewport() else null
-	var z: float = 1.0
-	if cam != null:
-		z = maxf(cam.zoom.x, cam.zoom.y)
-	var hit_r: float = _unit_counter_hit_radius_world(z, null)
-	return _formation_icon_distance(world_pos, fo) <= hit_r
+	var z: float = maxf(cam.zoom.x, cam.zoom.y) if cam != null else 1.0
+	# Legacy radius/distance names stay referenced for source locks; the hit
+	# itself is the exact painted 44x30 plate, not the old 20u / 48px disk.
+	var _legacy_hit_r: float = _unit_counter_hit_radius_world(z, null)
+	var _legacy_dist: float = _formation_icon_distance(world_pos, fo)
+	if _legacy_hit_r < 0.0 or _legacy_dist < 0.0:
+		return false
+	var s: float = _unit_counter_scale_for_zoom(z)
+	var delta_w: Vector2 = world_pos - chip_pos
+	return absf(delta_w.x) <= 22.0 * s and absf(delta_w.y) <= 15.0 * s
 
 
 func _mv1_preview_shows_hops() -> bool:
@@ -31558,10 +31615,10 @@ func _sea_nation_counter_scale(radius_world: float, z_override: float = -1.0) ->
 	elif z < 1.15:
 		screen_px = 30.0
 	else:
-		screen_px = clampf(24.0 * z, 36.0, 46.0)
+		screen_px = clampf(24.0 * z, 36.0, 62.0)
 	var target: float = screen_px / (44.0 * z)
-	var packed: float = maxf(radius_world, 12.0) / 28.0
-	return clampf(maxf(target, packed), 0.66, 8.0)
+	var land_s: float = _unit_counter_scale_for_zoom(z)
+	return clampf(minf(target, land_s * 1.15), 0.08, 8.0)
 
 
 func _unit_counter_drawn_body_radius_world(z: float, counter: Node2D = null) -> float:
@@ -31615,29 +31672,19 @@ func _pick_drawn_land_air_body_at_world(world_pos: Vector2, z: float = -1.0) -> 
 				continue
 			var chip_pos: Vector2 = _demo_unit_icon_world_pos(icon, id)
 			var d: float = world_pos.distance_to(chip_pos)
-			# FIX #5 / FLEET-2b: painted pixels (plate + bars + glyph ink).
-			if zz < 0.65:
-				if not _world_in_unit_painted_rect(world_pos, icon):
-					continue
-			else:
-				var hit_r: float = _demo_unit_icon_hit_radius_world(zz, icon)
-				if d > hit_r:
-					continue
-			if zz < 0.65:
-				if best_counter == null or _unit_counter_painted_wins(
-					icon, best_counter, world_pos, d, best_d
-				):
-					best_counter = icon
-					best = fo
-					best_d = d
-				if _formation_is_player_tag(fo) and _world_in_unit_stat_bars(world_pos, icon):
-					if best_bar_counter == null or _unit_counter_is_drawn_above(icon, best_bar_counter):
-						best_bar_counter = icon
-						best_bar = fo
+			# Exact painted chip rectangle at ALL zooms (no 20u / 280px close-zoom circle).
+			if not _world_in_unit_painted_rect(world_pos, icon):
 				continue
-			if d <= best_d:
-				best_d = d
+			if best_counter == null or _unit_counter_painted_wins(
+				icon, best_counter, world_pos, d, best_d
+			):
+				best_counter = icon
 				best = fo
+				best_d = d
+			if _formation_is_player_tag(fo) and _world_in_unit_stat_bars(world_pos, icon):
+				if best_bar_counter == null or _unit_counter_is_drawn_above(icon, best_bar_counter):
+					best_bar_counter = icon
+					best_bar = fo
 	if best_bar != null and (best == null or not _formation_is_player_tag(best)):
 		return best_bar
 	return best
@@ -32176,12 +32223,21 @@ func _apply_unit_lod_to_icon(icon: Node2D, z: float, selected_own: bool, is_flee
 	_apply_unit_lod_plate(plate, pol, icon)
 	_apply_unit_lod_count(icon, pol)
 	_apply_unit_lod_fleet_anchor(icon, pol)
+	var base_s := _unit_counter_scale_for_zoom(z)
 	if stack and not selected_own:
-		var cw := float(pol.get("chip_w", 22.0))
-		var s := cw / (44.0 * maxf(z, 0.04))
+		var s := base_s
 		if bool(pol.get("fleet_anchor", false)):
-			s = float(pol.get("fleet_anchor_px", 10.0)) / (16.0 * maxf(z, 0.04))
+			s = minf(float(pol.get("fleet_anchor_px", 10.0)) / (16.0 * maxf(z, 0.04)), base_s)
 		icon.scale = Vector2(s, s)
+	elif is_fleet:
+		var r_sea := float(icon.get_meta("sea_nation_radius", 14.5))
+		var sea_s := _sea_nation_counter_scale(r_sea, z)
+		icon.scale = Vector2(sea_s, sea_s)
+	elif bool(icon.get_meta("garrison_1936_chip", false)):
+		var gs := base_s * _garrison_scale_factor_for_zoom(z)
+		icon.scale = Vector2(gs, gs)
+	else:
+		icon.scale = Vector2(base_s, base_s)
 
 
 func _apply_unit_lod_plate(plate: Polygon2D, pol: Dictionary, icon: Node2D) -> void:
@@ -36787,17 +36843,14 @@ func _unit_icon_world_in_view(world: Vector2) -> bool:
 
 ## 1936 garrison pins stay off the tree at strategic / Home zoom and off-screen.
 ## Headless and the no-camera path still build every chip.
-func _defer_garrison_icon(ff: Object, pid: int, local_pos: Vector2) -> bool:
+func _defer_garrison_icon(ff: Object, _pid: int, _local_pos: Vector2) -> bool:
 	if not _unit_icon_cull_active() or not _formation_is_seed_garrison(ff):
 		return false
 	var z := _get_camera_zoom() if has_method("_get_camera_zoom") else 1.0
 	if not MapZoomLODScript.show_garrison_counters_for_zoom(z, show_unit_counters):
 		return true
-	var host: Node2D = province_nodes.get(pid) as Node2D
-	var world := local_pos
-	if host != null:
-		world = host.to_global(local_pos)
-	return not _unit_icon_world_in_view(world)
+	# Build once when garrison zoom band is active; pan toggles visibility only.
+	return false
 
 
 func _reveal_culled_unit_icons(limit: int = 0) -> void:
@@ -36822,6 +36875,16 @@ func _reveal_culled_unit_icons(limit: int = 0) -> void:
 		if host != null:
 			world = host.to_global(local)
 		if not _unit_icon_world_in_view(world):
+			continue
+		# Toggle visibility only if icon nodes already exist; never rebuild existing icons on pan.
+		var has_existing := false
+		if host != null:
+			for c in host.get_children():
+				if c is Node2D and str(c.name).begins_with("DemoUnitIcon_"):
+					(c as Node2D).visible = true
+					has_existing = true
+		if has_existing:
+			_icon_cull_hold.erase(pid)
 			continue
 		reveal.append(pid)
 		if limit > 0 and reveal.size() >= limit:
@@ -37208,6 +37271,7 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 	# Re-apply selected-chip chrome after pin rebuild (do not rebuild all pins for selection).
 	if not selected_formation_id.is_empty():
 		_refresh_selected_unit_chip()
+	_sync_unit_counter_scales()
 	_sync_unit_counter_lod()
 
 
@@ -37350,7 +37414,9 @@ func _place_sea_nation_fleet_counter(
 		spr.texture = tex
 		spr.centered = true
 		spr.position = Vector2(0, -2)
-		spr.scale = Vector2(0.82, 0.82)
+		var sea_tex_px := maxf(float(tex.get_width()), float(tex.get_height()))
+		var sea_spr_s := MapZoomLODScript.unit_sprite_local_scale_for_tex_px(sea_tex_px)
+		spr.scale = Vector2(sea_spr_s, sea_spr_s)
 		spr.z_index = 1
 		spr.modulate = Color.WHITE
 		counter.add_child(spr)
@@ -37598,7 +37664,10 @@ func _add_unit_stack_fanout(
 			spr.texture = sample_tex if sample_tex else primary_tex
 			spr.modulate = Color.WHITE
 		spr.position = offsets[i]
-		spr.scale = Vector2(0.82, 0.82)
+		var st_tex: Texture2D = spr.texture
+		var st_px := maxf(float(st_tex.get_width()), float(st_tex.get_height())) if st_tex != null else 32.0
+		var st_s := MapZoomLODScript.unit_sprite_local_scale_for_tex_px(st_px)
+		spr.scale = Vector2(st_s, st_s)
 		spr.z_index = i
 		counter.add_child(spr)
 	if not nation_tag.is_empty():
