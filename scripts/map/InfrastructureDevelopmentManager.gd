@@ -582,6 +582,7 @@ func _complete_project(province_id: int, proj: ProvincialProject) -> void:
 			LeaderEventUI.post_news("Infrastructure Complete", "%s project finished in %s (now level %d). Local supply, org recovery, and combat width improved for %s." % [axis.capitalize(), pname, new_level, proj.owner_tag], "infrastructure")
 			if LeaderEventUI.has_method("show_toast"):
 				LeaderEventUI.show_toast("Investment complete in %s: %s now level %d" % [pname, axis, new_level], 4.0)
+		_post_construction_complete_alert(proj, pname, axis, new_level, province_id)
 
 	print("InfrastructureDevelopmentManager: COMPLETED %s project on province %d → level %d for %s" % [axis, province_id, new_level, proj.owner_tag])
 	if proj.build_road_spine:
@@ -589,6 +590,37 @@ func _complete_project(province_id: int, proj: ProvincialProject) -> void:
 		_log_smoke_spine_complete(province_id, "IDM.complete")
 	if proj.build_rhine_bridge:
 		_log_smoke_rx1_complete(province_id, "IDM.complete")
+
+
+func _post_construction_complete_alert(
+	proj: ProvincialProject,
+	pname: String,
+	axis: String,
+	new_level: int,
+	province_id: int,
+) -> void:
+	if typeof(LeaderEventUI) == TYPE_NIL or not LeaderEventUI.has_method("post_persistent_alert"):
+		return
+	if proj == null:
+		return
+	var owner := str(proj.owner_tag).strip_edges().to_upper()
+	var player_tag := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player_tag = str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	if not player_tag.is_empty() and not owner.is_empty() and owner != player_tag:
+		return
+	var title := "Construction Complete: %s" % pname
+	if proj.build_road_spine:
+		title = "Road Spine Complete: %s" % pname
+	elif proj.build_rhine_bridge:
+		title = "Bridge Complete: %s" % pname
+	LeaderEventUI.post_persistent_alert(
+		"construction_complete",
+		title,
+		"%s now level %d (%s)." % [pname, new_level, axis],
+		"production",
+		{"tag": owner, "province_id": province_id, "axis": axis},
+	)
 
 
 func _get_era_max(country_tag: String, axis: String) -> int:

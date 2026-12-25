@@ -436,6 +436,17 @@ static func _post_ready_notice(tag: String) -> void:
 		print("[READY_NOTICE] nation=%s target=%s layer=%d" % [nation, tag.strip_edges().to_upper(), layer])
 	elif typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
 		LeaderEventUI.show_toast("%s. %s" % [title, body], 4.0)
+	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("post_persistent_alert"):
+		var persist_body := body
+		if LeaderEventUI.has_method("war_goal_ready_body"):
+			persist_body = str(LeaderEventUI.war_goal_ready_body(tag))
+		LeaderEventUI.post_persistent_alert(
+			"war_goal_ready",
+			"War Goal Ready",
+			persist_body,
+			"diplomacy",
+			{"tag": tag.strip_edges().to_upper(), "live": true},
+		)
 
 
 static func _ready_defenders_readonly() -> Array:
