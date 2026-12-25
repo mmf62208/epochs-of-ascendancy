@@ -34,6 +34,15 @@ const FOREIGN_DOMESTIC_NEEDLES: PackedStringArray = [
 	"mandate",
 	"lt vz",
 	"r-2",
+	"norwegian",
+	"landsverk",
+	"stuart",
+	"australian",
+	"brazilian",
+	"canadian",
+	"finnish",
+	"mexican",
+	"polish",
 ]
 
 var _failures: int = 0
@@ -124,6 +133,8 @@ func _test_source_needles() -> void:
 		_fail("Design picker missing Domestic origin filter")
 	elif "select(0)" not in picker:
 		_fail("Design picker does not default origin filter to Domestic")
+	elif "Factories (1 + idle)" not in picker:
+		_fail("Design picker missing Factories (1 + idle) footer label")
 	else:
 		_pass("Design picker defaults origin filter to Domestic")
 	var renderer := _read("res://scripts/map/MapRenderer.gd")
@@ -161,6 +172,17 @@ func _test_nation_tags() -> void:
 		{"id": "syr_fighter_1936", "tag": "SYR", "needle": "Mandate"},
 		{"id": "romanian_r2_light", "tag": "ROM", "needle": "R-2"},
 		{"id": "lt_vz_35_light", "tag": "CZE", "needle": "LT vz"},
+		{"id": "nor_armor_1918", "tag": "NOR", "needle": "Norwegian"},
+		{"id": "nor_armor_1936", "tag": "NOR", "needle": "Landsverk"},
+		{"id": "nor_fighter_1918", "tag": "NOR", "needle": "Norwegian"},
+		{"id": "nor_fighter_1936", "tag": "NOR", "needle": "Gloster"},
+		{"id": "m3_stuart_light", "tag": "USA", "needle": "Stuart"},
+		{"id": "m3_stuart_light_tank", "tag": "USA", "needle": "Stuart"},
+		{"id": "brazil_cruiser_1936", "tag": "BRA", "needle": "Bahia"},
+		{"id": "brazil_dreadnought_1918", "tag": "BRA", "needle": "Paulo"},
+		{"id": "canadian_destroyer_1936", "tag": "CAN", "needle": "Canadian"},
+		{"id": "finland_coastal_1936", "tag": "FIN", "needle": "Väinämöinen"},
+		{"id": "mexico_gunboat_1936", "tag": "MEX", "needle": "Mexican"},
 	]
 	var bad_tags: PackedStringArray = []
 	var leaked_use: PackedStringArray = []
@@ -211,6 +233,19 @@ func _test_nation_tags() -> void:
 		"syr_fighter_1936",
 		"romanian_r2_light",
 		"lt_vz_35_light",
+		"nor_armor_1918",
+		"nor_armor_1936",
+		"nor_fighter_1918",
+		"nor_fighter_1936",
+		"m3_stuart_light",
+		"m3_stuart_light_tank",
+		"brazil_cruiser_1936",
+		"brazil_dreadnought_1918",
+		"canadian_destroyer_1936",
+		"finland_coastal_1936",
+		"finland_minelayer_1918",
+		"mexico_gunboat_1918",
+		"mexico_gunboat_1936",
 	]
 	var seen: Dictionary = {}
 	_collect_ids(catalog, seen)
@@ -421,11 +456,24 @@ func _test_live_ui_and_picker() -> void:
 	if picker.has_method("get_visible_design_ids"):
 		visible = picker.get_visible_design_ids()
 	print("HeadlessT12ProductionShipyardUiTest: ITA_DOMESTIC_COUNT=", visible.size())
+	_print_ita_domestic_audit(visible)
 	var leaked: PackedStringArray = []
 	var needles: PackedStringArray = ["egyptian", "persian", "greenland", "danish"]
 	needles.append_array(FOREIGN_DOMESTIC_NEEDLES)
+	var gd_ui: Node = _n("GameData")
 	for did in visible:
 		var blob := did.to_lower()
+		var nation := ""
+		if _dm != null and _dm.has_method("get_design_nation_tag"):
+			nation = str(_dm.get_design_nation_tag(did)).strip_edges().to_upper()
+		if not nation.is_empty() and nation != TAG:
+			leaked.append("%s nation=%s" % [did, nation])
+			continue
+		if gd_ui != null and gd_ui.get("design_data") != null:
+			var tpl: Variant = gd_ui.design_data.get_template(did)
+			if tpl != null:
+				blob += " " + str(tpl.display_name).to_lower()
+				blob += " " + str(tpl.design_family).to_lower()
 		for n in needles:
 			if n in blob:
 				leaked.append(did)
@@ -434,7 +482,7 @@ func _test_live_ui_and_picker() -> void:
 	if design_list != null:
 		for i in design_list.item_count:
 			var row := design_list.get_item_text(i).to_lower()
-			if row.begins_with("domestic") or row.begins_with("—") or row.begins_with("-"):
+			if row.begins_with("domestic") or row.begins_with("—") or row.begins_with("-") or row.begins_with("▌"):
 				continue
 			for n2 in needles:
 				if n2 in row:
@@ -444,7 +492,8 @@ func _test_live_ui_and_picker() -> void:
 		_fail("ITA Domestic picker leaked %s" % ", ".join(leaked))
 	else:
 		_pass("ITA 1936 Domestic picker excludes foreign Universal variants")
-	_assert_continue_unclipped(picker)
+	await _flush()
+	_assert_picker_bounds_unclipped(picker)
 	picker.queue_free()
 
 
@@ -464,6 +513,14 @@ func _assert_majors_domestic_clean() -> void:
 				_dm.is_design_domestic_for(tag, did)
 			):
 				continue
+			var nation := ""
+			if _dm.has_method("get_design_nation_tag"):
+				nation = str(_dm.get_design_nation_tag(did)).strip_edges().to_upper()
+			if not nation.is_empty() and nation != tag:
+				leaked.append("%s:%s nation=%s" % [tag, did, nation])
+				continue
+			if not nation.is_empty():
+				continue
 			var blob := did.to_lower()
 			var gd: Node = _n("GameData")
 			if gd != null and gd.get("design_data") != null:
@@ -477,7 +534,7 @@ func _assert_majors_domestic_clean() -> void:
 	if not leaked.is_empty():
 		_fail("major Domestic leaked foreign Universal: %s" % ", ".join(leaked))
 	else:
-		_pass("GER/FRA/ENG/USA/SOV/JAP Domestic lists have no NZEF/SAAF/Chilean/Mandate/R-2 leaks")
+		_pass("GER/FRA/ENG/USA/SOV/JAP Domestic lists have no foreign Universal leaks")
 
 
 func _test_design_switch_type_and_detail() -> void:
@@ -556,26 +613,107 @@ func _test_design_switch_type_and_detail() -> void:
 	screen.queue_free()
 
 
-func _assert_continue_unclipped(picker: Node) -> void:
+func _print_ita_domestic_audit(visible: PackedStringArray) -> void:
+	var gd: Node = _n("GameData")
+	print("HeadlessT12ProductionShipyardUiTest: ITA_DOMESTIC_AUDIT_BEGIN")
+	for did in visible:
+		var name := did
+		var family := ""
+		if gd != null and gd.get("design_data") != null:
+			var tpl: Variant = gd.design_data.get_template(did)
+			if tpl != null:
+				name = str(tpl.display_name)
+				family = str(tpl.design_family)
+		var nation := ""
+		if _dm != null and _dm.has_method("get_design_nation_tag"):
+			nation = str(_dm.get_design_nation_tag(did)).strip_edges().to_upper()
+		var origin := "GENERIC"
+		if nation == TAG:
+			origin = "DOMESTIC"
+		elif not nation.is_empty():
+			origin = "FOREIGN"
+		print(
+			"HeadlessT12ProductionShipyardUiTest: ITA_DOMESTIC_ROW id=%s name=%s nation=%s origin=%s family=%s"
+			% [did, name, nation if not nation.is_empty() else "-", origin, family]
+		)
+	print("HeadlessT12ProductionShipyardUiTest: ITA_DOMESTIC_AUDIT_END")
+
+
+func _screen_rect_of(ctrl: Control, win: Window) -> Rect2:
+	var r := ctrl.get_global_rect()
+	var origin := Vector2(win.position)
+	# Children of an embedded Window report window-local globals. Lift them
+	# into the embedder so they share space with win.position / win.size.
+	if r.position.x + 1.0 < origin.x:
+		r.position += origin
+	return r
+
+
+func _assert_ctrl_inside_popup(ctrl: Control, pop: Rect2, win: Window, label: String) -> void:
+	if ctrl == null or not ctrl.visible:
+		return
+	var r := _screen_rect_of(ctrl, win)
+	print(
+		"HeadlessT12ProductionShipyardUiTest: CTRL_BOUNDS %s x=%.1f end_x=%.1f (popup %.1f..%.1f)"
+		% [label, r.position.x, r.end.x, pop.position.x, pop.end.x]
+	)
+	if r.position.x + 0.5 < pop.position.x:
+		_fail("%s left %.1f < popup left %.1f" % [label, r.position.x, pop.position.x])
+	elif r.end.x - 0.5 > pop.end.x:
+		_fail("%s right %.1f > popup right %.1f" % [label, r.end.x, pop.end.x])
+
+
+func _assert_picker_bounds_unclipped(picker: Node) -> void:
+	var win := picker as Window
+	if win == null:
+		_fail("DesignPickerPopup is not a Window")
+		return
+	var pop := Rect2(Vector2(win.position), Vector2(win.size))
+	if picker.has_method("get_popup_global_rect"):
+		pop = picker.get_popup_global_rect()
+	print(
+		"HeadlessT12ProductionShipyardUiTest: PICKER_BOUNDS x=%.1f y=%.1f w=%.1f h=%.1f end_x=%.1f"
+		% [pop.position.x, pop.position.y, pop.size.x, pop.size.y, pop.end.x]
+	)
+	if pop.size.x + 0.5 < 1000.0:
+		_fail("popup width %.1f too narrow at 1280×800 (want ≥1000)" % pop.size.x)
+	if pop.position.x < -0.5:
+		_fail("popup left %.1f < 0" % pop.position.x)
+	elif pop.end.x > float(PLAY_SIZE.x) + 0.5:
+		_fail("popup right %.1f > %d" % [pop.end.x, PLAY_SIZE.x])
+	else:
+		_pass("DesignPickerPopup global rect is inside 1280×800 (x=%.0f..%.0f)" % [pop.position.x, pop.end.x])
 	var confirm: Button = picker.get("confirm_button") as Button
 	if confirm == null:
 		confirm = picker.find_child("ConfirmButton", true, false) as Button
+	var cancel: Button = picker.get("cancel_button") as Button
+	if cancel == null:
+		cancel = picker.find_child("CancelButton", true, false) as Button
 	if confirm == null:
 		_fail("Select Production Design Continue button missing")
 		return
 	if confirm.clip_text:
 		_fail("Continue button clip_text is true (would clip to Conti)")
-		return
 	if confirm.text.strip_edges() != "Continue":
 		_fail("Continue button text is '%s'" % confirm.text)
-		return
-	if confirm.custom_minimum_size.x < 110.0:
-		_fail("Continue min width %.0f too small for 1280x800" % confirm.custom_minimum_size.x)
-		return
-	if confirm.size.x > 1.0 and confirm.size.x + 0.5 < 72.0:
-		_fail("Continue laid out width %.0f clips label" % confirm.size.x)
-		return
-	_pass("Continue button is unclipped at 1280×800")
+	_assert_ctrl_inside_popup(confirm, pop, win, "Continue")
+	_assert_ctrl_inside_popup(cancel, pop, win, "Cancel")
+	var idle: Label = picker.get("_idle_count_label") as Label
+	_assert_ctrl_inside_popup(idle, pop, win, "Factories (1 + idle):")
+	if idle != null and "Factories (1 + idle):" not in idle.text:
+		_fail("footer idle label is '%s' want Factories (1 + idle):" % idle.text)
+	for ctrl_name in ["domain_filter", "origin_filter", "show_obsolete_check", "_info_toggle", "_relocate_map_button", "search_edit"]:
+		var node: Node = picker.get(ctrl_name) as Node
+		if node is Control:
+			_assert_ctrl_inside_popup(node as Control, pop, win, ctrl_name)
+	var confirm_r := _screen_rect_of(confirm, win)
+	if confirm_r.end.x - 0.5 > pop.end.x or confirm_r.position.x + 0.5 < pop.position.x:
+		_fail(
+			"Continue global-rect %.1f..%.1f not inside popup %.1f..%.1f"
+			% [confirm_r.position.x, confirm_r.end.x, pop.position.x, pop.end.x]
+		)
+	else:
+		_pass("Continue/Cancel/header/footer stay inside popup global rect")
 
 
 func _scan_label_flags(node: Node, flags: Dictionary) -> void:

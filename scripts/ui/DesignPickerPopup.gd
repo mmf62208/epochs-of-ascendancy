@@ -4,8 +4,8 @@ extends Window
 
 const _UnitIcons = preload("res://scripts/ui/UnitIconLibrary.gd")
 
-const DEFAULT_WINDOW_SIZE := Vector2i(680, 620)
-const MAX_WINDOW_SIZE := Vector2i(720, 700)
+const DEFAULT_WINDOW_SIZE := Vector2i(1120, 640)
+const MAX_WINDOW_SIZE := Vector2i(1184, 720)
 const ROW_DOMESTIC := Color("#d8f4ff")
 const MIN_LIST_HEIGHT := 260
 const MAX_LIST_HEIGHT := 420
@@ -162,19 +162,23 @@ func _clamp_window_to_viewport() -> void:
 	always_on_top = true
 	transparent_bg = false
 	var longest := "ACTIVE — BUILDABLE  ·  🏠 DOMESTIC  ·  previously used"
-	var modal_sz := RetrowaveTheme.configure_list_picker_window(
-		self, design_list, longest, 8, 520, 420, 680
+	RetrowaveTheme.configure_list_picker_window(
+		self, design_list, longest, 8, 720, 420, DEFAULT_WINDOW_SIZE.x
 	)
 	var host := _host_size()
-	var cap_h := mini(DEFAULT_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
-	var cap_w := mini(DEFAULT_WINDOW_SIZE.x, host.x - 32)
-	size = Vector2i(maxi(mini(modal_sz.x, cap_w), mini(680, cap_w)), mini(DEFAULT_WINDOW_SIZE.y, cap_h))
-	min_size = Vector2i(520, 420)
-	max_size = Vector2i(maxi(host.x - 32, 520), maxi(host.y - TOP_BAR_CLEARANCE - 8, 420))
+	var side := 48
+	var cap_w := clampi(host.x - side, 720, MAX_WINDOW_SIZE.x)
+	var cap_h := mini(MAX_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
+	var want_w := mini(DEFAULT_WINDOW_SIZE.x, cap_w)
+	var want_h := mini(DEFAULT_WINDOW_SIZE.y, cap_h)
+	min_size = Vector2i(want_w, mini(420, want_h))
+	max_size = Vector2i(maxi(host.x - 32, want_w), maxi(host.y - TOP_BAR_CLEARANCE - 8, 420))
+	size = Vector2i(want_w, want_h)
 	_apply_three_band_layout()
 	if cancel_button != null:
 		cancel_button.text = "Cancel"
 	_ensure_footer_buttons_unclipped()
+	_ensure_header_unclipped()
 
 
 func _apply_three_band_layout() -> void:
@@ -221,6 +225,7 @@ func _apply_three_band_layout() -> void:
 		footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		footer.clip_contents = false
 	_ensure_footer_buttons_unclipped()
+	_ensure_header_unclipped()
 
 
 func _host_size() -> Vector2i:
@@ -243,16 +248,20 @@ func _raise_and_center() -> void:
 	transparent_bg = false
 	var host := _host_size()
 	var cap_h := mini(MAX_WINDOW_SIZE.y, host.y - TOP_BAR_CLEARANCE - 24)
-	size = Vector2i(mini(size.x, MAX_WINDOW_SIZE.x), mini(size.y, cap_h))
-	if size.x < 520:
-		size.x = mini(DEFAULT_WINDOW_SIZE.x, host.x - 32)
-	if size.y < 420:
-		size.y = mini(DEFAULT_WINDOW_SIZE.y, cap_h)
+	var cap_w := clampi(host.x - 48, 720, MAX_WINDOW_SIZE.x)
+	var want := Vector2i(mini(DEFAULT_WINDOW_SIZE.x, cap_w), mini(DEFAULT_WINDOW_SIZE.y, cap_h))
+	min_size = Vector2i(want.x, mini(420, want.y))
+	size = want
 	popup_centered(size)
+	size = want
 	var pos := position
 	pos.y = maxi(pos.y, TOP_BAR_CLEARANCE)
 	if pos.y + size.y > host.y - 8:
 		pos.y = maxi(TOP_BAR_CLEARANCE, host.y - size.y - 8)
+	if pos.x < 8:
+		pos.x = 8
+	if pos.x + size.x > host.x - 8:
+		pos.x = maxi(8, host.x - size.x - 8)
 	position = pos
 	var p := get_parent()
 	if p != null:
@@ -310,7 +319,8 @@ func _compact_top_bar() -> void:
 	search_edit.custom_minimum_size = Vector2(140, 28)
 	if show_obsolete_check != null:
 		show_obsolete_check.size_flags_horizontal = Control.SIZE_SHRINK_END
-		show_obsolete_check.clip_text = true
+		show_obsolete_check.clip_text = false
+		show_obsolete_check.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 
 
 func _ensure_info_toggle() -> void:
@@ -326,6 +336,9 @@ func _ensure_info_toggle() -> void:
 	_info_toggle.tooltip_text = (
 		"Show development / unlock intro and the design legend. Hidden by default so the list stays tall."
 	)
+	_info_toggle.clip_text = false
+	_info_toggle.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_info_toggle.custom_minimum_size = Vector2(128, 28)
 	_info_toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
 	RetrowaveTheme.style_secondary_button(_info_toggle)
 	_info_toggle.toggled.connect(_on_info_toggled)
@@ -351,7 +364,10 @@ func _setup_idle_count_row() -> void:
 	if row is Control:
 		(row as Control).size_flags_vertical = Control.SIZE_SHRINK_END
 	_idle_count_label = Label.new()
-	_idle_count_label.text = "Idle factories:"
+	_idle_count_label.text = "Factories (1 + idle):"
+	_idle_count_label.clip_text = false
+	_idle_count_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_idle_count_label.custom_minimum_size = Vector2(168, 0)
 	RetrowaveTheme.style_body_label(_idle_count_label)
 	_idle_count_spin = SpinBox.new()
 	_idle_count_spin.min_value = 1
@@ -380,8 +396,9 @@ func _refresh_idle_count_spin() -> void:
 	if _idle_count_spin.value > _idle_count_spin.max_value:
 		_idle_count_spin.value = _idle_count_spin.max_value
 	if _idle_count_label != null:
-		_idle_count_label.text = "Idle:"
+		_idle_count_label.text = "Factories (1 + idle):"
 		_idle_count_label.clip_text = false
+		_idle_count_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		_idle_count_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_idle_count_spin.tooltip_text = (
 		"This factory plus up to %d idle factories of a matching type." % maxi(idle_n - 1, 0)
@@ -404,6 +421,32 @@ func _ensure_footer_buttons_unclipped() -> void:
 		confirm_button.text = "Continue"
 	if cancel_button != null:
 		cancel_button.text = "Cancel"
+
+
+func _ensure_header_unclipped() -> void:
+	for ctrl in [show_obsolete_check, origin_filter, domain_filter, _info_toggle, _relocate_map_button]:
+		if ctrl == null:
+			continue
+		if ctrl is Button:
+			var btn := ctrl as Button
+			btn.clip_text = false
+			btn.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			btn.autowrap_mode = TextServer.AUTOWRAP_OFF
+	if _info_toggle != null:
+		_info_toggle.custom_minimum_size = Vector2(128, 28)
+	if _relocate_map_button != null:
+		_relocate_map_button.custom_minimum_size = Vector2(118, 28)
+		_relocate_map_button.text = "Show on map"
+	if search_edit != null:
+		search_edit.clip_contents = false
+
+
+func get_popup_global_rect() -> Rect2:
+	return Rect2(Vector2(position), Vector2(size))
+
+
+func get_global_rect() -> Rect2:
+	return get_popup_global_rect()
 
 
 func _setup_domain_filter() -> void:
@@ -639,8 +682,9 @@ func _ensure_relocate_map_button() -> void:
 	_relocate_map_button = Button.new()
 	_relocate_map_button.visible = false
 	_relocate_map_button.text = "Show on map"
-	_relocate_map_button.clip_text = true
-	_relocate_map_button.custom_minimum_size = Vector2(108, 28)
+	_relocate_map_button.clip_text = false
+	_relocate_map_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_relocate_map_button.custom_minimum_size = Vector2(118, 28)
 	_relocate_map_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 	RetrowaveTheme.style_secondary_button(_relocate_map_button)
 	_relocate_map_button.pressed.connect(_on_relocate_map_pressed)
