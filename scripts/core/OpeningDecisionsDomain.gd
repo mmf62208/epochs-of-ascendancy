@@ -10,6 +10,8 @@ const SOURCE := "opening_decision"
 const ENV_KEY := "EOA_OPENING_DECISIONS"
 const SUPPORTED: PackedStringArray = ["ITA", "GER", "JAP"]
 const FOCUSES: PackedStringArray = ["industry", "military", "diplomacy"]
+const MIN_PERCENT_BUFF := 0.10
+const ITA_CAPITAL_PID := 710963
 const QA_ENVS: PackedStringArray = [
 	"EOA_SKIP_TITLE",
 	"EOA_UNIT_ORDER_QA",
@@ -24,6 +26,8 @@ const QA_ENVS: PackedStringArray = [
 	"EOA_PERF4_SEED_ONLY",
 ]
 
+static var last_camera_recenter_pid: int = -1
+static var last_camera_recenter_tag: String = ""
 static var _cache: Dictionary = {}
 static var _cache_loaded: bool = false
 static var _fallback_blob: Dictionary = {}
@@ -110,7 +114,7 @@ static func choice_by_id(tag: String, choice_id: String) -> Dictionary:
 	return {}
 
 
-## Catalog title for a choice id (`ita_autarky_iri` → `IRI Autarky Drive`).
+## Catalog title for a choice id (`ita_autarky_iri` → `Factory Boost`).
 static func choice_title(choice_id: String) -> String:
 	var want := choice_id.strip_edges()
 	if want.is_empty():
@@ -336,6 +340,7 @@ static func apply_choice(tag: String, choice_id: String) -> Dictionary:
 			var deltas: Dictionary = deltas_v
 			RelationsManager.apply_vector_delta(t, other, deltas, SOURCE)
 			relations_applied.append({"other": other, "deltas": deltas.duplicate(true)})
+	var factory_ids: Array = _grant_opening_factories(t, int(choice.get("factories", 0)))
 	var st := {
 		"choice_id": cid,
 		"applied": true,
@@ -346,8 +351,11 @@ static func apply_choice(tag: String, choice_id: String) -> Dictionary:
 		"pillars_applied": pillars_applied,
 		"equipment_applied": equipment_applied,
 		"relations_applied": relations_applied,
+		"factories_granted": factory_ids,
+		"factories_count": factory_ids.size(),
 	}
 	blob()[t] = st
+	recenter_camera_after_choice(t, cid)
 	return {
 		"ok": true,
 		"tag": t,
@@ -355,6 +363,7 @@ static func apply_choice(tag: String, choice_id: String) -> Dictionary:
 		"effect_id": eid,
 		"focus": str(choice.get("focus", "")),
 		"applied": true,
+		"factories_granted": factory_ids.size(),
 	}
 
 
@@ -410,6 +419,10 @@ static func _reverse_tag(tag: String) -> void:
 			for dk in (deltas_v as Dictionary).keys():
 				neg[str(dk)] = -float((deltas_v as Dictionary)[dk])
 			RelationsManager.apply_vector_delta(t, other, neg, SOURCE)
+	var fac_v: Variant = st.get("factories_granted", [])
+	if fac_v is Array and typeof(FactoryManager) != TYPE_NIL and FactoryManager.has_method("unregister_factory"):
+		for fid in fac_v as Array:
+			FactoryManager.unregister_factory(int(fid))
 
 
 static func _mods_are_debuff(mods: Dictionary) -> bool:
@@ -459,6 +472,8 @@ static func catalog_issues() -> PackedStringArray:
 					issues.append("%s %s tooltip missing '%s'" % [tag, cid, frag])
 			if not _choice_has_effect(row):
 				issues.append("%s %s has no mechanical effects" % [tag, cid])
+			for pct_issue in _percent_buff_issues(tag, cid, row):
+				issues.append(pct_issue)
 	return issues
 
 
@@ -474,6 +489,8 @@ static func _choice_has_effect(choice: Dictionary) -> bool:
 		return true
 	var rel_v: Variant = choice.get("relations", [])
 	if rel_v is Array and not (rel_v as Array).is_empty():
+		return true
+	if int(choice.get("factories", 0)) > 0:
 		return true
 	return false
 
@@ -537,6 +554,9 @@ static func _required_tooltip_fragments(choice: Dictionary) -> PackedStringArray
 			for dk in (deltas_v as Dictionary).keys():
 				bits.append("%s %+d" % [str(dk), int((deltas_v as Dictionary)[dk])])
 			lines.append("Relations with %s: %s" % [_nation_label(other), ", ".join(bits)])
+	var factories_n := int(choice.get("factories", 0))
+	if factories_n > 0:
+		lines.append("Civilian factories %+d" % factories_n)
 	return lines
 
 
@@ -596,3 +616,83 @@ static func _nation_label(tag: String) -> String:
 			return "China"
 		_:
 			return tag
+
+
+static func capital_province_id(tag: String) -> int:
+	match tag.strip_edges().to_upper():
+		"ITA":
+			return ITA_CAPITAL_PID
+		_:
+			return 0
+
+
+static func factory_count_for(tag: String) -> int:
+	if typeof(FactoryManager) != TYPE_NIL and FactoryManager.has_method("count_factories_for_owner"):
+		return int(FactoryManager.count_factories_for_owner(tag))
+	return 0
+
+
+static func _grant_opening_factories(tag: String, count: int) -> Array:
+	var ids: Array = []
+	if count <= 0:
+		return ids
+	if typeof(FactoryManager) == TYPE_NIL or not FactoryManager.has_method("create_factory_for_province"):
+		return ids
+	var pid := capital_province_id(tag)
+	if pid <= 0:
+		pid = ITA_CAPITAL_PID if tag == "ITA" else 0
+	var i := 0
+	while i < count:
+		var fac: Variant = FactoryManager.create_factory_for_province(pid, tag)
+		if fac != null and "factory_id" in fac:
+			ids.append(int(fac.factory_id))
+		i += 1
+	return ids
+
+
+static func recenter_camera_after_choice(tag: String, choice_id: String) -> bool:
+	var t := tag.strip_edges().to_upper()
+	var cid := choice_id.strip_edges()
+	var title := choice_title(cid)
+	var is_factory_boost := t == "ITA" and (cid == "ita_autarky_iri" or title == "Factory Boost")
+	if not is_factory_boost:
+		last_camera_recenter_pid = -1
+		last_camera_recenter_tag = ""
+		return false
+	last_camera_recenter_pid = ITA_CAPITAL_PID
+	last_camera_recenter_tag = t
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.root == null:
+		return true
+	var mr: Node = tree.get_first_node_in_group("map_renderer")
+	if mr == null:
+		mr = tree.root.find_child("MapRenderer", true, false)
+	if mr != null and mr.has_method("_center_camera_on_province"):
+		mr.call("_center_camera_on_province", ITA_CAPITAL_PID, "soft")
+	elif mr != null and mr.has_method("center_on_province"):
+		mr.call("center_on_province", ITA_CAPITAL_PID)
+	return true
+
+
+static func _percent_buff_issues(tag: String, cid: String, choice: Dictionary) -> PackedStringArray:
+	var issues: PackedStringArray = []
+	var mods_v: Variant = choice.get("modifiers", {})
+	if mods_v is Dictionary:
+		for key in (mods_v as Dictionary).keys():
+			var k := str(key)
+			if k == "stability":
+				continue
+			var val := float((mods_v as Dictionary)[key])
+			if val > 0.0 and absf(val) < 1.0 and val + 0.0001 < MIN_PERCENT_BUFF:
+				issues.append(
+					"%s %s %s %+d%% is below +10%% floor"
+					% [tag, cid, k, int(round(val * 100.0))]
+				)
+	var tooltip := str(choice.get("tooltip", ""))
+	var re := RegEx.new()
+	if re.compile("\\+(\\d+(?:\\.\\d+)?)%") == OK:
+		for m in re.search_all(tooltip):
+			var pct := float(m.get_string(1))
+			if pct + 0.0001 < 10.0:
+				issues.append("%s %s tooltip %+g%% is below +10%% floor" % [tag, cid, pct])
+	return issues

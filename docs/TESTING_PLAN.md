@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-province-build-alerts-posture. Province Build / Invest, #272 alerts, Opening Posture, hover, Mand flash
+
+`HeadlessProvinceBuildAlertsPostureUxTest` covers five playtest UX slices without loading WorldMap: (1) Roma with Major International Airport (T3) still lists Port in Available Constructions; **Build Factory** plus an **Under Construction** progress/ETA row; landlocked Liechtenstein excludes Atlantic Maritime Patrol Base / Danish Straits Fortress / ports; unowned Tyrrhenian Sea hides Available Constructions and Build rows; disabled **Invest in Infrastructure** (Roma Infra 7 · Dev 4) explains the reason inline and on tooltip; (2) `#272` war-justification / milestone alerts survive day ticks and close only on explicit dismiss (toast timeout skipped); (3) every Opening Posture percentage buff is `>= +10%`; ITA 1936 **Factory Boost** recenters the camera on Roma and credits FactoryManager factories; (4) peaceful Grosseto/Roma hover has no `[RAD]`, `[FIX]ssign`, or `#710953`; damaged/sabotaged provinces still show repair details; (5) TopInfoBar Mand delta flash does not overlap Mand digits; disabled Invest/Upgrade/Build expose wrapper hover tooltips. Wired on `--quick` after `headless_province_construction1`. Does not edit `MapRenderer.gd`, soundtrack, `DesignPickerPopup*`, `LeaderManager.gd`, `AgentManager.gd`, Production/Shipyard UI, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Seed pin `20fe9063de285f19d4f9b8a105abfd31`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . \
+  -s res://scripts/core/HeadlessProvinceBuildAlertsPostureUxTest.gd
+```
+
 ### 0-national-meters. 4 live national meters (Stab / War / Ascendancy / Mandate)
 
 `HeadlessNationalMeters1Test` folds **Prestige → Ascendancy** and **Political Power → Mandate** (aliases on `GameData` + `NationalMetersDomain`), asserts live Stab/War/Asc/Mand snapshots with modifier-breakdown tooltips, the clickable Ascendancy drawer (score / rank / top nations / Prestige-folded + Golden Age 90), Mandate spend flash (~2.5s hold), special-site **Mandate** costs + inline unaffordable reason, and War Progress **mounted** (deferred `add_child`, never orphaned) + tooltip while at war. `HeadlessCampaignLoop1TopBarFitTest` covers the real 1280×800 at-war layout (4 meters + war vs France / multi-war + Prod/Menu inside the viewport, no chip/Prod overlap). T14 Stab/War 87×31 / font 13 kept; 2×2 grid so 1280 row-min stays inside 1264. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Wired on `--quick` after `headless_ui_scale_readability`.

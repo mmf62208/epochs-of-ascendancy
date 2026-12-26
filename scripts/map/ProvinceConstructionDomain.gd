@@ -12,6 +12,30 @@ const AIRFIELD_TIERS: PackedStringArray = [
 ]
 const PORT_IDS: PackedStringArray = ["port_tier_2", "port_tier_3"]
 const FACTORY_ID := "factory_tier_1"
+const COASTAL_SITE_NEEDLES: PackedStringArray = [
+	"maritime",
+	"patrol",
+	"strait",
+	"straits",
+	"naval",
+	"atlantic",
+	"north sea",
+	"kiel",
+	"skagerrak",
+	"orkney",
+	"faroes",
+	"gibraltar",
+	"iceland",
+	"chokepoint",
+	"canal",
+	"harbor",
+	"harbour",
+	"baltic naval",
+	"sea station",
+	"sea_",
+	"port_tier",
+	"shipyard",
+]
 
 
 static func player_tag() -> String:
@@ -33,8 +57,31 @@ static func is_player_owned(province: Province, tag: String = "") -> bool:
 	return owner == t or ctrl == t
 
 
+static func is_unowned_or_sea(province: Province) -> bool:
+	if province == null:
+		return true
+	if bool(province.is_sea):
+		return true
+	var terrain := str(province.terrain).strip_edges().to_lower()
+	if terrain == "sea" or terrain == "ocean":
+		return true
+	var domain := str(province.domain).strip_edges().to_lower()
+	if domain == "sea" or domain == "ocean":
+		return true
+	var owner := str(province.owner_tag).strip_edges().to_upper()
+	var ctrl := str(province.controller_tag).strip_edges().to_upper()
+	if owner.is_empty() or owner == "UNOWNED":
+		if ctrl.is_empty() or ctrl == "UNOWNED":
+			return true
+	return false
+
+
+static func should_show_available_constructions(province: Province) -> bool:
+	return not is_unowned_or_sea(province)
+
+
 static func can_build_port_here(province: Province) -> bool:
-	if province == null or province.is_sea:
+	if province == null or is_unowned_or_sea(province):
 		return false
 	if province.has_method("resolve_has_port") and province.resolve_has_port():
 		return true
@@ -51,6 +98,66 @@ static func can_build_port_here(province: Province) -> bool:
 		if n != null and n.is_sea:
 			return true
 	return false
+
+
+static func site_requires_coast(def: Dictionary) -> bool:
+	if def.is_empty():
+		return false
+	var st := str(def.get("site_type", "")).strip_edges().to_lower()
+	if st in ["port", "naval_shipyard"]:
+		return true
+	var blob := "%s %s %s" % [
+		str(def.get("id", "")),
+		str(def.get("name", "")),
+		str(def.get("description", "")),
+	]
+	blob = blob.to_lower()
+	for needle in COASTAL_SITE_NEEDLES:
+		if needle in blob:
+			return true
+	return false
+
+
+static func site_blocked_here(province: Province, def: Dictionary) -> bool:
+	if is_unowned_or_sea(province):
+		return true
+	if site_requires_coast(def) and not can_build_port_here(province):
+		return true
+	return false
+
+
+static func available_construction_ids(province: Province) -> Array[String]:
+	var out: Array[String] = []
+	if not should_show_available_constructions(province):
+		return out
+	var seen: Dictionary = {}
+	if typeof(SpecialSiteManager) != TYPE_NIL and SpecialSiteManager.has_method("get_constructible_sites_for_province"):
+		var raw: Variant = SpecialSiteManager.get_constructible_sites_for_province(province)
+		if raw is Array:
+			for item in raw as Array:
+				var sid := str(item).strip_edges()
+				if sid.is_empty() or seen.has(sid):
+					continue
+				var def := site_definition(sid)
+				if site_blocked_here(province, def):
+					continue
+				seen[sid] = true
+				out.append(sid)
+	var port_id := next_port_id(province)
+	if not port_id.is_empty() and not seen.has(port_id):
+		out.append(port_id)
+	return out
+
+
+static func available_construction_names(province: Province) -> PackedStringArray:
+	var names: PackedStringArray = []
+	for sid in available_construction_ids(province):
+		var def := site_definition(sid)
+		var nm := str(def.get("name", sid)).strip_edges()
+		if nm.is_empty():
+			nm = sid
+		names.append(nm)
+	return names
 
 
 static func existing_site_of_type(province: Province, site_type_name: String) -> SpecialSite:
@@ -118,7 +225,7 @@ static func site_definition(site_id: String) -> Dictionary:
 
 static func build_rows(province: Province, tag: String = "", status_override: Dictionary = {}) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	if province == null or province.is_sea:
+	if province == null or is_unowned_or_sea(province):
 		return out
 	var player := tag.strip_edges().to_upper()
 	if player.is_empty():
@@ -218,7 +325,15 @@ static func _infra_row(province: Province, player: String, owned: bool, status: 
 		reason = unaffordable_reason_text(reason, int(preview.get("cost_pp", 0)), player)
 	var cost := int(preview.get("cost_pp", 0))
 	var eta := int(preview.get("eta_days", 0))
-	var idle := "Upgrade" if can else "Invest"
+	if not can and not queued:
+		if reason.is_empty():
+			reason = "Cannot invest here."
+		reason = enrich_invest_reason(reason, province, player, cost)
+	var idle := "Invest in Infrastructure"
+	if can and level > 0:
+		idle = "Upgrade"
+	elif not can and level > 0:
+		idle = "Invest in Infrastructure"
 	return {
 		"kind": "infrastructure",
 		"label": "Infrastructure",
@@ -232,6 +347,10 @@ static func _infra_row(province: Province, player: String, owned: bool, status: 
 		"reason": reason,
 		"owned": owned,
 		"cost_mandate": cost,
+		"under_construction": this_active,
+		"progress_pct": int(status.get("progress", 0)) if this_active else 0,
+		"eta_days": int(status.get("eta_days", 0)) if this_active else eta,
+		"disabled_tooltip": reason if not can else "",
 	}
 
 
@@ -281,6 +400,8 @@ static func _site_row(
 	var idle := "Build"
 	if have != null and not site_id.is_empty():
 		idle = "Upgrade"
+	elif type_name == "FACTORY":
+		idle = "Build Factory"
 	return {
 		"kind": type_name.to_lower(),
 		"label": label,
@@ -295,6 +416,10 @@ static func _site_row(
 		"owned": owned,
 		"name": str(def.get("name", label)),
 		"cost_mandate": cost,
+		"under_construction": this_active,
+		"progress_pct": int(status.get("progress", 0)) if this_active else 0,
+		"eta_days": int(status.get("eta_days", 0)) if this_active else eta,
+		"disabled_tooltip": reason if not can else "",
 	}
 
 
@@ -315,6 +440,22 @@ static func unaffordable_reason_text(reason: String, cost: int, tag: String) -> 
 	if "insufficient mandate" in lower or ("need " in lower and "mandate" in lower):
 		return format_need_mandate(cost, _mandate_have(tag))
 	return raw
+
+
+static func enrich_invest_reason(reason: String, province: Province, tag: String, cost: int) -> String:
+	var out := unaffordable_reason_text(reason, cost, tag)
+	if province == null:
+		return out
+	var infra := int(province.infrastructure)
+	var dev := int(province.development_level)
+	var ctx := "Infra: %d · Dev: %d" % [infra, dev]
+	if out.is_empty():
+		return ctx
+	if "infra:" in out.to_lower() or "dev:" in out.to_lower():
+		return out
+	if infra > 0 and infra > dev:
+		return "%s — %s (Dev cap)" % [out, ctx]
+	return "%s — %s" % [out, ctx]
 
 
 static func _mandate_have(tag: String) -> int:

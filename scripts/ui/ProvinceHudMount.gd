@@ -93,8 +93,9 @@ func _on_info_panel_visibility_changed() -> void:
 	MapViewInput.restore_map_nav_after_chrome(tree.root.get_viewport())
 
 
-func _on_province_selected(_pid: int) -> void:
+func _on_province_selected(pid: int) -> void:
 	reset_info_scroll()
+	ProvinceConstructionReadability.polish_for_province(get_tree(), pid)
 
 
 static func reset_info_scroll(panel: Control = null) -> void:

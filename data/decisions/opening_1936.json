@@ -12,16 +12,17 @@
         {
           "id": "ita_autarky_iri",
           "focus": "industry",
-          "title": "IRI Autarky Drive",
-          "summary": "Pour state credit into IRI steel, chemicals, and autarkic industry after the Ethiopian war.",
-          "tooltip": "• Factory output +8% for 24 months\n• Industrial base +6\n• Stability -2 for 24 months (consumer squeeze)",
+          "title": "Factory Boost",
+          "summary": "Pour state credit into IRI plants and extra civilian factories after the Ethiopian war.",
+          "tooltip": "• Factory output +10% for 24 months\n• Industrial base +6\n• Civilian factories +2\n• Stability -2 for 24 months (consumer squeeze)",
           "modifiers": {
-            "factory_output": 0.08,
+            "factory_output": 0.10,
             "stability": -2.0
           },
           "pillars": {
             "industrial_base": 6
           },
+          "factories": 2,
           "equipment": {},
           "relations": []
         },
@@ -30,9 +31,9 @@
           "focus": "military",
           "title": "Army of the Empire",
           "summary": "Convert the Ethiopian victory into a ready metropolitan army and colonial garrisons.",
-          "tooltip": "• Army organization +8% for 24 months\n• Training efficiency +10% for 24 months\n• Infantry equipment stockpile +80",
+          "tooltip": "• Army organization +10% for 24 months\n• Training efficiency +10% for 24 months\n• Infantry equipment stockpile +80",
           "modifiers": {
-            "army_org_factor": 0.08,
+            "army_org_factor": 0.10,
             "training_efficiency": 0.10
           },
           "pillars": {},
@@ -96,11 +97,11 @@
           "focus": "military",
           "title": "Wehrmacht Expansion",
           "summary": "Accelerate conscription, staff work, and a ready field army after the Rhineland gamble.",
-          "tooltip": "• Army organization +10% for 24 months\n• Training efficiency +12% for 24 months\n• Attack factor +5% for 24 months\n• Infantry equipment stockpile +100",
+          "tooltip": "• Army organization +10% for 24 months\n• Training efficiency +12% for 24 months\n• Attack factor +10% for 24 months\n• Infantry equipment stockpile +100",
           "modifiers": {
             "army_org_factor": 0.10,
             "training_efficiency": 0.12,
-            "attack_factor": 0.05
+            "attack_factor": 0.10
           },
           "pillars": {},
           "equipment": {
@@ -148,9 +149,9 @@
           "focus": "industry",
           "title": "Zaibatsu Heavy Industry",
           "summary": "Direct zaibatsu cartels into steel, chemicals, and munitions for a long China war.",
-          "tooltip": "• Factory output +9% for 24 months\n• Industrial base +7\n• Stability -2 for 24 months (civilian squeeze)",
+          "tooltip": "• Factory output +10% for 24 months\n• Industrial base +7\n• Stability -2 for 24 months (civilian squeeze)",
           "modifiers": {
-            "factory_output": 0.09,
+            "factory_output": 0.10,
             "stability": -2.0
           },
           "pillars": {
@@ -164,11 +165,11 @@
           "focus": "military",
           "title": "Kwantung Readiness",
           "summary": "Stock the Kwantung Army and China theater for a hard land campaign.",
-          "tooltip": "• Army organization +10% for 24 months\n• Attack factor +6% for 24 months\n• Training efficiency +8% for 24 months\n• Infantry equipment stockpile +90",
+          "tooltip": "• Army organization +10% for 24 months\n• Attack factor +10% for 24 months\n• Training efficiency +10% for 24 months\n• Infantry equipment stockpile +90",
           "modifiers": {
             "army_org_factor": 0.10,
-            "attack_factor": 0.06,
-            "training_efficiency": 0.08
+            "attack_factor": 0.10,
+            "training_efficiency": 0.10
           },
           "pillars": {},
           "equipment": {

@@ -641,6 +641,7 @@ func _pick(choice_id: String) -> void:
 	if not bool(result.get("ok", false)):
 		return
 	choice_applied.emit(_tag, choice_id)
+	_Domain.recenter_camera_after_choice(_tag, choice_id)
 	_show_confirm_toast(choice)
 	_close(false)
 

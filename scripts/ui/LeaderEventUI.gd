@@ -279,11 +279,8 @@ func _on_persistent_alert_day(_year: int, _month: int, _day: int) -> void:
 		var tag := str(payload.get("tag", "")).strip_edges().to_upper()
 		if tag.is_empty():
 			continue
-		if bool(payload.get("live", false)) and typeof(WarStateDomain) != TYPE_NIL:
-			if not bool(WarStateDomain.player_justify_is_ready_for(tag)):
-				row["dismissed"] = true
-				changed = true
-				continue
+		# #272: never auto-expire / auto-dismiss. Live rows only refresh the
+		# countdown body; the player must click dismiss.
 		row["body"] = war_goal_ready_body(tag)
 		changed = true
 	if changed:
@@ -621,7 +618,10 @@ func show_toast(message: String, duration_sec: float = 6.0, is_error: bool = fal
 		)
 	_trim_toast_stack_to(4)
 
-	_arm_toast_timeout(panel, NotificationPreferences.effective_simple_duration(duration_sec))
+	if _simple_toast_is_milestone(message, panel):
+		_arm_toast_timeout(panel, -1.0)
+	else:
+		_arm_toast_timeout(panel, NotificationPreferences.effective_simple_duration(duration_sec))
 	_eoa_flush("EOA_SMOKE_SPINE_BISECT who=LeaderEventUI.show_toast.exit")
 
 
@@ -780,6 +780,9 @@ func _trim_toast_stack_to(max_keep: int) -> int:
 	while ki < kids.size():
 		var kid: Node = kids[ki]
 		if kid != null and kid.has_meta("eoa_spine_start_toast") and bool(kid.get_meta("eoa_spine_start_toast")):
+			ki += 1
+			continue
+		if kid != null and _node_is_milestone_toast(kid):
 			ki += 1
 			continue
 		evict.append(kid)
@@ -956,12 +959,16 @@ func _show_toast(entry: Dictionary) -> void:
 		)
 	if str(entry.get("title", "")).strip_edges() == READY_NOTICE_TITLE and bool(entry.get("always_show", false)):
 		panel.set_meta("eoa_justify_ready_toast", true)
+		panel.set_meta("eoa_milestone_toast", true)
 	_toast_container.add_child(panel)
 	_apply_ready_notice_layer(entry)
 	_trim_live_f5_toast_stack()
 	_trim_toast_stack_to(4)
 
-	_arm_toast_timeout(panel, NotificationPreferences.effective_news_duration())
+	if _toast_is_milestone(panel, entry):
+		_arm_toast_timeout(panel, -1.0)
+	else:
+		_arm_toast_timeout(panel, NotificationPreferences.effective_news_duration())
 	dismiss_button.button_down.connect(_on_notice_close_button_down)
 	dismiss_button.pressed.connect(_user_close_toast.bind(weakref(panel)))
 
@@ -989,6 +996,42 @@ func _record_simple_notice(message: String, is_error: bool) -> void:
 	}
 	_append_news_history(entry)
 	news_posted.emit(entry)
+
+
+func _toast_is_milestone(panel: PanelContainer, entry: Dictionary) -> bool:
+	if panel != null and _node_is_milestone_toast(panel):
+		return true
+	var title := str(entry.get("title", "")).strip_edges()
+	if title == READY_NOTICE_TITLE:
+		return true
+	var cat := str(entry.get("category", "")).strip_edges().to_lower()
+	if cat in [WAR_GOAL_READY_KIND, RESEARCH_COMPLETE_KIND, AGENT_OP_KIND, CONSTRUCTION_COMPLETE_KIND]:
+		return true
+	var kind := str(entry.get("kind", "")).strip_edges().to_lower()
+	if kind in [WAR_GOAL_READY_KIND, RESEARCH_COMPLETE_KIND, AGENT_OP_KIND, CONSTRUCTION_COMPLETE_KIND]:
+		return true
+	return false
+
+
+func _simple_toast_is_milestone(message: String, panel: PanelContainer) -> bool:
+	if panel != null and _node_is_milestone_toast(panel):
+		return true
+	var msg := message.strip_edges().to_lower()
+	if "justification ready" in msg or "war goal ready" in msg:
+		if panel != null:
+			panel.set_meta("eoa_milestone_toast", true)
+		return true
+	return false
+
+
+func _node_is_milestone_toast(node: Node) -> bool:
+	if node == null:
+		return false
+	if node.has_meta("eoa_milestone_toast") and bool(node.get_meta("eoa_milestone_toast")):
+		return true
+	if node.has_meta("eoa_justify_ready_toast") and bool(node.get_meta("eoa_justify_ready_toast")):
+		return true
+	return false
 
 
 func _arm_toast_timeout(panel: PanelContainer, duration_sec: float) -> void:
