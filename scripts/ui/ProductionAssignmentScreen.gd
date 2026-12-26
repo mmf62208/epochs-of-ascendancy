@@ -51,6 +51,12 @@ var current_data: ProductionScreenData
 var filtered_factories: Array[Dictionary] = []
 var _selected_factory_id: String = ""
 var _build_shipyard_btn: Button = null
+var _idle_general_label: Label = null
+var _idle_general_note: Label = null
+var _idle_surplus_banner: PanelContainer = null
+var _idle_surplus_label: Label = null
+var _idle_surplus_dismissed: bool = false
+var _idle_surplus_dismiss_btn: Button = null
 var _convert_shipyard_btn: Button = null
 
 const HEADER_SPECS: Array[Dictionary] = [
@@ -371,6 +377,7 @@ func _on_day_advanced(_report: Dictionary) -> void:
 	# destroying factory row buttons while the player clicks "Change design".
 	current_data = ProductionManager.get_production_screen_data(country_tag, false)
 	_update_summary_bar()
+	_update_idle_general_factory_ui()
 	_refresh_live_factory_metrics()
 
 
@@ -378,6 +385,7 @@ func refresh_screen() -> void:
 	_clear_layer_buttons()
 	current_data = ProductionManager.get_production_screen_data(country_tag, false)
 	_update_summary_bar()
+	_update_idle_general_factory_ui()
 	_apply_filters()
 	_refresh_selected_detail()
 
@@ -396,6 +404,99 @@ func _refresh_selected_detail() -> void:
 	if summary.is_empty():
 		return
 	_refresh_detail_output(summary)
+
+
+## Idle General Factories -> construction speed: header metric, onboarding note,
+## and a dismissible surplus banner. All of it lives inside the Production panel.
+func _ensure_idle_general_factory_ui() -> void:
+	var summary_bar := get_node_or_null("MarginContainer/VBoxContainer/TopSummaryBar") as HBoxContainer
+	var vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
+	if summary_bar == null or vbox == null:
+		return
+	if _idle_general_label == null or not is_instance_valid(_idle_general_label):
+		_idle_general_label = summary_bar.get_node_or_null("IdleGeneralFactoriesLabel") as Label
+		if _idle_general_label == null:
+			_idle_general_label = Label.new()
+			_idle_general_label.name = "IdleGeneralFactoriesLabel"
+			summary_bar.add_child(_idle_general_label)
+		RetrowaveTheme.style_summary_metric(_idle_general_label, RetrowaveTheme.CYAN)
+		_idle_general_label.clip_text = false
+	if _idle_general_note == null or not is_instance_valid(_idle_general_note):
+		_idle_general_note = vbox.get_node_or_null("IdleGeneralFactoriesNote") as Label
+		if _idle_general_note == null:
+			_idle_general_note = Label.new()
+			_idle_general_note.name = "IdleGeneralFactoriesNote"
+			_idle_general_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			vbox.add_child(_idle_general_note)
+			vbox.move_child(_idle_general_note, summary_bar.get_index() + 1)
+		RetrowaveTheme.style_body_label(_idle_general_note)
+		_idle_general_note.add_theme_font_size_override("font_size", 14)
+	if _idle_surplus_banner == null or not is_instance_valid(_idle_surplus_banner):
+		_idle_surplus_banner = vbox.get_node_or_null("IdleGeneralFactorySurplusBanner") as PanelContainer
+		if _idle_surplus_banner == null:
+			_idle_surplus_banner = PanelContainer.new()
+			_idle_surplus_banner.name = "IdleGeneralFactorySurplusBanner"
+			var row := HBoxContainer.new()
+			row.name = "Row"
+			row.add_theme_constant_override("separation", 12)
+			_idle_surplus_banner.add_child(row)
+			_idle_surplus_label = Label.new()
+			_idle_surplus_label.name = "SurplusLabel"
+			_idle_surplus_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_idle_surplus_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(_idle_surplus_label)
+			_idle_surplus_dismiss_btn = Button.new()
+			_idle_surplus_dismiss_btn.name = "DismissButton"
+			_idle_surplus_dismiss_btn.text = "Dismiss"
+			_idle_surplus_dismiss_btn.pressed.connect(_on_idle_surplus_dismissed)
+			row.add_child(_idle_surplus_dismiss_btn)
+			vbox.add_child(_idle_surplus_banner)
+		else:
+			_idle_surplus_label = _idle_surplus_banner.get_node_or_null("Row/SurplusLabel") as Label
+			_idle_surplus_dismiss_btn = _idle_surplus_banner.get_node_or_null("Row/DismissButton") as Button
+		vbox.move_child(_idle_surplus_banner, _idle_general_note.get_index() + 1)
+		if _idle_surplus_label != null:
+			RetrowaveTheme.style_body_label(_idle_surplus_label)
+		if _idle_surplus_dismiss_btn != null:
+			RetrowaveTheme.style_secondary_button(_idle_surplus_dismiss_btn)
+		_idle_surplus_banner.visible = false
+
+
+func _on_idle_surplus_dismissed() -> void:
+	_idle_surplus_dismissed = true
+	if _idle_surplus_banner != null and is_instance_valid(_idle_surplus_banner):
+		_idle_surplus_banner.visible = false
+
+
+func _update_idle_general_factory_ui() -> void:
+	_ensure_idle_general_factory_ui()
+	if typeof(ProductionManager) == TYPE_NIL or not ProductionManager.has_method("get_idle_general_factory_construction_summary"):
+		return
+	var summary: Dictionary = ProductionManager.get_idle_general_factory_construction_summary(country_tag)
+	var idle := int(summary.get("idle_general_factories", 0))
+	if _idle_general_label != null:
+		_idle_general_label.text = str(summary.get("header_text", ""))
+		_idle_general_label.tooltip_text = str(summary.get("note", ""))
+	if _idle_general_note != null:
+		_idle_general_note.text = str(summary.get("note", ""))
+	# Dismissal lasts until idle General Factories drop back to 5 or fewer.
+	if idle <= 5:
+		_idle_surplus_dismissed = false
+	if _idle_surplus_banner != null:
+		if _idle_surplus_label != null:
+			_idle_surplus_label.text = "%s (%d surplus)" % [str(summary.get("surplus_alert_text", "")), int(summary.get("surplus", 0))]
+		_idle_surplus_banner.visible = idle > 5 and not _idle_surplus_dismissed
+
+
+## Test/read-only view of the in-Production idle General Factory UI state.
+func get_idle_general_factory_ui_state() -> Dictionary:
+	return {
+		"header_text": _idle_general_label.text if _idle_general_label != null else "",
+		"note_text": _idle_general_note.text if _idle_general_note != null else "",
+		"banner_visible": _idle_surplus_banner.visible if _idle_surplus_banner != null else false,
+		"banner_text": _idle_surplus_label.text if _idle_surplus_label != null else "",
+		"dismissed": _idle_surplus_dismissed,
+	}
 
 
 func _update_summary_bar() -> void:

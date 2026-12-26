@@ -3596,6 +3596,99 @@ func _get_line_layers_for_factory(factory: Factory) -> Dictionary:
 			res[lid] = ln.get_current_layer()
 	return res
 
+# === Idle General Factories -> national construction speed (Tier 2) ===
+## +8% national construction speed per idle General Factory, capped at +40% (5 idle).
+## Idle Shipyards and resource/energy plants are excluded.
+const IDLE_GENERAL_FACTORY_CONSTRUCTION_BONUS_PER: float = 0.08
+const IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED: int = 5
+const IDLE_GENERAL_FACTORY_CONSTRUCTION_NOTE: String = (
+	"Up to 5 idle General Factories boost national construction speed (+8% each, up to +40% max). "
+	+ "Idle Shipyards do not count."
+)
+const IDLE_GENERAL_FACTORY_SURPLUS_ALERT_TEXT: String = (
+	"Surplus idle General Factories: only 5 boost construction (+40% max). "
+	+ "Assign the surplus to equipment lines, or use them for Shipyard Priority Surge."
+)
+
+
+func is_general_factory(factory: Factory) -> bool:
+	if factory == null:
+		return false
+	if _factory_is_shipyard(factory, ""):
+		return false
+	if factory_manager != null and factory_manager.has_method("is_resource_plant"):
+		if bool(factory_manager.is_resource_plant(factory)):
+			return false
+	return true
+
+
+func count_idle_general_factories(country_tag: String) -> int:
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty() or factory_manager == null:
+		return 0
+	var n := 0
+	for fid in factory_manager.factories:
+		var f: Factory = factory_manager.factories[fid] as Factory
+		if f == null:
+			continue
+		if str(f.owner_tag).strip_edges().to_upper() != tag:
+			continue
+		if f.is_seized:
+			continue
+		if _get_factory_status(f) != "idle":
+			continue
+		if not is_general_factory(f):
+			continue
+		n += 1
+	return n
+
+
+func get_idle_general_factory_construction_bonus_for_count(idle_count: int) -> float:
+	var counted := clampi(idle_count, 0, IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED)
+	return float(counted) * IDLE_GENERAL_FACTORY_CONSTRUCTION_BONUS_PER
+
+
+func get_idle_general_factory_construction_bonus(country_tag: String) -> float:
+	return get_idle_general_factory_construction_bonus_for_count(count_idle_general_factories(country_tag))
+
+
+func get_idle_general_factory_construction_multiplier(country_tag: String) -> float:
+	return 1.0 + get_idle_general_factory_construction_bonus(country_tag)
+
+
+func format_idle_general_factory_header_for_count(idle_count: int) -> String:
+	var idle := maxi(idle_count, 0)
+	var pct := int(round(get_idle_general_factory_construction_bonus_for_count(idle) * 100.0))
+	if idle > IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED:
+		var surplus := idle - IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED
+		return "Idle: %d (+%d%% Construction MAX · %d surplus)" % [idle, pct, surplus]
+	return "Idle: %d (+%d%% Construction)" % [idle, pct]
+
+
+func get_idle_general_factory_header_text(country_tag: String) -> String:
+	return format_idle_general_factory_header_for_count(count_idle_general_factories(country_tag))
+
+
+## Read-only summary for the Production header, surplus banner and tests.
+func get_idle_general_factory_construction_summary(country_tag: String) -> Dictionary:
+	var idle := count_idle_general_factories(country_tag)
+	var surplus := maxi(0, idle - IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED)
+	return {
+		"country_tag": country_tag.strip_edges().to_upper(),
+		"idle_general_factories": idle,
+		"counted": mini(idle, IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED),
+		"surplus": surplus,
+		"bonus": get_idle_general_factory_construction_bonus_for_count(idle),
+		"bonus_pct": int(round(get_idle_general_factory_construction_bonus_for_count(idle) * 100.0)),
+		"at_max": idle >= IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED,
+		"multiplier": 1.0 + get_idle_general_factory_construction_bonus_for_count(idle),
+		"header_text": format_idle_general_factory_header_for_count(idle),
+		"surplus_alert": surplus > 0,
+		"surplus_alert_text": IDLE_GENERAL_FACTORY_SURPLUS_ALERT_TEXT,
+		"note": IDLE_GENERAL_FACTORY_CONSTRUCTION_NOTE,
+	}
+
+
 func get_country_production_overview(country_tag: String) -> Dictionary:
 	var factories := get_all_factories_for_country(country_tag)
 	var factory_summaries: Array = []
@@ -3679,7 +3772,10 @@ func _build_production_screen_data(country_tag: String) -> ProductionScreenData:
 			low_efficiency_count += 1
 
 		var daily := f.get_daily_output_estimate()
-		total_daily_output += daily
+		# OP-113: "Daily out" counts active factories only (producing or retooling);
+		# idle / unassigned factories contribute nothing.
+		if status != "idle":
+			total_daily_output += daily
 
 		if not f.current_production_design.is_empty():
 			var design_id := f.current_production_design

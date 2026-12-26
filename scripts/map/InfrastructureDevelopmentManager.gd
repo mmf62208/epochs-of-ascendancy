@@ -371,13 +371,18 @@ func advance_daily_projects(_year: int, _month: int, _day: int) -> void:
 			_refresh_project_modifiers(proj, p)
 
 		var work := proj.get_current_work_per_day()
+		# Idle General Factories: +8% national construction speed each, capped at +40%.
+		work *= get_idle_general_factory_construction_multiplier(proj.owner_tag)
 		var before := proj.progress
 		proj.progress = clampf(proj.progress + work, 0.0, 100.0)
 		var delta := proj.progress - before
 
-		if proj.days_remaining <= 0:
-			proj.days_remaining = maxi(1, proj.get_eta_days())
-		proj.days_remaining = maxi(0, proj.days_remaining - 1)
+		# OP-113: the days clock follows real work (remaining / boosted daily work)
+		# instead of ticking down 1/day, so speed boosts shorten the ETA too.
+		if proj.progress >= 100.0:
+			proj.days_remaining = 0
+		else:
+			proj.days_remaining = maxi(1, int(ceil((100.0 - proj.progress) / maxf(work, 0.05))))
 
 		if delta > 0.001:
 			project_progress_updated.emit(pid, proj, delta)
@@ -403,7 +408,9 @@ func advance_daily_projects(_year: int, _month: int, _day: int) -> void:
 				)
 				LeaderEventUI.show_toast(toast_txt, 2.0)
 
-		if proj.progress >= 100.0 or proj.days_remaining <= 0:
+		# OP-113: complete on work done only. The old "or days_remaining <= 0"
+		# finished projects on a fixed calendar clock regardless of speed.
+		if proj.progress >= 100.0:
 			to_complete.append({"pid": pid, "proj": proj})
 
 	# Complete outside the iteration
@@ -825,6 +832,39 @@ func _complete_special_site_project(province_id: int, proj: ProvincialProject) -
 			MapManager.notify_province_changed(province_id, "special_site")
 
 		print("InfrastructureDevelopmentManager: Completed special site '%s' in province %d" % [site_id, province_id])
+		# OP-113: a completed Factory special site becomes a real production factory.
+		_credit_factory_special_site_to_production(province_id, site_id, proj.owner_tag, site)
+
+
+## Idle General Factory construction multiplier for a nation (1.0 .. 1.40).
+func get_idle_general_factory_construction_multiplier(owner_tag: String) -> float:
+	var pm := get_node_or_null("/root/ProductionManager")
+	if pm != null and pm.has_method("get_idle_general_factory_construction_multiplier"):
+		return maxf(0.05, float(pm.call("get_idle_general_factory_construction_multiplier", owner_tag)))
+	return 1.0
+
+
+## OP-113: wire a completed Factory special site into FactoryManager as a real
+## production factory (idle General Factory) owned by the builder.
+func _credit_factory_special_site_to_production(province_id: int, site_id: String, owner_tag: String, site: SpecialSite) -> Factory:
+	var is_factory_site := false
+	if site != null and int(site.site_type) == int(SpecialSite.SiteType.FACTORY):
+		is_factory_site = true
+	elif site_id.strip_edges().to_lower().begins_with("factory"):
+		is_factory_site = true
+	if not is_factory_site:
+		return null
+	var fm := get_node_or_null("/root/FactoryManager")
+	if fm == null or not fm.has_method("create_factory_for_province"):
+		push_warning("InfrastructureDevelopmentManager: FactoryManager unavailable; Factory site %s not credited" % site_id)
+		return null
+	var created: Factory = fm.call("create_factory_for_province", province_id, owner_tag.strip_edges().to_upper(), 0, "standard")
+	if created != null:
+		print(
+			"InfrastructureDevelopmentManager: Factory site '%s' in province %d credited factory %d to %s"
+			% [site_id, province_id, created.factory_id, created.owner_tag]
+		)
+	return created
 
 
 ## Creates a SpecialSite directly (used by debug tools and legacy paths)
