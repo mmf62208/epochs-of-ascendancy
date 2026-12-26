@@ -1310,10 +1310,38 @@ func tick_organize_day() -> Dictionary:
 	return {"ok": true, "active": active, "ready": done, "priority": organize_priority}
 
 
+const MAX_REINFORCE_NEW_PER_COUNTRY_PER_DAY := 12
+const MAX_REINFORCE_FIELD_PER_COUNTRY_PER_DAY := 16
+
+
+func _build_formation_equip_request(f: Formation, share: float) -> Dictionary:
+	var fid := str(f.formation_id)
+	var req: Dictionary = {"_country_tag": str(f.country_tag)}
+	var has_pm := typeof(ProductionManager) != TYPE_NIL
+	if has_pm and ProductionManager.has_method("get_formation_toe") and ProductionManager.has_method("get_unit_equipment_stock"):
+		var toe: Dictionary = ProductionManager.get_formation_toe(fid)
+		var have_stock: Dictionary = ProductionManager.get_unit_equipment_stock(fid)
+		for eq_k in toe.keys():
+			var need := int(toe[eq_k])
+			if need <= 0:
+				continue
+			var have := int(have_stock.get(eq_k, 0))
+			var gap := need - have
+			if gap <= 0:
+				continue
+			var want := maxi(1, mini(gap, int(ceil(float(gap) * 0.25 * maxf(share, 0.1)))))
+			req[str(eq_k)] = want
+	if req.size() <= 1 and (bool(f.is_training) or float(f.strength) < 0.99):
+		req["infantry_equipment"] = maxi(1, int(round(8.0 * share)))
+	return req
+
+
 func _organize_required_map() -> Dictionary:
 	var required: Dictionary = {}
-	var n_new := 0
-	var n_field := 0
+	var n_new_by_tag: Dictionary = {}
+	var n_field_by_tag: Dictionary = {}
+	var has_pm := typeof(ProductionManager) != TYPE_NIL
+	var can_toe_ratio := has_pm and ProductionManager.has_method("unit_toe_fill_ratio")
 	for f_id in formations:
 		var f: Formation = formations[f_id] as Formation
 		if f == null:
@@ -1323,26 +1351,29 @@ func _organize_required_map() -> Dictionary:
 			continue
 		if bool(f.is_in_combat):
 			continue
+		var tag := str(f.country_tag).strip_edges().to_upper()
+		var fid := str(f.formation_id)
 		if bool(f.is_training):
-			if n_new >= 8:
+			var cur_new := int(n_new_by_tag.get(tag, 0))
+			if cur_new >= MAX_REINFORCE_NEW_PER_COUNTRY_PER_DAY:
 				continue
 			var share := organize_equip_share(true)
-			required[str(f.formation_id)] = {
-				"infantry_equipment": maxi(1, int(round(8.0 * share))),
-				"_country_tag": str(f.country_tag),
-			}
-			n_new += 1
+			var req := _build_formation_equip_request(f, share)
+			if req.size() > 1:
+				required[fid] = req
+				n_new_by_tag[tag] = cur_new + 1
 		else:
-			if n_field >= 8:
+			var cur_field := int(n_field_by_tag.get(tag, 0))
+			if cur_field >= MAX_REINFORCE_FIELD_PER_COUNTRY_PER_DAY:
 				continue
-			if float(f.strength) >= 0.99:
+			var toe_fill := float(ProductionManager.unit_toe_fill_ratio(fid)) if can_toe_ratio else 1.0
+			if float(f.strength) >= 0.99 and toe_fill >= 0.999:
 				continue
 			var share_f := organize_equip_share(false)
-			required[str(f.formation_id)] = {
-				"infantry_equipment": maxi(1, int(round(8.0 * share_f))),
-				"_country_tag": str(f.country_tag),
-			}
-			n_field += 1
+			var req_f := _build_formation_equip_request(f, share_f)
+			if req_f.size() > 1:
+				required[fid] = req_f
+				n_field_by_tag[tag] = cur_field + 1
 	return required
 
 

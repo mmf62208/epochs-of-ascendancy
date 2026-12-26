@@ -1145,6 +1145,72 @@ func get_formation_equipment_combat_stats(formation_id: String) -> Dictionary:
 	}
 
 
+## Map a country-stockpile key (generic TOE category or 1936 design id) onto the
+## generic TOE category used by formation ledgers. Empty = not a land TOE item.
+func toe_category_for_stockpile_key(stock_key: String) -> String:
+	var key := stock_key.strip_edges()
+	if key.is_empty():
+		return ""
+	var generic := resolve_toe_equipment_id(key)
+	if TOE_RESOURCE_COST.has(generic):
+		return generic
+	var id_lower := key.to_lower()
+	var cat := ""
+	var arch := ""
+	var bt := ""
+	var is_inf := false
+	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var template: UnitTemplate = GameData.design_data.get_template(key)
+		if template != null:
+			is_inf = template.is_infantry_equipment()
+			cat = str(template.production_category).strip_edges().to_lower()
+			arch = str(template.visual_archetype).strip_edges().to_lower()
+			bt = str(template.base_type).strip_edges().to_lower()
+	if is_inf or cat == "infantry_equipment" or id_lower.begins_with("infantry_"):
+		return "infantry_equipment"
+	if bt == "naval" or bt == "submarine":
+		return ""
+	if arch == "artillery" or cat == "artillery" or "artillery" in id_lower or "field_gun" in id_lower or "howitzer" in id_lower:
+		return "artillery"
+	if arch in ["truck", "transport"] or cat == "truck" or ("truck" in id_lower and "transport" in id_lower):
+		return "trucks"
+	if cat in ["light_tank", "medium_tank", "heavy_tank", "tank", "armor", "mbt"] or bt == "armored":
+		return "tanks"
+	if "tankette" in id_lower or "tank" in id_lower:
+		return "tanks"
+	return ""
+
+
+## Pull a generic TOE category from the country stockpile.
+## Prefer matching design-ID keys (sorted for determinism), then the generic key.
+func take_toe_equipment_from_country_stockpile(country_tag: String, equipment_id: String, amount: int) -> int:
+	if amount <= 0:
+		return 0
+	var want := resolve_toe_equipment_id(equipment_id)
+	var taken := 0
+	var tag := country_tag.strip_edges().to_upper()
+	if TOE_RESOURCE_COST.has(want) and country_equipment_stockpiles.has(tag):
+		var s: Dictionary = country_equipment_stockpiles[tag]
+		var keys: Array = s.keys()
+		keys.sort()
+		for raw_k in keys:
+			if taken >= amount:
+				break
+			var sk := str(raw_k)
+			if sk == equipment_id or sk == want:
+				continue
+			if int(s.get(sk, 0)) <= 0:
+				continue
+			if toe_category_for_stockpile_key(sk) != want:
+				continue
+			taken += take_from_country_equipment_stockpile(tag, sk, amount - taken)
+	if taken < amount:
+		taken += take_from_country_equipment_stockpile(country_tag, equipment_id, amount - taken)
+	if taken < amount and want != equipment_id:
+		taken += take_from_country_equipment_stockpile(country_tag, want, amount - taken)
+	return taken
+
+
 func request_equipment_for_unit(unit_id: String, equipment_id: String, amount: int) -> int:
 	var country := ""
 	if typeof(LeaderManager) != TYPE_NIL:
@@ -1152,7 +1218,7 @@ func request_equipment_for_unit(unit_id: String, equipment_id: String, amount: i
 		if f != null and f.country_tag != "":
 			country = f.country_tag
 	if country != "":
-		var taken := take_from_country_equipment_stockpile(country, equipment_id, amount)
+		var taken := take_toe_equipment_from_country_stockpile(country, equipment_id, amount)
 		if taken > 0:
 			var current := get_unit_equipment_stock(unit_id)
 			current[equipment_id] = int(current.get(equipment_id, 0)) + taken
@@ -3298,7 +3364,11 @@ func get_factory_summary(factory_id: int) -> Dictionary:
 		"retooling_progress": f.retooling_progress,
 		"retooling_required": f.retooling_required,
 		"max_lines": f.max_production_lines,
-		"assigned_lines": f.assigned_lines.size(),
+		"assigned_lines": (
+			f.assigned_lines.size()
+			if f.assigned_lines.size() > 0 or str(f.current_production_design).strip_edges().is_empty() or _get_factory_status(f) == "idle"
+			else mini(maxi(f.max_production_lines, 1), 1)
+		),
 		"assigned_line_ids": f.assigned_lines.duplicate(),
 		"current_damage": f.current_damage,
 		"line_layers": _get_line_layers_for_factory(f),
@@ -3389,6 +3459,23 @@ func build_factory_output_view(factory: Factory) -> Dictionary:
 			retool_bit = "  ·  Retooling · %.0f%% · eff %.0f%%" % [retool_pct, float(view["retooling_eff_pct"])]
 
 	if is_yard:
+		var hull_days := 0.0
+		var yard_rate := 1.0
+		var hull_ratio := clampf(progress / maxf(cost, 1.0), 0.0, 1.0)
+		if line != null:
+			hull_days = maxf(line.get_days_per_unit(), 1.0)
+			yard_rate = maxf(line.get_effective_daily_rate(line.get_output_multiplier()), 0.01)
+			var days_ratio := clampf(line.production_progress / hull_days, 0.0, 1.0)
+			hull_ratio = maxf(days_ratio, hull_ratio)
+		elif not design.is_empty() and typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+			var y_tpl: UnitTemplate = GameData.design_data.get_template(design)
+			if y_tpl != null and y_tpl.base_production_days > 0.0:
+				hull_days = maxf(y_tpl.base_production_days, 1.0)
+		if hull_days > 0.0:
+			pct = hull_ratio * 100.0
+			eta = maxf(hull_days * (1.0 - hull_ratio), 0.0) / yard_rate
+			view["progress_pct"] = pct
+			view["eta_days"] = eta
 		view["output_kind"] = "shipyard"
 		view["hull_label"] = "Hull 1"
 		view["unit_noun"] = "hulls"
@@ -3794,9 +3881,20 @@ func reassign_factory(factory_id: int, new_design_id: String, new_category: Stri
 			)
 			return false
 
+	var was_idle := old_design.strip_edges().is_empty()
 	var old_group := _retool_group_for_design(old_design)
 	var new_group := _retool_group_for_design(new_design_id, new_category)
 	var params := get_retooling_params(old_group, new_group)
+
+	if factory.assigned_lines.is_empty():
+		var new_lid := "line_f%d_%s" % [factory_id, new_design_id]
+		var suffix := 1
+		while get_line(new_lid) != null:
+			suffix += 1
+			new_lid = "line_f%d_%s_%d" % [factory_id, new_design_id, suffix]
+		var created_line := create_line(new_lid)
+		if created_line != null:
+			assign_line_to_factory(new_lid, factory_id)
 
 	for line_id in factory.assigned_lines:
 		var line := get_line(line_id)
@@ -3808,14 +3906,24 @@ func reassign_factory(factory_id: int, new_design_id: String, new_category: Stri
 			line.set_template(new_design_id)
 		else:
 			line.refresh_design_production_cost()
+		if was_idle:
+			line.retooling_days_remaining = 0.0
 
-	factory.start_retooling(
-		old_design,
-		new_design_id,
-		float(params.get("retool_days", 90.0)),
-		float(params.get("recovery_days", 45.0)),
-		float(params.get("retained_efficiency", 0.2)),
-	)
+	if was_idle:
+		factory.current_production_design = new_design_id
+		factory.is_retooling = false
+		factory.retooling_progress = 0.0
+		factory.retooling_required = 0.0
+		factory.retooling_recovery_progress = 0.0
+		factory.retooling_recovery_required = 0.0
+	else:
+		factory.start_retooling(
+			old_design,
+			new_design_id,
+			float(params.get("retool_days", 90.0)),
+			float(params.get("recovery_days", 45.0)),
+			float(params.get("retained_efficiency", 0.2)),
+		)
 
 	print(
 		"Retooling Factory %d: %s → %s | Retained: %.0f%% | Retool: %.0f days | Recovery: %.0f days"

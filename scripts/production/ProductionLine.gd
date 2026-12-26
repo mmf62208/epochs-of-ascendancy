@@ -421,6 +421,8 @@ func advance_days(days: float) -> Dictionary:
 		production_progress -= days_needed
 		_complete_unit(state)
 		report["units_completed"] += 1
+	if design_production_cost > 0.0 and days_needed > 0.0:
+		progress = clampf(production_progress / days_needed, 0.0, 1.0) * design_production_cost
 
 	report["retooling_remaining"] = retooling_days_remaining
 	return report

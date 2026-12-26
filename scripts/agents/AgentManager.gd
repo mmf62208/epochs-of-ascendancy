@@ -308,6 +308,20 @@ func is_domestic_tech_mission(mission_id: String) -> bool:
 var _last_daily_mission_elapsed: int = -1
 
 
+const DAYS_PER_MISSION_MONTH := 30.0
+
+
+func get_mission_duration_months(mission_id: String) -> float:
+	var mid := mission_id.strip_edges()
+	if not mid.is_empty() and mission_definitions.has(mid):
+		var mdef: Variant = mission_definitions[mid]
+		if mdef is Dictionary:
+			var dm := float((mdef as Dictionary).get("duration_months", 12.0))
+			if dm > 0.0:
+				return dm
+	return 12.0
+
+
 func advance_missions_days(days: float = 1.0) -> void:
 	if days <= 0.0:
 		return
@@ -316,8 +330,10 @@ func advance_missions_days(days: float = 1.0) -> void:
 		for agent in country_agents as Array[Agent]:
 			if not agent.is_on_mission():
 				continue
-			agent.mission_progress += days / DAYS_PER_MISSION_YEAR
-			if agent.mission_progress >= 1.0:
+			var duration_days := maxf(get_mission_duration_months(agent.current_mission_id) * DAYS_PER_MISSION_MONTH, 1.0)
+			agent.mission_progress += days / duration_days
+			if agent.mission_progress >= 0.9999:
+				agent.mission_progress = 1.0
 				_resolve_mission(agent)
 	invalidate_agent_cache()
 
@@ -340,9 +356,11 @@ func advance_missions(months: int = 1) -> void:
 			if not agent.is_on_mission():
 				continue
 
-			agent.mission_progress += float(months) / 12.0   # crude for now; missions use months
+			var duration_months := maxf(get_mission_duration_months(agent.current_mission_id), 1.0)
+			agent.mission_progress += float(months) / duration_months
 
-			if agent.mission_progress >= 1.0:
+			if agent.mission_progress >= 0.9999:
+				agent.mission_progress = 1.0
 				_resolve_mission(agent)
 
 	# Advance persistent province networks
