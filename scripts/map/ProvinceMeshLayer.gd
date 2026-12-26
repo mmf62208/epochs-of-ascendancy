@@ -84,7 +84,9 @@ func _draw() -> void:
 		for poly in _buckets[tag] as Array:
 			var pts: PackedVector2Array = poly as PackedVector2Array
 			if pts.size() >= 3:
-				ProvincePolygonUtil.draw_fill(self, pts, col)
+				# Polygons in _buckets are already validated by ProvincePolygonUtil.make_drawable
+				# during rebuild_from_provinces, so draw directly without re-triangulating per redraw.
+				draw_colored_polygon(pts, col)
 
 
 func _color_for_tag(tag: String) -> Color:

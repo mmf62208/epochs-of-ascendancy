@@ -1046,7 +1046,7 @@ func _connect_trade_manager_signals_for_map_layers() -> void:
 
 
 func _on_trade_flow_supply_map_refresh(
-	flow_id: String, from: String, to: String, _itype: String, _qty: float,
+	flow_id: String, from: String, to: String, _itype: Variant = "", _qty: float = 0.0,
 ) -> void:
 	_try_refresh_trade_supply_map_layers()
 	_maybe_toast_player_trade_route_event("activated", flow_id, from, to, "")
@@ -1167,6 +1167,7 @@ func _on_game_day_advanced_legend(year: int, month: int, day: int) -> void:
 	)
 	if not live_or_light:
 		_refresh_province_fill_colors()
+	refresh_unit_counter_badges()
 	_refresh_map_time_ui()
 	var open_n := _sync_land_battle_bubbles()
 	if open_n > 0:
@@ -17047,7 +17048,10 @@ func _render_provinces_finish(raster_preserved: Dictionary) -> void:
 					var is_sea_node := false
 					if provinces.has(int(id)):
 						var pv: Province = provinces[int(id)] as Province
-						if pv != null and pv.is_sea:
+						if pv != null and _province_is_inland_lake(pv, int(id)):
+							is_sea_node = true
+							c = inland_lake_fill_color()
+						elif pv != null and pv.is_sea:
 							is_sea_node = true
 							c = continuous_sea_fill_color(c, sea_political_trace)
 					c.a = 1.0 if is_sea_node else fill_a
@@ -17632,7 +17636,7 @@ func _sync_batched_mesh_fills(force: bool = false) -> void:
 				continue
 			var prov: Province = provinces.get(pid) as Province if provinces.has(pid) else null
 			var is_w := (prov != null and bool(prov.is_sea)) or int(pid) >= 950000
-			var want_a := 0.85 if is_w else 0.55  # mesh paints solid; poly still shows if mesh gaps
+			var want_a := 1.0 if is_w else 0.55  # opaque sea/lakes stay seamless with ocean floor on zoom-out
 			node.z_index = _province_draw_z_index(int(pid), is_w)
 			# Keep vertex color white. Writing poly.color rebuilds every province mesh.
 			if _fill_modulate_ready and poly.color == _FILL_VERTEX_WHITE:
@@ -19267,8 +19271,30 @@ func load_world_chunk_underlay(chunk_index: int) -> void:
 	# Skip refresh_all_project_visuals on chunk swap — it spammed province_data_changed → full infra rebuilds during pan/zoom.
 
 
+## True when province is a freshwater inland lake (e.g. Great Lakes 950333-950337).
+func _province_is_inland_lake(province: Province, pid: int = -1) -> bool:
+	var pv: Province = province
+	if pv == null and pid >= 0 and provinces.has(pid):
+		pv = provinces[pid] as Province
+	if pv == null:
+		return false
+	if str(pv.domain).strip_edges().to_lower() == "lake":
+		return true
+	if pv.has_method("has_feature") and bool(pv.has_feature("lake")):
+		return true
+	return false
+
+
+## Freshwater inland lake fill color: distinct from deep ocean so lakes read cleanly over land.
+static func inland_lake_fill_color() -> Color:
+	return Color(0.11, 0.25, 0.42, 1.0)
+
+
 ## Land draw order: Europe NUTS on top of RoW sparse megablobs (prevents SOV red covering FIN/Baltics).
+## Inland lakes sit at z=5 (above land fills, below borders z=15) so surrounding land never covers them.
 func _province_draw_z_index(pid: int, is_water: bool) -> int:
+	if _province_is_inland_lake(provinces.get(pid) as Province if provinces.has(pid) else null, pid):
+		return 5
 	if is_water or pid >= 950000:
 		return 0
 	if pid >= 710000 and pid < 800000:
@@ -19749,7 +19775,10 @@ func _get_province_color(province: Province) -> Color:
 	var c := _characterize_province_fill(base, province, _overlay_base_character_blend())
 	# Clean political (default): solid land ownership + continuous sea (no underlay bleed / void hex).
 	if clean:
-		if province != null and province.is_sea:
+		if province != null and _province_is_inland_lake(province, int(province.id)):
+			c = inland_lake_fill_color()
+			c.a = 1.0
+		elif province != null and province.is_sea:
 			c = continuous_sea_fill_color(base, sea_political_trace)
 			c.a = 1.0
 		else:
@@ -19916,17 +19945,20 @@ func _add_ussr_west_gap_rings(root: Node2D, raw: Variant, kind: String, scale: f
 				pts.append(Vector2(float(p[0]), float(p[1])) * scale)
 		if pts.size() < 3:
 			continue
+		var safe_pts := ProvincePolygonUtil.make_drawable(pts)
+		if safe_pts.size() < 3:
+			continue
 		if kind == "land":
 			var plate := Polygon2D.new()
 			plate.name = "UssrWestGapLand"
-			plate.polygon = pts
+			plate.polygon = safe_pts
 			plate.z_index = 0
 			plate.antialiased = false
 			plate.set_meta("gap_kind", "land_plate")
 			root.add_child(plate)
 			var tint := Polygon2D.new()
 			tint.name = "UssrWestGapLand"
-			tint.polygon = pts
+			tint.polygon = safe_pts
 			tint.z_index = 1
 			tint.antialiased = false
 			tint.set_meta("gap_kind", "land_tint")
@@ -19934,7 +19966,7 @@ func _add_ussr_west_gap_rings(root: Node2D, raw: Variant, kind: String, scale: f
 		else:
 			var sea := Polygon2D.new()
 			sea.name = "UssrWestGapSea"
-			sea.polygon = pts
+			sea.polygon = safe_pts
 			sea.z_index = 0
 			sea.antialiased = false
 			sea.set_meta("gap_kind", "sea")
@@ -31152,35 +31184,136 @@ func _unit_chip_offset_for_pid(pid: int) -> Vector2:
 	return Vector2(0, -12)
 
 
-func _clamp_land_unit_pos_to_province(pid: int, desired_pos: Vector2) -> Vector2:
-	var poly: PackedVector2Array = _sea_province_poly_world(pid)
+## Only naval units, planes, or armies embarked on transports may ever appear in water.
+func _formation_may_appear_in_water(ff: Object, dom: String = "") -> bool:
+	var d := dom.strip_edges().to_lower()
+	if d.is_empty() and ff != null:
+		d = _formation_domain_key(ff)
+	if d == "naval" or d == "sea" or d == "air":
+		return true
+	if ff == null:
+		return false
+	if "is_embarked" in ff and bool(ff.is_embarked):
+		return true
+	if "embarked" in ff and bool(ff.embarked):
+		return true
+	if ff.has_method("is_embarked") and bool(ff.call("is_embarked")):
+		return true
+	if "transport_fleet_id" in ff and not str(ff.transport_fleet_id).strip_edges().is_empty():
+		return true
+	return false
+
+
+## All rendered land polygons for a province in exact renderer world space (never centroid-shifted).
+func _land_province_polys_world(pid: int) -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	if province_nodes.has(pid):
+		var pnode: Node2D = province_nodes[pid] as Node2D
+		if pnode != null:
+			for ch in pnode.get_children():
+				if ch is Polygon2D:
+					var p2d := ch as Polygon2D
+					if str(p2d.name).begins_with("AsiaEndStar"):
+						continue
+					var drawn: PackedVector2Array = p2d.polygon
+					if drawn.size() >= 3:
+						if p2d.position != Vector2.ZERO:
+							var shifted := PackedVector2Array()
+							shifted.resize(drawn.size())
+							for idx in drawn.size():
+								shifted[idx] = drawn[idx] + p2d.position
+							out.append(shifted)
+						else:
+							out.append(drawn)
+	if out.is_empty():
+		var fallback: PackedVector2Array = _sea_province_poly_world(pid)
+		if fallback.size() >= 3:
+			out.append(fallback)
+	return out
+
+
+## Guaranteed interior point of a land polygon (never fails triangulation, never lands in water).
+func _strict_interior_point_of_poly(pid: int, poly: PackedVector2Array) -> Vector2:
 	if poly.size() < 3:
-		return desired_pos
-	if Geometry2D.is_point_in_polygon(desired_pos, poly):
-		return desired_pos
+		return Vector2.ZERO
 	if province_centroids.has(pid):
 		var c: Vector2 = province_centroids[pid] as Vector2
 		if Geometry2D.is_point_in_polygon(c, poly):
 			return c
-	# Concave island fallback: centroid of largest ear-clipped triangle (strictly interior).
-	var tris: PackedInt32Array = Geometry2D.triangulate_polygon(poly)
-	var best_area: float = -1.0
-	var best_pt: Vector2 = desired_pos
-	var i := 0
-	while i + 2 < tris.size():
-		var a: Vector2 = poly[tris[i]]
-		var b: Vector2 = poly[tris[i + 1]]
-		var c_pt: Vector2 = poly[tris[i + 2]]
-		var area: float = absf((b.x - a.x) * (c_pt.y - a.y) - (c_pt.x - a.x) * (b.y - a.y)) * 0.5
-		if area > best_area:
-			var tc: Vector2 = (a + b + c_pt) / 3.0
-			if Geometry2D.is_point_in_polygon(tc, poly):
-				best_area = area
-				best_pt = tc
-		i += 3
-	if best_area > 0.0:
-		return best_pt
+	var safe_poly: PackedVector2Array = ProvincePolygonUtil.make_drawable(poly)
+	if safe_poly.size() >= 3:
+		var tris: PackedInt32Array = Geometry2D.triangulate_polygon(safe_poly)
+		var best_area: float = -1.0
+		var best_pt: Vector2 = Vector2.ZERO
+		var i := 0
+		while i + 2 < tris.size():
+			var a: Vector2 = safe_poly[tris[i]]
+			var b: Vector2 = safe_poly[tris[i + 1]]
+			var c_pt: Vector2 = safe_poly[tris[i + 2]]
+			var area: float = absf((b.x - a.x) * (c_pt.y - a.y) - (c_pt.x - a.x) * (b.y - a.y)) * 0.5
+			if area > best_area:
+				var tc: Vector2 = (a + b + c_pt) / 3.0
+				if Geometry2D.is_point_in_polygon(tc, poly):
+					best_area = area
+					best_pt = tc
+			i += 3
+		if best_area > 0.0:
+			return best_pt
+	# Fallback: probe interior grid samples inside polygon AABB.
+	var min_p := poly[0]
+	var max_p := poly[0]
+	for pt in poly:
+		min_p.x = minf(min_p.x, pt.x)
+		min_p.y = minf(min_p.y, pt.y)
+		max_p.x = maxf(max_p.x, pt.x)
+		max_p.y = maxf(max_p.y, pt.y)
+	var mid := (min_p + max_p) * 0.5
+	if Geometry2D.is_point_in_polygon(mid, poly):
+		return mid
+	for gy in range(1, 6):
+		for gx in range(1, 6):
+			var probe := Vector2(
+				lerpf(min_p.x, max_p.x, float(gx) / 6.0),
+				lerpf(min_p.y, max_p.y, float(gy) / 6.0)
+			)
+			if Geometry2D.is_point_in_polygon(probe, poly):
+				return probe
 	return _sea_poly_centroid(poly)
+
+
+func _clamp_land_unit_pos_to_province(pid: int, desired_pos: Vector2) -> Vector2:
+	var polys: Array[PackedVector2Array] = _land_province_polys_world(pid)
+	if polys.is_empty():
+		return desired_pos
+	for poly in polys:
+		if poly.size() >= 3 and Geometry2D.is_point_in_polygon(desired_pos, poly):
+			return desired_pos
+	# Pick largest land polygon for this province as clamp host.
+	var host_poly: PackedVector2Array = polys[0]
+	var best_poly_area := ProvincePolygonUtil.approx_area(host_poly)
+	for idx in range(1, polys.size()):
+		var a := ProvincePolygonUtil.approx_area(polys[idx])
+		if a > best_poly_area:
+			best_poly_area = a
+			host_poly = polys[idx]
+	var interior: Vector2 = _strict_interior_point_of_poly(pid, host_poly)
+	# Binary-search along interior -> desired_pos so stacked offsets stay separated
+	# while remaining strictly inside the coastline with an inward safety margin.
+	if Geometry2D.is_point_in_polygon(interior, host_poly):
+		var lo := 0.0
+		var hi := 1.0
+		for _step in range(8):
+			var mid := (lo + hi) * 0.5
+			var cand := interior.lerp(desired_pos, mid)
+			if Geometry2D.is_point_in_polygon(cand, host_poly):
+				lo = mid
+			else:
+				hi = mid
+		if lo > 0.02:
+			var clamped := interior.lerp(desired_pos, lo * 0.88)
+			if Geometry2D.is_point_in_polygon(clamped, host_poly):
+				return clamped
+	return interior
 
 
 func _unit_chip_base_world(pid: int) -> Vector2:
@@ -31476,28 +31609,32 @@ func _sea_align_poly_to_renderer_centroid(pid: int, pts: PackedVector2Array) -> 
 
 func _sea_province_poly_world(pid: int) -> PackedVector2Array:
 	# Renderer world — same space as province_centroids / chip_base.
-	# Raw MapManager rings on world_accurate are ~THEATER_SCALE smaller
-	# (Channel 4128 vs live 7134). Using them untransformed parked the
-	# 2x2 over arctic Canada.
-	var pts := PackedVector2Array()
+	# Drawn Polygon2D vertices are ALREADY in exact renderer world space; never
+	# translate them by (area_centroid - vertex_mean), which pushed coastal
+	# clamp polygons (e.g. Sicily) off land into water.
 	if province_nodes.has(pid):
 		var pnode: Node2D = province_nodes[pid] as Node2D
 		if pnode != null:
 			for ch in pnode.get_children():
 				if ch is Polygon2D:
-					var drawn: PackedVector2Array = (ch as Polygon2D).polygon
+					var p2d := ch as Polygon2D
+					var drawn: PackedVector2Array = p2d.polygon
 					if drawn.size() >= 3:
-						pts = drawn
-						break
-	if pts.size() < 3:
-		pts = _sea_province_raw_points(pid)
-		if pts.size() >= 3:
-			var wn := false
-			if typeof(MapManager) != TYPE_NIL and MapManager.has_method("is_geometry_world_native"):
-				wn = bool(MapManager.is_geometry_world_native())
-			pts = MapCanvasConfig.transform_province_points(
-				pts, _is_world_canvas_active(), true, wn
-			)
+						if p2d.position != Vector2.ZERO:
+							var shifted := PackedVector2Array()
+							shifted.resize(drawn.size())
+							for idx in drawn.size():
+								shifted[idx] = drawn[idx] + p2d.position
+							return shifted
+						return drawn
+	var pts := _sea_province_raw_points(pid)
+	if pts.size() >= 3:
+		var wn := false
+		if typeof(MapManager) != TYPE_NIL and MapManager.has_method("is_geometry_world_native"):
+			wn = bool(MapManager.is_geometry_world_native())
+		pts = MapCanvasConfig.transform_province_points(
+			pts, _is_world_canvas_active(), true, wn
+		)
 	return _sea_align_poly_to_renderer_centroid(pid, pts)
 
 
@@ -32487,6 +32624,7 @@ func _sync_unit_counter_paint(z: float = -1.0) -> void:
 	_sync_unit_counter_visibility(z)
 	_sync_unit_counter_scales(z)
 	_sync_unit_counter_lod(z)
+	refresh_unit_counter_badges()
 	_reveal_culled_unit_icons()
 
 
@@ -33048,7 +33186,7 @@ func _attach_unit_counter_chrome(counter: Node2D, ff: Object, nation_col: Color)
 	if counter == null:
 		return
 	# Chrome decorations only — no pressed signals into this rebuild. Safe free().
-	for child_name in ["NationPlate", "GlyphPill", "StatBars", "TypeLetter", "LeaderMark", "StrNum", "Designation", "CombatPulse", "TrainPulse"]:
+	for child_name in ["NationPlate", "GlyphPill", "StatBars", "TypeLetter", "LeaderMark", "StrNum", "SupplyBadge", "Designation", "CombatPulse", "TrainPulse"]:
 		var old_n := counter.get_node_or_null(child_name)
 		if old_n != null:
 			counter.remove_child(old_n)
@@ -33144,9 +33282,104 @@ func _attach_unit_counter_chrome(counter: Node2D, ff: Object, nation_col: Color)
 	desig.z_index = 3
 	desig.visible = false
 	counter.add_child(desig)
+	counter.set_meta("eoa_badge_shown", shown)
+	counter.set_meta("eoa_badge_org_pct", int(round(clampf(org_v, 0.0, 1.0) * 100.0)))
+	counter.set_meta("eoa_badge_str_pct", int(round(clampf(str_v, 0.0, 1.0) * 100.0)))
 	if ff != null and "formation_id" in ff:
 		counter.set_meta("formation_id", str(ff.formation_id))
 		counter.set_meta("formation", ff)
+
+
+## Refresh cached on-map NATO unit counter strength/org/supply badges without full node rebuilds.
+## Keeps StrNum (e.g. 91 -> 100) and StatBars in sync with live TOE reinforcement on day ticks.
+func refresh_unit_counter_badges(only_pids: Dictionary = {}) -> int:
+	var updated := 0
+	var scoped := not only_pids.is_empty()
+	for id_v in _demo_unit_icon_pids:
+		var id := int(id_v)
+		if scoped and not only_pids.has(id):
+			continue
+		for c_v in _iter_demo_unit_icons_at_pid(id):
+			var counter: Node2D = c_v as Node2D
+			if counter == null or not is_instance_valid(counter):
+				continue
+			if _refresh_single_unit_counter_badge(counter):
+				updated += 1
+	return updated
+
+
+func _refresh_single_unit_counter_badge(counter: Node2D) -> bool:
+	if counter == null or not is_instance_valid(counter):
+		return false
+	var ff: Object = counter.get_meta("formation", null) as Object
+	if ff == null and counter.has_meta("formation_id"):
+		var fid := str(counter.get_meta("formation_id", ""))
+		if not fid.is_empty() and typeof(LeaderManager) != TYPE_NIL and "formations" in LeaderManager:
+			var cand: Variant = LeaderManager.formations.get(fid, null)
+			if cand is Object:
+				ff = cand as Object
+				counter.set_meta("formation", ff)
+	if ff == null:
+		return false
+	var org_v := 1.0
+	var str_v := 1.0
+	if "organization" in ff:
+		org_v = float(ff.organization)
+	if "strength" in ff:
+		str_v = float(ff.strength)
+	var shown := int(round(clampf(str_v, 0.0, 1.0) * 100.0))
+	if typeof(UnitCardCombatStrip) != TYPE_NIL:
+		var sp: Variant = UnitCardCombatStrip.shared_display_percent(ff)
+		if (typeof(sp) == TYPE_INT or typeof(sp) == TYPE_FLOAT) and int(sp) >= 0:
+			shown = int(sp)
+	var org_pct := int(round(clampf(org_v, 0.0, 1.0) * 100.0))
+	var str_pct := int(round(clampf(str_v, 0.0, 1.0) * 100.0))
+	var changed := false
+	var str_lab: Node2D = counter.get_node_or_null("StrNum") as Node2D
+	if str_lab != null:
+		var want_text := "%d" % shown
+		if str(str_lab.get("text")) != want_text or int(counter.get_meta("eoa_badge_shown", -1)) != shown:
+			str_lab.set("text", want_text)
+			str_lab.queue_redraw()
+			counter.set_meta("eoa_badge_shown", shown)
+			changed = true
+	var prev_org := int(counter.get_meta("eoa_badge_org_pct", -1))
+	var prev_str := int(counter.get_meta("eoa_badge_str_pct", -1))
+	if prev_org != org_pct or prev_str != str_pct:
+		var bars: Node2D = counter.get_node_or_null("StatBars") as Node2D
+		if bars != null:
+			var org_bar: Polygon2D = bars.get_node_or_null("OrgBar") as Polygon2D
+			if org_bar != null:
+				org_bar.polygon = _poly_bar(Vector2(0, 0), Vector2(maxf(3.0, 42.0 * clampf(org_v, 0.0, 1.0)), 3.0))
+			var str_bar: Polygon2D = bars.get_node_or_null("StrBar") as Polygon2D
+			if str_bar != null:
+				str_bar.polygon = _poly_bar(Vector2(0, 3.5), Vector2(maxf(3.0, 42.0 * clampf(str_v, 0.0, 1.0)), 3.0))
+		counter.set_meta("eoa_badge_org_pct", org_pct)
+		counter.set_meta("eoa_badge_str_pct", str_pct)
+		changed = true
+	if typeof(UnitCardCombatStrip) != TYPE_NIL:
+		var oos_badge := str(UnitCardCombatStrip.supply_badge_for(ff))
+		var prev_oos := str(counter.get_meta("supply_badge", ""))
+		if oos_badge != prev_oos:
+			var old_oos := counter.get_node_or_null("SupplyBadge")
+			if oos_badge.is_empty():
+				if old_oos != null:
+					counter.remove_child(old_oos)
+					old_oos.free()
+				counter.remove_meta("supply_badge")
+			else:
+				if old_oos == null:
+					var oos: Node2D = _UnitChipTextScr.new() as Node2D
+					oos.name = "SupplyBadge"
+					oos.set("text", "OOS")
+					oos.set("font_size", 8)
+					oos.set("font_color", Color(0.95, 0.32, 0.22, 1.0))
+					oos.position = Vector2(-20, -22)
+					oos.z_index = 5
+					counter.add_child(oos)
+				counter.set_meta("supply_badge", oos_badge)
+			changed = true
+	return changed
 
 
 ## 0..1 how strongly this land province sits on a plains↔hills/mountains transition front.
@@ -37380,7 +37613,7 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 			if pnd_list.size() > 1:
 				chip_pos += pnd_offsets[gi % pnd_offsets.size()]
 			var is_land_prov: bool = (p == null or not bool(p.is_sea)) and id < 950000
-			if is_land_prov and g_dom != "naval" and g_dom != "sea":
+			if is_land_prov and not _formation_may_appear_in_water(g_ff, g_dom):
 				chip_pos = _clamp_land_unit_pos_to_province(id, chip_pos)
 			if gi == 0 and _defer_garrison_icon(g_ff, id, chip_pos):
 				_icon_cull_hold[id] = true
@@ -38331,6 +38564,10 @@ func _edge_kind_from_rec(rec: Dictionary) -> String:
 		if not tag.is_empty():
 			land_tags[tag] = true
 	if has_land and has_sea:
+		return "coast"
+	# Outer land boundary bordering open ocean / Adriatic / Ligurian / inland lakes
+	# where sea polygons do not share exact quantized vertices.
+	if has_land and not has_sea and int(rec.get("count", 0)) == 1:
 		return "coast"
 	if land_tags.size() >= 2:
 		return "intl"
