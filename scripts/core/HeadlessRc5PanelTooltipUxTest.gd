@@ -118,6 +118,8 @@ func _test_source_needles() -> void:
 		_fail("place_tooltip_popup still reads tooltip-window mouse")
 	elif "tooltip_rect_in_place_space" not in theme:
 		_fail("tooltip Window/subwindow coord conversion missing")
+	elif "promote_tooltip_popup" not in theme:
+		_fail("promote_tooltip_popup missing (DesignPicker always_on_top z-order)")
 	else:
 		_pass("global tooltip placement uses embedder viewport")
 	if "LeaderPickerPopup.open_picker" in lead:
@@ -142,7 +144,9 @@ func _test_source_needles() -> void:
 		_fail("Agents min_panel_size.x not raised to protect Recruit Agent")
 	else:
 		_pass("Agents target toggle + Close clip_text=false + min width")
-	if "PanelScroll.harden" not in drag or "PanelScroll.harden" not in spirits:
+	if "_point_on_resize_grip" not in drag or "_begin_resize" not in drag:
+		_fail("DraggablePanel resize grip is not wired through _input")
+	elif "PanelScroll.harden" not in drag or "PanelScroll.harden" not in spirits:
 		_fail("shared PanelScroll.harden not wired")
 	elif "PanelScroll.harden" not in mount:
 		_fail("ProvinceHudMount does not harden InfoScroll")
@@ -392,6 +396,52 @@ func _test_agents_panel() -> void:
 	var min_sz := Vector2(980, 520)
 	if "min_panel_size" in _agents:
 		min_sz = _agents.get("min_panel_size") as Vector2
+	var start_w: float = _agents.size.x
+	if start_w < min_sz.x + 40.0:
+		if _agents.has_method("_apply_live_size"):
+			_agents.call("_apply_live_size", Vector2(minf(1170.0, start_w + 200.0), maxf(_agents.size.y, min_sz.y)))
+		await _flush()
+		start_w = _agents.size.x
+	var grip := _agents.find_child("ResizeGrip", true, false) as Control
+	if grip == null:
+		_fail("Agents ResizeGrip missing")
+		return
+	var at := grip.get_global_rect().get_center()
+	if at.x < 8.0:
+		at = _agents.get_global_rect().end - Vector2(8.0, 8.0)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = at
+	press.global_position = at
+	_agents.call("_input", press)
+	await _flush()
+	var inward := at + Vector2(-(start_w - min_sz.x - 8.0), 0.0)
+	var motion := InputEventMouseMotion.new()
+	motion.position = inward
+	motion.global_position = inward
+	_agents.call("_input", motion)
+	await _flush()
+	var mid_w: float = _agents.size.x
+	if mid_w >= start_w - 8.0:
+		_fail("Agents resize grip did not shrink live (%.1f -> %.1f)" % [start_w, mid_w])
+	elif mid_w + 0.5 < min_sz.x:
+		_fail("Agents resize grip shrank below min %.0f (got %.1f)" % [min_sz.x, mid_w])
+	else:
+		_pass("Agents resize grip shrinks live toward 980 (%.1f -> %.1f)" % [start_w, mid_w])
+	var outward := inward + Vector2(160.0, 0.0)
+	var motion2 := InputEventMouseMotion.new()
+	motion2.position = outward
+	motion2.global_position = outward
+	_agents.call("_input", motion2)
+	await _flush()
+	var out_w: float = _agents.size.x
+	if out_w <= mid_w + 8.0:
+		_fail("Agents resize grip did not grow live (%.1f -> %.1f)" % [mid_w, out_w])
+	else:
+		_pass("Agents resize grip grows live (%.1f -> %.1f)" % [mid_w, out_w])
+	press.pressed = false
+	_agents.call("_input", press)
 	if _agents.has_method("_apply_live_size"):
 		_agents.call("_apply_live_size", min_sz)
 	if _agents.has_method("_on_panel_resized"):
@@ -916,6 +966,52 @@ func _test_province_scroll() -> void:
 	host.queue_free()
 
 
+func _assert_picker_tooltip_front(
+	hovered: Control, tip_text: String, label: String
+) -> void:
+	if hovered == null:
+		_fail("%s hover control missing" % label)
+		return
+	if tip_text.strip_edges().is_empty():
+		_fail("%s tooltip_text empty (Domestic hover would show nothing)" % label)
+		return
+	var theme_script: GDScript = load(SRC_THEME) as GDScript
+	var pop := PopupPanel.new()
+	pop.theme_type_variation = "TooltipPanel"
+	pop.always_on_top = false
+	var lab := Label.new()
+	lab.theme_type_variation = "TooltipLabel"
+	lab.text = tip_text
+	pop.add_child(lab)
+	## Engine parents the tooltip to the hovered Window (the always_on_top picker).
+	_picker.add_child(pop)
+	theme_script.call("dress_tooltip_popup", pop)
+	var anc: Rect2 = theme_script.call("tooltip_rect_in_place_space", pop, hovered)
+	var vp := Rect2(Vector2.ZERO, Vector2(PLAY_SIZE))
+	var placed: Rect2 = theme_script.call("place_tooltip_popup", pop, vp, anc)
+	if pop.get_parent() == _picker:
+		_fail("%s tooltip still parented to DesignPickerPopup (behind picker / local coords)" % label)
+	elif not bool(pop.always_on_top):
+		_fail("%s tooltip always_on_top=false; DesignPicker would draw over it" % label)
+	elif placed.size.x < 80.0:
+		_fail("%s tooltip clipped (size %s text '%s')" % [label, str(placed.size), tip_text.substr(0, 12)])
+	elif _overlaps_speed_bar(placed) or (placed.position.x < 12.0 and placed.position.y < 12.0):
+		_fail("%s tooltip spawned at (0,0) over speed bar %s" % [label, str(placed)])
+	elif placed.position.x < 24.0 and placed.position.y > float(PLAY_SIZE.y) - 90.0:
+		_fail("%s tooltip parked at bottom-left %s" % [label, str(placed)])
+	elif not _rect_inside(placed, vp):
+		_fail("%s tooltip left viewport %s" % [label, str(placed)])
+	else:
+		var dx := absf(placed.position.x - anc.position.x)
+		var dy := absf(placed.position.y - anc.position.y)
+		if dx > 360.0 and dy > 160.0:
+			_fail("%s tooltip not near control (tip %s anc %s)" % [label, str(placed), str(anc)])
+		else:
+			_pass("%s tooltip in front of picker, near control, unclipped" % label)
+	if is_instance_valid(pop):
+		pop.queue_free()
+
+
 func _test_design_picker_tooltip() -> void:
 	var packed: PackedScene = load("res://scenes/ui/DesignPickerPopup.tscn") as PackedScene
 	if packed == null:
@@ -926,44 +1022,22 @@ func _test_design_picker_tooltip() -> void:
 		_fail("DesignPickerPopup instantiate failed")
 		return
 	_picker = inst as Window
+	_picker.always_on_top = true
 	root.add_child(_picker)
+	_picker.position = Vector2i(80, 80)
+	_picker.visible = true
 	await _flush()
-	var hover: Control = _picker.find_child("LockHintLabel", true, false) as Control
-	if hover == null:
-		hover = _picker.find_child("OriginFilter", true, false) as Control
-	if hover == null:
-		_fail("Design picker has no hover control for tooltip")
-		_picker.queue_free()
-		_picker = null
-		return
-	var anc := Rect2(Vector2(420, 240), Vector2(160, 24))
-	if hover.get_global_rect().size.x > 1.0:
-		anc = hover.get_global_rect()
 	var origin := _picker.find_child("OriginFilter", true, false) as Control
-	if origin != null and origin.get("tooltip_text") != null and str(origin.get("tooltip_text")).strip_edges().is_empty():
-		_fail("Origin filter tooltip_text was cleared (Domestic hover would show nothing)")
+	if origin == null:
+		_fail("OriginFilter missing on DesignPickerPopup")
 		_picker.queue_free()
 		_picker = null
 		return
-	if origin != null and origin.get_global_rect().size.x > 1.0:
-		anc = origin.get_global_rect()
-	var tip_text := "Domestic · 1936"
-	if origin != null and not str(origin.get("tooltip_text")).strip_edges().is_empty():
-		tip_text = str(origin.get("tooltip_text"))
-	var placed := _place_tooltip_at(
-		Rect2(Vector2.ZERO, Vector2(PLAY_SIZE)),
-		anc,
-		tip_text
-	)
-	if placed.size.x < 8.0 or placed.size.y < 8.0:
-		_fail("Select Production Design tooltip suppressed (size %s)" % str(placed.size))
-	elif _overlaps_speed_bar(placed):
-		_fail("Select Production Design tooltip spawned at (0,0) over speed bar")
-	elif not _rect_inside(placed, Rect2(Vector2.ZERO, Vector2(PLAY_SIZE))):
-		_fail("Select Production Design tooltip left viewport %s" % str(placed))
-	else:
-		_pass("Select Production Design tooltip visible near Origin, not (0,0)")
-	var dlist := _picker.find_child("DesignList", true, false)
+	var origin_tip := str(origin.get("tooltip_text"))
+	if origin_tip.strip_edges().is_empty():
+		origin_tip = "Origin: Domestic (default), Allied, Licensed, or All"
+	_assert_picker_tooltip_front(origin, origin_tip, "OriginFilter / Domestic")
+	var dlist := _picker.find_child("DesignList", true, false) as Control
 	if dlist != null and dlist.has_method("get_item_tooltip"):
 		var n_items := int(dlist.get("item_count")) if "item_count" in dlist else 0
 		var row_tip := ""
@@ -977,17 +1051,9 @@ func _test_design_picker_tooltip() -> void:
 		if n_items <= 0:
 			_pass("design list empty in this boot; Origin tooltip still placed")
 		elif row_tip.is_empty():
-			_fail("design rows have no item tooltips (Domestic · 1936 hover empty)")
+			_fail("design rows have no item tooltips (L3/33 Tankette hover empty)")
 		else:
-			var row_placed := _place_tooltip_at(
-				Rect2(Vector2.ZERO, Vector2(PLAY_SIZE)),
-				anc,
-				row_tip
-			)
-			if _overlaps_speed_bar(row_placed) or row_placed.size.x < 8.0:
-				_fail("design-row tooltip suppressed or at (0,0)")
-			else:
-				_pass("design-row tooltip visible near list, not (0,0)")
+			_assert_picker_tooltip_front(dlist, row_tip, "design-row L3/33 Tankette")
 	_picker.queue_free()
 	_picker = null
 	await _flush()

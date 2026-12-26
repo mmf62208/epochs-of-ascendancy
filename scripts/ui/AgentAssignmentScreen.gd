@@ -272,6 +272,7 @@ func _raise_title_chrome() -> void:
 		title_bar.offset_bottom = safe_top
 		move_child(title_bar, get_child_count() - 1)
 		_pass_title_bar_chrome(title_bar)
+	_raise_resize_grip()
 	if title_label != null:
 		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		title_label.clip_text = true
@@ -355,7 +356,9 @@ func _center_on_viewport() -> void:
 	var max_h: float = maxf(avail.y - TOP_BAR_RESERVE - VIEWPORT_MARGIN - DRAG_SLACK.y, 400.0)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
-	custom_minimum_size = Vector2(w, h)
+	## Never lock custom_minimum_size to the fitted size — that blocked the
+	## resize grip from shrinking toward min_panel_size (980).
+	custom_minimum_size = min_panel_size
 	size = Vector2(w, h)
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
 	var x: float = maxf(VIEWPORT_MARGIN, (avail.x - w) * 0.5)

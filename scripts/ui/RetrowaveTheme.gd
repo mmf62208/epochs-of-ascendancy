@@ -484,6 +484,7 @@ static func _deferred_dress_tooltip(node: Node) -> void:
 	var pop := node as PopupPanel
 	if not pop.is_inside_tree():
 		return
+	promote_tooltip_popup(pop)
 	_connect_tooltip_placement(pop)
 	if pop.visible and pop.get_viewport() != null:
 		pop.reset_size()
@@ -653,29 +654,46 @@ static func clamp_tooltip_rect(
 ## Tooltip PopupPanel is itself a Window/Viewport. Its get_mouse_position()
 ## is (0, 0) while the cursor is still over the owner control, which used to
 ## pin every hover tip to the top-left speed bar.
-## Prefer the tooltip's parent Window (DesignPickerPopup, etc.) so placement
-## stays in that window's coordinates — walking to the outermost embedder
-## hid picker/subwindow tips behind the modal or at the speed bar.
+## Placement space is always the outermost embedder (game root). Nested
+## always_on_top Windows (DesignPickerPopup) must not own the tooltip:
+## gui_embed_subwindows interprets child PopupPanel.position in root coords,
+## which parked tips at the bottom-left behind the picker.
 static func tooltip_embedder_viewport(node: Node) -> Viewport:
 	if node == null:
 		return null
+	var tree := node.get_tree()
+	if tree != null and tree.root != null:
+		return tree.root
 	if node is Window:
 		var win := node as Window
-		var parent_n := win.get_parent()
-		if parent_n is Viewport and parent_n != win:
-			return parent_n as Viewport
 		if win.has_method("get_embedder"):
 			var emb: Variant = win.call("get_embedder")
 			if emb is Viewport and emb != null and emb != win:
 				return emb as Viewport
-		var tree := win.get_tree()
-		if tree != null and tree.root != null and tree.root != win:
-			return tree.root
 		return win
-	var tree2 := node.get_tree()
-	if tree2 != null and tree2.root != null:
-		return tree2.root
 	return node.get_viewport()
+
+
+static func promote_tooltip_popup(pop: PopupPanel) -> void:
+	if pop == null or not is_instance_valid(pop):
+		return
+	var host_vp := tooltip_embedder_viewport(pop)
+	if host_vp == null or not (host_vp is Window):
+		return
+	var host := host_vp as Window
+	pop.always_on_top = true
+	pop.unresizable = true
+	var parent_n := pop.get_parent()
+	if parent_n != host:
+		var vis := pop.visible
+		if parent_n != null:
+			pop.reparent(host)
+		else:
+			host.add_child(pop)
+		pop.visible = vis
+		pop.always_on_top = true
+	if pop.has_method("move_to_foreground"):
+		pop.move_to_foreground()
 
 
 static func is_tooltip_popup(node: Node) -> bool:
@@ -753,10 +771,19 @@ static func tooltip_rect_in_place_space(pop: Node, hovered: Control) -> Rect2:
 	var r := hovered.get_global_rect()
 	if r.size.x < 1.0 or r.size.y < 1.0:
 		return Rect2()
-	var owner_vp := hovered.get_viewport()
-	var place_vp := tooltip_embedder_viewport(pop)
-	if owner_vp is Window and place_vp is Window and owner_vp != place_vp:
-		r.position += Vector2((owner_vp as Window).position)
+	var place_vp := tooltip_embedder_viewport(pop if pop != null else hovered)
+	var vp: Viewport = hovered.get_viewport()
+	var guard := 0
+	while vp is Window and place_vp != null and vp != place_vp and guard < 6:
+		r.position += Vector2((vp as Window).position)
+		var p: Node = (vp as Node).get_parent()
+		if p == null:
+			break
+		if p is Viewport:
+			vp = p as Viewport
+		else:
+			vp = p.get_viewport()
+		guard += 1
 	return r
 
 
@@ -793,6 +820,7 @@ static func place_tooltip_popup(
 ) -> Rect2:
 	if pop == null or not is_instance_valid(pop):
 		return Rect2()
+	promote_tooltip_popup(pop)
 	pop.reset_size()
 	var sz := Vector2(pop.size)
 	if sz.x < 8.0 or sz.y < 8.0:
@@ -813,6 +841,9 @@ static func place_tooltip_popup(
 	pop.position = Vector2i(int(round(placed.position.x)), int(round(placed.position.y)))
 	if placed.size.x + 0.5 < sz.x or placed.size.y + 0.5 < sz.y:
 		pop.size = Vector2i(int(ceil(placed.size.x)), int(ceil(placed.size.y)))
+	pop.always_on_top = true
+	if pop.has_method("move_to_foreground"):
+		pop.move_to_foreground()
 	return placed
 
 

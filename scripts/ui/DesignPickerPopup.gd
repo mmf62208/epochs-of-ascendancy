@@ -481,8 +481,10 @@ func _setup_origin_filter() -> void:
 	origin_filter.set_item_tooltip(2, "Licensed or purchased foreign designs")
 	origin_filter.set_item_tooltip(3, "Domestic, allied, licensed, and acquired")
 	origin_filter.tooltip_text = "Origin: Domestic (default), Allied, Licensed, or All"
+	origin_filter.mouse_filter = Control.MOUSE_FILTER_STOP
 	origin_filter.custom_minimum_size = Vector2(118, 32)
 	RetrowaveTheme.style_filter_option(origin_filter)
+	origin_filter.tooltip_text = "Origin: Domestic (default), Allied, Licensed, or All"
 	row.add_child(origin_filter)
 	row.move_child(origin_filter, domain_filter.get_index() + 1)
 
