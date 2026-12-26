@@ -278,7 +278,8 @@ func can_start_project(province_id: int, axis: String, investor_tag: String) -> 
 		result.reason = "National construction capacity reached (%d/%d active projects)." % [active_for_country, capacity]
 		return result
 	if cost > _available_political_power(tag):
-		result.reason = "Insufficient political power (need %d, have ~%d)." % [cost, _available_political_power(tag)]
+		var have_m := _available_political_power(tag)
+		result.reason = "Need %d Mandate (have %d)" % [cost, have_m]
 		return result
 
 	result.ok = true
@@ -731,25 +732,45 @@ func is_project_sabotaged(province_id: int) -> bool:
 
 ## Starts a construction project that will result in a SpecialSite when completed.
 func start_special_site_project(province_id: int, site_id: String, investor_tag: String) -> ProvincialProject:
-	var preview: Dictionary = can_start_project(province_id, "special_site", investor_tag)
-	if not preview.get("ok", false):
-		push_warning("Cannot start special site project: " + str(preview.get("reason")))
+	if has_active_project(province_id):
+		push_warning("Cannot start special site project: a project is already active.")
 		return null
+	var p: Province = MapManager.get_province(province_id) if typeof(MapManager) != TYPE_NIL else null
+	if p == null:
+		push_warning("Cannot start special site project: province not found.")
+		return null
+	var tag := investor_tag.strip_edges().to_upper()
+	if p.owner_tag.to_upper() != tag and p.controller_tag.to_upper() != tag:
+		push_warning("Cannot start special site project: you must control the province.")
+		return null
+	if _count_active_projects_for(tag) >= _national_construction_capacity(tag):
+		push_warning("Cannot start special site project: national construction capacity reached.")
+		return null
+	var cost := _site_mandate_cost(site_id)
+	var have_m := _available_political_power(tag)
+	if cost > have_m:
+		push_warning("Cannot start special site project: Need %d Mandate (have %d)" % [cost, have_m])
+		return null
+	if cost > 0:
+		var spend: Dictionary = _try_spend_construction_mandate(tag, cost, "special_site_%s" % site_id)
+		if not bool(spend.get("ok", false)):
+			push_warning("Cannot start special site project: Need %d Mandate (have %d)" % [cost, have_m])
+			return null
 
 	var proj := ProvincialProject.new()
 	proj.province_id = province_id
 	proj.axis = "special_site"
-	proj.owner_tag = investor_tag.strip_edges().to_upper()
+	proj.owner_tag = tag
 	proj.starting_level = 0
 	proj.target_level = 1
 	proj.work_per_day_base = 2.5
-	proj.political_power_cost = int(preview.get("cost_pp", 80))
+	proj.political_power_cost = cost if cost > 0 else 80
 	proj.status = "active"
 
 	# Store the target special site definition
 	proj.modifiers["special_site_id"] = site_id
 
-	_refresh_project_modifiers(proj, MapManager.get_province(province_id) if typeof(MapManager) != TYPE_NIL else null)
+	_refresh_project_modifiers(proj, p)
 
 	active_projects[province_id] = proj
 	project_started.emit(proj)
@@ -757,7 +778,7 @@ func start_special_site_project(province_id: int, site_id: String, investor_tag:
 	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("notify_province_changed"):
 		MapManager.notify_province_changed(province_id, "infrastructure_project")
 
-	print("InfrastructureDevelopmentManager: Started special site project '%s' in province %d" % [site_id, province_id])
+	print("InfrastructureDevelopmentManager: Started special site project '%s' in province %d (Mandate -%d)" % [site_id, province_id, cost])
 	return proj
 
 
@@ -854,18 +875,31 @@ func start_special_site_upgrade_project(province_id: int, current_site: SpecialS
 		return null
 
 	var target_id := current_site.get_upgrade_target_id()
-	var preview: Dictionary = can_start_project(province_id, "special_site_upgrade", investor_tag)
-	if not preview.get("ok", false):
+	if has_active_project(province_id):
 		return null
+	var tag := investor_tag.strip_edges().to_upper()
+	var cost := _site_mandate_cost(target_id)
+	if cost <= 0:
+		var preview: Dictionary = can_start_project(province_id, "special_site_upgrade", tag)
+		if not preview.get("ok", false):
+			return null
+		cost = int(preview.get("cost_pp", 120))
+	var have_m := _available_political_power(tag)
+	if cost > have_m:
+		return null
+	if cost > 0:
+		var spend: Dictionary = _try_spend_construction_mandate(tag, cost, "special_site_upgrade_%s" % target_id)
+		if not bool(spend.get("ok", false)):
+			return null
 
 	var proj := ProvincialProject.new()
 	proj.province_id = province_id
 	proj.axis = "special_site_upgrade"
-	proj.owner_tag = investor_tag.strip_edges().to_upper()
+	proj.owner_tag = tag
 	proj.starting_level = current_site.tier
 	proj.target_level = current_site.tier + 1
 	proj.work_per_day_base = 2.0
-	proj.political_power_cost = int(preview.get("cost_pp", 120))
+	proj.political_power_cost = cost if cost > 0 else 120
 	proj.status = "active"
 	proj.modifiers["special_site_id"] = current_site.id
 	proj.modifiers["upgrade_target_id"] = target_id
@@ -1022,7 +1056,7 @@ func try_start_infrastructure_investment(province_id: int, investor_tag: String)
 			ps = GameData.get_peace_state()
 		var current_mand := int(ps.get("mandate", {}).get(investor_tag, 0))
 		if current_mand < pp_cost:
-			return {"success": false, "reason": "Insufficient Mandate (%d < %d)" % [current_mand, pp_cost], "preview": preview}
+			return {"success": false, "reason": "Need %d Mandate (have %d)" % [pp_cost, current_mand], "preview": preview}
 		# Spend Mandate (primary for infra); small Ascendancy cost
 		GameData.apply_pillar_shift(investor_tag, "mandate", -pp_cost, "infra_invest_" + str(province_id))
 		# Optional small ascendancy cost/gain
@@ -1296,7 +1330,7 @@ func try_start_road_spine(province_id: int, investor_tag: String) -> Dictionary:
 	var gate: Dictionary = ix1_day0_mandate_can_start(tag)
 	if not bool(gate.get("ok", false)):
 		var current_mand := int(gate.get("mandate", 0))
-		return {"success": false, "reason": "Insufficient Mandate (%d < %d)" % [current_mand, pp_cost]}
+		return {"success": false, "reason": "Need %d Mandate (have %d)" % [pp_cost, current_mand]}
 	if pp_cost > 0 and typeof(GameData) != TYPE_NIL:
 		# Skip 0-cost apply_pillar_shift — that helper seeds missing tags at 50.
 		GameData.apply_pillar_shift(tag, "mandate", -pp_cost, "road_spine_" + str(province_id))
@@ -1415,7 +1449,7 @@ func try_start_rhine_bridge(province_id: int, investor_tag: String) -> Dictionar
 	var gate: Dictionary = ix1_day0_mandate_can_start(tag)
 	if not bool(gate.get("ok", false)):
 		var current_mand := int(gate.get("mandate", 0))
-		return {"success": false, "reason": "Insufficient Mandate (%d < %d)" % [current_mand, pp_cost]}
+		return {"success": false, "reason": "Need %d Mandate (have %d)" % [pp_cost, current_mand]}
 	if pp_cost > 0 and typeof(GameData) != TYPE_NIL:
 		GameData.apply_pillar_shift(tag, "mandate", -pp_cost, "rhine_bridge_" + str(province_id))
 	var proj: ProvincialProject = start_rhine_bridge_project(province_id, tag)
@@ -2272,8 +2306,40 @@ func _national_construction_capacity(country_tag: String) -> int:
 	return cap
 
 
+func _site_mandate_cost(site_id: String) -> int:
+	if site_id.strip_edges().is_empty():
+		return 0
+	if typeof(SpecialSiteManager) != TYPE_NIL and SpecialSiteManager.has_method("get_site_definition"):
+		var d: Variant = SpecialSiteManager.get_site_definition(site_id)
+		if d is Dictionary:
+			var cons: Variant = (d as Dictionary).get("construction", {})
+			if cons is Dictionary:
+				var cd: Dictionary = cons
+				return int(cd.get("mandate_cost", cd.get("political_power_cost", 0)))
+	return 0
+
+
+func _try_spend_construction_mandate(country_tag: String, amount: int, source: String) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	var need := maxi(0, amount)
+	if need <= 0:
+		return {"ok": true, "spent": 0, "have": _available_political_power(tag)}
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("spend_mandate"):
+		var res: Dictionary = GameData.spend_mandate(tag, need, source)
+		return res if res is Dictionary else {"ok": false, "spent": 0}
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_pillar_shift"):
+		var have := _available_political_power(tag)
+		if have < need:
+			return {"ok": false, "have": have, "need": need, "spent": 0}
+		GameData.apply_pillar_shift(tag, "mandate", -need, source)
+		return {"ok": true, "have": _available_political_power(tag), "need": need, "spent": need}
+	return {"ok": true, "spent": 0}
+
+
 func _available_political_power(country_tag: String) -> int:
 	var tag := country_tag.strip_edges().to_upper()
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("get_mandate"):
+		return int(GameData.get_mandate(tag))
 	if typeof(GameData) != TYPE_NIL and GameData.has_method("get_political_power"):
 		return int(GameData.get_political_power(tag))
 	# Live F5: never scan every owned hex for a PP proxy (that is a 3520 walk).

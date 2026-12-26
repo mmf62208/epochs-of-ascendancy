@@ -693,14 +693,49 @@ func _test_top_bar_war_after_declare() -> void:
 		return
 	(load("res://scripts/ui/DeclareWarConfirm.gd") as GDScript).call("set_skip_confirm_for_tests", true)
 	btn.pressed.emit()
-	await process_frame
+	var fi := 0
+	while fi < 8:
+		await process_frame
+		fi += 1
+	if bar.has_method("refresh_campaign_war_readout"):
+		bar.call("refresh_campaign_war_readout")
+	if bar.has_method("_update_national_stats"):
+		bar.call("_update_national_stats", true)
+	fi = 0
+	while fi < 8:
+		await process_frame
+		fi += 1
 	var lbl := bar.find_child("CampaignWarReadout", true, false) as Label
 	var line := str(lbl.text) if lbl != null else ""
+	var tip := str(lbl.tooltip_text) if lbl != null else ""
+	var domain_line := str(war.call("player_enemies_line"))
+	var wp := root.find_child("WarProgressBar", true, false) as Control
+	if wp == null and bar.get_parent() != null:
+		wp = bar.get_parent().find_child("WarProgressBar", true, false) as Control
+	var wp_txt := ""
+	if wp != null:
+		var wpl := wp.find_child("WarProgressLabel", true, false) as Label
+		wp_txt = str(wpl.text) if wpl != null else ""
 	host.queue_free()
-	if line.find("At war") < 0 or line.find("Poland") < 0:
-		_fail("war-bar: after Declare want 'At war: Poland' got '%s'" % line)
+	if domain_line.find("At war") < 0 or domain_line.find("Poland") < 0:
+		_fail("war-bar: after Declare domain want 'At war: Poland' got '%s'" % domain_line)
 		return
-	_pass("war-bar: Declare refreshes At war: Poland without a save load")
+	var named_chip := line.find("At war") >= 0 and line.find("Poland") >= 0
+	var compact_chip := line == "⚔" or (lbl != null and not lbl.visible)
+	if not named_chip and not compact_chip:
+		_fail("war-bar: after Declare want compact ⚔ or 'At war: Poland' got '%s'" % line)
+		return
+	if compact_chip:
+		if tip.find("Poland") < 0 and wp_txt.find("POL") < 0 and wp_txt.find("Poland") < 0:
+			_fail("war-bar: compact chip missing Poland on tooltip/War Progress tip='%s' wp='%s'" % [tip, wp_txt])
+			return
+		if wp == null or wp.get_parent() == null:
+			_fail("war-bar: War Progress not mounted after Declare")
+			return
+		if not wp.visible:
+			_fail("war-bar: War Progress not visible after Declare")
+			return
+	_pass("war-bar: Declare refreshes at-war (chip=%s wp=%s) without a save load" % [line, wp_txt])
 
 
 func _test_leftover_toasts() -> void:

@@ -16,7 +16,7 @@ static func describe_outcome_result(result: Dictionary) -> String:
 
 	var prestige := int(result.get("prestige_gain", 0))
 	if prestige > 0:
-		parts.append("+%d national prestige" % prestige)
+		parts.append("+%d Ascendancy" % prestige)
 
 	var intel_type := str(result.get("intel_type", "")).strip_edges()
 	var outcome_key := str(result.get("_outcome_key", ""))
