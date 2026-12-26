@@ -150,17 +150,22 @@ func _draw_org_plate(pos: Vector2, att_org: float, def_org: float, pulse: float,
 		edge = Color(0.28, 0.72, 0.40, 0.95)
 	elif lean == "defender":
 		edge = Color(0.90, 0.38, 0.24, 0.95)
-	draw_rect(plate, edge, false, 1.0)
-	var bar_w := w - 6.0
-	var bar_h := 3.5
+	draw_rect(plate, edge, false, maxf(1.0 * (h / PLATE_SCREEN_H), 0.001))
+	# Item 9: every inner measurement is a fraction of the plate, so the plate,
+	# bars and pip keep the same proportions at close and mid zoom (the old
+	# fixed world-unit offsets grew with zoom and turned the plate into a
+	# vertical black bar with an oversized pip when zoomed in).
+	var u := h / PLATE_SCREEN_H
+	var bar_w := w - 6.0 * u
+	var bar_h := 3.5 * u
 	var ax := pos.x - bar_w * 0.5
-	var ay := pos.y - 5.0
+	var ay := pos.y - 5.0 * u
 	draw_rect(Rect2(ax, ay, bar_w, bar_h), COL_BAR_BG, true)
 	# OrgBar: attacker org (green)
 	var org_bar_w := bar_w * att_org
 	if org_bar_w > 0.5:
 		draw_rect(Rect2(ax, ay, org_bar_w, bar_h), COL_ATT, true)
-	var dy := pos.y + 1.5
+	var dy := pos.y + 1.5 * u
 	draw_rect(Rect2(ax, dy, bar_w, bar_h), COL_BAR_BG, true)
 	var def_w := bar_w * def_org
 	if def_w > 0.5:
@@ -172,7 +177,7 @@ func _draw_org_plate(pos: Vector2, att_org: float, def_org: float, pulse: float,
 		pip = COL_ATT
 	elif lean == "defender":
 		pip = COL_DEF
-	draw_circle(Vector2(pos.x - w * 0.5 + 3.0, pos.y - h * 0.5 + 3.0), 1.6, pip)
+	draw_circle(Vector2(pos.x - w * 0.5 + 3.0 * u, pos.y - h * 0.5 + 3.0 * u), 1.6 * u, pip)
 
 
 func _bubble_pos(entry: Dictionary) -> Vector2:
@@ -259,5 +264,30 @@ func _sync_day_labels() -> void:
 		elif str(entry.get("att_stance", "")).to_lower() == "hold":
 			lb.text += " HOLD"
 		lb.scale = Vector2(banner_scale, banner_scale)
-		lb.position = pos + Vector2(-22.0, -22.0) * banner_scale
+		# Item 9: center the day chip above the plate (plate is screen-constant).
+		var lw := lb.get_minimum_size().x
+		lb.position = pos + Vector2(-lw * 0.5, -PLATE_SCREEN_H * 0.5 - 15.0) * banner_scale
 		lb.visible = true
+
+
+## Read-only geometry for tests: plate rect and inner bar rects at the current zoom.
+func item9_bubble_geometry(entry: Dictionary) -> Dictionary:
+	var pos := _bubble_pos(entry)
+	var z := _last_zoom if _last_zoom > 0.0 else _canvas_zoom()
+	var w := _MapZoomLOD.battle_banner_plate_world_size(PLATE_SCREEN_W, z)
+	var h := _MapZoomLOD.battle_banner_plate_world_size(PLATE_SCREEN_H, z)
+	var u := h / PLATE_SCREEN_H
+	var bar_w := w - 6.0 * u
+	return {
+		"pos": pos,
+		"zoom": z,
+		"plate": Rect2(pos.x - w * 0.5, pos.y - h * 0.5, w, h),
+		"plate_screen": Vector2(w * z, h * z),
+		"bar_screen_h": bar_h_screen(h, z),
+		"pip_screen_r": 1.6 * u * z,
+		"bar_w": bar_w,
+	}
+
+
+func bar_h_screen(h: float, z: float) -> float:
+	return 3.5 * (h / PLATE_SCREEN_H) * z
