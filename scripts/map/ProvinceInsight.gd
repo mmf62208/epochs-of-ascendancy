@@ -56,7 +56,7 @@ static func build_compact_hover_tooltip(province: Province) -> String:
 	if not sea_line.is_empty():
 		lines.append(sea_line)
 	lines.append(province.terrain.capitalize())
-	return "\n".join(lines)
+	return UiSafeGlyphs.sanitize_province_hover("\n".join(lines))
 
 
 ## Top-line inspector identity: name, owner, strategic region, sea zone (when assigned).
@@ -226,8 +226,8 @@ static func build_hover_tooltip(
 	if not strategic.is_empty():
 		body = body + "\n\n" + strategic if not body.is_empty() else strategic
 	if chip.is_empty():
-		return UiSafeGlyphs.cap_tooltip_lines(UiSafeGlyphs.sanitize(body), UiSafeGlyphs.HOVER_MAX_LINES)
-	return UiSafeGlyphs.cap_tooltip_lines(UiSafeGlyphs.sanitize(chip + "\n" + body), UiSafeGlyphs.HOVER_MAX_LINES)
+		return UiSafeGlyphs.cap_tooltip_lines(UiSafeGlyphs.sanitize_province_hover(body), UiSafeGlyphs.HOVER_MAX_LINES)
+	return UiSafeGlyphs.cap_tooltip_lines(UiSafeGlyphs.sanitize_province_hover(chip + "\n" + body), UiSafeGlyphs.HOVER_MAX_LINES)
 
 
 static func build_inspector_text(
@@ -2512,6 +2512,34 @@ static func get_active_agent_network(province: Province) -> AgentNetwork:
 
 static func has_active_agent_network(province: Province) -> bool:
 	return get_active_agent_network(province) != null
+
+
+static func is_damaged_or_sabotaged(province: Province) -> bool:
+	if province == null:
+		return false
+	if agent_applies_daily_pressure(province):
+		return true
+	if has_active_agent_network(province):
+		var net := get_active_agent_network(province)
+		if net != null:
+			var focus := str(net.focus).to_lower()
+			if "sabotage" in focus or "disrupt" in focus:
+				return true
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_infrastructure_repair_breakdown"):
+		var bd: Dictionary = MapManager.get_infrastructure_repair_breakdown(province.id)
+		if float(bd.get("depot_sabotage_level", 0.0)) > 0.05:
+			return true
+		if bool(bd.get("under_infra_sabotage", false)):
+			return true
+	if "special_sites" in province:
+		for site in province.special_sites:
+			if site != null and int(site.damage_level) > 0:
+				return true
+	if typeof(FactoryManager) != TYPE_NIL and FactoryManager.has_method("get_factories_in_province"):
+		for fac in FactoryManager.get_factories_in_province(province.id):
+			if fac != null and float(fac.current_damage) > 0.05:
+				return true
+	return false
 
 
 static func count_agent_networks(provinces: Dictionary = {}, country_tag: String = "") -> int:
@@ -8437,26 +8465,29 @@ static func format_report_tooltip(report: Dictionary) -> String:
 	var lines: PackedStringArray = []
 	var tags := build_province_situation_tags(p)
 	var pname := _MapPolishFormatters.province_ui_display_name(p.id, p.name)
-	var title := "%s%s (#%d)[/color]" % [COLOR_HEADER, pname, p.id]
-	if not tags.is_empty():
+	var title := "%s%s[/color]" % [COLOR_HEADER, pname]
+	var damaged := is_damaged_or_sabotaged(p)
+	if damaged and not tags.is_empty():
 		title += " " + tags
 	lines.append(title)
-	var infra_card := build_province_infrastructure_card_bbcode(p, true)
+	var infra_card := ""
 	var pressure_sec := ""
-	if not pressure_agent_section_redundant_with_card(p):
-		pressure_sec = build_province_pressure_section_bbcode(p, infra_card.is_empty())
-	if not infra_card.is_empty():
-		lines.append(infra_card)
-	if not pressure_sec.is_empty():
+	if damaged:
+		infra_card = build_province_infrastructure_card_bbcode(p, true)
+		if not pressure_agent_section_redundant_with_card(p):
+			pressure_sec = build_province_pressure_section_bbcode(p, infra_card.is_empty())
 		if not infra_card.is_empty():
-			lines.append("")
-		lines.append(pressure_sec)
+			lines.append(infra_card)
+		if not pressure_sec.is_empty():
+			if not infra_card.is_empty():
+				lines.append("")
+			lines.append(pressure_sec)
 	var tag_early := str(report.get("country_tag", ""))
 	var tech_section := append_technology_section_after_pressure(
 		lines, p, tag_early, infra_card, pressure_sec, true,
 	)
 	append_build_eligibility_section_after_technology(lines, p, tag_early, true)
-	if infra_card.is_empty():
+	if damaged and infra_card.is_empty():
 		var bd_eng := _infra_repair_breakdown(p)
 		if should_show_engineer_map_ui(p, bd_eng):
 			var eng_block := build_engineer_presence_section_bbcode(p, bd_eng, true)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping
 
@@ -12,6 +13,7 @@ GUIDE_PATH = ROOT / "data" / "tutorial" / "first_session_1936.json"
 GUIDE_MD5 = "1435ed36498cb4fb41dcca67043e124a"
 SUPPORTED = ("ITA", "GER", "JAP")
 FOCUSES = ("industry", "military", "diplomacy")
+MIN_PERCENT_BUFF = 0.10
 
 
 def _load_catalog() -> Dict[str, Any]:
@@ -22,12 +24,34 @@ def guide_md5() -> str:
     return hashlib.md5(GUIDE_PATH.read_bytes()).hexdigest()
 
 
+def _percent_buff_issues(tag: str, cid: str, choice: Mapping[str, Any]) -> List[str]:
+    issues: List[str] = []
+    mods = choice.get("modifiers") or {}
+    if isinstance(mods, Mapping):
+        for key, raw in mods.items():
+            if str(key) == "stability":
+                continue
+            val = float(raw)
+            if val > 0.0 and abs(val) < 1.0 and val + 1e-9 < MIN_PERCENT_BUFF:
+                issues.append(
+                    "%s %s %s %+d%% is below +10%% floor"
+                    % (tag, cid, key, int(round(val * 100.0)))
+                )
+    tooltip = str(choice.get("tooltip") or "")
+    for m in re.finditer(r"\+(\d+(?:\.\d+)?)%", tooltip):
+        pct = float(m.group(1))
+        if pct + 1e-9 < 10.0:
+            issues.append("%s %s tooltip %+g%% is below +10%% floor" % (tag, cid, pct))
+    return issues
+
+
 def _choice_has_effect(choice: Mapping[str, Any]) -> bool:
     mods = choice.get("modifiers") or {}
     pillars = choice.get("pillars") or {}
     equipment = choice.get("equipment") or {}
     relations = choice.get("relations") or []
-    return bool(mods) or bool(pillars) or bool(equipment) or bool(relations)
+    factories = int(choice.get("factories") or 0)
+    return bool(mods) or bool(pillars) or bool(equipment) or bool(relations) or factories > 0
 
 
 def _required_fragments(choice: Mapping[str, Any], months: int) -> List[str]:
@@ -90,6 +114,9 @@ def _required_fragments(choice: Mapping[str, Any], months: int) -> List[str]:
                 "Relations with %s: %s"
                 % (labels.get(other, other), ", ".join(bits))
             )
+    factories = int(choice.get("factories") or 0)
+    if factories > 0:
+        frags.append("Civilian factories %+d" % factories)
     return frags
 
 
@@ -139,6 +166,7 @@ def build_opening_decisions_product() -> Dict[str, Any]:
             for frag in _required_fragments(row, months):
                 if frag not in tooltip:
                     issues.append("%s %s tooltip missing %r" % (tag, cid, frag))
+            issues.extend(_percent_buff_issues(tag, cid, row))
     gm = guide_md5()
     if gm != GUIDE_MD5:
         issues.append("first_session_1936.json md5 %s != %s" % (gm, GUIDE_MD5))

@@ -176,12 +176,12 @@ func _test_source_needles() -> void:
 func _test_decision_titles() -> void:
 	var titled := UiLabels.decision_title("ita_autarky_iri")
 	var spaced := UiLabels.decision_title("ita autarky iri")
-	if titled != "IRI Autarky Drive":
-		_fail("ita_autarky_iri title is '%s' want IRI Autarky Drive" % titled)
-	elif spaced != "IRI Autarky Drive":
-		_fail("ita autarky iri title is '%s' want IRI Autarky Drive" % spaced)
+	if titled != "Factory Boost":
+		_fail("ita_autarky_iri title is '%s' want Factory Boost" % titled)
+	elif spaced != "Factory Boost":
+		_fail("ita autarky iri title is '%s' want Factory Boost" % spaced)
 	else:
-		_pass("ita_autarky_iri humanizes to IRI Autarky Drive")
+		_pass("ita_autarky_iri humanizes to Factory Boost")
 	var nsm := root.get_node_or_null("NationalSpiritManager")
 	if nsm != null and nsm.has_method("_temporary_effect_row"):
 		var row: Dictionary = nsm.call(
@@ -197,10 +197,10 @@ func _test_decision_titles() -> void:
 		var label := str(row.get("source_label", ""))
 		if "ita autarky iri" in label.to_lower() or "ita_autarky_iri" in label:
 			_fail("National Spirits source_label leaked raw id: %s" % label)
-		elif "IRI Autarky Drive" not in label:
+		elif "Factory Boost" not in label:
 			_fail("National Spirits source_label missing catalog title: %s" % label)
 		else:
-			_pass("National Spirits row uses IRI Autarky Drive")
+			_pass("National Spirits row uses Factory Boost")
 	var snake := UiLabels.decision_title("some_other_choice_id")
 	if snake.to_lower() == "some_other_choice_id" or "_" in snake:
 		_fail("fallback decision id still snake_case: %s" % snake)

@@ -78,6 +78,34 @@ func get_factories_in_province(province_id: int) -> Array[Factory]:
 	return result
 
 
+func count_factories_for_owner(owner_tag: String) -> int:
+	var t := owner_tag.strip_edges().to_upper()
+	if t.is_empty():
+		return 0
+	var n := 0
+	for fid in factories.keys():
+		var f: Factory = factories.get(fid)
+		if f != null and str(f.owner_tag).strip_edges().to_upper() == t:
+			n += 1
+	return n
+
+
+func unregister_factory(factory_id: int) -> void:
+	var fid := int(factory_id)
+	var f: Factory = factories.get(fid)
+	if f == null:
+		return
+	var owner := str(f.owner_tag).strip_edges().to_upper()
+	var pid := int(f.province_id)
+	factories.erase(fid)
+	if province_to_factories.has(pid):
+		var ids: Array = province_to_factories[pid]
+		ids.erase(fid)
+		if ids.is_empty():
+			province_to_factories.erase(pid)
+	_invalidate_production_cache_for_owner(owner)
+
+
 func apply_damage_to_factory(factory_id: int, damage: float) -> void:
 	var f: Factory = factories.get(factory_id)
 	if f == null:

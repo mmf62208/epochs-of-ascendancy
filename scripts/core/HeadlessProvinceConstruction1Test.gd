@@ -59,7 +59,7 @@ func _run() -> void:
 
 func _test_source_needles() -> void:
 	var ssm := _read("res://scripts/map/SpecialSiteManager.gd")
-	if "ProvinceConstructionDomain.can_build_port_here" not in ssm:
+	if "ProvinceConstructionDomain.site_blocked_here" not in ssm and "ProvinceConstructionDomain.can_build_port_here" not in ssm:
 		_fail("SpecialSiteManager still requires an existing port to list ports")
 	else:
 		_pass("SpecialSiteManager uses coastal port gate")
@@ -567,6 +567,16 @@ func _construction_row_hbox(row: Node) -> HBoxContainer:
 	return null
 
 
+func _first_button(n: Node) -> Button:
+	if n is Button:
+		return n as Button
+	for child in n.get_children():
+		var b := _first_button(child)
+		if b != null:
+			return b
+	return null
+
+
 func _find_construction_button(panel: Node, label: String) -> Button:
 	if panel == null:
 		return null
@@ -586,6 +596,10 @@ func _find_construction_button(panel: Node, label: String) -> Button:
 				info = child as Label
 			elif child is Button:
 				btn = child as Button
+			elif child is Control:
+				var nested := _first_button(child)
+				if nested != null:
+					btn = nested
 		if info != null and btn != null and str(info.text).begins_with(label):
 			return btn
 	return null
@@ -611,6 +625,10 @@ func _construction_button_texts(panel: Node) -> Dictionary:
 				info = child as Label
 			elif child is Button:
 				btn = child as Button
+			elif child is Control:
+				var nested := _first_button(child)
+				if nested != null:
+					btn = nested
 		if info == null or btn == null:
 			continue
 		var lab := str(info.text)

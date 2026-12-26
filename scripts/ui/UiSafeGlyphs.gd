@@ -34,6 +34,23 @@ static func sanitize(text: String) -> String:
 	return out
 
 
+static func sanitize_province_hover(text: String) -> String:
+	var out := sanitize(text)
+	out = out.replace("[FIX]ssign", "assign")
+	out = out.replace("[FIX]assign", "assign")
+	out = out.replace("[RAD]", "")
+	out = out.replace("[SCI]", "")
+	out = out.replace("[FIX]", "")
+	out = out.replace("[LOCK]", "")
+	var re := RegEx.new()
+	if re.compile("\\s*\\(#\\d+\\)") == OK:
+		out = re.sub(out, "", true)
+	# Collapse leftover double spaces from stripped tags.
+	while "  " in out:
+		out = out.replace("  ", " ")
+	return out.strip_edges()
+
+
 static func has_tofu_glyph(text: String) -> bool:
 	for cp in TOFU_CODEPOINTS:
 		if cp in text:
