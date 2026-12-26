@@ -79,7 +79,7 @@ func _build_chrome() -> void:
 	_status = Label.new()
 	_status.name = "ConstructionStatus"
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.add_theme_font_size_override("font_size", 11)
+	_status.add_theme_font_size_override("font_size", _secondary_px(14))
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		_status.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 	add_child(_status)
@@ -124,7 +124,7 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	info.text = " · ".join(bits)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.add_theme_font_size_override("font_size", 12)
+	info.add_theme_font_size_override("font_size", _secondary_px(14))
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_body_label(info)
 	var reason := str(row.get("reason", ""))
@@ -150,6 +150,12 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	if owned:
 		box.add_child(btn)
 	return box
+
+
+func _secondary_px(base: int) -> int:
+	if typeof(UiTextScale) != TYPE_NIL:
+		return UiTextScale.secondary_px(base)
+	return maxi(14, base)
 
 
 func _on_build_pressed(province: Province, kind: String) -> void:

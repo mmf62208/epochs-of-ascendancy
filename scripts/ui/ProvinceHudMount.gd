@@ -22,7 +22,7 @@ func _ready() -> void:
 func _on_node_added(n: Node) -> void:
 	if n == null:
 		return
-	if str(n.name) == "InfoPanel" or str(n.name) == "InfoContent":
+	if str(n.name) == "InfoPanel" or str(n.name) == "InfoContent" or str(n.name) == "SpecialSitesContainer":
 		call_deferred("_scan")
 		return
 	var parent := n.get_parent()
@@ -37,6 +37,7 @@ func _scan() -> void:
 	var panel := tree.root.find_child("InfoPanel", true, false)
 	if panel is Control:
 		_mount_on_panel(panel as Control)
+	ProvinceConstructionReadability.polish_in_tree(tree)
 
 
 func _mount_on_panel(panel: Control) -> void:
@@ -71,6 +72,7 @@ func _mount_on_panel(panel: Control) -> void:
 	content.add_child(cons)
 	_reorder_content(content)
 	_bind_selected(cons)
+	ProvinceConstructionReadability.polish_from(self)
 
 
 func _reorder_content(content: VBoxContainer) -> void:

@@ -8,11 +8,14 @@ const HINT_PERIOD_SEC := 0.12
 
 var log_panel: Node
 var _hint_accum: float = 0.0
+var _scale_connected: bool = false
 
 
 func _ready() -> void:
 	name = "PlaytestHudHost"
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group("eoa_ui_scale")
+	add_to_group("eoa_ui_text_scale")
 	var log_script: GDScript = load("res://scripts/ui/NotificationLogPanel.gd") as GDScript
 	if log_script != null:
 		log_panel = log_script.new()
@@ -27,6 +30,8 @@ func _ready() -> void:
 	if tree != null and not tree.node_added.is_connected(_on_node_added):
 		tree.node_added.connect(_on_node_added)
 	call_deferred("_inject_settings")
+	call_deferred("_apply_ui_scale_if_live")
+	call_deferred("_apply_layouts")
 	set_process(true)
 
 
@@ -51,14 +56,34 @@ func is_log_open() -> bool:
 	return false
 
 
+func on_ui_scale_changed(_factor: float) -> void:
+	_apply_layouts()
+
+
+func on_ui_text_scale_changed(_scale: float) -> void:
+	ProvinceConstructionReadability.polish_from(self)
+	_apply_layouts()
+
+
 func _on_node_added(n: Node) -> void:
 	if n == null:
 		return
 	var nm := str(n.name)
 	if nm == "SettingsPin" or nm == "AudioSettings" or nm == "GameActionsScroll" or nm == "MainMenu":
 		call_deferred("_inject_settings")
-	if nm == "FirstSessionTipStrip" or nm == "MarchSelectHint" or nm == "PlayNextHookChip" or nm == "MapModeToolbar" or nm == "TutorialCard":
-		call_deferred("_apply_hints")
+	if (
+		nm == "FirstSessionTipStrip"
+		or nm == "MarchSelectHint"
+		or nm == "PlayNextHookChip"
+		or nm == "MapModeToolbar"
+		or nm == "TutorialCard"
+		or nm == "InfoPanel"
+		or nm == "UnitDetailPopup"
+		or nm == "MapMinimap"
+		or nm == "SpecialSitesContainer"
+		or nm == "ConstructionBonusLabel"
+	):
+		call_deferred("_apply_layouts")
 
 
 func _inject_settings() -> void:
@@ -66,10 +91,39 @@ func _inject_settings() -> void:
 	if tree == null or tree.root == null:
 		return
 	NotificationSettingsMount.ensure_in_pause_scroll(tree)
+	UiScaleSettings.attach_from_tree(tree)
+	UiTextScale.attach_from_tree(tree)
+
+
+func _apply_ui_scale_if_live() -> void:
+	# Headless SceneTree tests own the viewport (T14 4K TopInfoBar, 1280 clamps).
+	# Graphical play live-applies Auto / presets and follows window resizes.
+	if DisplayServer.get_name() == "headless":
+		return
+	UiScaleSettings.apply_to_current_window()
+	var tree := get_tree()
+	if tree == null or tree.root == null or _scale_connected:
+		return
+	if tree.root.has_signal("size_changed") and not tree.root.size_changed.is_connected(_on_root_resized):
+		tree.root.size_changed.connect(_on_root_resized)
+		_scale_connected = true
+
+
+func _on_root_resized() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	UiScaleSettings.apply_to_current_window()
+	_apply_layouts()
 
 
 func _apply_hints() -> void:
 	HudHintLayout.apply_from(self)
+
+
+func _apply_layouts() -> void:
+	HudHintLayout.apply_from(self)
+	HudBottomLayout.apply_from(self)
+	ProvinceConstructionReadability.polish_from(self)
 
 
 func _process(delta: float) -> void:
@@ -77,4 +131,4 @@ func _process(delta: float) -> void:
 	if _hint_accum < HINT_PERIOD_SEC:
 		return
 	_hint_accum = 0.0
-	HudHintLayout.apply_from(self)
+	_apply_layouts()

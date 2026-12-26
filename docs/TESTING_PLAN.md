@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-ui-scale. Global UI Scale & Text Size / Readability
+
+`HeadlessUiScaleReadabilityTest` covers persisted **UI Scale** (`Auto` + 85/100/115/125/140/150%) and **Text Size / Readability** (`Standard` / `Large` / `Extra Large`) with live apply, plus hard font floors (Standard ≥14, Large ≥16, Extra Large ≥18) on secondary / bonus / tooltip text. Geometry asserts: unit card vs minimap and top-left hint banner vs open Province `InfoPanel` have zero global-rect overlap at 1280×800 and 3840×2160. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Wired on `--quick` after `headless_t11_starting_ports_airfields`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessUiScaleReadabilityTest.gd
+```
+
 ### 0-t1-1. T1-1 1936 starting ports and airfields
 
 `HeadlessT11StartingPortsAirfieldsTest` parses `province_economy_layer.json` (no WorldMap load): global ports/airfields > 0; ITA named ports (Taranto, La Spezia, Naples, Genoa, Venice, Trieste) and airfields (Rome, Milan, Turin, Sicily, Libya); GER/FRA/ENG/USA/SOV/JAP each > 0 ports and airfields; 0 landlocked ports; levels within port 2–3 / airfield 1–4; FAC-1a `project_sites` still exactly 4. Pure: `test_t11_starting_ports_airfields`. Wired on `--quick` after `headless_t05_unit_card_march_supply`. Does not edit `MapRenderer.gd` or `data/tutorial/first_session_1936.json`.

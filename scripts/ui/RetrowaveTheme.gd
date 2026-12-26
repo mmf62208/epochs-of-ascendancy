@@ -28,6 +28,16 @@ static func font_px(base: int) -> int:
 	return base
 
 
+static func secondary_font_px(base: int = 14) -> int:
+	if typeof(UiTextScale) != TYPE_NIL:
+		return UiTextScale.secondary_px(base)
+	return maxi(14, base)
+
+
+static func tooltip_font_size() -> int:
+	return secondary_font_px(TOOLTIP_FONT_SIZE)
+
+
 static func style_info_bar_label(label: Label, accent: Color = TEXT_PRIMARY) -> void:
 	label.add_theme_color_override("font_color", accent)
 	label.add_theme_font_size_override("font_size", font_px(14))
@@ -195,7 +205,17 @@ static func style_progress_bar(bar: ProgressBar) -> void:
 
 static func style_detail_label(label: Label) -> void:
 	label.add_theme_color_override("font_color", TEXT_DIM)
-	label.add_theme_font_size_override("font_size", font_px(14))
+	label.add_theme_font_size_override("font_size", secondary_font_px(14))
+
+
+static func style_bonus_label(label: Label) -> void:
+	if label == null:
+		return
+	label.add_theme_color_override("font_color", SUCCESS)
+	label.add_theme_font_size_override("font_size", secondary_font_px(14))
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.clip_text = false
+	label.modulate = Color(0.6, 0.9, 0.7)
 
 
 static func style_filter_option(option: OptionButton) -> void:
@@ -230,7 +250,7 @@ static func style_title(label: Label, accent: Color = CYAN) -> void:
 
 static func style_body_label(label: Label) -> void:
 	label.add_theme_color_override("font_color", TEXT_DIM)
-	label.add_theme_font_size_override("font_size", font_px(14))
+	label.add_theme_font_size_override("font_size", secondary_font_px(14))
 
 
 static func style_rich_text(label: RichTextLabel) -> void:
@@ -407,16 +427,27 @@ static func make_tooltip_theme() -> Theme:
 	panel.content_margin_bottom = 6
 	theme.set_stylebox("panel", "TooltipPanel", panel)
 	theme.set_color("font_color", "TooltipLabel", TEXT_PRIMARY)
-	theme.set_font_size("font_size", "TooltipLabel", TOOLTIP_FONT_SIZE)
+	theme.set_font_size("font_size", "TooltipLabel", tooltip_font_size())
 	theme.set_constant("max_width", "TooltipLabel", TOOLTIP_MAX_WIDTH)
 	return theme
 
 
+static func refresh_tooltip_theme() -> void:
+	var base := ThemeDB.get_default_theme()
+	if base == null:
+		return
+	base.set_font_size("font_size", "TooltipLabel", tooltip_font_size())
+	base.set_constant("max_width", "TooltipLabel", TOOLTIP_MAX_WIDTH)
+
+
 static func install_tooltip_theme(tree: SceneTree = null) -> void:
 	var base := ThemeDB.get_default_theme()
-	if base != null and not bool(base.get_meta("eoa_tooltip_theme", false)):
-		base.merge_with(make_tooltip_theme())
-		base.set_meta("eoa_tooltip_theme", true)
+	if base != null:
+		if not bool(base.get_meta("eoa_tooltip_theme", false)):
+			base.merge_with(make_tooltip_theme())
+			base.set_meta("eoa_tooltip_theme", true)
+		else:
+			refresh_tooltip_theme()
 	if tree == null or tree.root == null:
 		return
 	if bool(tree.root.get_meta("eoa_tooltip_dress", false)):
@@ -503,7 +534,7 @@ static func dress_tooltip_popup(node: Node) -> void:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	label.add_theme_font_size_override("font_size", TOOLTIP_FONT_SIZE)
+	label.add_theme_font_size_override("font_size", tooltip_font_size())
 	label.add_theme_color_override("font_color", TEXT_PRIMARY)
 	var box := VBoxContainer.new()
 	box.name = "EoaTooltipBox"
@@ -539,7 +570,7 @@ static func dress_tooltip_popup(node: Node) -> void:
 	var chip := Label.new()
 	chip.text = hotkey
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	chip.add_theme_font_size_override("font_size", 12)
+	chip.add_theme_font_size_override("font_size", secondary_font_px(12))
 	chip.add_theme_color_override("font_color", CYAN)
 	chip_panel.add_child(chip)
 	row.add_child(chip_panel)
@@ -556,10 +587,11 @@ static func _tooltip_body_size(label: Label, lines: PackedStringArray, max_w: in
 		var s := str(line)
 		if s.is_empty():
 			continue
-		widest = maxf(widest, font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, TOOLTIP_FONT_SIZE).x)
+		widest = maxf(widest, font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, tooltip_font_size()).x)
 	var wrap_w := minf(widest, float(max_w))
-	var block := font.get_multiline_string_size("\n".join(lines), HORIZONTAL_ALIGNMENT_LEFT, wrap_w, TOOLTIP_FONT_SIZE)
-	return Vector2(wrap_w, maxf(block.y, float(TOOLTIP_FONT_SIZE)))
+	var fs := tooltip_font_size()
+	var block := font.get_multiline_string_size("\n".join(lines), HORIZONTAL_ALIGNMENT_LEFT, wrap_w, fs)
+	return Vector2(wrap_w, maxf(block.y, float(fs)))
 
 
 static func _hotkey_line(line: String) -> bool:
