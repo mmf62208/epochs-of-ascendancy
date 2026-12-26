@@ -49,8 +49,14 @@ static func is_naval_category(category: String) -> bool:
 	return c.contains("ship") or c.contains("naval")
 
 
+static func _has_hull_code_token(id_lower: String, code: String) -> bool:
+	return id_lower.ends_with("_" + code) or ("_" + code + "_") in id_lower
+
+
 static func is_naval_template(template: UnitTemplate) -> bool:
 	if template == null:
+		return false
+	if template.is_infantry_equipment():
 		return false
 	var bt: String = template.base_type.strip_edges().to_lower()
 	if bt in ["naval", "submarine"]:
@@ -64,10 +70,10 @@ static func is_naval_template(template: UnitTemplate) -> bool:
 			return true
 	var id_lower := template.id.strip_edges().to_lower()
 	if (
-		"_dd" in id_lower
-		or "_bb" in id_lower
-		or "_cv" in id_lower
-		or "_ca" in id_lower
+		_has_hull_code_token(id_lower, "dd")
+		or _has_hull_code_token(id_lower, "bb")
+		or _has_hull_code_token(id_lower, "cv")
+		or _has_hull_code_token(id_lower, "ca")
 		or "frigate" in id_lower
 		or "destroyer" in id_lower
 		or "battleship" in id_lower

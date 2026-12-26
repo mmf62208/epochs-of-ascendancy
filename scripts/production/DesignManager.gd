@@ -1374,7 +1374,7 @@ func _catalog_design_ids(country_tag: String, factory: Factory = null) -> Array[
 		for template_id in GameData.design_data.templates.keys():
 			var did := str(template_id)
 			var template: UnitTemplate = GameData.design_data.get_template(did)
-			if template == null or template.is_infantry_equipment():
+			if template == null:
 				continue
 			if not _country_may_use_design(tag, did):
 				continue
@@ -1908,7 +1908,7 @@ func _matches_domain(design_id: String, domain: String) -> bool:
 
 func _infer_domain_from_template(template: UnitTemplate, design_id: String) -> String:
 	if template.is_infantry_equipment():
-		return DOMAIN_SUPPORT
+		return DOMAIN_LAND
 	if _is_space_template(template, design_id):
 		return DOMAIN_SPACE
 	var bt := template.base_type.strip_edges().to_lower()

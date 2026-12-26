@@ -50,6 +50,8 @@ const _CloseReleaseSwallow := preload("res://scripts/ui/CloseReleaseSwallow.gd")
 var current_data: ProductionScreenData
 var filtered_factories: Array[Dictionary] = []
 var _selected_factory_id: String = ""
+var _build_shipyard_btn: Button = null
+var _convert_shipyard_btn: Button = null
 
 const HEADER_SPECS: Array[Dictionary] = [
 	{"text": "Province", "width": 100},
@@ -187,6 +189,16 @@ func _apply_screen_theme() -> void:
 		)
 		RetrowaveTheme.style_secondary_button(domain_btn)
 		filter_bar.add_child(domain_btn)
+	if filter_bar.get_node_or_null("BuildShipyardBtn") == null:
+		_build_shipyard_btn = Button.new()
+		_build_shipyard_btn.name = "BuildShipyardBtn"
+		_build_shipyard_btn.text = "Build Shipyard"
+		_build_shipyard_btn.tooltip_text = "Build a new coastal Shipyard at an owned port province (required for naval hulls)."
+		_build_shipyard_btn.pressed.connect(_on_build_shipyard_pressed)
+		RetrowaveTheme.style_secondary_button(_build_shipyard_btn)
+		filter_bar.add_child(_build_shipyard_btn)
+	else:
+		_build_shipyard_btn = filter_bar.get_node_or_null("BuildShipyardBtn") as Button
 	if typeof(GameData) != TYPE_NIL and GameData.has_method("has_rule_flag") and GameData.call("has_rule_flag", "player", "space_designer_unlocked"):
 		if filter_bar.get_node_or_null("SpaceDesignBtn") == null:
 			var space_btn := Button.new()
@@ -231,6 +243,18 @@ func _apply_screen_theme() -> void:
 	RetrowaveTheme.style_body_label(detail_label)
 	detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var detail_vbox := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailVBox"
+	) as VBoxContainer
+	if detail_vbox != null and detail_vbox.get_node_or_null("ConvertShipyardBtn") == null:
+		_convert_shipyard_btn = Button.new()
+		_convert_shipyard_btn.name = "ConvertShipyardBtn"
+		_convert_shipyard_btn.text = "Convert to Shipyard"
+		_convert_shipyard_btn.visible = false
+		_convert_shipyard_btn.custom_minimum_size = Vector2(0, 30)
+		_convert_shipyard_btn.pressed.connect(_on_convert_shipyard_pressed)
+		RetrowaveTheme.style_secondary_button(_convert_shipyard_btn)
+		detail_vbox.add_child(_convert_shipyard_btn)
 	call_deferred("_relayout_detail_wrap")
 
 
@@ -411,6 +435,124 @@ func _apply_filters() -> void:
 		filtered_factories.append(factory)
 
 	_populate_factory_list()
+	_sync_detail_panel_to_filtered_list()
+
+
+func _sync_detail_panel_to_filtered_list() -> void:
+	if not _selected_factory_id.is_empty():
+		for summary in filtered_factories:
+			if str(summary.get("factory_id", "")) == _selected_factory_id:
+				_refresh_detail_output(summary)
+				return
+	_selected_factory_id = ""
+	if detail_title != null:
+		detail_title.text = "Factory Detail"
+	_clear_layer_buttons()
+	if detail_headline != null:
+		if filtered_factories.is_empty():
+			detail_headline.text = "No factories match the current filter"
+		else:
+			detail_headline.text = "Select a factory to inspect details"
+	if detail_label != null:
+		detail_label.text = ""
+	if _convert_shipyard_btn != null:
+		_convert_shipyard_btn.visible = false
+
+
+func _update_convert_shipyard_button(summary: Dictionary) -> void:
+	if _convert_shipyard_btn == null:
+		return
+	var ftype := str(summary.get("factory_type", "")).strip_edges().to_lower()
+	if ftype == "shipyard" or summary.is_empty():
+		_convert_shipyard_btn.visible = false
+		return
+	var pid := int(summary.get("province_id", 0))
+	var has_port := (
+		typeof(FactoryManager) != TYPE_NIL
+		and FactoryManager.has_method("province_has_port")
+		and bool(FactoryManager.province_has_port(pid))
+	)
+	var has_tech := true
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("can_convert_factory_to_shipyard"):
+		has_tech = bool(TechnologyManager.can_convert_factory_to_shipyard(country_tag))
+	_convert_shipyard_btn.visible = true
+	_convert_shipyard_btn.disabled = not (has_port and has_tech)
+	if not has_port:
+		_convert_shipyard_btn.tooltip_text = "Requires a coastal port province to convert into a Shipyard."
+	elif not has_tech:
+		_convert_shipyard_btn.tooltip_text = "Research Port Shipyard Methods to convert factories into Shipyards."
+	else:
+		_convert_shipyard_btn.tooltip_text = "Convert this factory into a coastal Shipyard for naval hull construction."
+
+
+func _find_port_province_for_shipyard() -> int:
+	if typeof(FactoryManager) == TYPE_NIL or not FactoryManager.has_method("province_has_port"):
+		return -1
+	# Prefer selected factory's province if it has a port.
+	if not _selected_factory_id.is_empty() and current_data != null:
+		for s in current_data.factories:
+			if str(s.get("factory_id", "")) == _selected_factory_id:
+				var spid := int(s.get("province_id", 0))
+				if spid > 0 and bool(FactoryManager.province_has_port(spid)):
+					return spid
+	# Next check any owned province with a port via MapManager.
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_provinces_by_owner"):
+		var owned: Array = MapManager.get_provinces_by_owner(country_tag)
+		for pid_v in owned:
+			var pid := int(pid_v)
+			if pid > 0 and bool(FactoryManager.province_has_port(pid)):
+				return pid
+	# Fallback: scan existing owned factories' provinces.
+	if current_data != null:
+		for s in current_data.factories:
+			var pid := int(s.get("province_id", 0))
+			if pid > 0 and bool(FactoryManager.province_has_port(pid)):
+				return pid
+	return -1
+
+
+func build_shipyard_for_current_country(province_id_override: int = -1) -> Factory:
+	if typeof(FactoryManager) == TYPE_NIL or not FactoryManager.has_method("create_shipyard_for_province"):
+		return null
+	var pid := province_id_override if province_id_override > 0 else _find_port_province_for_shipyard()
+	if pid <= 0:
+		if detail_headline != null:
+			detail_headline.text = "No coastal port province available for a shipyard"
+		return null
+	var yard: Factory = FactoryManager.create_shipyard_for_province(pid, country_tag, 4)
+	if yard == null:
+		if detail_headline != null:
+			detail_headline.text = "Could not build shipyard in province #%d (needs port)" % pid
+		return null
+	_selected_factory_id = str(yard.factory_id)
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("invalidate_production_cache"):
+		ProductionManager.invalidate_production_cache(country_tag)
+	refresh_screen()
+	return yard
+
+
+func convert_selected_factory_to_shipyard(factory_id_override: int = -1) -> bool:
+	if typeof(FactoryManager) == TYPE_NIL or not FactoryManager.has_method("convert_factory_to_shipyard"):
+		return false
+	var fid := factory_id_override if factory_id_override > 0 else int(_selected_factory_id)
+	if fid <= 0:
+		return false
+	var ok := bool(FactoryManager.convert_factory_to_shipyard(fid, 4))
+	if not ok:
+		return false
+	_selected_factory_id = str(fid)
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("invalidate_production_cache"):
+		ProductionManager.invalidate_production_cache(country_tag)
+	refresh_screen()
+	return true
+
+
+func _on_build_shipyard_pressed() -> void:
+	build_shipyard_for_current_country()
+
+
+func _on_convert_shipyard_pressed() -> void:
+	convert_selected_factory_to_shipyard()
 
 
 func _matches_status_filter(factory: Dictionary, status_filter_text: String) -> bool:
@@ -744,6 +886,7 @@ func _refresh_detail_output(summary: Dictionary) -> void:
 		detail_label.text = "\n".join(lines)
 		if detail_scroll != null:
 			detail_scroll.scroll_vertical = 0
+		_update_convert_shipyard_button(summary)
 		call_deferred("_relayout_detail_wrap")
 
 

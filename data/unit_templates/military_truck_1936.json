@@ -1,0 +1,45 @@
+{
+  "id": "military_truck_1936",
+  "name": "Military Transport Truck",
+  "design_family": "generic_transport",
+  "base_type": "Land",
+  "size_category": "Light",
+  "visual_archetype": "truck",
+  "crew_required": 2,
+  "base_training_level": 14,
+  "max_experience_level": 90,
+  "base_production_days": 28,
+  "base_stats": {
+    "speed": 34,
+    "reliability": 78,
+    "fuel_consumption": 5,
+    "supply_need": 7,
+    "armor": 5,
+    "hardness": 18,
+    "cargo_capacity": 4500
+  },
+  "slots": {
+    "Cargo": {
+      "max": 1
+    },
+    "Engine": {
+      "max": 1
+    }
+  },
+  "module_loadout": {
+    "Cargo": "standard_truck_cargo_bed",
+    "Engine": "liberty_l12_engine"
+  },
+  "unlock_tech": [],
+  "unlock_year": 1918,
+  "can_mount_drones": false,
+  "is_vehicle": true,
+  "production_category": "truck",
+  "era": "interwar",
+  "production_cost": 75,
+  "daily_resource_cost": {
+    "steel": 2.2,
+    "rubber": 1.2,
+    "fuel": 0.5
+  }
+}

@@ -56,6 +56,9 @@ var origin_filter: OptionButton = null
 
 var _list_entries: Array[Dictionary] = []
 var _visible_design_count: int = 0
+var _hover_tooltip: PanelContainer = null
+var _hover_tooltip_label: Label = null
+var _hovered_row_idx: int = -1
 var selected_design: String = ""
 var _relocate_map_button: Button = null
 var _relocate_target_pid: int = -1
@@ -132,6 +135,10 @@ func _ready() -> void:
 	show_obsolete_check.toggled.connect(_on_filters_changed)
 	design_list.item_activated.connect(_on_design_activated)
 
+	var bg_rect := get_node_or_null("Background") as Control
+	if bg_rect != null:
+		bg_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	_setup_hover_tooltip()
 	_rebuild_list()
 	_update_legend_visibility()
 	search_edit.call_deferred("grab_focus")
@@ -1136,6 +1143,9 @@ func _global_empty_lines(needle: String, catalog: Dictionary) -> PackedStringArr
 	lines.append("  No buildable designs for %s · %s" % [origin_label, domain])
 	if _origin_filter_key() != "all":
 		lines.append("      Switch Origin to All, Allied, or Licensed to see foreign lines")
+	var fac_empty := _get_factory()
+	if fac_empty != null and str(fac_empty.factory_type).strip_edges().to_lower() != "shipyard":
+		lines.append("      Note: Naval hulls require a Shipyard at a coastal port province.")
 	lines.append("      Change domain filter or unlock lines in Technology")
 	if province_id > 0 and typeof(MapTechnologyContext) != TYPE_NIL:
 		var prov_empty := _get_province()
@@ -1178,6 +1188,9 @@ func _append_active_tier_hint() -> void:
 			hint = "      Licensed and purchased designs (toggle Origin for Domestic / All)"
 		_:
 			hint = "      Buildable domestic and foreign-acquired lines"
+	var fac_hint := _get_factory()
+	if fac_hint != null and str(fac_hint.factory_type).strip_edges().to_lower() != "shipyard":
+		hint += "  ·  Naval hulls require a Shipyard"
 	var idx := design_list.add_item(hint)
 	design_list.set_item_disabled(idx, true)
 	design_list.set_item_custom_fg_color(idx, RetrowaveTheme.TEXT_DIM)
@@ -1235,9 +1248,18 @@ func _append_design_section(
 	if typeof(DesignManager) != TYPE_NIL:
 		sorted = DesignManager.sort_design_ids_for_display(design_ids)
 	var visible: Array[String] = []
+	var seen_keys: Dictionary = {}
 	for design_id in sorted:
-		if _matches_search(design_id, needle):
-			visible.append(design_id)
+		if not _matches_search(design_id, needle):
+			continue
+		var dedup_key := _design_dedup_key(design_id)
+		if seen_keys.has(dedup_key):
+			var prev_idx: int = int(seen_keys[dedup_key])
+			if _prefer_canonical_design_id(design_id, visible[prev_idx]):
+				visible[prev_idx] = design_id
+			continue
+		seen_keys[dedup_key] = visible.size()
+		visible.append(design_id)
 	if visible.is_empty():
 		if not show_empty_note:
 			return false
@@ -1834,6 +1856,7 @@ func _update_lock_hint() -> void:
 
 
 func _on_design_selected(index: int) -> void:
+	hide_hover_tooltip()
 	if index < 0 or index >= _list_entries.size():
 		selected_design = ""
 		confirm_button.disabled = true
@@ -1854,8 +1877,195 @@ func _on_design_selected(index: int) -> void:
 	_update_lock_hint()
 
 
+func _design_dedup_key(design_id: String) -> String:
+	var display := design_id
+	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var tpl: UnitTemplate = GameData.design_data.get_template(design_id)
+		if tpl != null and not tpl.display_name.is_empty():
+			display = tpl.display_name
+	var origin := ""
+	if typeof(DesignManager) != TYPE_NIL:
+		origin = DesignManager.format_origin_badge(country_tag, design_id)
+	return "%s|%s" % [display.strip_edges().to_lower(), origin.strip_edges().to_lower()]
+
+
+func _prefer_canonical_design_id(candidate_id: String, existing_id: String) -> bool:
+	var c_generic := candidate_id.ends_with("_1918") or candidate_id.ends_with("_1936") or candidate_id.ends_with("_2026")
+	var e_generic := existing_id.ends_with("_1918") or existing_id.ends_with("_1936") or existing_id.ends_with("_2026")
+	if not c_generic and e_generic:
+		return true
+	return false
+
+
+func _setup_hover_tooltip() -> void:
+	if _hover_tooltip == null:
+		_hover_tooltip = PanelContainer.new()
+		_hover_tooltip.name = "HoverTooltipPanel"
+		_hover_tooltip.visible = false
+		_hover_tooltip.top_level = true
+		_hover_tooltip.z_index = 200
+		_hover_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.05, 0.07, 0.14, 0.97)
+		style.border_color = RetrowaveTheme.CYAN
+		style.set_border_width_all(2)
+		style.set_corner_radius_all(6)
+		style.content_margin_left = 10
+		style.content_margin_right = 10
+		style.content_margin_top = 8
+		style.content_margin_bottom = 8
+		_hover_tooltip.add_theme_stylebox_override("panel", style)
+		_hover_tooltip_label = Label.new()
+		_hover_tooltip_label.name = "HoverTooltipLabel"
+		_hover_tooltip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hover_tooltip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_hover_tooltip_label.custom_minimum_size = Vector2(220, 0)
+		_hover_tooltip_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
+		_hover_tooltip_label.add_theme_font_size_override("font_size", 13)
+		_hover_tooltip.add_child(_hover_tooltip_label)
+		add_child(_hover_tooltip)
+	if origin_filter != null:
+		if not origin_filter.mouse_entered.is_connected(_on_origin_filter_mouse_entered):
+			origin_filter.mouse_entered.connect(_on_origin_filter_mouse_entered)
+		if not origin_filter.mouse_exited.is_connected(hide_hover_tooltip):
+			origin_filter.mouse_exited.connect(hide_hover_tooltip)
+	if design_list != null:
+		if not design_list.gui_input.is_connected(_on_design_list_gui_input):
+			design_list.gui_input.connect(_on_design_list_gui_input)
+		if not design_list.mouse_exited.is_connected(hide_hover_tooltip):
+			design_list.mouse_exited.connect(hide_hover_tooltip)
+	if not focus_exited.is_connected(hide_hover_tooltip):
+		focus_exited.connect(hide_hover_tooltip)
+	if not visibility_changed.is_connected(_on_popup_visibility_changed):
+		visibility_changed.connect(_on_popup_visibility_changed)
+
+
+func _on_popup_visibility_changed() -> void:
+	if not visible:
+		hide_hover_tooltip()
+
+
+func _origin_filter_hover_text() -> String:
+	var sel := origin_filter.selected if origin_filter != null else 0
+	match sel:
+		0:
+			return "Origin: Domestic\nNative and universal designs buildable by %s." % country_tag
+		1:
+			return "Origin: Allied\nEquipment designs from allied nations."
+		2:
+			return "Origin: Licensed\nLicensed or purchased foreign designs."
+		_:
+			return "Origin: All\nDomestic, allied, licensed, and captured designs."
+
+
+func _show_hover_tooltip(text: String, anchor_pos: Vector2) -> void:
+	if _hover_tooltip == null or _hover_tooltip_label == null:
+		return
+	var clean := text.strip_edges()
+	if clean.is_empty():
+		hide_hover_tooltip()
+		return
+	_hover_tooltip_label.text = clean
+	_hover_tooltip.visible = true
+	_hover_tooltip.reset_size()
+	var win_sz := Vector2(maxi(size.x, 320), maxi(size.y, 240))
+	var tip_sz := _hover_tooltip.get_combined_minimum_size()
+	tip_sz.x = clampf(maxf(tip_sz.x, 240.0), 220.0, maxf(win_sz.x - 16.0, 220.0))
+	tip_sz.y = clampf(maxf(tip_sz.y, 44.0), 40.0, maxf(win_sz.y - 16.0, 44.0))
+	_hover_tooltip.size = tip_sz
+	var clamped_x := clampf(anchor_pos.x, 8.0, maxf(win_sz.x - tip_sz.x - 8.0, 8.0))
+	var clamped_y := clampf(anchor_pos.y, 8.0, maxf(win_sz.y - tip_sz.y - 8.0, 8.0))
+	_hover_tooltip.position = Vector2(clamped_x, clamped_y)
+
+
+func hide_hover_tooltip() -> void:
+	_hovered_row_idx = -1
+	if _hover_tooltip != null:
+		_hover_tooltip.visible = false
+
+
+func get_hover_tooltip_panel() -> PanelContainer:
+	return _hover_tooltip
+
+
+func show_origin_hover_tooltip() -> void:
+	var pos := Vector2(24, 96)
+	if origin_filter != null:
+		var r := origin_filter.get_global_rect()
+		pos = Vector2(r.position.x, r.position.y + r.size.y + 6.0)
+	_show_hover_tooltip(_origin_filter_hover_text(), pos)
+
+
+func show_design_row_hover_tooltip(index: int, cursor_pos: Vector2 = Vector2(48, 180)) -> void:
+	if index < 0 or index >= _list_entries.size():
+		hide_hover_tooltip()
+		return
+	var entry: Dictionary = _list_entries[index]
+	if bool(entry.get("is_header", true)):
+		hide_hover_tooltip()
+		return
+	var did := str(entry.get("design_id", "")).strip_edges()
+	if did.is_empty():
+		hide_hover_tooltip()
+		return
+	var tip := design_list.get_item_tooltip(index) if design_list != null else ""
+	if tip.strip_edges().is_empty():
+		tip = _design_row_tooltip_short(
+			did,
+			int(entry.get("status", DesignManager.DesignStatus.ACTIVE)) as DesignManager.DesignStatus,
+			bool(entry.get("locked", false)),
+		)
+	_hovered_row_idx = index
+	_show_hover_tooltip(tip, cursor_pos + Vector2(14, 14))
+
+
+func _on_origin_filter_mouse_entered() -> void:
+	show_origin_hover_tooltip()
+
+
+func _on_design_list_gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseMotion):
+		return
+	var ev := event as InputEventMouseMotion
+	var idx := design_list.get_item_at_position(ev.position, true)
+	if idx < 0:
+		hide_hover_tooltip()
+		return
+	var glob_pos := design_list.get_global_rect().position + ev.position
+	show_design_row_hover_tooltip(idx, glob_pos)
+
+
+func _is_target_factory_idle() -> bool:
+	var fac := _get_factory()
+	if fac == null:
+		return false
+	if str(fac.current_production_design).strip_edges().is_empty():
+		return true
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("get_factory_summary"):
+		var summary: Dictionary = ProductionManager.get_factory_summary(factory_id)
+		if bool(summary.get("is_idle", false)) or str(summary.get("status", "")).to_lower() == "idle":
+			return true
+	return false
+
+
 func _on_confirm_pressed() -> void:
 	if selected_design.is_empty() or not _is_design_selectable(selected_design):
+		return
+	hide_hover_tooltip()
+	var extra_idle := maxi(int(_idle_count_spin.value) - 1, 0) if _idle_count_spin != null else 0
+	extra_idle_count = extra_idle
+	if _is_target_factory_idle():
+		var ok := ProductionManager.reassign_factory(factory_id, selected_design)
+		if ok and extra_idle > 0 and ProductionManager.has_method("assign_idle_factories_to_design"):
+			var fac := _get_factory()
+			var tag := str(fac.owner_tag) if fac != null else country_tag
+			if not tag.is_empty():
+				ProductionManager.assign_idle_factories_to_design(tag, selected_design, extra_idle, factory_id)
+		var main_screen := get_tree().get_first_node_in_group("production_screen")
+		if main_screen != null and main_screen.has_method("refresh_screen"):
+			main_screen.refresh_screen()
+		hide()
+		call_deferred("queue_free")
 		return
 	var warning_scene: PackedScene = load("res://scenes/ui/RetoolingWarningPopup.tscn")
 	if warning_scene == null:
@@ -1869,14 +2079,13 @@ func _on_confirm_pressed() -> void:
 			c.call_deferred("queue_free")
 	warning.factory_id = factory_id
 	warning.new_design = selected_design
-	if _idle_count_spin != null:
-		warning.extra_idle_count = maxi(int(_idle_count_spin.value) - 1, 0)
-		extra_idle_count = warning.extra_idle_count
+	warning.extra_idle_count = extra_idle
 	get_tree().root.add_child(warning)
 	hide()
 	call_deferred("queue_free")
 
 
 func _on_cancel_pressed() -> void:
+	hide_hover_tooltip()
 	hide()
 	call_deferred("queue_free")
