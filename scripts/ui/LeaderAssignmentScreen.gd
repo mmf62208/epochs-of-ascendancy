@@ -42,6 +42,8 @@ const _CloseReleaseSwallow := preload("res://scripts/ui/CloseReleaseSwallow.gd")
 var current_data: LeaderScreenData
 var _detail_traits_box: VBoxContainer
 var _selected_leader_id: String = ""
+var _selected_position_key: String = ""
+var _inline_assign_button: Button
 var _pending_replacements_button: Button
 var _national_spirits_button: Button
 var _fitting_viewport: bool = false
@@ -167,6 +169,89 @@ func _fit_to_viewport() -> void:
 		_pass_title_bar_chrome(title_bar)
 	_fitting_viewport = false
 	_layout_leader_columns()
+	_clamp_panel_inside_viewport()
+
+
+func _constrain_detail_wrap_width() -> void:
+	var scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll"
+	) as ScrollContainer
+	if scroll != null:
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.clip_contents = true
+		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vbox := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"
+	) as Control
+	if vbox != null:
+		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vbox.custom_minimum_size.x = 0.0
+		vbox.clip_contents = true
+	if detail_label != null:
+		_fit_wrap_label(detail_label)
+	if _inline_assign_button != null and is_instance_valid(_inline_assign_button):
+		_inline_assign_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_inline_assign_button.custom_minimum_size.x = 0.0
+	if _detail_traits_box != null:
+		_detail_traits_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_detail_traits_box.custom_minimum_size.x = 0.0
+		_walk_fit_wrap(_detail_traits_box)
+	if detail_panel != null:
+		detail_panel.clip_contents = true
+		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+func _walk_fit_wrap(n: Node) -> void:
+	if n == null:
+		return
+	if n is Label:
+		_fit_wrap_label(n as Label)
+	elif n is Button:
+		var b := n as Button
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if b.custom_minimum_size.x > 0.0:
+			b.custom_minimum_size.x = 0.0
+	elif n is Control:
+		var c := n as Control
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.clip_contents = true
+	for child in n.get_children():
+		_walk_fit_wrap(child)
+
+
+func _clamp_panel_inside_viewport() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vis := vp.get_visible_rect()
+	if vis.size.x < 8.0 or vis.size.y < 8.0:
+		return
+	clip_contents = true
+	var r := get_global_rect()
+	var max_w: float = maxf(min_panel_size.x, vis.end.x - 8.0 - r.position.x)
+	var max_h: float = maxf(min_panel_size.y, vis.end.y - 8.0 - r.position.y)
+	var next := size
+	if next.x > max_w:
+		next.x = max_w
+	if next.y > max_h:
+		next.y = max_h
+	if next != size:
+		size = next
+	if global_position.x + size.x > vis.end.x - 8.0:
+		global_position.x = maxf(vis.position.x + 8.0, vis.end.x - 8.0 - size.x)
+	if global_position.x < vis.position.x + 8.0:
+		global_position.x = vis.position.x + 8.0
+
+
+func _fit_wrap_label(lab: Label) -> void:
+	if lab == null:
+		return
+	lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lab.clip_text = false
+	## 1px min-x is the Godot autowrap trick: wrap to the parent allocation
+	## instead of reporting the unwrapped string as combined_minimum_size.
+	lab.custom_minimum_size.x = 1.0
 
 
 func _pin_inner_full_rect() -> void:
@@ -216,6 +301,7 @@ func close_screen() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	super._input(event)
 	_close_from_cancel(event)
 
 
@@ -299,23 +385,30 @@ func _layout_leader_columns() -> void:
 		title_label.clip_text = false
 		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if total_leaders_label != null:
-		total_leaders_label.clip_text = false
+		total_leaders_label.clip_text = true
 		total_leaders_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if available_leaders_label != null:
-		available_leaders_label.clip_text = false
+		available_leaders_label.clip_text = true
+		available_leaders_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if injured_leaders_label != null:
-		injured_leaders_label.clip_text = false
+		injured_leaders_label.clip_text = true
 	if captured_leaders_label != null:
-		captured_leaders_label.clip_text = false
+		captured_leaders_label.clip_text = true
 	var summary := get_node_or_null("MarginContainer/VBoxContainer/TopSummaryBar") as Control
 	if summary != null:
 		summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		summary.clip_contents = false
+		summary.clip_contents = true
+	var main_area := get_node_or_null("MarginContainer/VBoxContainer/MainArea") as Control
+	if main_area != null:
+		main_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		main_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		main_area.clip_contents = true
 	var lists := get_node_or_null("MarginContainer/VBoxContainer/MainArea/ListsColumn") as Control
 	if lists != null:
 		lists.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lists.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		lists.clip_contents = false
+		lists.size_flags_stretch_ratio = 2.0
+		lists.clip_contents = true
 	var leaders_col := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn"
 	) as Control
@@ -332,6 +425,7 @@ func _layout_leader_columns() -> void:
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersList"
 	) as ScrollContainer
 	if leaders_scroll != null:
+		PanelScroll.harden(leaders_scroll, 80.0)
 		leaders_scroll.custom_minimum_size = Vector2(0, 80)
 		leaders_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		leaders_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
@@ -340,10 +434,16 @@ func _layout_leader_columns() -> void:
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsList"
 	) as ScrollContainer
 	if formations_scroll != null:
+		PanelScroll.harden(formations_scroll, 80.0)
 		formations_scroll.custom_minimum_size = Vector2(0, 80)
 		formations_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		formations_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
 		formations_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var detail_scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll"
+	) as ScrollContainer
+	if detail_scroll != null:
+		PanelScroll.harden(detail_scroll, 80.0)
 	var formations_title := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsTitle"
 	) as Label
@@ -364,17 +464,28 @@ func _layout_leader_columns() -> void:
 		nat_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if national_positions_container != null:
 		national_positions_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		national_positions_container.clip_contents = false
+		national_positions_container.clip_contents = true
 	if detail_panel != null:
-		detail_panel.custom_minimum_size = Vector2(200, 0)
+		detail_panel.custom_minimum_size = Vector2(220, 0)
 		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		detail_panel.size_flags_stretch_ratio = 1.0
 		detail_panel.clip_contents = true
+	var detail_vbox := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"
+	) as Control
+	if detail_vbox != null:
+		detail_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_vbox.clip_contents = true
+	if _detail_traits_box != null:
+		_detail_traits_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if detail_label != null:
 		detail_label.clip_text = false
 		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_label.custom_minimum_size.x = 1.0
+	_constrain_detail_wrap_width()
+	_clamp_panel_inside_viewport()
 
 
 func _on_close_pressed() -> void:
@@ -481,8 +592,10 @@ func _setup_national_spirits_button() -> void:
 	_national_spirits_button = Button.new()
 	_national_spirits_button.text = "National Spirits"
 	_national_spirits_button.clip_text = false
+	_national_spirits_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_national_spirits_button.custom_minimum_size = Vector2(132, 0)
 	_national_spirits_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_national_spirits_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_national_spirits_button.tooltip_text = "View national spirits and temporary modifiers."
 	RetrowaveTheme.style_secondary_button(_national_spirits_button)
 	_national_spirits_button.pressed.connect(_on_national_spirits_pressed)
@@ -657,6 +770,7 @@ func _create_officer_training_card() -> Control:
 	var cadet_cost := LeaderManager.get_officer_training_cadet_prestige_cost()
 
 	var panel := PanelContainer.new()
+	panel.name = "NationalPosition_%s" % LeaderManager.POSITION_OFFICER_TRAINING
 	panel.custom_minimum_size = Vector2(160, 155)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_stretch_ratio = 1.35
@@ -720,7 +834,9 @@ func _create_officer_training_card() -> Control:
 	change_btn.text = "Assign" if is_vacant else "Change"
 	change_btn.custom_minimum_size = Vector2(70, 24)
 	RetrowaveTheme.style_secondary_button(change_btn)
-	change_btn.pressed.connect(_on_assign_officer_training_pressed)
+	change_btn.pressed.connect(
+		_select_national_position_inline.bind(LeaderManager.POSITION_OFFICER_TRAINING, false)
+	)
 	hbox.add_child(change_btn)
 	vbox.add_child(hbox)
 
@@ -739,6 +855,7 @@ func _create_officer_training_card() -> Control:
 	vbox.add_child(generate_btn)
 	panel.clip_contents = false
 	panel.custom_minimum_size = Vector2(maxi(int(panel.custom_minimum_size.x), 220), 185)
+	_decorate_position_card(panel, LeaderManager.POSITION_OFFICER_TRAINING)
 
 	return panel
 
@@ -760,12 +877,7 @@ func _on_generate_cadet_pressed() -> void:
 
 
 func _on_assign_officer_training_pressed() -> void:
-	LeaderPickerPopup.open_picker(
-		func(picker: LeaderPickerPopup) -> void:
-			picker.country_tag = country_tag
-			picker.position_key = LeaderManager.POSITION_OFFICER_TRAINING
-			picker.dialog_title = "Assign Officer Training Command",
-	)
+	_select_national_position_inline(LeaderManager.POSITION_OFFICER_TRAINING)
 
 
 func _create_national_position_card(
@@ -774,6 +886,7 @@ func _create_national_position_card(
 	leader: Leader,
 ) -> PanelContainer:
 	var panel := PanelContainer.new()
+	panel.name = "NationalPosition_%s" % position_key
 	panel.custom_minimum_size = Vector2(120, 96)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_detail_panel_flat(panel)
@@ -807,7 +920,7 @@ func _create_national_position_card(
 	var change_btn := Button.new()
 	change_btn.text = "Assign" if is_vacant else "Change"
 	RetrowaveTheme.style_secondary_button(change_btn)
-	change_btn.pressed.connect(_on_change_national_position.bind(position_key))
+	change_btn.pressed.connect(_select_national_position_inline.bind(position_key, false))
 	btn_row.add_child(change_btn)
 
 	if leader != null:
@@ -820,6 +933,7 @@ func _create_national_position_card(
 		btn_row.add_child(details_btn)
 
 	vbox.add_child(btn_row)
+	_decorate_position_card(panel, position_key)
 
 	return panel
 
@@ -832,13 +946,233 @@ func _on_national_position_details_pressed(leader_id: String) -> void:
 
 
 func _on_change_national_position(position_key: String) -> void:
-	var display_name := _position_display_name(position_key)
-	LeaderPickerPopup.open_picker(
-		func(picker: LeaderPickerPopup) -> void:
-			picker.country_tag = country_tag
-			picker.position_key = position_key
-			picker.dialog_title = "Assign %s" % display_name,
+	_select_national_position_inline(position_key)
+
+
+func _decorate_position_card(panel: PanelContainer, position_key: String) -> void:
+	if panel == null:
+		return
+	panel.set_meta("position_key", position_key)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.gui_input.connect(_on_position_card_gui.bind(position_key))
+	if position_key == _selected_position_key:
+		RetrowaveTheme.style_selected_detail_panel(panel)
+		panel.modulate = Color(0.85, 1.05, 1.12)
+	else:
+		panel.modulate = Color.WHITE
+
+
+func _on_position_card_gui(event: InputEvent, position_key: String) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var mb := event as InputEventMouseButton
+	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var vp := get_viewport()
+	if vp != null:
+		var hovered := vp.gui_get_hovered_control()
+		if hovered is BaseButton:
+			return
+	_select_national_position_inline(position_key)
+
+
+func _select_national_position_inline(position_key: String, allow_toggle: bool = true) -> void:
+	var key := position_key.strip_edges()
+	if key.is_empty():
+		return
+	if allow_toggle and _selected_position_key == key:
+		_selected_position_key = ""
+		_selected_leader_id = ""
+		_clear_inline_assign_button()
+		if detail_label != null:
+			detail_label.text = "Select a national position, then an eligible leader."
+		_populate_national_positions()
+		_populate_available_leaders()
+		return
+	_selected_position_key = key
+	_selected_leader_id = ""
+	_populate_national_positions()
+	_populate_available_leaders()
+	_show_position_prompt()
+
+
+func _show_position_prompt() -> void:
+	_clear_inline_assign_button()
+	if detail_label == null:
+		return
+	var role := _position_display_name(_selected_position_key)
+	detail_label.text = (
+		"%s selected.\nEligible leaders are listed below. Click one to preview exact %% bonuses and penalties, then Assign."
+		% role
 	)
+
+
+func _clear_inline_assign_button() -> void:
+	if _inline_assign_button != null and is_instance_valid(_inline_assign_button):
+		_inline_assign_button.queue_free()
+	_inline_assign_button = null
+
+
+func _current_occupant(position_key: String) -> Leader:
+	if position_key == LeaderManager.POSITION_OFFICER_TRAINING:
+		return LeaderManager.get_officer_training_leader(country_tag)
+	return LeaderManager.get_country_position_leader(country_tag, position_key)
+
+
+func _format_role_pct(value: float) -> String:
+	var pct := value * 100.0
+	if is_equal_approx(pct, round(pct)):
+		return "%+.0f%%" % pct
+	return "%+.1f%%" % pct
+
+
+func _role_effect_lines(position_key: String, leader: Leader) -> PackedStringArray:
+	var lines: PackedStringArray = []
+	if leader == null:
+		return lines
+	var occupant := _current_occupant(position_key)
+	var att := leader.get_attack_modifier()
+	var org := leader.get_organization_modifier()
+	var logi := leader.get_logistics_modifier()
+	var plan := leader.get_planning_modifier()
+	var defn := leader.get_defense_modifier()
+	var o_att := occupant.get_attack_modifier() if occupant != null else 0.0
+	var o_org := occupant.get_organization_modifier() if occupant != null else 0.0
+	var o_logi := occupant.get_logistics_modifier() if occupant != null else 0.0
+	var o_plan := occupant.get_planning_modifier() if occupant != null else 0.0
+	var o_def := occupant.get_defense_modifier() if occupant != null else 0.0
+	match position_key:
+		LeaderManager.POSITION_CHIEF_OF_ARMY:
+			lines.append(_role_line("Land combat", att * 0.8, o_att * 0.8, occupant))
+			lines.append(_role_line("Defense", defn, o_def, occupant))
+			lines.append(_role_line("Organization", org * 0.7, o_org * 0.7, occupant))
+			lines.append(_role_line("Supply", logi, o_logi, occupant))
+			lines.append(_role_line("Planning speed", plan * 1.2, o_plan * 1.2, occupant))
+		LeaderManager.POSITION_CHIEF_OF_NAVY:
+			lines.append(_role_line("Naval combat", att * 0.9, o_att * 0.9, occupant))
+			lines.append(_role_line("Organization", org, o_org, occupant))
+			lines.append(_role_line("Supply", logi, o_logi, occupant))
+		LeaderManager.POSITION_CHIEF_OF_AIR_FORCE:
+			lines.append(_role_line("Air combat", att * 0.6, o_att * 0.6, occupant))
+			lines.append(_role_line("Organization", org, o_org, occupant))
+			lines.append(_role_line("Supply", logi, o_logi, occupant))
+		LeaderManager.POSITION_CHIEF_OF_SPACE_FORCE:
+			lines.append(_role_line("Space combat", att * 0.6, o_att * 0.6, occupant))
+			lines.append(_role_line("Organization", org, o_org, occupant))
+		LeaderManager.POSITION_OFFICER_TRAINING:
+			var suit := float(LeaderManager.get_officer_training_suitability(leader.leader_id)) / 100.0
+			var o_suit := 0.0
+			if occupant != null:
+				o_suit = float(LeaderManager.get_officer_training_suitability(occupant.leader_id)) / 100.0
+			lines.append(_role_line("Cadet training speed", suit, o_suit, occupant))
+			lines.append(
+				_role_line(
+					"Cadet quality gain",
+					suit * LeaderManager.OFFICER_TRAINING_MENTOR_BONUS_MULTIPLIER,
+					o_suit * LeaderManager.OFFICER_TRAINING_MENTOR_BONUS_MULTIPLIER,
+					occupant
+				)
+			)
+			lines.append(_role_line("Organization", org, o_org, occupant))
+			lines.append(_role_line("Planning speed", plan, o_plan, occupant))
+		_:
+			lines.append(_role_line("Combat", att, o_att, occupant))
+			lines.append(_role_line("Organization", org, o_org, occupant))
+	return lines
+
+
+func _role_line(label: String, value: float, current: float, occupant: Leader) -> String:
+	var body := "%s %s" % [label, _format_role_pct(value)]
+	if occupant != null and not is_equal_approx(value, current):
+		var delta := value - current
+		body += "  (%s vs %s)" % [_format_role_pct(delta), occupant.name]
+	elif occupant != null:
+		body += "  (same as %s)" % occupant.name
+	return body
+
+
+func _show_role_preview(leader_id: String) -> void:
+	_selected_leader_id = leader_id.strip_edges()
+	_clear_inline_assign_button()
+	if _selected_leader_id.is_empty() or _selected_position_key.is_empty():
+		return
+	var leader: Leader = LeaderManager.get_leader(_selected_leader_id)
+	if leader == null or detail_label == null:
+		return
+	var role := _position_display_name(_selected_position_key)
+	var lines: PackedStringArray = [
+		"%s — %s" % [leader.name, role],
+		"Concrete role effects (not raw A/D/L/P):",
+	]
+	lines.append_array(_role_effect_lines(_selected_position_key, leader))
+	var check: Dictionary = LeaderManager.can_assign_national_position(
+		country_tag, _selected_position_key, _selected_leader_id
+	)
+	if not bool(check.get("can_assign", false)):
+		lines.append("")
+		lines.append("Cannot assign: %s" % str(check.get("reason", "ineligible")))
+	detail_label.text = "\n".join(lines)
+	_fit_wrap_label(detail_label)
+	_populate_trait_detail(LeaderManager.get_leader_summary(_selected_leader_id))
+	if not bool(check.get("can_assign", false)):
+		_constrain_detail_wrap_width()
+		_clamp_panel_inside_viewport()
+		return
+	var host := detail_label.get_parent() as VBoxContainer
+	if host == null:
+		host = _detail_traits_box
+	if host == null:
+		_constrain_detail_wrap_width()
+		_clamp_panel_inside_viewport()
+		return
+	_inline_assign_button = Button.new()
+	_inline_assign_button.name = "InlineAssignButton"
+	_inline_assign_button.text = "Assign Role"
+	_inline_assign_button.tooltip_text = "Assign %s to %s" % [leader.name, role]
+	_inline_assign_button.clip_text = false
+	_inline_assign_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_inline_assign_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inline_assign_button.custom_minimum_size = Vector2(0, 28)
+	RetrowaveTheme.style_primary_button(_inline_assign_button)
+	_inline_assign_button.pressed.connect(_assign_inline_selection)
+	host.add_child(_inline_assign_button)
+	if detail_label.get_parent() == host:
+		host.move_child(_inline_assign_button, detail_label.get_index() + 1)
+	_constrain_detail_wrap_width()
+	_clamp_panel_inside_viewport()
+
+
+func _assign_inline_selection() -> void:
+	if _selected_leader_id.is_empty() or _selected_position_key.is_empty():
+		return
+	var check: Dictionary = LeaderManager.can_assign_national_position(
+		country_tag, _selected_position_key, _selected_leader_id
+	)
+	if not bool(check.get("can_assign", false)):
+		if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
+			LeaderEventUI.show_toast(
+				"Cannot assign: %s" % str(check.get("reason", "ineligible")), 3.0, true
+			)
+		return
+	var assigned := false
+	if _selected_position_key == LeaderManager.POSITION_OFFICER_TRAINING:
+		assigned = LeaderManager.set_officer_training_leader(country_tag, _selected_leader_id)
+	else:
+		assigned = LeaderManager.set_country_position(
+			country_tag, _selected_position_key, _selected_leader_id, false
+		)
+	if not assigned:
+		if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
+			LeaderEventUI.show_toast("Assign failed (internal). Try another leader.", 2.5, true)
+		return
+	var keep_pos := _selected_position_key
+	var keep_leader := _selected_leader_id
+	refresh_screen()
+	_selected_position_key = keep_pos
+	_selected_leader_id = keep_leader
+	_populate_national_positions()
+	_populate_available_leaders()
+	_show_role_preview(keep_leader)
 
 ## Local validity for officer training mentor display/assignment (mirrors can_assign + brand-new exception).
 ## Used to show "Vacant"/"Assign" cleanly and auto-clear bad state so user can assign a fresh/new leader (e.g. cadet) without seeing stale "retiring" mentor.
@@ -870,12 +1204,39 @@ func _populate_available_leaders() -> void:
 	if current_data == null:
 		return
 
+	var shown := 0
 	for leader_summary in current_data.leaders:
 		if bool(leader_summary.get("is_captured", false)):
 			continue
 		if bool(leader_summary.get("is_injured", false)):
 			continue
+		if not _selected_position_key.is_empty() and not _leader_summary_eligible_for_position(
+			leader_summary, _selected_position_key
+		):
+			continue
 		available_leaders_list.add_child(_create_leader_row(leader_summary))
+		shown += 1
+	if shown == 0 and not _selected_position_key.is_empty():
+		var empty := Label.new()
+		empty.name = "NoEligibleLeadersHint"
+		empty.text = "No eligible leaders for %s." % _position_display_name(_selected_position_key)
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		RetrowaveTheme.style_body_label(empty)
+		available_leaders_list.add_child(empty)
+
+
+func _leader_summary_eligible_for_position(summary: Dictionary, position_key: String) -> bool:
+	var lid := str(summary.get("leader_id", "")).strip_edges()
+	if lid.is_empty() or position_key.strip_edges().is_empty():
+		return false
+	if position_key != LeaderManager.POSITION_OFFICER_TRAINING:
+		var ldr: Leader = LeaderManager.get_leader(lid)
+		if ldr != null and ldr.is_in_officer_training:
+			return false
+	var check: Dictionary = LeaderManager.can_assign_national_position(
+		country_tag, position_key, lid
+	)
+	return bool(check.get("can_assign", false))
 
 
 func _populate_unassigned_formations() -> void:
@@ -947,8 +1308,13 @@ func _populate_unassigned_formations() -> void:
 
 func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	var hbox := HBoxContainer.new()
+	hbox.set_meta("leader_id", str(summary.get("leader_id", "")))
 	hbox.custom_minimum_size = Vector2(0, ROW_HEIGHT)
+	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.clip_contents = true
 	hbox.add_theme_constant_override("separation", 4)
+	if str(summary.get("leader_id", "")) == _selected_leader_id and not _selected_leader_id.is_empty():
+		hbox.modulate = Color(0.85, 1.08, 1.16)
 
 	# Portrait icon (new leader portraits support in list UIs)
 	var p_rect := TextureRect.new()
@@ -978,6 +1344,7 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	name_btn.custom_minimum_size = Vector2(100, 0)
 	name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_btn.clip_text = true
+	name_btn.tooltip_text = _leader_row_tooltip(summary)
 	_style_leader_name_button(name_btn)
 	name_btn.pressed.connect(_on_leader_name_pressed.bind(summary))
 	hbox.add_child(name_btn)
@@ -994,11 +1361,11 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 				int(summary.get("logistics_skill", 0)),
 				int(summary.get("planning_skill", 0)),
 			],
-			120,
+			96,
 			true,
 		)
 	)
-	hbox.add_child(_row_label(_format_traits_row(summary), 110, true))
+	hbox.add_child(_row_label(_format_traits_row(summary), 88, true))
 
 	var xp_label := Label.new()
 	xp_label.text = str(int(summary.get("experience", 0)))
@@ -1013,19 +1380,36 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	hbox.add_child(spacer)
 
 	var assign_btn := Button.new()
+	assign_btn.name = "RowAssignButton"
 	assign_btn.text = "Assign"
 	assign_btn.clip_text = false
-	assign_btn.custom_minimum_size = Vector2(64, 0)
+	assign_btn.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	assign_btn.custom_minimum_size = Vector2(72, 0)
+	assign_btn.add_theme_font_size_override("font_size", 13)
 	RetrowaveTheme.style_primary_button(assign_btn)
 	var is_assigned := not str(summary.get("assigned_army_id", "")).is_empty()
 	var is_national := _format_leader_status(summary) == "National"
-	assign_btn.disabled = is_assigned or is_national
+	var slot_active := not _selected_position_key.is_empty()
 	assign_btn.visible = not is_national
-	if is_assigned:
-		assign_btn.text = "Assigned"
 	if is_national:
 		assign_btn.text = "National"
 		assign_btn.tooltip_text = "This leader already holds a national post and cannot be assigned to a formation."
+		assign_btn.disabled = true
+	elif slot_active:
+		assign_btn.text = "Assign Role"
+		assign_btn.custom_minimum_size = Vector2(96, 0)
+		assign_btn.tooltip_text = "Assign %s to %s" % [
+			str(summary.get("name", "leader")),
+			_position_display_name(_selected_position_key),
+		]
+		assign_btn.disabled = not _leader_summary_eligible_for_position(summary, _selected_position_key)
+	else:
+		assign_btn.disabled = is_assigned
+		if is_assigned:
+			assign_btn.text = "Assigned"
+			assign_btn.tooltip_text = "This leader already commands a formation."
+		else:
+			assign_btn.tooltip_text = "Assign %s to a formation." % str(summary.get("name", "leader"))
 	assign_btn.pressed.connect(_on_assign_pressed.bind(summary))
 	hbox.add_child(assign_btn)
 
@@ -1060,9 +1444,15 @@ func _leader_has_level_up_option(summary: Dictionary) -> bool:
 func select_leader_for_test(leader_id: String) -> void:
 	_selected_leader_id = leader_id.strip_edges()
 	_populate_unassigned_formations()
+	if not _selected_position_key.is_empty() and not _selected_leader_id.is_empty():
+		_show_role_preview(_selected_leader_id)
 
 
 func _on_leader_name_pressed(summary: Dictionary) -> void:
+	var lid := str(summary.get("leader_id", "")).strip_edges()
+	if not _selected_position_key.is_empty() and not lid.is_empty():
+		_show_role_preview(lid)
+		return
 	_open_leader_detail_screen(summary)
 
 
@@ -1222,6 +1612,8 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 			continue
 		var row := entry as Dictionary
 		var trait_row := VBoxContainer.new()
+		trait_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		trait_row.clip_contents = true
 		trait_row.add_theme_constant_override("separation", 2)
 
 		var title := Label.new()
@@ -1230,30 +1622,36 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 		var roman: String = str(row.get("roman", ""))
 		title.text = "%s %s (%d/%d)" % [row.get("name", ""), roman, level, max_level]
 		RetrowaveTheme.style_column_header(title)
+		_fit_wrap_label(title)
 		trait_row.add_child(title)
 
 		var desc := str(row.get("description", ""))
 		var effects_text := str(row.get("effects_text", ""))
 		if not desc.is_empty() or not effects_text.is_empty():
 			var body := Label.new()
-			body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			body.text = desc
 			if not effects_text.is_empty():
 				body.text += "\n" + effects_text if not desc.is_empty() else effects_text
 			RetrowaveTheme.style_body_label(body)
+			_fit_wrap_label(body)
 			trait_row.add_child(body)
 
 		if bool(row.get("can_level_up", false)):
 			var cost := int(row.get("level_up_cost", 0))
-			var lvl_hbox := HBoxContainer.new()
-			lvl_hbox.add_theme_constant_override("separation", 10)
+			var lvl_box := VBoxContainer.new()
+			lvl_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lvl_box.clip_contents = true
+			lvl_box.add_theme_constant_override("separation", 4)
 			var level_btn := Button.new()
-			level_btn.text = "Level Up (%d XP)" % cost
+			level_btn.text = "Level Up"
+			level_btn.clip_text = false
+			level_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			level_btn.custom_minimum_size = Vector2(0, 28)
 			RetrowaveTheme.style_primary_button(level_btn)
 			level_btn.disabled = leader_xp < cost
 			var trait_id: String = str(row.get("id", ""))
 			level_btn.pressed.connect(_on_level_trait_pressed.bind(trait_id))
-			lvl_hbox.add_child(level_btn)
+			lvl_box.add_child(level_btn)
 			var xp_lbl := Label.new()
 			var need := maxi(cost - leader_xp, 0)
 			if need > 0:
@@ -1261,17 +1659,20 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 			else:
 				xp_lbl.text = "XP: %d / %d — Ready" % [leader_xp, cost]
 			RetrowaveTheme.style_body_label(xp_lbl)
+			_fit_wrap_label(xp_lbl)
 			xp_lbl.add_theme_color_override("font_color", RetrowaveTheme.SUCCESS if need == 0 else RetrowaveTheme.TEXT_DIM)
-			lvl_hbox.add_child(xp_lbl)
-			trait_row.add_child(lvl_hbox)
+			lvl_box.add_child(xp_lbl)
+			trait_row.add_child(lvl_box)
 		elif level >= max_level:
 			var cap_lbl := Label.new()
 			cap_lbl.text = "MAX LEVEL (%d/%d)  ·  Leader XP: %d" % [level, max_level, leader_xp]
 			RetrowaveTheme.style_body_label(cap_lbl)
+			_fit_wrap_label(cap_lbl)
 			cap_lbl.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 			trait_row.add_child(cap_lbl)
 
 		_detail_traits_box.add_child(trait_row)
+	_constrain_detail_wrap_width()
 
 
 func _on_level_trait_pressed(trait_id: String) -> void:
@@ -1287,9 +1688,28 @@ func _on_level_trait_pressed(trait_id: String) -> void:
 		_on_details_pressed(leader_summary)
 
 
+func _leader_row_tooltip(summary: Dictionary) -> String:
+	var nm := str(summary.get("name", "Leader"))
+	var tname := str(summary.get("leader_type_name", summary.get("leader_type", ""))).capitalize()
+	var lines: PackedStringArray = [nm]
+	if not tname.is_empty():
+		lines.append(tname)
+	lines.append(_format_leader_status(summary))
+	if not _selected_position_key.is_empty():
+		lines.append("Eligible for %s — Assign Role to post in one click." % _position_display_name(_selected_position_key))
+	else:
+		lines.append("Click Assign to pick a formation, or Details for the character sheet.")
+	return "\n".join(lines)
+
+
 func _on_assign_pressed(summary: Dictionary) -> void:
 	var leader_id: String = str(summary.get("leader_id", ""))
 	if leader_id.is_empty():
+		return
+	if not _selected_position_key.is_empty():
+		_selected_leader_id = leader_id
+		_show_role_preview(leader_id)
+		_assign_inline_selection()
 		return
 
 	var picker_scene: PackedScene = load("res://scenes/ui/FormationPickerPopup.tscn")
@@ -1310,10 +1730,12 @@ func _on_assign_pressed(summary: Dictionary) -> void:
 
 
 func _position_display_name(position_key: String) -> String:
+	if position_key == LeaderManager.POSITION_OFFICER_TRAINING:
+		return "Officer Training"
 	for entry in NATIONAL_POSITIONS:
 		if str(entry.get("key", "")) == position_key:
 			return str(entry.get("label", position_key))
-	return position_key
+	return position_key.replace("_", " ").capitalize()
 
 
 func _is_space_era_reached(tag: String) -> bool:

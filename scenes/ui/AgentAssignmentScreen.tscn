@@ -69,6 +69,8 @@ text = "Lost: 0"
 
 [node name="RecruitButton" type="Button" parent="MarginContainer/VBoxContainer/TopSummaryBar"]
 layout_mode = 2
+custom_minimum_size = Vector2(132, 28)
+clip_text = false
 text = "Recruit Agent"
 
 [node name="FeedbackHint" type="Label" parent="MarginContainer/VBoxContainer"]
@@ -278,6 +280,8 @@ text = "Category:"
 [node name="MissionCategoryFilter" type="OptionButton" parent="MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox/MissionFilterRow"]
 layout_mode = 2
 size_flags_horizontal = 3
+custom_minimum_size = Vector2(148, 28)
+clip_text = false
 
 [node name="MissionsList" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"]
 layout_mode = 2
@@ -308,4 +312,6 @@ text = "Agents"
 z_index = 21
 layout_mode = 2
 mouse_filter = 0
+custom_minimum_size = Vector2(72, 28)
+clip_text = false
 text = "Close"

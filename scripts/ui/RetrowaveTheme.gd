@@ -478,12 +478,18 @@ static func _on_tooltip_node_added(node: Node) -> void:
 static func _deferred_dress_tooltip(node: Node) -> void:
 	if not is_instance_valid(node) or not node.is_inside_tree():
 		return
-	dress_tooltip_popup(node)
 	if not (node is PopupPanel):
 		return
 	var pop := node as PopupPanel
 	if not pop.is_inside_tree():
 		return
+	## Never reparent or restyle engine tooltips owned by DesignPickerPopup.
+	## Reparenting off an embedded always_on_top Window breaks Godot 4.7's
+	## tooltip lifecycle. Picker hover tips are deferred (Production/Shipyard).
+	if _popup_is_under_design_picker(pop):
+		pop.hide()
+		return
+	dress_tooltip_popup(node)
 	_connect_tooltip_placement(pop)
 	if pop.visible and pop.get_viewport() != null:
 		pop.reset_size()
@@ -650,12 +656,171 @@ static func clamp_tooltip_rect(
 	return Rect2(Vector2(x, y), Vector2(w, h))
 
 
+## Tooltip PopupPanel is itself a Window/Viewport. Its get_mouse_position()
+## is (0, 0) while the cursor is still over the owner control, which used to
+## pin every hover tip to the top-left speed bar.
+## Placement space is the outermost embedder (game root) for regular HUD
+## panels. Do not reparent engine tooltips out of nested Windows.
+static func tooltip_embedder_viewport(node: Node) -> Viewport:
+	if node == null:
+		return null
+	var tree := node.get_tree()
+	if tree != null and tree.root != null:
+		return tree.root
+	if node is Window:
+		var win := node as Window
+		if win.has_method("get_embedder"):
+			var emb: Variant = win.call("get_embedder")
+			if emb is Viewport and emb != null and emb != win:
+				return emb as Viewport
+		return win
+	return node.get_viewport()
+
+
+static func _popup_is_under_design_picker(node: Node) -> bool:
+	var walk: Node = node
+	var guard := 0
+	while walk != null and guard < 12:
+		if walk is Window:
+			var win := walk as Window
+			if str(win.name) == "DesignPickerPopup":
+				return true
+			if win.title == "Select Production Design":
+				return true
+			var scr: Script = win.get_script()
+			if scr != null and str(scr.resource_path).ends_with("DesignPickerPopup.gd"):
+				return true
+		walk = walk.get_parent()
+		guard += 1
+	return false
+
+
+static func is_tooltip_popup(node: Node) -> bool:
+	if node == null or not (node is PopupPanel):
+		return false
+	return str((node as PopupPanel).theme_type_variation) == "TooltipPanel"
+
+
+static func tooltip_hovered_control(pop: Node) -> Control:
+	var tree := pop.get_tree() if pop != null else null
+	var seen: Dictionary = {}
+	var viewports: Array[Viewport] = []
+	var place := tooltip_embedder_viewport(pop)
+	if place != null:
+		viewports.append(place)
+	if tree != null and tree.root != null:
+		viewports.append(tree.root)
+		for child in tree.root.get_children():
+			if child is Window and (child as Window).visible and child != pop and not is_tooltip_popup(child):
+				viewports.append(child as Viewport)
+	for vp in viewports:
+		if vp == null or seen.has(vp):
+			continue
+		seen[vp] = true
+		if not (vp is Window):
+			continue
+		var hovered: Control = (vp as Window).gui_get_hovered_control()
+		if hovered == null:
+			continue
+		var walk: Node = hovered
+		var skip := false
+		while walk != null:
+			if walk == pop or is_tooltip_popup(walk):
+				skip = true
+				break
+			walk = walk.get_parent()
+		if not skip:
+			return hovered
+	return null
+
+
+static func tooltip_mouse_in_embedder(pop: Node) -> Vector2:
+	var vp := tooltip_embedder_viewport(pop)
+	if vp == null:
+		return Vector2.ZERO
+	# Never read mouse from the tooltip Window itself — that is always (0, 0).
+	if pop is Window and vp == pop:
+		var tree := pop.get_tree()
+		if tree != null and tree.root != null:
+			vp = tree.root
+		else:
+			return Vector2.ZERO
+	if vp != null:
+		var mouse := vp.get_mouse_position()
+		if mouse != Vector2.ZERO:
+			return mouse
+		if vp is Window:
+			var win := vp as Window
+			var vis := win.get_visible_rect()
+			var ds := Vector2(DisplayServer.mouse_get_position())
+			var local := ds - Vector2(win.position)
+			if win.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED and win.size.x > 0:
+				local = Vector2(
+					local.x * vis.size.x / maxf(float(win.size.x), 1.0),
+					local.y * vis.size.y / maxf(float(win.size.y), 1.0)
+				)
+			if vis.has_point(local):
+				return local
+	return Vector2.ZERO
+
+
+static func tooltip_rect_in_place_space(pop: Node, hovered: Control) -> Rect2:
+	if hovered == null:
+		return Rect2()
+	var r := hovered.get_global_rect()
+	if r.size.x < 1.0 or r.size.y < 1.0:
+		return Rect2()
+	var place_vp := tooltip_embedder_viewport(pop if pop != null else hovered)
+	var vp: Viewport = hovered.get_viewport()
+	var guard := 0
+	while vp is Window and place_vp != null and vp != place_vp and guard < 6:
+		r.position += Vector2((vp as Window).position)
+		var p: Node = (vp as Node).get_parent()
+		if p == null:
+			break
+		if p is Viewport:
+			vp = p as Viewport
+		else:
+			vp = p.get_viewport()
+		guard += 1
+	return r
+
+
+static func resolve_tooltip_anchor(pop: PopupPanel, explicit: Rect2 = Rect2()) -> Rect2:
+	if explicit.size != Vector2.ZERO or explicit.position != Vector2.ZERO:
+		return explicit
+	var hovered := tooltip_hovered_control(pop)
+	if hovered != null:
+		var r := tooltip_rect_in_place_space(pop, hovered)
+		if r.size.x >= 1.0 and r.size.y >= 1.0:
+			return r
+	var mouse := tooltip_mouse_in_embedder(pop)
+	if mouse != Vector2.ZERO:
+		return Rect2(mouse, Vector2(1, 1))
+	var existing := Vector2(pop.position) if pop != null else Vector2.ZERO
+	# Reject the engine default (0, 0) over the speed bar unless the cursor
+	# really is there (hovered control already handled that).
+	if existing.x > 12.0 or existing.y > 48.0:
+		return Rect2(existing, Vector2(1, 1))
+	var vp := tooltip_embedder_viewport(pop)
+	var vis := Rect2(0.0, 0.0, 1280.0, 800.0)
+	if vp != null:
+		vis = vp.get_visible_rect()
+	return Rect2(
+		Vector2(vis.position.x + vis.size.x * 0.45, vis.position.y + vis.size.y * 0.42),
+		Vector2(1, 1)
+	)
+
+
 static func place_tooltip_popup(
 	pop: PopupPanel,
 	viewport_rect: Rect2 = Rect2(),
 	anchor: Rect2 = Rect2()
 ) -> Rect2:
 	if pop == null or not is_instance_valid(pop):
+		return Rect2()
+	if _popup_is_under_design_picker(pop):
+		pop.hide()
 		return Rect2()
 	pop.reset_size()
 	var sz := Vector2(pop.size)
@@ -667,21 +832,12 @@ static func place_tooltip_popup(
 		sz.y = 24.0
 	var vp := viewport_rect
 	if vp.size.x < 1.0 or vp.size.y < 1.0:
-		var v: Viewport = pop.get_viewport()
+		var v: Viewport = tooltip_embedder_viewport(pop)
 		if v != null:
 			vp = v.get_visible_rect()
 		else:
 			vp = Rect2(0.0, 0.0, 1280.0, 800.0)
-	var anc := anchor
-	if anc.size == Vector2.ZERO and anc.position == Vector2.ZERO:
-		var mouse := Vector2.ZERO
-		var v2: Viewport = pop.get_viewport()
-		if v2 != null:
-			mouse = v2.get_mouse_position()
-		if mouse != Vector2.ZERO:
-			anc = Rect2(mouse, Vector2(1, 1))
-		else:
-			anc = Rect2(Vector2(pop.position), Vector2(1, 1))
+	var anc := resolve_tooltip_anchor(pop, anchor)
 	var placed := clamp_tooltip_rect(sz, vp, anc)
 	pop.position = Vector2i(int(round(placed.position.x)), int(round(placed.position.y)))
 	if placed.size.x + 0.5 < sz.x or placed.size.y + 0.5 < sz.y:

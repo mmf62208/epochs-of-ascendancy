@@ -74,10 +74,14 @@ func _ready() -> void:
 	unresizable = false
 	wrap_controls = false
 	always_on_top = true
+	mouse_passthrough = false
 	close_requested.connect(_on_cancel_pressed)
 	_clamp_window_to_viewport()
 
 	RetrowaveTheme.style_popup_root(self)
+	var bg := get_node_or_null("Background") as ColorRect
+	if bg != null:
+		bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	RetrowaveTheme.style_title(title_label, RetrowaveTheme.CYAN)
 	RetrowaveTheme.style_body_label(context_label)
 	context_label.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
@@ -481,8 +485,10 @@ func _setup_origin_filter() -> void:
 	origin_filter.set_item_tooltip(2, "Licensed or purchased foreign designs")
 	origin_filter.set_item_tooltip(3, "Domestic, allied, licensed, and acquired")
 	origin_filter.tooltip_text = "Origin: Domestic (default), Allied, Licensed, or All"
+	origin_filter.mouse_filter = Control.MOUSE_FILTER_STOP
 	origin_filter.custom_minimum_size = Vector2(118, 32)
 	RetrowaveTheme.style_filter_option(origin_filter)
+	origin_filter.tooltip_text = "Origin: Domestic (default), Allied, Licensed, or All"
 	row.add_child(origin_filter)
 	row.move_child(origin_filter, domain_filter.get_index() + 1)
 
@@ -1058,6 +1064,7 @@ func _update_summary_hint(catalog: Dictionary) -> void:
 		else:
 			summary = "Search «%s» · %d shown · %s" % [needle, _visible_design_count, domain_label]
 	lock_hint_label.text = summary
+	lock_hint_label.tooltip_text = summary
 	_apply_lock_hint_visibility()
 	if not needle.is_empty() and _visible_design_count == 0:
 		lock_hint_label.add_theme_color_override("font_color", RetrowaveTheme.MAGENTA)

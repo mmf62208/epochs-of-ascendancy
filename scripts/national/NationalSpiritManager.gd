@@ -214,7 +214,7 @@ func _temporary_effect_row(effect: Dictionary) -> Dictionary:
 	var source_label := _source_display_name(source)
 	var detail := str(effect.get("source_detail", "")).strip_edges()
 	if not detail.is_empty():
-		source_label = "%s — %s" % [source_label, detail]
+		source_label = "%s — %s" % [source_label, UiLabels.decision_title(detail)]
 
 	var modifiers: Dictionary = effect.get("modifiers", {})
 	var modifier_details := NationalModifierDisplay.modifier_lines_detailed(modifiers)
@@ -241,6 +241,8 @@ func _format_modifier_lines(modifiers: Dictionary) -> PackedStringArray:
 	var lines: PackedStringArray = []
 	for key in modifiers.keys():
 		var value: float = float(modifiers[key])
+		if NationalModifierDisplay.is_zero_display_value(value):
+			continue
 		lines.append("%s: %s" % [_modifier_key_label(str(key)), _format_modifier_value(value)])
 	return lines
 

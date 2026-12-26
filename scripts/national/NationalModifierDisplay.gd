@@ -46,14 +46,66 @@ static func modifier_lines_detailed(modifiers: Dictionary) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	for key in modifiers.keys():
 		var value := float(modifiers[key])
+		if is_zero_display_value(value):
+			continue
 		rows.append({
 			"key": str(key),
 			"label": _modifier_key_label(str(key)),
 			"value_text": _format_modifier_value(value),
 			"tooltip": "%s\nCurrent: %s" % [modifier_help(str(key)), _format_modifier_value(value)],
 			"is_positive": _is_positive_modifier(str(key), value),
+			"value": value,
 		})
 	return rows
+
+
+static func is_zero_display_value(value: float) -> bool:
+	if is_zero_approx(value):
+		return true
+	return is_zero_display_text(_format_modifier_value(value))
+
+
+static func is_zero_display_text(text: String) -> bool:
+	var t := text.strip_edges()
+	if t.is_empty():
+		return true
+	if t.contains("+0%") or t.contains("-0%"):
+		return true
+	if t.ends_with("+0.0") or t.ends_with("-0.0") or t == "+0" or t == "-0":
+		return true
+	return false
+
+
+static func row_has_visible_modifiers(row: Dictionary) -> bool:
+	if row.is_empty():
+		return false
+	var details: Array = row.get("modifier_details", []) as Array
+	if not details.is_empty():
+		for detail in details:
+			if typeof(detail) != TYPE_DICTIONARY:
+				continue
+			var d := detail as Dictionary
+			if is_zero_display_text(str(d.get("value_text", ""))):
+				continue
+			if d.has("value") and is_zero_display_value(float(d.get("value", 0.0))):
+				continue
+			return true
+		return false
+	var lines: Array = row.get("modifier_lines", []) as Array
+	if lines.is_empty() and row.get("modifier_lines") is PackedStringArray:
+		for raw in row.get("modifier_lines", PackedStringArray()) as PackedStringArray:
+			if not is_zero_display_text(str(raw)):
+				return true
+		return false
+	for raw2 in lines:
+		if not is_zero_display_text(str(raw2)):
+			return true
+	# Presence chips with roster copy and no numeric modifiers still count.
+	var name := str(row.get("name", "")).strip_edges()
+	var src := str(row.get("source_label", "")).strip_edges()
+	if name == "Intelligence network" or src == "Active agents":
+		return true
+	return false
 
 
 static func build_spirit_tooltip(row: Dictionary) -> String:

@@ -106,7 +106,7 @@ static func canonical_mission_category(key: String) -> String:
 
 
 static func humanize_key(key: String) -> String:
-	var k := key.strip_edges().replace("-", "_")
+	var k := key.strip_edges().replace("-", "_").replace(" ", "_")
 	if k.is_empty():
 		return ""
 	var parts := k.split("_", false)
@@ -116,3 +116,61 @@ static func humanize_key(key: String) -> String:
 			continue
 		out.append(p.substr(0, 1).to_upper() + p.substr(1).to_lower())
 	return " ".join(out)
+
+
+## Opening-decision ids (`ita_autarky_iri` / `ita autarky iri`) become their
+## catalog titles. Other snake_case ids title-case; already-human copy is kept.
+## Reads the JSON catalog directly so class_name scripts used by -s tests never
+## compile against autoloads (OpeningDecisionsDomain.blob() uses GameData).
+const OPENING_DECISIONS_PATH := "res://data/decisions/opening_1936.json"
+
+
+static func decision_title(raw: String) -> String:
+	var s := raw.strip_edges()
+	if s.is_empty():
+		return ""
+	var titled := _opening_catalog_title(s)
+	if titled.is_empty():
+		titled = _opening_catalog_title(s.replace(" ", "_"))
+	if not titled.is_empty():
+		return titled
+	var compact := s.replace(" ", "_")
+	if compact == compact.to_lower() and (compact.contains("_") or s.contains(" ")):
+		return humanize_key(compact)
+	return s
+
+
+static func _opening_catalog_title(choice_id: String) -> String:
+	var want := choice_id.strip_edges()
+	if want.is_empty():
+		return ""
+	var compact := want.replace(" ", "_")
+	if not FileAccess.file_exists(OPENING_DECISIONS_PATH):
+		return ""
+	var f := FileAccess.open(OPENING_DECISIONS_PATH, FileAccess.READ)
+	if f == null:
+		return ""
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return ""
+	var countries_v: Variant = (parsed as Dictionary).get("countries", {})
+	if not (countries_v is Dictionary):
+		return ""
+	for tag in (countries_v as Dictionary).keys():
+		var doc_v: Variant = (countries_v as Dictionary)[tag]
+		if not (doc_v is Dictionary):
+			continue
+		var choices_v: Variant = (doc_v as Dictionary).get("choices", [])
+		if not (choices_v is Array):
+			continue
+		for item in choices_v as Array:
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			var cid := str((item as Dictionary).get("id", "")).strip_edges()
+			if cid != want and cid != compact:
+				continue
+			var title := str((item as Dictionary).get("title", "")).strip_edges()
+			if not title.is_empty():
+				return title
+	return ""
