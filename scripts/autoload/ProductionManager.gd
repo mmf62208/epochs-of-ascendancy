@@ -1145,6 +1145,72 @@ func get_formation_equipment_combat_stats(formation_id: String) -> Dictionary:
 	}
 
 
+## Map a country-stockpile key (generic TOE category or 1936 design id) onto the
+## generic TOE category used by formation ledgers. Empty = not a land TOE item.
+func toe_category_for_stockpile_key(stock_key: String) -> String:
+	var key := stock_key.strip_edges()
+	if key.is_empty():
+		return ""
+	var generic := resolve_toe_equipment_id(key)
+	if TOE_RESOURCE_COST.has(generic):
+		return generic
+	var id_lower := key.to_lower()
+	var cat := ""
+	var arch := ""
+	var bt := ""
+	var is_inf := false
+	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var template: UnitTemplate = GameData.design_data.get_template(key)
+		if template != null:
+			is_inf = template.is_infantry_equipment()
+			cat = str(template.production_category).strip_edges().to_lower()
+			arch = str(template.visual_archetype).strip_edges().to_lower()
+			bt = str(template.base_type).strip_edges().to_lower()
+	if is_inf or cat == "infantry_equipment" or id_lower.begins_with("infantry_"):
+		return "infantry_equipment"
+	if bt == "naval" or bt == "submarine":
+		return ""
+	if arch == "artillery" or cat == "artillery" or "artillery" in id_lower or "field_gun" in id_lower or "howitzer" in id_lower:
+		return "artillery"
+	if arch in ["truck", "transport"] or cat == "truck" or ("truck" in id_lower and "transport" in id_lower):
+		return "trucks"
+	if cat in ["light_tank", "medium_tank", "heavy_tank", "tank", "armor", "mbt"] or bt == "armored":
+		return "tanks"
+	if "tankette" in id_lower or "tank" in id_lower:
+		return "tanks"
+	return ""
+
+
+## Pull a generic TOE category from the country stockpile.
+## Prefer matching design-ID keys (sorted for determinism), then the generic key.
+func take_toe_equipment_from_country_stockpile(country_tag: String, equipment_id: String, amount: int) -> int:
+	if amount <= 0:
+		return 0
+	var want := resolve_toe_equipment_id(equipment_id)
+	var taken := 0
+	var tag := country_tag.strip_edges().to_upper()
+	if TOE_RESOURCE_COST.has(want) and country_equipment_stockpiles.has(tag):
+		var s: Dictionary = country_equipment_stockpiles[tag]
+		var keys: Array = s.keys()
+		keys.sort()
+		for raw_k in keys:
+			if taken >= amount:
+				break
+			var sk := str(raw_k)
+			if sk == equipment_id or sk == want:
+				continue
+			if int(s.get(sk, 0)) <= 0:
+				continue
+			if toe_category_for_stockpile_key(sk) != want:
+				continue
+			taken += take_from_country_equipment_stockpile(tag, sk, amount - taken)
+	if taken < amount:
+		taken += take_from_country_equipment_stockpile(country_tag, equipment_id, amount - taken)
+	if taken < amount and want != equipment_id:
+		taken += take_from_country_equipment_stockpile(country_tag, want, amount - taken)
+	return taken
+
+
 func request_equipment_for_unit(unit_id: String, equipment_id: String, amount: int) -> int:
 	var country := ""
 	if typeof(LeaderManager) != TYPE_NIL:
@@ -1152,7 +1218,7 @@ func request_equipment_for_unit(unit_id: String, equipment_id: String, amount: i
 		if f != null and f.country_tag != "":
 			country = f.country_tag
 	if country != "":
-		var taken := take_from_country_equipment_stockpile(country, equipment_id, amount)
+		var taken := take_toe_equipment_from_country_stockpile(country, equipment_id, amount)
 		if taken > 0:
 			var current := get_unit_equipment_stock(unit_id)
 			current[equipment_id] = int(current.get(equipment_id, 0)) + taken

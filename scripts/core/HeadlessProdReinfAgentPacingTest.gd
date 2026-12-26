@@ -70,6 +70,7 @@ func _run() -> void:
 	_mm = root.get_node_or_null("MapManager")
 
 	_test_part1_reinforcement_core_loop()
+	_test_part1b_live_design_id_stockpile()
 	await _test_part2_production_and_shipyard()
 	await _test_part3_design_picker_tooltips()
 	_test_part4_agent_mission_pacing()
@@ -535,6 +536,101 @@ func _test_part4_agent_mission_pacing() -> void:
 	_am.agents.erase("PRAP_TEST")
 	_am.mission_definitions.erase("prap_test_3mo")
 	_am.mission_definitions.erase("prap_test_4mo")
+
+
+
+func _test_part1b_live_design_id_stockpile() -> void:
+	if _lm == null or _pm == null:
+		_fail("Part1b: LeaderManager or ProductionManager missing")
+		return
+
+	# Live 1936 ITA stockpiles store design-ID keys, not generic TOE categories.
+	var live_div: Variant = _make_test_division("ITA_formation_0", "ITA", 2)
+	live_div.name = "Division 0"
+	var toe: Dictionary = _pm.get_formation_toe("ITA_formation_0")
+	if toe.is_empty():
+		_fail("Part1b: ITA_formation_0 TOE is empty")
+		return
+
+	var start_stock: Dictionary = {}
+	for k in toe.keys():
+		var need := int(toe[k])
+		start_stock[str(k)] = maxi(0, int(floor(float(need) * 0.91)))
+	# Mirror the live ledger: one cv33_tankette arrived via flow under a design-ID key.
+	start_stock["cv33_tankette"] = 1
+	_pm.set_unit_equipment_stock("ITA_formation_0", start_stock)
+	var fill_before := float(_pm.unit_toe_fill_ratio("ITA_formation_0"))
+
+	# Replace ITA country stockpile with live 1936 design-ID keys only.
+	_pm.set_country_equipment_stockpile("ITA", {
+		"infantry_carcano_m91": 8009,
+		"cv33_tankette": 594,
+		"ita_fighter_1936": 900,
+		"field_artillery_1936": 400,
+		"military_truck_1936": 400,
+	})
+	var before_country: Dictionary = _pm.get_country_equipment_stockpile("ITA")
+	var rifle_before := int(before_country.get("infantry_carcano_m91", 0))
+	var tank_before := int(before_country.get("cv33_tankette", 0))
+	var generic_inf_before := int(before_country.get("infantry_equipment", 0))
+	var generic_tank_before := int(before_country.get("tanks", 0))
+	if rifle_before <= 0 or tank_before <= 0 or generic_inf_before != 0 or generic_tank_before != 0:
+		_fail("Part1b: setup stockpile not design-ID only: %s" % str(before_country))
+		return
+
+	var cat_rifle := str(_pm.toe_category_for_stockpile_key("infantry_carcano_m91"))
+	var cat_tank := str(_pm.toe_category_for_stockpile_key("cv33_tankette"))
+	if cat_rifle != "infantry_equipment" or cat_tank != "tanks":
+		_fail("Part1b: design-ID category map wrong (carcano=%s cv33=%s)" % [cat_rifle, cat_tank])
+	else:
+		_pass("Part1b: infantry_carcano_m91 maps to infantry_equipment and cv33_tankette maps to tanks")
+
+	for _d in range(40):
+		var rm: Dictionary = _lm._organize_required_map()
+		_pm.daily_reinforcement_tick(rm)
+		if float(_pm.unit_toe_fill_ratio("ITA_formation_0")) >= 0.999:
+			break
+
+	var fill_after := float(_pm.unit_toe_fill_ratio("ITA_formation_0"))
+	var after_country: Dictionary = _pm.get_country_equipment_stockpile("ITA")
+	var rifle_after := int(after_country.get("infantry_carcano_m91", 0))
+	var tank_after := int(after_country.get("cv33_tankette", 0))
+	var unit_after: Dictionary = _pm.get_unit_equipment_stock("ITA_formation_0")
+
+	if fill_before >= 0.95:
+		_fail("Part1b: starting fill %.1f%% was not the live ~91%% baseline" % (fill_before * 100.0))
+	if fill_after <= fill_before + 0.005 or fill_after <= 0.91:
+		_fail(
+			"Part1b: ITA_formation_0 stayed at %.1f%% (before %.1f%%) with design-ID stockpile rifle %d→%d tank %d→%d unit=%s"
+			% [fill_after * 100.0, fill_before * 100.0, rifle_before, rifle_after, tank_before, tank_after, str(unit_after)]
+		)
+	elif fill_after < 0.999:
+		_fail(
+			"Part1b: ITA_formation_0 advanced %.1f%%→%.1f%% but did not reach 100%% (unit=%s)"
+			% [fill_before * 100.0, fill_after * 100.0, str(unit_after)]
+		)
+	else:
+		_pass(
+			"Part1b: ITA_formation_0 Fill advanced %.1f%%→%.1f%% from design-ID stockpile"
+			% [fill_before * 100.0, fill_after * 100.0]
+		)
+
+	var rifle_used := rifle_before - rifle_after
+	var tank_used := tank_before - tank_after
+	if rifle_used <= 0 and int(toe.get("infantry_equipment", 0)) > int(start_stock.get("infantry_equipment", 0)):
+		_fail("Part1b: infantry_carcano_m91 stockpile was not decremented (before=%d after=%d)" % [rifle_before, rifle_after])
+	elif tank_used <= 0 and int(toe.get("tanks", 0)) > int(start_stock.get("tanks", 0)):
+		_fail("Part1b: cv33_tankette stockpile was not decremented (before=%d after=%d)" % [tank_before, tank_after])
+	else:
+		_pass(
+			"Part1b: matched design-ID stockpiles decremented (infantry_carcano_m91 %d→%d, cv33_tankette %d→%d)"
+			% [rifle_before, rifle_after, tank_before, tank_after]
+		)
+
+	if int(unit_after.get("infantry_equipment", 0)) < int(toe.get("infantry_equipment", 0)) and fill_after >= 0.999:
+		_fail("Part1b: unit ledger missing generic infantry_equipment credit: %s" % str(unit_after))
+	elif fill_after >= 0.999:
+		_pass("Part1b: unit TOE ledger credited generic keys from design-ID stock (%s)" % str(unit_after))
 
 
 func _cleanup() -> void:
