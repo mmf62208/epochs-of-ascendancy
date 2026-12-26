@@ -216,6 +216,10 @@ var peace_state: Dictionary = {}
 # Live update signal for Policy/Law UI and any listeners (direction bars, panels).
 # Emitted on any apply_*_policy, resolve_agent_policy_mission, process_monthly_demographic_erosion, etc.
 signal policy_state_changed(tag: String)
+## Mandate is the political currency (PP). Emitted on spend/gain so the HUD can flash.
+signal mandate_changed(tag: String, delta: int, new_value: int, source: String)
+## Ascendancy is world standing (prestige folded in).
+signal ascendancy_changed(tag: String, delta: int, new_value: int, source: String)
 
 
 func _init_peace_state_if_needed() -> void:
@@ -228,6 +232,7 @@ func _init_peace_state_if_needed() -> void:
 		"term_choices": {},                 # bucket_id -> chosen_option_id
 		"active_treaty_modifiers": [],      # list of effect_ids we applied via NMM
 		"notes": [],                        # freeform log for debugging / future event context
+		"meter_ledger": [],                 # recent Stab/War/Asc/Mandate deltas for HUD drawer / tooltips
 		# Option 1 Pillars (Ascendancy as namesake stat for progress/direction; Cohesion split for narrative divergence + Hidden Hand interplay; Mandate crafted by agents/events)
 		"ascendancy": {},                   # tag -> int (prestige + political capital + momentum; "how much the world respects/fears you")
 		"cohesion": {},  # tag -> {"public": int, "elite": int, "institutional": int}
@@ -320,6 +325,8 @@ func _init_peace_state_if_needed() -> void:
 		peace_state["active_treaty_modifiers"] = []
 	if not peace_state.has("notes"):
 		peace_state["notes"] = []
+	if not peace_state.has("meter_ledger"):
+		peace_state["meter_ledger"] = []
 	if not peace_state.has("crisis_responses"):
 		peace_state["crisis_responses"] = {}
 	if not peace_state.has("active_riots"):
@@ -953,6 +960,7 @@ func start_victory_integration_dialogue(player_tag: String, prior_terms: Diction
 func apply_pillar_shift(tag: String, pillar: String, amount: int, source: String = "") -> void:
 	_init_peace_state_if_needed()
 	tag = tag.to_upper()
+	pillar = NationalMetersDomain.alias_pillar(pillar)
 	if pillar == "cohesion":
 		# Split for narrative divergence + Hidden Hand: public (average joe - revolts, agent loyalty, event resistance), elite (wealthy/aristocracy/media/establishment - Mandate, focus support, Hidden Hand subversion target), institutional (military/bureaucracy/key industries - military factory allocation, resistance to Hidden Hand).
 		if not peace_state["cohesion"].has(tag):
@@ -965,6 +973,13 @@ func apply_pillar_shift(tag: String, pillar: String, amount: int, source: String
 		peace_state[pillar][tag] = clamp(peace_state[pillar][tag] + amount, 0, 100)
 	if source:
 		peace_state["notes"].append("%s %s %s by %d from %s" % [tag, pillar, "gained" if amount > 0 else "lost", abs(amount), source])
+	if amount != 0 and (pillar == "mandate" or pillar == "ascendancy"):
+		NationalMetersDomain.append_ledger(tag, pillar, amount, source)
+		var new_val := get_pillar(tag, pillar)
+		if pillar == "mandate":
+			mandate_changed.emit(tag, amount, new_val, source)
+		else:
+			ascendancy_changed.emit(tag, amount, new_val, source)
 	print("Pillar shift: %s %s %+d (%s)" % [tag, pillar, amount, source])
 
 func calculate_occupation_resistance(new_owner: String, territory_tag: String, prior_local_cohesion: int, dev: int, cultural_distance: int, ancestral_claims: int, population_ties: int) -> int:
@@ -2387,10 +2402,53 @@ func get_custom_initiative_nodes(tag: String) -> Dictionary:
 func get_pillar(tag: String, pillar: String) -> int:
 	_init_peace_state_if_needed()
 	tag = tag.to_upper()
+	pillar = NationalMetersDomain.alias_pillar(pillar)
 	if pillar == "cohesion":
 		var coh: Dictionary = peace_state["cohesion"].get(tag, {"public": 50, "elite": 50, "institutional": 50})
 		return int((coh["public"] + coh["elite"] + coh["institutional"]) / 3)
 	return peace_state.get(pillar, {}).get(tag, 50)
+
+
+func get_ascendancy(tag: String) -> int:
+	return get_pillar(tag, "ascendancy")
+
+
+func get_prestige(tag: String) -> int:
+	## Backward-compat alias: Prestige is Ascendancy.
+	return get_ascendancy(tag)
+
+
+func get_mandate(tag: String) -> int:
+	return get_pillar(tag, "mandate")
+
+
+func get_political_power(tag: String) -> int:
+	## Backward-compat alias: Political Power is Mandate.
+	return get_mandate(tag)
+
+
+func spend_mandate(tag: String, amount: int, source: String = "spend") -> Dictionary:
+	var need := maxi(0, amount)
+	var have := get_mandate(tag)
+	if have < need:
+		return {"ok": false, "have": have, "need": need, "spent": 0}
+	if need > 0:
+		apply_pillar_shift(tag, "mandate", -need, source)
+	return {"ok": true, "have": get_mandate(tag), "need": need, "spent": need}
+
+
+func add_mandate(tag: String, amount: int, source: String = "gain") -> int:
+	if amount != 0:
+		apply_pillar_shift(tag, "mandate", amount, source)
+	return get_mandate(tag)
+
+
+func spend_political_power(tag: String, amount: int, source: String = "spend") -> Dictionary:
+	return spend_mandate(tag, amount, source)
+
+
+func add_political_power(tag: String, amount: int, source: String = "gain") -> int:
+	return add_mandate(tag, amount, source)
 
 func get_fertility_rate(tag: String) -> float:
 	_init_peace_state_if_needed()
@@ -12392,6 +12450,7 @@ func get_save_data() -> Dictionary:
 		"term_choices": peace_state.get("term_choices", {}).duplicate(true),
 		"active_treaty_modifiers": peace_state.get("active_treaty_modifiers", []).duplicate(true),
 		"notes": peace_state.get("notes", []).duplicate(true),
+		"meter_ledger": peace_state.get("meter_ledger", []).duplicate(true) if peace_state.get("meter_ledger") is Array else [],
 		"crisis_responses": peace_state.get("crisis_responses", {}).duplicate(true),
 		"pending_continuation": peace_state.get("pending_continuation", {}),
 		# Key pillar/peace outcome state for ripples and follow-ons (ascendancy/cohesion drive many effects; persist for 1918+ 50-turn integrity)
@@ -12501,6 +12560,12 @@ func apply_save_data(data: Dictionary) -> void:
 		peace_state["active_treaty_modifiers"] = data["active_treaty_modifiers"].duplicate(true)
 	if data.has("notes"):
 		peace_state["notes"] = data["notes"].duplicate(true)
+	var folded := NationalMetersDomain.merge_legacy_save_keys(data)
+	data = folded
+	if data.has("meter_ledger") and data["meter_ledger"] is Array:
+		peace_state["meter_ledger"] = data["meter_ledger"].duplicate(true)
+	elif folded.has("meter_ledger") and folded["meter_ledger"] is Array:
+		peace_state["meter_ledger"] = folded["meter_ledger"].duplicate(true)
 	if data.has("crisis_responses"):
 		peace_state["crisis_responses"] = data["crisis_responses"].duplicate(true)
 	if data.has("pending_continuation"):
@@ -12534,10 +12599,14 @@ func apply_save_data(data: Dictionary) -> void:
 	# Pillar state for peace ripples/follow-ons
 	if data.has("ascendancy"):
 		peace_state["ascendancy"] = data["ascendancy"].duplicate(true)
+	elif folded.has("ascendancy") and folded["ascendancy"] is Dictionary:
+		peace_state["ascendancy"] = folded["ascendancy"].duplicate(true)
 	if data.has("cohesion"):
 		peace_state["cohesion"] = data["cohesion"].duplicate(true)
 	if data.has("mandate"):
 		peace_state["mandate"] = data["mandate"].duplicate(true)
+	elif folded.has("mandate") and folded["mandate"] is Dictionary:
+		peace_state["mandate"] = folded["mandate"].duplicate(true)
 	if data.has("industrial_base"):
 		peace_state["industrial_base"] = data["industrial_base"].duplicate(true)
 	if data.has("military_allocation"):
@@ -12635,6 +12704,7 @@ func clear_for_load() -> void:
 	peace_state["term_choices"] = {}
 	peace_state["active_treaty_modifiers"] = []
 	peace_state["notes"] = []
+	peace_state["meter_ledger"] = []
 	peace_state["crisis_responses"] = {}
 	peace_state.erase("pending_continuation")
 	peace_state["campaign_wars"] = {}

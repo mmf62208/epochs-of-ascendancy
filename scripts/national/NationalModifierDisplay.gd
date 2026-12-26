@@ -16,7 +16,10 @@ const MODIFIER_HELP: Dictionary = {
 	"defence_factor": "Defensive combat strength.",
 	"surrender_limit": "National surrender threshold (higher holds longer).",
 	"stability": "National stability — unrest and compliance.",
-	"prestige_gain": "Prestige from operations and diplomacy.",
+	"prestige_gain": "Ascendancy from operations and diplomacy (prestige folded in).",
+	"ascendancy": "World standing. Prestige is this score.",
+	"mandate": "Political currency for decisions and construction (PP).",
+	"war_support": "Public willingness to mobilize and fight.",
 	"consumer_goods": "Civilian goods factories dedicated to needs (higher = more strain).",
 	# Recent tech expansions (minimal high-impact wiring)
 	"production_flexibility": "Production retool speed and custom/field fab efficiency (layered additive manufacturing).",

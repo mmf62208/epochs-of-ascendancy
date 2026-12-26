@@ -485,7 +485,7 @@ static func _deferred_dress_tooltip(node: Node) -> void:
 		return
 	## Never reparent or restyle engine tooltips owned by DesignPickerPopup.
 	## Reparenting off an embedded always_on_top Window breaks Godot 4.7's
-	## tooltip lifecycle; the picker uses its own overlay instead.
+	## tooltip lifecycle. Picker hover tips are deferred (Production/Shipyard).
 	if _popup_is_under_design_picker(pop):
 		pop.hide()
 		return

@@ -215,6 +215,7 @@ static func _infra_row(province: Province, player: String, owned: bool, status: 
 		reason = "Slot busy — another project is queued here"
 	elif not bool(preview.get("ok", false)):
 		reason = str(preview.get("reason", "Cannot invest here."))
+		reason = unaffordable_reason_text(reason, int(preview.get("cost_pp", 0)), player)
 	var cost := int(preview.get("cost_pp", 0))
 	var eta := int(preview.get("eta_days", 0))
 	var idle := "Upgrade" if can else "Invest"
@@ -230,6 +231,7 @@ static func _infra_row(province: Province, player: String, owned: bool, status: 
 		"site_id": "",
 		"reason": reason,
 		"owned": owned,
+		"cost_mandate": cost,
 	}
 
 
@@ -251,7 +253,7 @@ static func _site_row(
 	var this_active := queued and _site_row_is_active(type_name, site_id, queued_site)
 	var def := site_definition(site_id)
 	var cons: Dictionary = def.get("construction", {}) if def.get("construction") is Dictionary else {}
-	var cost := int(cons.get("political_power_cost", 0))
+	var cost := site_mandate_cost_from_def(def)
 	var eta := int(cons.get("base_days", 0))
 	var req_infra := int(cons.get("required_infra_level", 1))
 	var reason := ""
@@ -271,6 +273,11 @@ static func _site_row(
 	elif int(province.infrastructure) < req_infra:
 		reason = "Needs infra %d" % req_infra
 		can = false
+	elif can and cost > 0:
+		var have_mand := _mandate_have(player)
+		if cost > have_mand:
+			reason = format_need_mandate(cost, have_mand)
+			can = false
 	var idle := "Build"
 	if have != null and not site_id.is_empty():
 		idle = "Upgrade"
@@ -278,7 +285,7 @@ static func _site_row(
 		"kind": type_name.to_lower(),
 		"label": label,
 		"level_text": level_text,
-		"cost_text": "%d PP" % cost if cost > 0 else "",
+		"cost_text": "%d Mandate" % cost if cost > 0 else "",
 		"eta_text": "%dd" % eta if eta > 0 else "",
 		"queue_text": reason if queued else "",
 		"button_text": _slot_button_text(can, idle, queued, this_active),
@@ -287,7 +294,35 @@ static func _site_row(
 		"reason": reason,
 		"owned": owned,
 		"name": str(def.get("name", label)),
+		"cost_mandate": cost,
 	}
+
+
+static func site_mandate_cost_from_def(def: Dictionary) -> int:
+	var cons: Dictionary = def.get("construction", {}) if def.get("construction") is Dictionary else {}
+	return int(cons.get("mandate_cost", cons.get("political_power_cost", 0)))
+
+
+static func format_need_mandate(need: int, have: int) -> String:
+	return "Need %d Mandate (have %d)" % [need, have]
+
+
+static func unaffordable_reason_text(reason: String, cost: int, tag: String) -> String:
+	var raw := reason.strip_edges()
+	if raw.is_empty():
+		return raw
+	var lower := raw.to_lower()
+	if "insufficient mandate" in lower or ("need " in lower and "mandate" in lower):
+		return format_need_mandate(cost, _mandate_have(tag))
+	return raw
+
+
+static func _mandate_have(tag: String) -> int:
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("get_mandate"):
+		return int(GameData.get_mandate(tag))
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("get_political_power"):
+		return int(GameData.get_political_power(tag))
+	return 0
 
 
 static func start_row(province: Province, row: Dictionary, tag: String = "") -> Dictionary:
@@ -318,8 +353,13 @@ static func start_row(province: Province, row: Dictionary, tag: String = "") -> 
 		return {"ok": false, "reason": "Site construction unavailable"}
 	var proj: Variant = InfrastructureDevelopmentManager.start_special_site_project(province.id, site_id, player)
 	if proj == null:
+		var cost := int(row.get("cost_mandate", 0))
+		var have_m := _mandate_have(player)
+		if cost > have_m:
+			return {"ok": false, "reason": format_need_mandate(cost, have_m)}
 		var preview: Dictionary = {}
 		if InfrastructureDevelopmentManager.has_method("can_start_project"):
 			preview = InfrastructureDevelopmentManager.can_start_project(province.id, "special_site", player)
-		return {"ok": false, "reason": str(preview.get("reason", "Could not start construction"))}
+		var why := str(preview.get("reason", "Could not start construction"))
+		return {"ok": false, "reason": unaffordable_reason_text(why, cost, player) if why != "" else why}
 	return {"ok": true, "reason": "Construction queued", "site_id": site_id}

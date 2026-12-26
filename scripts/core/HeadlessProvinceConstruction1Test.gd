@@ -494,6 +494,9 @@ func _test_live_build_click_roma() -> void:
 		if store is Dictionary:
 			(store as Dictionary)[pid] = province
 			injected = true
+	var gd := _autoload("GameData")
+	if gd != null and gd.has_method("add_mandate"):
+		gd.call("add_mandate", tag, 80, "test_airfield_build")
 	var idm := _autoload("InfrastructureDevelopmentManager")
 	if idm != null and idm.has_method("cancel_project"):
 		idm.call("cancel_project", pid, "test_reset")
@@ -554,6 +557,16 @@ func _test_live_build_click_roma() -> void:
 	_cleanup_roma(pid, injected, prev_tag)
 
 
+func _construction_row_hbox(row: Node) -> HBoxContainer:
+	if row is HBoxContainer:
+		return row as HBoxContainer
+	if row is VBoxContainer:
+		for child in row.get_children():
+			if child is HBoxContainer:
+				return child as HBoxContainer
+	return null
+
+
 func _find_construction_button(panel: Node, label: String) -> Button:
 	if panel == null:
 		return null
@@ -563,11 +576,12 @@ func _find_construction_button(panel: Node, label: String) -> Button:
 	if host == null:
 		return null
 	for row in host.get_children():
-		if not (row is HBoxContainer):
+		var box := _construction_row_hbox(row)
+		if box == null:
 			continue
 		var info: Label = null
 		var btn: Button = null
-		for child in row.get_children():
+		for child in box.get_children():
 			if child is Label:
 				info = child as Label
 			elif child is Button:
@@ -587,11 +601,12 @@ func _construction_button_texts(panel: Node) -> Dictionary:
 	if host == null:
 		return out
 	for row in host.get_children():
-		if not (row is HBoxContainer):
+		var box := _construction_row_hbox(row)
+		if box == null:
 			continue
 		var info: Label = null
 		var btn: Button = null
-		for child in row.get_children():
+		for child in box.get_children():
 			if child is Label:
 				info = child as Label
 			elif child is Button:

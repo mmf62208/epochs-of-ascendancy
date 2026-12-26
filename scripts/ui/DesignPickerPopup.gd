@@ -34,9 +34,6 @@ const DOMAIN_FILTER_TOOLTIPS: PackedStringArray = [
 	"Space — orbital and strategic assets",
 	"Support — logistics and auxiliary",
 ]
-const ORIGIN_FILTER_TIP := "Origin: Domestic (default), Allied, Licensed, or All"
-const PICKER_TIP_LAYER := 128
-const PICKER_TIP_Z := 4096
 
 @export var factory_id: int = 0
 @export var province_id: int = 0
@@ -69,10 +66,6 @@ var extra_idle_count: int = 0
 var _window_resizing := false
 var _info_expanded := false
 var _info_toggle: Button = null
-var _picker_tip_layer: CanvasLayer = null
-var _picker_tip_panel: PanelContainer = null
-var _picker_tip_label: Label = null
-var _picker_tip_owner: Control = null
 
 
 func _ready() -> void:
@@ -84,7 +77,6 @@ func _ready() -> void:
 	mouse_passthrough = false
 	close_requested.connect(_on_cancel_pressed)
 	_clamp_window_to_viewport()
-	_ensure_picker_tooltip_overlay()
 
 	RetrowaveTheme.style_popup_root(self)
 	var bg := get_node_or_null("Background") as ColorRect
@@ -111,8 +103,7 @@ func _ready() -> void:
 	_ensure_relocate_map_button()
 	_update_factory_context_label()
 	search_edit.placeholder_text = "Search name, nation, captured, role, year…"
-	bind_picker_tooltip(
-		search_edit,
+	search_edit.tooltip_text = (
 		"All words must match (e.g. panzer captured). "
 		+ "Use clear (×) or Esc. Enter selects the first match."
 	)
@@ -146,11 +137,7 @@ func _ready() -> void:
 	search_edit.call_deferred("grab_focus")
 	_clamp_window_to_viewport()
 	_ensure_window_resize_grip()
-	_connect_picker_tooltip_scroll()
-	if not visibility_changed.is_connected(_on_picker_visibility_for_tooltip):
-		visibility_changed.connect(_on_picker_visibility_for_tooltip)
 	_raise_and_center()
-	_raise_picker_tooltip_overlay()
 	# Scrim once, after the Window is shown. Do not re-attach from
 	# _clamp / _raise_and_center — duplicate layers steal z-order on
 	# Godot 4.7 embedded subwindows and the picker draws invisible.
@@ -170,7 +157,7 @@ func _update_legend_visibility() -> void:
 	if legend_label == null:
 		return
 	legend_label.visible = _info_expanded
-	bind_picker_tooltip(legend_label, _legend_key_text())
+	legend_label.tooltip_text = _legend_key_text()
 
 
 func _clamp_window_to_viewport() -> void:
@@ -232,8 +219,7 @@ func _apply_three_band_layout() -> void:
 		design_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		design_list.custom_minimum_size = Vector2(200, 0)
 		design_list.add_theme_font_size_override("font_size", RetrowaveTheme.font_px(16))
-		bind_picker_tooltip(
-			design_list,
+		design_list.tooltip_text = (
 			"Select a design. Extra idle factories can be assigned below. "
 			+ _legend_key_text()
 		)
@@ -293,7 +279,7 @@ func _ensure_window_resize_grip() -> void:
 	grip.name = "ResizeGrip"
 	grip.mouse_filter = Control.MOUSE_FILTER_STOP
 	grip.mouse_default_cursor_shape = Control.CURSOR_FDIAGSIZE
-	bind_picker_tooltip(grip, "Drag to resize")
+	grip.tooltip_text = "Drag to resize"
 	grip.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	grip.offset_left = -18
 	grip.offset_top = -18
@@ -351,8 +337,7 @@ func _ensure_info_toggle() -> void:
 	_info_toggle.toggle_mode = true
 	_info_toggle.button_pressed = false
 	_info_toggle.text = "Info / Legend"
-	bind_picker_tooltip(
-		_info_toggle,
+	_info_toggle.tooltip_text = (
 		"Show development / unlock intro and the design legend. Hidden by default so the list stays tall."
 	)
 	_info_toggle.clip_text = false
@@ -393,10 +378,7 @@ func _setup_idle_count_row() -> void:
 	_idle_count_spin.max_value = 1
 	_idle_count_spin.value = 1
 	_idle_count_spin.custom_minimum_size = Vector2(72, 0)
-	bind_picker_tooltip(
-		_idle_count_spin,
-		"Assign this design to this factory plus extra idle factories of the same type."
-	)
+	_idle_count_spin.tooltip_text = "Assign this design to this factory plus extra idle factories of the same type."
 	row.add_child(_idle_count_label)
 	row.move_child(_idle_count_label, 0)
 	row.add_child(_idle_count_spin)
@@ -422,8 +404,7 @@ func _refresh_idle_count_spin() -> void:
 		_idle_count_label.clip_text = false
 		_idle_count_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		_idle_count_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	bind_picker_tooltip(
-		_idle_count_spin,
+	_idle_count_spin.tooltip_text = (
 		"This factory plus up to %d idle factories of a matching type." % maxi(idle_n - 1, 0)
 	)
 
@@ -479,12 +460,11 @@ func _setup_domain_filter() -> void:
 		labels = DesignManager.DOMAIN_FILTER_LABELS
 	for i in labels.size():
 		domain_filter.add_item(labels[i])
-	domain_filter.custom_minimum_size.x = 168.0
+		if i < DOMAIN_FILTER_TOOLTIPS.size():
+			domain_filter.set_item_tooltip(i, DOMAIN_FILTER_TOOLTIPS[i])
+	domain_filter.tooltip_text = "Filter designs by equipment domain"
 	RetrowaveTheme.style_filter_option(domain_filter)
-	var domain_tip := "Filter designs by equipment domain"
-	if not DOMAIN_FILTER_TOOLTIPS.is_empty():
-		domain_tip += "\n" + DOMAIN_FILTER_TOOLTIPS[0]
-	bind_picker_tooltip(domain_filter, domain_tip)
+	domain_filter.custom_minimum_size.x = 168.0
 
 
 func _setup_origin_filter() -> void:
@@ -500,225 +480,17 @@ func _setup_origin_filter() -> void:
 	origin_filter.add_item("Licensed")
 	origin_filter.add_item("All")
 	origin_filter.select(0)
+	origin_filter.set_item_tooltip(0, "Native designs for this country only")
+	origin_filter.set_item_tooltip(1, "Designs from allied nations")
+	origin_filter.set_item_tooltip(2, "Licensed or purchased foreign designs")
+	origin_filter.set_item_tooltip(3, "Domestic, allied, licensed, and acquired")
+	origin_filter.tooltip_text = "Origin: Domestic (default), Allied, Licensed, or All"
 	origin_filter.mouse_filter = Control.MOUSE_FILTER_STOP
 	origin_filter.custom_minimum_size = Vector2(118, 32)
 	RetrowaveTheme.style_filter_option(origin_filter)
+	origin_filter.tooltip_text = "Origin: Domestic (default), Allied, Licensed, or All"
 	row.add_child(origin_filter)
 	row.move_child(origin_filter, domain_filter.get_index() + 1)
-	bind_picker_tooltip(origin_filter, ORIGIN_FILTER_TIP)
-
-
-func _ensure_picker_tooltip_overlay() -> void:
-	if _picker_tip_panel != null and is_instance_valid(_picker_tip_panel):
-		return
-	var layer := CanvasLayer.new()
-	layer.name = "PickerTooltipLayer"
-	layer.layer = PICKER_TIP_LAYER
-	add_child(layer)
-	var panel := PanelContainer.new()
-	panel.name = "PickerTooltipOverlay"
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.z_index = PICKER_TIP_Z
-	panel.z_as_relative = false
-	panel.visible = false
-	var sb := StyleBoxFlat.new()
-	var bg := RetrowaveTheme.BG_PANEL
-	bg.a = 0.96
-	sb.bg_color = bg
-	var border := RetrowaveTheme.CYAN
-	border.a = 0.6
-	sb.border_color = border
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(4)
-	sb.content_margin_left = 8
-	sb.content_margin_right = 8
-	sb.content_margin_top = 6
-	sb.content_margin_bottom = 6
-	panel.add_theme_stylebox_override("panel", sb)
-	var lab := Label.new()
-	lab.name = "PickerTooltipLabel"
-	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lab.clip_text = false
-	lab.custom_maximum_size = Vector2(float(RetrowaveTheme.TOOLTIP_MAX_WIDTH), 0.0)
-	var tip_px := RetrowaveTheme.tooltip_font_size()
-	if typeof(UiTextScale) != TYPE_NIL:
-		tip_px = UiTextScale.tooltip_px()
-	lab.add_theme_font_size_override("font_size", tip_px)
-	lab.add_theme_color_override("font_color", RetrowaveTheme.TEXT_PRIMARY)
-	panel.add_child(lab)
-	layer.add_child(panel)
-	_picker_tip_layer = layer
-	_picker_tip_panel = panel
-	_picker_tip_label = lab
-
-
-func _raise_picker_tooltip_overlay() -> void:
-	if _picker_tip_layer == null or _picker_tip_layer.get_parent() != self:
-		return
-	move_child(_picker_tip_layer, get_child_count() - 1)
-
-
-func _connect_picker_tooltip_scroll() -> void:
-	if list_scroll == null:
-		return
-	var bar := list_scroll.get_v_scroll_bar()
-	if bar != null and not bar.value_changed.is_connected(_on_picker_scroll_hide_tip):
-		bar.value_changed.connect(_on_picker_scroll_hide_tip)
-	if not list_scroll.gui_input.is_connected(_on_picker_scroll_gui_input):
-		list_scroll.gui_input.connect(_on_picker_scroll_gui_input)
-
-
-func _on_picker_scroll_hide_tip(_value: float) -> void:
-	_hide_picker_tooltip()
-
-
-func _on_picker_scroll_gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if (
-			mb.button_index == MOUSE_BUTTON_WHEEL_UP
-			or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN
-		):
-			_hide_picker_tooltip()
-
-
-func _on_picker_visibility_for_tooltip() -> void:
-	if not visible:
-		_hide_picker_tooltip()
-
-
-func bind_picker_tooltip(ctrl: Control, tip_text: String) -> void:
-	if ctrl == null:
-		return
-	_ensure_picker_tooltip_overlay()
-	ctrl.set_meta("picker_tooltip_text", tip_text)
-	ctrl.tooltip_text = ""
-	if ctrl is OptionButton:
-		_strip_option_item_tooltips(ctrl as OptionButton)
-	if bool(ctrl.get_meta("eoa_picker_tip_bound", false)):
-		return
-	ctrl.set_meta("eoa_picker_tip_bound", true)
-	if ctrl.mouse_filter == Control.MOUSE_FILTER_IGNORE:
-		ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
-	ctrl.mouse_entered.connect(_on_picker_ctrl_entered.bind(ctrl))
-	ctrl.mouse_exited.connect(_on_picker_ctrl_exited.bind(ctrl))
-	ctrl.gui_input.connect(_on_picker_ctrl_gui_input.bind(ctrl))
-
-
-func _strip_option_item_tooltips(ob: OptionButton) -> void:
-	if ob == null:
-		return
-	var i := 0
-	while i < ob.item_count:
-		ob.set_item_tooltip(i, "")
-		i += 1
-	var popup: PopupMenu = ob.get_popup()
-	if popup != null and not popup.about_to_popup.is_connected(_hide_picker_tooltip):
-		popup.about_to_popup.connect(_hide_picker_tooltip)
-
-
-func _on_picker_ctrl_entered(ctrl: Control) -> void:
-	if ctrl == null or not is_instance_valid(ctrl):
-		return
-	if ctrl == design_list:
-		_update_design_list_picker_tooltip(design_list.get_local_mouse_position())
-		return
-	_show_picker_overlay(
-		ctrl.get_global_rect(), str(ctrl.get_meta("picker_tooltip_text", "")), ctrl
-	)
-
-
-func _on_picker_ctrl_exited(ctrl: Control) -> void:
-	if ctrl == _picker_tip_owner or _picker_tip_owner == null:
-		_hide_picker_tooltip()
-
-
-func _on_picker_ctrl_gui_input(event: InputEvent, ctrl: Control) -> void:
-	if ctrl == null or not is_instance_valid(ctrl):
-		return
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if (
-			mb.button_index == MOUSE_BUTTON_WHEEL_UP
-			or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN
-		):
-			_hide_picker_tooltip()
-			return
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and ctrl is OptionButton:
-			_hide_picker_tooltip()
-			return
-	if event is InputEventMouseMotion:
-		if ctrl == design_list:
-			_update_design_list_picker_tooltip((event as InputEventMouseMotion).position)
-		else:
-			_show_picker_overlay(
-				ctrl.get_global_rect(), str(ctrl.get_meta("picker_tooltip_text", "")), ctrl
-			)
-
-
-func _update_design_list_picker_tooltip(local_pos: Vector2) -> void:
-	if design_list == null:
-		return
-	var idx := design_list.get_item_at_position(local_pos, false)
-	if idx >= 0 and idx < _list_entries.size():
-		var entry: Dictionary = _list_entries[idx]
-		var row_tip := str(entry.get("tooltip", "")).strip_edges()
-		if not row_tip.is_empty():
-			var item_rect := design_list.get_item_rect(idx)
-			var origin := design_list.get_global_rect().position
-			_show_picker_overlay(
-				Rect2(origin + item_rect.position, item_rect.size), row_tip, design_list
-			)
-			return
-	var fallback := str(design_list.get_meta("picker_tooltip_text", "")).strip_edges()
-	if fallback.is_empty():
-		_hide_picker_tooltip()
-		return
-	_show_picker_overlay(design_list.get_global_rect(), fallback, design_list)
-
-
-func _show_picker_overlay(anchor: Rect2, text: String, owner: Control = null) -> void:
-	_ensure_picker_tooltip_overlay()
-	var body := text.strip_edges()
-	if body.is_empty() or _picker_tip_panel == null or _picker_tip_label == null:
-		_hide_picker_tooltip()
-		return
-	_picker_tip_owner = owner
-	_picker_tip_label.text = body
-	var max_w := float(RetrowaveTheme.TOOLTIP_MAX_WIDTH)
-	_picker_tip_label.custom_maximum_size = Vector2(max_w, 0.0)
-	var font: Font = _picker_tip_label.get_theme_font("font")
-	var fs := _picker_tip_label.get_theme_font_size("font_size")
-	if font != null:
-		var text_sz := font.get_multiline_string_size(
-			body, HORIZONTAL_ALIGNMENT_LEFT, max_w, fs
-		)
-		_picker_tip_label.custom_minimum_size = Vector2(
-			clampf(text_sz.x + 2.0, 48.0, max_w), maxf(text_sz.y, 16.0)
-		)
-	_picker_tip_panel.visible = true
-	var min_sz := _picker_tip_panel.get_combined_minimum_size()
-	var vp := Rect2(Vector2.ZERO, Vector2(size))
-	if vp.size.x < 8.0 or vp.size.y < 8.0:
-		vp.size = Vector2(DEFAULT_WINDOW_SIZE)
-	var placed := RetrowaveTheme.clamp_tooltip_rect(min_sz, vp, anchor)
-	if placed.position.x < 1.0 and placed.position.y < 1.0:
-		placed.position = Vector2(
-			clampf(anchor.position.x + 8.0, 4.0, maxf(vp.size.x - placed.size.x - 4.0, 4.0)),
-			clampf(anchor.end.y + 4.0, 4.0, maxf(vp.size.y - placed.size.y - 4.0, 4.0))
-		)
-	_picker_tip_panel.position = placed.position
-	_picker_tip_panel.size = placed.size
-	_raise_picker_tooltip_overlay()
-
-
-func _hide_picker_tooltip() -> void:
-	_picker_tip_owner = null
-	if _picker_tip_label != null:
-		_picker_tip_label.text = ""
-	if _picker_tip_panel != null:
-		_picker_tip_panel.visible = false
 
 
 func get_origin_filter_key() -> String:
@@ -906,7 +678,7 @@ func _update_factory_context_label() -> void:
 			)
 			if not action.is_empty():
 				tip_lines.append("Current line: " + action)
-	bind_picker_tooltip(context_label, "\n".join(tip_lines))
+	context_label.tooltip_text = "\n".join(tip_lines)
 	_update_relocate_map_button()
 
 
@@ -967,7 +739,7 @@ func _update_relocate_map_button() -> void:
 			tip += "\n" + headline
 		if reloc_strength == "strong":
 			tip += "\n★ Recommended relocate for blocked lines here."
-		bind_picker_tooltip(_relocate_map_button, tip)
+		_relocate_map_button.tooltip_text = tip
 
 
 func _on_relocate_map_pressed() -> void:
@@ -1248,14 +1020,7 @@ func _rebuild_list() -> void:
 
 
 func _header_entry() -> Dictionary:
-	return {
-		"design_id": "",
-		"is_header": true,
-		"status": -1,
-		"foreign": false,
-		"locked": false,
-		"tooltip": "",
-	}
+	return {"design_id": "", "is_header": true, "status": -1, "foreign": false, "locked": false}
 
 
 func _list_has_design_rows() -> bool:
@@ -1299,7 +1064,7 @@ func _update_summary_hint(catalog: Dictionary) -> void:
 		else:
 			summary = "Search «%s» · %d shown · %s" % [needle, _visible_design_count, domain_label]
 	lock_hint_label.text = summary
-	bind_picker_tooltip(lock_hint_label, summary)
+	lock_hint_label.tooltip_text = summary
 	_apply_lock_hint_visibility()
 	if not needle.is_empty() and _visible_design_count == 0:
 		lock_hint_label.add_theme_color_override("font_color", RetrowaveTheme.MAGENTA)
@@ -1505,7 +1270,7 @@ func _append_design_section(
 		var row_idx := design_list.add_item(
 			ROW_INDENT + _design_list_label(design_id, status, is_foreign, locked_section),
 		)
-		var row_tip := _design_row_tooltip_short(design_id, status, locked_section)
+		design_list.set_item_tooltip(row_idx, _design_row_tooltip_short(design_id, status, locked_section))
 		var dtex: Texture2D = _UnitIcons.icon_for_design_id(str(design_id), 32)
 		if dtex != null:
 			design_list.set_item_icon(row_idx, dtex)
@@ -1515,7 +1280,6 @@ func _append_design_section(
 			"status": status,
 			"foreign": is_foreign,
 			"locked": locked_section,
-			"tooltip": row_tip,
 		})
 		_apply_row_color(row_idx, design_id, status, is_foreign, locked_section)
 		design_list.set_item_disabled(row_idx, locked_section or not _is_design_selectable(design_id))
@@ -1860,7 +1624,7 @@ func _apply_lock_hint_visibility() -> void:
 		return
 	lock_hint_label.visible = _info_expanded and not lock_hint_label.text.strip_edges().is_empty()
 	if confirm_button != null and not lock_hint_label.text.strip_edges().is_empty():
-		bind_picker_tooltip(confirm_button, lock_hint_label.text)
+		confirm_button.tooltip_text = lock_hint_label.text
 
 
 func _scroll_list_to_top() -> void:
@@ -1951,8 +1715,7 @@ func _update_filter_labels() -> void:
 	show_obsolete_check.text = (
 		"Showing older designs" if show_obsolete_check.button_pressed else "Show older designs"
 	)
-	bind_picker_tooltip(
-		show_obsolete_check,
+	show_obsolete_check.tooltip_text = (
 		"Show Previously Used and Obsolete sections (domestic and foreign)"
 		if not show_obsolete_check.button_pressed
 		else "Hide Previously Used and Obsolete sections"
@@ -2110,12 +1873,10 @@ func _on_confirm_pressed() -> void:
 		warning.extra_idle_count = maxi(int(_idle_count_spin.value) - 1, 0)
 		extra_idle_count = warning.extra_idle_count
 	get_tree().root.add_child(warning)
-	_hide_picker_tooltip()
 	hide()
 	call_deferred("queue_free")
 
 
 func _on_cancel_pressed() -> void:
-	_hide_picker_tooltip()
 	hide()
 	call_deferred("queue_free")

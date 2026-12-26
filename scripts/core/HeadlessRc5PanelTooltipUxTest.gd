@@ -2,6 +2,7 @@ extends SceneTree
 
 ## RC5 4K playtest: global tooltip anchor, shared panel scrollbars,
 ## Agents Close/target UX, inline Leader Assignment (no modal picker).
+## DesignPicker overlay is dropped (hover tips deferred); Background STOP kept.
 ##
 ##   XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
 ##     flock -n "$HOME/.eoa_godot.lock" \
@@ -124,10 +125,10 @@ func _test_source_needles() -> void:
 		_fail("promote_tooltip_popup still reparents engine PopupPanel")
 	elif "move_to_foreground" in theme:
 		_fail("RetrowaveTheme still calls deprecated move_to_foreground")
-	elif "bind_picker_tooltip" not in picker_src or "PickerTooltipOverlay" not in picker_src:
-		_fail("DesignPickerPopup missing in-window overlay tooltip")
+	elif "bind_picker_tooltip" in picker_src or "PickerTooltipOverlay" in picker_src:
+		_fail("DesignPickerPopup still has PickerTooltipOverlay / bind_picker_tooltip")
 	else:
-		_pass("global tooltip placement uses embedder viewport; picker overlay (no reparent)")
+		_pass("global tooltip placement uses embedder viewport; no picker overlay / reparent")
 	if "LeaderPickerPopup.open_picker" in lead:
 		_fail("LeaderAssignmentScreen still opens LeaderPickerPopup")
 	elif "_select_national_position_inline" not in lead:
@@ -972,72 +973,6 @@ func _test_province_scroll() -> void:
 	host.queue_free()
 
 
-func _picker_overlay() -> Control:
-	if _picker == null:
-		return null
-	return _picker.find_child("PickerTooltipOverlay", true, false) as Control
-
-
-func _picker_overlay_label(overlay: Control) -> Label:
-	if overlay == null:
-		return null
-	var named := overlay.find_child("PickerTooltipLabel", true, false) as Label
-	if named != null:
-		return named
-	for c in overlay.get_children():
-		if c is Label:
-			return c as Label
-	return null
-
-
-func _assert_picker_overlay_front(hovered: Control, expect_text: String, label: String) -> void:
-	var overlay := _picker_overlay()
-	if overlay == null:
-		_fail("%s picker overlay missing" % label)
-		return
-	if not overlay.visible:
-		_fail("%s overlay not visible after hover" % label)
-		return
-	var lab := _picker_overlay_label(overlay)
-	var shown := lab.text.strip_edges() if lab != null else ""
-	if shown.is_empty():
-		_fail("%s overlay text empty" % label)
-		return
-	if not expect_text.strip_edges().is_empty() and expect_text not in shown and shown not in expect_text:
-		_fail("%s overlay text '%s' missing '%s'" % [label, shown.substr(0, 48), expect_text.substr(0, 24)])
-		return
-	var layer_n := overlay.get_parent()
-	var layer_ok := overlay.z_index >= 128
-	if layer_n is CanvasLayer:
-		layer_ok = (layer_n as CanvasLayer).layer >= 128 or overlay.z_index >= 4096
-	if not layer_ok:
-		_fail("%s overlay not on front layer (z=%d parent=%s)" % [label, overlay.z_index, str(layer_n)])
-		return
-	var placed := overlay.get_rect()
-	var bounds := Rect2(Vector2.ZERO, Vector2(_picker.size))
-	if bounds.size.x < 8.0:
-		bounds.size = Vector2(1120, 640)
-	if placed.position.x < 1.0 and placed.position.y < 1.0:
-		_fail("%s overlay at (0,0) %s" % [label, str(placed)])
-		return
-	if not _rect_inside_outer(placed, bounds):
-		_fail("%s overlay left picker bounds tip=%s bounds=%s" % [label, str(placed), str(bounds)])
-		return
-	if hovered != null:
-		var anc := hovered.get_rect()
-		if hovered != _picker:
-			anc = Rect2(hovered.position, hovered.size)
-			var g := hovered.get_global_rect()
-			if g.size.x >= 1.0:
-				anc = g
-		var dx := absf(placed.position.x - anc.position.x)
-		var dy := absf(placed.position.y - anc.position.y)
-		if dx > 420.0 and dy > 220.0:
-			_fail("%s overlay not near control (tip %s anc %s)" % [label, str(placed), str(anc)])
-			return
-	_pass("%s overlay in front of picker, near control, unclipped" % label)
-
-
 func _test_design_picker_tooltip() -> void:
 	var packed: PackedScene = load("res://scenes/ui/DesignPickerPopup.tscn") as PackedScene
 	if packed == null:
@@ -1055,73 +990,22 @@ func _test_design_picker_tooltip() -> void:
 	_picker.visible = true
 	await _flush()
 	var bg := _picker.get_node_or_null("Background") as Control
-	if bg != null and bg.mouse_filter != Control.MOUSE_FILTER_STOP:
+	if bg == null:
+		_fail("DesignPicker Background missing")
+	elif bg.mouse_filter != Control.MOUSE_FILTER_STOP:
 		_fail("DesignPicker Background mouse_filter is not STOP (Production Details leak)")
 	else:
 		_pass("DesignPicker Background mouse_filter STOP (no Production Details leak)")
-	var origin := _picker.find_child("OriginFilter", true, false) as Control
-	if origin == null:
-		_fail("OriginFilter missing on DesignPickerPopup")
-		_picker.queue_free()
-		_picker = null
-		return
-	if str(origin.get("tooltip_text")).strip_edges() != "":
-		_fail("OriginFilter still has engine tooltip_text (would spawn broken PopupPanel)")
-	var stored := str(origin.get_meta("picker_tooltip_text", ""))
-	if stored.strip_edges().is_empty():
-		_fail("OriginFilter picker_tooltip_text meta empty")
-		stored = "Origin: Domestic"
-	origin.mouse_entered.emit()
-	await _flush()
-	_assert_picker_overlay_front(origin, "Domestic", "OriginFilter / Domestic")
-	origin.mouse_exited.emit()
-	await _flush()
-	var overlay := _picker_overlay()
-	if overlay != null and overlay.visible:
-		_fail("OriginFilter overlay still visible after mouse_exited")
+	var overlay := _picker.find_child("PickerTooltipOverlay", true, false)
+	if overlay != null:
+		_fail("DesignPicker still has PickerTooltipOverlay")
 	else:
-		_pass("OriginFilter overlay hides on mouse_exited")
-	var dlist := _picker.find_child("DesignList", true, false) as ItemList
-	if dlist == null:
-		_fail("DesignList missing on DesignPickerPopup")
-		_picker.queue_free()
-		_picker = null
-		await _flush()
-		return
-	var n_items := dlist.item_count
-	var row_idx := -1
-	var i := 0
-	while i < n_items:
-		var txt := dlist.get_item_text(i)
-		if "L3/33" in txt or "Tankette" in txt:
-			row_idx = i
-			break
-		i += 1
-	if row_idx < 0:
-		i = 0
-		while i < n_items:
-			if not dlist.is_item_disabled(i) and not dlist.get_item_text(i).strip_edges().is_empty():
-				row_idx = i
-				break
-			i += 1
-	if n_items <= 0 or row_idx < 0:
-		_pass("design list empty in this boot; Origin overlay still placed")
+		_pass("DesignPicker has no PickerTooltipOverlay")
+	var layer := _picker.find_child("PickerTooltipLayer", true, false)
+	if layer != null:
+		_fail("DesignPicker still has PickerTooltipLayer")
 	else:
-		var item_rect := dlist.get_item_rect(row_idx)
-		var motion := InputEventMouseMotion.new()
-		motion.position = item_rect.position + item_rect.size * 0.5
-		dlist.mouse_entered.emit()
-		dlist.gui_input.emit(motion)
-		await _flush()
-		var row_expect := "L3/33 Tankette" if ("L3/33" in dlist.get_item_text(row_idx) or "Tankette" in dlist.get_item_text(row_idx)) else dlist.get_item_text(row_idx).strip_edges()
-		_assert_picker_overlay_front(dlist, row_expect, "design-row L3/33 Tankette")
-		dlist.mouse_exited.emit()
-		await _flush()
-		overlay = _picker_overlay()
-		if overlay != null and overlay.visible:
-			_fail("design-row overlay still visible after mouse_exited")
-		else:
-			_pass("design-row overlay hides on mouse_exited")
+		_pass("DesignPicker has no PickerTooltipLayer")
 	_picker.queue_free()
 	_picker = null
 	await _flush()

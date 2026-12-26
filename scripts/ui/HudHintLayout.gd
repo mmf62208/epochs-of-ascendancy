@@ -77,6 +77,8 @@ static func _collect_avoid(search: Node, skip_names: PackedStringArray) -> Array
 		"FirstSessionTipStrip",
 		"PlayNextHookChip",
 		"TopInfoBar",
+		"WarProgressBar",
+		"AscendancyDrawer",
 	]:
 		if skip_names.has(nm):
 			continue

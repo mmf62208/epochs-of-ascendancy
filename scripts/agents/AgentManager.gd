@@ -467,22 +467,22 @@ func _apply_mission_outcome(agent: Agent, mission: Dictionary, outcome: String, 
 	var mission_name: String = str(mission.get("name", mission.get("id")))
 	var country := agent.country_tag
 
-	# === Prestige (applied via NationalModifierManager when available) ===
+	# === Ascendancy (prestige folded in; applied via GameData + NMM) ===
 	var prestige := int(result.get("prestige_gain", 0))
 	if prestige != 0:
+		if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_pillar_shift"):
+			GameData.apply_pillar_shift(country, "ascendancy", prestige, "agent_mission_" + mission_name)
 		if typeof(NationalModifierManager) != TYPE_NIL:
 			NationalModifierManager.apply_influence_effect(
 				country,
 				0.0,                    # stability_change
-				float(prestige),        # prestige_change
+				float(prestige),        # prestige_change → Ascendancy
 				24,                     # duration_months
 				"agent_mission",        # source
 				mission_name            # source_detail
 			)
-		else:
-			# Legacy national_prestige tracking has been removed.
-			# NationalModifierManager is now the single source of truth for prestige/influence.
-			push_warning("AgentManager: Prestige gain skipped — legacy national_prestige fallback is no longer supported.")
+		elif typeof(GameData) == TYPE_NIL:
+			push_warning("AgentManager: Ascendancy gain skipped — GameData/NMM unavailable.")
 
 	# === Real Effect Application ===
 	var effect := str(result.get("effect", ""))

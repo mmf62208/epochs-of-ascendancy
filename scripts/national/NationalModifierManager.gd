@@ -165,11 +165,32 @@ func get_national_modifier(country_tag: String, key: String) -> float:
 	if not country_modifiers.has(tag):
 		return 0.0
 
+	var raw_key := key.strip_edges()
 	var total := 0.0
+	# prestige_gain is a monthly rate, not the Ascendancy score.
+	if raw_key == "prestige_gain":
+		for effect in country_modifiers[tag] as Array:
+			var mods_rate: Dictionary = effect.get("modifiers", {})
+			if mods_rate.has("prestige_gain"):
+				total += float(mods_rate["prestige_gain"])
+		return total
+
+	var want := raw_key
+	if typeof(NationalMetersDomain) != TYPE_NIL:
+		want = NationalMetersDomain.alias_pillar(raw_key)
 	for effect in country_modifiers[tag] as Array:
 		var mods: Dictionary = effect.get("modifiers", {})
-		if mods.has(key):
-			total += float(mods[key])
+		for mk in mods.keys():
+			if str(mk) == "prestige_gain":
+				continue
+			if str(mk) == raw_key:
+				total += float(mods[mk])
+				continue
+			var mapped := str(mk)
+			if typeof(NationalMetersDomain) != TYPE_NIL:
+				mapped = NationalMetersDomain.alias_pillar(str(mk))
+			if mapped == want:
+				total += float(mods[mk])
 
 	return total
 
@@ -420,6 +441,7 @@ func apply_influence_effect(
 	if stability_change != 0.0:
 		modifiers["stability"] = stability_change
 	if prestige_change != 0.0:
+		# Rate alias only. The Ascendancy score lives on GameData pillars.
 		modifiers["prestige_gain"] = prestige_change
 
 	if modifiers.is_empty():
