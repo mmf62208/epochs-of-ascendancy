@@ -76,6 +76,7 @@ func _run() -> void:
 	_test_aliases()
 	_test_save_fold()
 	_test_snapshot_breakdowns()
+	_test_construction_mandate()
 	await _test_live_hud()
 	_cleanup()
 
@@ -98,6 +99,16 @@ func _test_invariants() -> void:
 		_fail("T14 Stab/War pill size missing")
 	else:
 		_pass("CampaignWarReadout + T14 Stab/War sizes kept")
+	if 'call_deferred("add_child"' not in top and "call_deferred(\"add_child\"" not in top:
+		_fail("War Progress add_child is not deferred")
+	elif "_war_progress_is_mounted" not in top and "get_parent() != null" not in top:
+		_fail("War Progress mount missing parent-in-tree guard")
+	else:
+		_pass("War Progress deferred add_child + parent guard")
+	if "MANDATE_FLASH_HOLD_SEC := 2.55" not in top:
+		_fail("Mandate flash hold is not ~2.5s")
+	else:
+		_pass("Mandate flash hold 2.55s + fade")
 	if SEED_PIN not in _read("docs/GAME_STATUS_SNAPSHOT.md") and not FileAccess.file_exists("docs/GAME_STATUS_SNAPSHOT.md"):
 		_fail("GAME_STATUS_SNAPSHOT.md missing")
 	else:
@@ -227,11 +238,102 @@ func _test_snapshot_breakdowns() -> void:
 		_fail("drawer categories missing")
 	else:
 		_pass("live snapshot + tooltip breakdowns + drawer data")
+	if not bool(drawer.get("prestige_folded", false)) or int(drawer.get("golden_age_threshold", 0)) != 90:
+		_fail("drawer missing prestige-folded / Golden Age 90")
+	elif "Prestige is folded" not in str(drawer.get("note", "")) or "90" not in str(drawer.get("note", "")):
+		_fail("drawer note missing Prestige fold / Golden Age 90")
+	else:
+		_pass("drawer notes Prestige folded into Ascendancy and Golden Age 90")
 	var wars := NationalMetersDomain.war_progress_snapshot("GER")
 	if not wars.has("visible") or not wars.has("value"):
 		_fail("war_progress_snapshot missing visible/value")
 	else:
 		_pass("war_progress_snapshot keys present (visible=%s)" % str(wars.get("visible")))
+
+
+func _test_construction_mandate() -> void:
+	var domain_src := _read("res://scripts/map/ProvinceConstructionDomain.gd")
+	if '"%d PP"' in domain_src or '"%d PP" % cost' in domain_src:
+		_fail("special-site rows still format cost as PP")
+		return
+	if '"%d Mandate"' not in domain_src:
+		_fail("construction cost_text missing Mandate")
+		return
+	_pass("construction domain formats costs as Mandate")
+	var idm_src := _read("res://scripts/map/InfrastructureDevelopmentManager.gd")
+	if "_try_spend_construction_mandate" not in idm_src or "spend_mandate" not in idm_src:
+		_fail("special-site start does not spend Mandate")
+		return
+	_pass("special-site start spends Mandate")
+	var panel_src := _read("res://scripts/ui/ProvinceConstructionPanel.gd")
+	if "UnaffordableReason" not in panel_src:
+		_fail("construction panel missing inline unaffordable reason")
+		return
+	_pass("construction panel shows inline unaffordable Mandate reason")
+	var gd := root.get_node_or_null("GameData")
+	var domain: GDScript = load("res://scripts/map/ProvinceConstructionDomain.gd") as GDScript
+	if domain == null or gd == null:
+		_fail("construction mandate live check missing domain/GameData")
+		return
+	var prov_scr: GDScript = load("res://scripts/data/Province.gd") as GDScript
+	if prov_scr == null:
+		_fail("Province.gd missing")
+		return
+	var p: Object = prov_scr.new()
+	p.set("id", 424201)
+	p.set("name", "Meter Test Hex")
+	p.set("is_sea", false)
+	p.set("domain", "coastal_land")
+	p.set("owner_tag", "GER")
+	p.set("controller_tag", "GER")
+	p.set("infrastructure", 4)
+	var mm := root.get_node_or_null("MapManager")
+	var injected := false
+	if mm != null:
+		var store: Variant = mm.get("_provinces")
+		if store is Dictionary:
+			(store as Dictionary)[424201] = p
+			injected = true
+	var have := int(gd.call("get_mandate", "GER"))
+	if have > 10:
+		gd.call("spend_mandate", "GER", have - 10, "meter_unaffordable_setup")
+	var rows: Array = domain.call("build_rows", p, "GER")
+	var saw_air := false
+	var saw_fact := false
+	var saw_need := false
+	for raw in rows:
+		if not (raw is Dictionary):
+			continue
+		var row: Dictionary = raw
+		var kind := str(row.get("kind", ""))
+		var cost_text := str(row.get("cost_text", ""))
+		if "PP" in cost_text:
+			_fail("%s cost_text still has PP (%s)" % [kind, cost_text])
+			continue
+		if kind == "airfield":
+			saw_air = true
+			if "Mandate" not in cost_text:
+				_fail("Airfield cost_text want Mandate got %s" % cost_text)
+		elif kind == "factory":
+			saw_fact = true
+			if "Mandate" not in cost_text:
+				_fail("Factory cost_text want Mandate got %s" % cost_text)
+		var reason := str(row.get("reason", ""))
+		if "Need" in reason and "Mandate" in reason and "have" in reason:
+			saw_need = true
+	if not saw_air or not saw_fact:
+		_fail("Airfield/Factory rows missing from build_rows")
+		return
+	if not saw_need:
+		_fail("unaffordable rows missing Need N Mandate (have M) with Mandate=10")
+		return
+	_pass("Airfield/Factory costs are Mandate; unaffordable reason visible in row data")
+	if have > 10:
+		gd.call("add_mandate", "GER", have - 10, "meter_unaffordable_restore")
+	if injected and mm != null:
+		var store2: Variant = mm.get("_provinces")
+		if store2 is Dictionary:
+			(store2 as Dictionary).erase(424201)
 
 
 func _test_live_hud() -> void:
@@ -343,6 +445,11 @@ func _test_live_hud() -> void:
 			_fail("drawer missing score/rank")
 		else:
 			_pass("Ascendancy drawer open score=%s %s" % [score.text, rank.text])
+		var note := drawer.find_child("DrawerNote", true, false) as Label
+		if note == null or "Prestige is folded" not in note.text or "90" not in note.text:
+			_fail("drawer body missing Prestige-folded / Golden Age 90 line")
+		else:
+			_pass("drawer body Prestige-folded + Golden Age 90")
 	if gd != null:
 		var flash_before := _mandate_flashes
 		gd.call("spend_mandate", "GER", 3, "meter_hud_spend")
@@ -352,6 +459,12 @@ func _test_live_hud() -> void:
 			_fail("Mandate spend did not flash")
 		else:
 			_pass("Mandate spend flash visible")
+		if flash != null:
+			var left := float(_bar.get("_mandate_flash_left")) if "_mandate_flash_left" in _bar else 0.0
+			if left < 2.4:
+				_fail("Mandate flash duration %.2fs want >=2.4s hold" % left)
+			else:
+				_pass("Mandate flash remaining %.2fs (>=2.4s hold)" % left)
 	var peace_wp := root.find_child("WarProgressBar", true, false) as Control
 	if peace_wp != null and peace_wp.visible:
 		_fail("War Progress visible in peace")
@@ -364,8 +477,12 @@ func _test_live_hud() -> void:
 	if _bar.has_method("_update_national_stats"):
 		_bar.call("_update_national_stats", true)
 	await _flush()
+	await _flush()
 	var wp := root.find_child("WarProgressBar", true, false) as Control
-	if wp == null or not wp.visible:
+	if wp == null or wp.get_parent() == null:
+		_fail("War Progress not mounted in tree (add_child failed / orphaned)")
+		return
+	if not wp.visible:
 		_fail("War Progress not visible at war")
 		return
 	var wtip := str(wp.tooltip_text)

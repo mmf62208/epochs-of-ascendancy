@@ -24,6 +24,27 @@ static func polish_in_tree(tree: SceneTree) -> void:
 	for n in extra:
 		if n != container:
 			polish_container(n)
+	_polish_invest_unaffordable(tree.root)
+
+
+static func _polish_invest_unaffordable(origin: Node) -> void:
+	if origin == null:
+		return
+	var btn := origin.find_child("BtnInvestInfrastructure", true, false) as Button
+	var status := origin.find_child("LabelInvestStatus", true, false) as Label
+	if btn == null or status == null:
+		return
+	var tip := str(btn.tooltip_text)
+	if not btn.disabled:
+		return
+	if "Mandate" not in tip and "mandate" not in tip.to_lower():
+		return
+	status.text = tip
+	status.visible = true
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.clip_text = false
+	status.add_theme_color_override("font_color", Color("#F26B6B"))
+	status.tooltip_text = tip
 
 
 static func polish_container(container: Node) -> void:
@@ -47,6 +68,8 @@ static func _polish_row(row: HBoxContainer) -> void:
 			labels.append(c as Label)
 	if labels.is_empty():
 		return
+	for lab in labels:
+		_rewrite_pp_to_mandate(lab)
 	if labels.size() == 1:
 		_style_secondary(labels[0])
 		return
@@ -55,6 +78,18 @@ static func _polish_row(row: HBoxContainer) -> void:
 	_style_bonus(bonus)
 	if labels[0] != bonus:
 		_style_secondary(labels[0])
+
+
+static func _rewrite_pp_to_mandate(lab: Label) -> void:
+	if lab == null:
+		return
+	var t := str(lab.text)
+	if " PP)" in t:
+		lab.text = t.replace(" PP)", " Mandate)")
+	elif t.ends_with(" PP"):
+		lab.text = t.substr(0, t.length() - 3) + " Mandate"
+	elif " PP " in t:
+		lab.text = t.replace(" PP ", " Mandate ")
 
 
 static func _style_header(lab: Label) -> void:

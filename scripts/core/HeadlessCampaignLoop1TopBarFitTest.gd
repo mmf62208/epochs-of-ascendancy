@@ -1,15 +1,25 @@
 extends SceneTree
 
-## CL1 FIX #2: at 1280×800 the top-bar Pause + speed buttons must stay
-## inside the viewport, with no overlap, in peace and at war.
-## Live Play on 2a7da052: "At war: Poland" shifted the row left and Pause
-## went off-screen. Fail that layout; keep date readable.
+## CL1 FIX #2 + meters R1: at 1280×800 the top-bar Pause + speed + 4 live
+## meters + Prod + Menu must stay inside the viewport, with no overlap, in
+## peace and at war (including a live war against France / multi-war).
+## The in-row "At war: Fra..." chip must not shove Menu off-screen.
 ##
 ##   tools/run_godot.sh --headless --path . --resolution 1280x800 \
 ##     -s res://scripts/core/HeadlessCampaignLoop1TopBarFitTest.gd
 
 const PLAY_SIZE := Vector2i(1280, 800)
-const FLUSH_FRAMES := 8
+const FLUSH_FRAMES := 10
+const METER_NAMES: Array[String] = [
+	"StabilityPill",
+	"WarSupportPill",
+	"AscendancyPill",
+	"MandatePill",
+]
+const RIGHT_NAMES: Array[String] = [
+	"ProductionButton",
+	"MenuButton",
+]
 const CLOCK_NAMES: Array[String] = [
 	"PauseButton",
 	"Speed1Button",
@@ -83,15 +93,15 @@ func _run() -> void:
 		return
 	await _assert_case("peace", 0)
 	_war.reset_for_test()
-	var one: Dictionary = _war.declare_war("GER", "POL", "call_to_arms")
+	var one: Dictionary = _war.declare_war("GER", "FRA", "call_to_arms")
 	if not bool(one.get("ok", false)):
-		_fail("declare POL failed %s" % str(one))
+		_fail("declare FRA failed %s" % str(one))
 		return
 	await _assert_case("war1", 1)
-	var two: Dictionary = _war.declare_war("GER", "FRA", "call_to_arms")
+	var two: Dictionary = _war.declare_war("GER", "POL", "call_to_arms")
 	var three: Dictionary = _war.declare_war("GER", "CZE", "call_to_arms")
 	if not bool(two.get("ok", false)) or not bool(three.get("ok", false)):
-		_fail("declare FRA/CZE failed %s %s" % [str(two), str(three)])
+		_fail("declare POL/CZE failed %s %s" % [str(two), str(three)])
 		return
 	await _assert_case("war3", 3)
 	_cleanup()
@@ -163,21 +173,47 @@ func _assert_case(label: String, enemy_n: int) -> void:
 		_bar.call("refresh_campaign_war_readout")
 	if _bar.has_method("_apply_responsive_layout"):
 		_bar.call("_apply_responsive_layout")
+	if _bar.has_method("_update_national_stats"):
+		_bar.call("_update_national_stats", true)
 	await _flush()
 	var hud := _bar.find_child("CampaignWarReadout", true, false) as Label
+	var wp := root.find_child("WarProgressBar", true, false) as Control
+	if wp == null and _bar.get_parent() != null:
+		wp = _bar.get_parent().find_child("WarProgressBar", true, false) as Control
 	if enemy_n <= 0:
 		if hud != null and hud.visible and not str(hud.text).strip_edges().is_empty():
 			_fail("%s war chip should be hidden got %s" % [label, hud.text])
 			return
-		_pass("%s no war chip" % label)
+		if wp != null and wp.visible:
+			_fail("%s War Progress visible in peace" % label)
+			return
+		_pass("%s no war chip / War Progress hidden" % label)
 	else:
-		if hud == null or not hud.visible:
-			_fail("%s CampaignWarReadout missing" % label)
+		if hud != null and hud.visible:
+			var chip_r: Rect2 = hud.get_global_rect()
+			if chip_r.size.x > 40.0:
+				_fail("%s compact war chip too wide %.1f (shoves Menu)" % [label, chip_r.size.x])
+				return
+			_pass("%s compact war chip %s w=%.1f" % [label, hud.text, chip_r.size.x])
+		else:
+			_pass("%s in-row war chip hidden at 1280 (names on War Progress)" % label)
+		if wp == null or wp.get_parent() == null:
+			_fail("%s War Progress not mounted (parent=null)" % label)
 			return
-		if str(hud.text).find("At war") < 0:
-			_fail("%s war chip want At war got %s" % [label, hud.text])
+		if not wp.visible:
+			_fail("%s War Progress not visible at war" % label)
 			return
-		_pass("%s war chip %s" % [label, hud.text])
+		_pass("%s War Progress visible %s" % [label, str(wp.get_global_rect())])
+	for meter in METER_NAMES:
+		var pill := _bar.find_child(meter, true, false) as Control
+		if pill == null or not pill.visible:
+			_fail("%s %s missing/hidden" % [label, meter])
+			return
+		var pr: Rect2 = pill.get_global_rect()
+		if not _rect_in_viewport(pr):
+			_fail("%s %s off-screen %s" % [label, meter, str(pr)])
+			return
+	_pass("%s 4 live meters inside 1280x800" % label)
 	var date := _bar.find_child("DateTimeLabel", true, false) as Label
 	if date == null or not date.visible:
 		_fail("%s DateTimeLabel missing" % label)
@@ -190,7 +226,6 @@ func _assert_case(label: String, enemy_n: int) -> void:
 		_fail("%s date off-screen %s" % [label, str(date_r)])
 		return
 	_pass("%s date %s at %s" % [label, date.text, str(date_r)])
-	var seen: Dictionary = {}
 	for nm in CLOCK_NAMES:
 		var btn := _named_button(nm)
 		if btn == null or not btn.visible:
@@ -203,8 +238,27 @@ func _assert_case(label: String, enemy_n: int) -> void:
 		if not _rect_in_viewport(r):
 			_fail("%s %s off-screen %s" % [label, nm, str(r)])
 			return
-		seen[nm] = r
 		_pass("%s %s %s" % [label, nm, str(r)])
+	for nm2 in RIGHT_NAMES:
+		var right := _named_button(nm2)
+		if right == null:
+			right = _bar.find_child(nm2, true, false) as BaseButton
+		if right == null or not right.visible:
+			_fail("%s %s missing/hidden" % [label, nm2])
+			return
+		var rr: Rect2 = right.get_global_rect()
+		if not _rect_in_viewport(rr):
+			_fail("%s %s off-screen %s" % [label, nm2, str(rr)])
+			return
+		if rr.end.x > float(PLAY_SIZE.x) + 0.5:
+			_fail("%s %s right edge %.1f > 1280" % [label, nm2, rr.end.x])
+			return
+		_pass("%s %s %s" % [label, nm2, str(rr)])
+	var prod := _named_button("ProductionButton")
+	if prod != null and hud != null and hud.visible:
+		if _rects_overlap(prod.get_global_rect(), hud.get_global_rect()):
+			_fail("%s war chip overlaps Prod %s vs %s" % [label, str(hud.get_global_rect()), str(prod.get_global_rect())])
+			return
 	var buttons: Array = _visible_bar_buttons()
 	if buttons.size() < CLOCK_NAMES.size():
 		_fail("%s too few visible buttons %d" % [label, buttons.size()])

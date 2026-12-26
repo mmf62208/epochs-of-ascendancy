@@ -47,7 +47,11 @@ func refresh(tag: String = "") -> Dictionary:
 		tooltip_text = ""
 		return snap
 	var value := clampf(float(snap.get("value", 50.0)), 0.0, 100.0)
-	_label.text = "War  %d" % int(round(value))
+	var foes := str(snap.get("foe_short", "")).strip_edges()
+	if foes.is_empty():
+		_label.text = "War  %d" % int(round(value))
+	else:
+		_label.text = "War %d · %s" % [int(round(value)), foes]
 	tooltip_text = str(snap.get("tooltip", ""))
 	_apply_fill(value)
 	_apply_fonts()
@@ -55,7 +59,7 @@ func refresh(tag: String = "") -> Dictionary:
 
 
 func place_below_top_bar(top_bar: Control, avoid: Array[Rect2] = []) -> void:
-	if not visible:
+	if not visible or not is_inside_tree():
 		return
 	var vp := get_viewport_rect()
 	var y := 56.0

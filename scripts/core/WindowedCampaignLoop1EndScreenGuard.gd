@@ -70,11 +70,23 @@ func _run() -> void:
 		root.add_child(bar)
 		if bar.has_method("refresh_campaign_war_readout"):
 			bar.call("refresh_campaign_war_readout")
+		if bar.has_method("_update_national_stats"):
+			bar.call("_update_national_stats", true)
 		var lbl := bar.find_child("CampaignWarReadout", true, false) as Label
-		if lbl == null or str(lbl.text).find("At war:") < 0:
-			_fail("CampaignWarReadout missing text=%s" % (str(lbl.text) if lbl != null else "null"))
+		var chip := str(lbl.text) if lbl != null else ""
+		var tip := str(lbl.tooltip_text) if lbl != null else ""
+		var wp := root.find_child("WarProgressBar", true, false) as Control
+		var wp_txt := ""
+		if wp != null:
+			var wpl := wp.find_child("WarProgressLabel", true, false) as Label
+			wp_txt = str(wpl.text) if wpl != null else ""
+		var named := chip.find("At war:") >= 0 and chip.find("France") >= 0
+		var compact := chip == "⚔" or (lbl != null and not lbl.visible)
+		var names_ok := tip.find("France") >= 0 or wp_txt.find("FRA") >= 0 or wp_txt.find("France") >= 0
+		if lbl == null or (not named and not (compact and names_ok)):
+			_fail("CampaignWarReadout missing at-war France chip=%s tip=%s wp=%s" % [chip, tip, wp_txt])
 		else:
-			_pass("CampaignWarReadout visible text=%s" % lbl.text)
+			_pass("CampaignWarReadout at-war France chip=%s wp=%s" % [chip, wp_txt])
 	var pol_to := _border_to(mm, "GER", "POL")
 	var host := Panel.new()
 	host.name = "InspectorChrome"

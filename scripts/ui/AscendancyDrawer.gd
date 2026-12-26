@@ -3,12 +3,13 @@
 class_name AscendancyDrawer
 extends PanelContainer
 
-const DRAWER_SIZE := Vector2(340.0, 360.0)
+const DRAWER_SIZE := Vector2(340.0, 392.0)
 const GAP := 6.0
 
 var _title: Label
 var _score: Label
 var _rank: Label
+var _note: Label
 var _compare: VBoxContainer
 var _cats: VBoxContainer
 var _recent: VBoxContainer
@@ -72,6 +73,8 @@ func refresh(tag: String = "") -> void:
 		var rank := int(data.get("rank", 0))
 		var ranked := int(data.get("ranked", 0))
 		_rank.text = "Global rank %d / %d" % [rank, ranked]
+	if _note:
+		_note.text = str(data.get("note", "Prestige is folded into Ascendancy. Golden Age threshold: 90."))
 	_fill_compare(data.get("top", []) as Array, t)
 	_fill_cats(data.get("categories", []) as Array)
 	_fill_recent(data.get("recent", []) as Array)
@@ -151,6 +154,12 @@ func _build() -> void:
 	_rank.text = "Global rank —"
 	_rank.add_theme_color_override("font_color", Color("#9AA8C7"))
 	col.add_child(_rank)
+	_note = Label.new()
+	_note.name = "DrawerNote"
+	_note.text = "Prestige is folded into Ascendancy. Golden Age threshold: 90."
+	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_note.add_theme_color_override("font_color", Color("#F5C451"))
+	col.add_child(_note)
 
 	col.add_child(_section_label("Top nations"))
 	_compare = VBoxContainer.new()

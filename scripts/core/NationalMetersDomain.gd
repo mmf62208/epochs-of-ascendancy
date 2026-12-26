@@ -122,6 +122,7 @@ static func war_progress_snapshot(tag: String) -> Dictionary:
 		combined = weighted / weight_sum
 	var visible := not rows.is_empty()
 	var tooltip := "Not at war."
+	var foe_short := ""
 	if visible:
 		var lines: PackedStringArray = PackedStringArray(["War Progress (warscore balance)"])
 		for row in rows:
@@ -136,11 +137,17 @@ static func war_progress_snapshot(tag: String) -> Dictionary:
 			)
 		lines.append("50 is even. Higher means we are winning the war.")
 		tooltip = "\n".join(lines)
+		var first_foe := str(rows[0].get("foe", "")).strip_edges().to_upper()
+		if rows.size() == 1:
+			foe_short = first_foe
+		else:
+			foe_short = "%s +%d" % [first_foe, rows.size() - 1]
 	return {
 		"visible": visible,
 		"value": combined,
 		"display": "%d" % int(round(combined)),
 		"wars": rows,
+		"foe_short": foe_short,
 		"tooltip": tooltip,
 	}
 
@@ -163,6 +170,9 @@ static func ascendancy_drawer_data(tag: String) -> Dictionary:
 		"categories": categories,
 		"recent": recent,
 		"tooltip": str(meter.get("tooltip", "")),
+		"prestige_folded": true,
+		"golden_age_threshold": 90,
+		"note": "Prestige is folded into Ascendancy. Golden Age threshold: 90.",
 	}
 
 
@@ -569,11 +579,13 @@ static func _ascendancy_meter(tag: String) -> Dictionary:
 		total += float(row.get("amount", 0.0))
 	var value := int(round(clampf(total, 0.0, 100.0)))
 	var trend := gain_rate + float(agents.get("amount", 0.0)) * 0.05
-	var band := "The world respects and fears this nation. Prestige is this score."
+	var band := "The world respects and fears this nation. Prestige is folded into this score. Golden Age threshold: 90."
 	if value < 35:
-		band = "Low Ascendancy — limited diplomatic weight and weaker agent quality."
-	elif value < 65:
-		band = "Moderate Ascendancy — standard world standing (prestige folded in)."
+		band = "Low Ascendancy — limited diplomatic weight and weaker agent quality. Prestige is folded into this score. Golden Age threshold: 90."
+	elif value < 90:
+		band = "Moderate Ascendancy — standard world standing. Prestige is folded into this score. Golden Age threshold: 90."
+	else:
+		band = "Golden Age range — Prestige is folded into this score. Threshold is 90."
 	var meter := {
 		"id": "ascendancy",
 		"label": "Ascendancy",

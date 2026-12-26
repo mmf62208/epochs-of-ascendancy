@@ -110,6 +110,9 @@ func refresh() -> void:
 
 
 func _make_row(province: Province, row: Dictionary) -> Control:
+	var wrap := VBoxContainer.new()
+	wrap.add_theme_constant_override("separation", 2)
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -124,10 +127,15 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	info.text = " · ".join(bits)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.clip_text = false
 	info.add_theme_font_size_override("font_size", _secondary_px(14))
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_body_label(info)
 	var reason := str(row.get("reason", ""))
+	var unaffordable := (
+		not bool(row.get("enabled", false))
+		and ("Mandate" in reason or "mandate" in reason.to_lower())
+	)
 	if reason != "" and not bool(row.get("enabled", false)):
 		info.tooltip_text = reason
 	box.add_child(info)
@@ -149,7 +157,19 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	)
 	if owned:
 		box.add_child(btn)
-	return box
+	wrap.add_child(box)
+	if unaffordable and reason != "":
+		var why := Label.new()
+		why.name = "UnaffordableReason"
+		why.text = reason
+		why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		why.clip_text = false
+		why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		why.add_theme_font_size_override("font_size", _secondary_px(13))
+		why.add_theme_color_override("font_color", Color("#F26B6B"))
+		why.tooltip_text = reason
+		wrap.add_child(why)
+	return wrap
 
 
 func _secondary_px(base: int) -> int:

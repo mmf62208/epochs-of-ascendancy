@@ -2,7 +2,7 @@
 
 ### 0-national-meters. 4 live national meters (Stab / War / Ascendancy / Mandate)
 
-`HeadlessNationalMeters1Test` folds **Prestige → Ascendancy** and **Political Power → Mandate** (aliases on `GameData` + `NationalMetersDomain`), asserts live Stab/War/Asc/Mand snapshots with modifier-breakdown tooltips, the clickable Ascendancy drawer (score / rank / top nations), Mandate spend flash, and War Progress visibility + tooltip while at war (CampaignWarReadout kept). T14 Stab/War 87×31 / font 13 kept; 2×2 grid so 1280 row-min stays inside 1264. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Wired on `--quick` after `headless_ui_scale_readability`.
+`HeadlessNationalMeters1Test` folds **Prestige → Ascendancy** and **Political Power → Mandate** (aliases on `GameData` + `NationalMetersDomain`), asserts live Stab/War/Asc/Mand snapshots with modifier-breakdown tooltips, the clickable Ascendancy drawer (score / rank / top nations / Prestige-folded + Golden Age 90), Mandate spend flash (~2.5s hold), special-site **Mandate** costs + inline unaffordable reason, and War Progress **mounted** (deferred `add_child`, never orphaned) + tooltip while at war. `HeadlessCampaignLoop1TopBarFitTest` covers the real 1280×800 at-war layout (4 meters + war vs France / multi-war + Prod/Menu inside the viewport, no chip/Prod overlap). T14 Stab/War 87×31 / font 13 kept; 2×2 grid so 1280 row-min stays inside 1264. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Wired on `--quick` after `headless_ui_scale_readability`.
 
 ```bash
 XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \

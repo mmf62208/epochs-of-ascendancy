@@ -68,9 +68,12 @@ const SEARCH_WIDTH_COMPACT := 108.0
 const SEARCH_WIDTH_NARROW := 96.0
 ## Floor that still keeps a LineEdit + Go inside the chip row at 1280.
 const SEARCH_WIDTH_FLOOR := 96.0
-## Compact 1280: nav text-only so Stab/War + resource size bump still fits Menu.
-const WAR_CHIP_MAX_COMPACT := 72.0
+## Compact 1280: hide the in-row war chip (War Progress strip carries the names)
+## so "At war: Fra..." cannot shove Menu off the right edge.
+const WAR_CHIP_MAX_COMPACT := 28.0
 const WAR_CHIP_MAX_WIDE := 160.0
+const MANDATE_FLASH_HOLD_SEC := 2.55
+const MANDATE_FLASH_FADE_SEC := 0.45
 ## RC4b vs origin/main 81206a82 (~18%): Stab/War pills 74×26 font 11 → 87×31
 ## font 13; compact min width 70 → 83; resource numbers 12/13 → 14/15; icons
 ## 16 → 19. Matches date-text visual weight without crowding 1280 nav/search.
@@ -115,6 +118,8 @@ var _mandate_flash_label: Label = null
 var _mandate_flash_left: float = 0.0
 var _ascendancy_drawer: AscendancyDrawer = null
 var _war_progress_bar: WarProgressBar = null
+var _war_progress_mount_queued: bool = false
+var _war_progress_add_pending: bool = false
 var _scenario_national_stats_cache: Dictionary = {}
 var _national_stats_last_tag: String = ""
 var _national_stats_last_digest: String = ""
@@ -1654,7 +1659,10 @@ func refresh_campaign_war_readout() -> void:
 		line = WarStateDomain.player_enemies_line()
 	lbl.text = _compact_war_chip_text(line)
 	lbl.tooltip_text = _war_chip_tooltip(line)
-	lbl.visible = not line.is_empty()
+	## At 1280 the in-row chip shoved Menu off-screen. Compact widths fold the
+	## enemy names into the War Progress strip below the bar.
+	var compact := _viewport_layout_width() < WIDTH_COMPACT
+	lbl.visible = not line.is_empty() and not compact
 	_apply_war_chip_layout(_viewport_layout_width())
 
 
@@ -1668,6 +1676,8 @@ func _compact_war_chip_text(line: String) -> String:
 	var parts: PackedStringArray = names.split(", ", false)
 	if parts.is_empty():
 		return raw
+	if _viewport_layout_width() < WIDTH_COMPACT:
+		return "⚔"
 	if parts.size() == 1:
 		return "At war: %s" % parts[0]
 	return "At war: %s +%d" % [parts[0], parts.size() - 1]
@@ -2006,6 +2016,7 @@ func get_national_stats_summary() -> Dictionary:
 		"visible": _national_stats_container.visible if _national_stats_container != null else false,
 		"drawer_open": _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer) and _ascendancy_drawer.visible,
 		"war_progress_visible": _war_progress_bar != null and is_instance_valid(_war_progress_bar) and _war_progress_bar.visible,
+		"war_progress_mounted": _war_progress_is_mounted(),
 	}
 
 
@@ -2041,7 +2052,7 @@ func flash_mandate_delta(delta: int) -> void:
 	)
 	_mandate_flash_label.visible = true
 	_mandate_flash_label.modulate = Color(1, 1, 1, 1)
-	_mandate_flash_left = 1.35
+	_mandate_flash_left = MANDATE_FLASH_HOLD_SEC + MANDATE_FLASH_FADE_SEC
 
 
 func _on_ascendancy_pill_gui(event: InputEvent) -> void:
@@ -2095,9 +2106,9 @@ func _apply_meter_fonts() -> void:
 		if prefix2 != null:
 			prefix2.add_theme_font_size_override("font_size", am_size)
 	if _mandate_flash_label != null:
-		var flash_px := 11
+		var flash_px := 13
 		if typeof(UiTextScale) != TYPE_NIL:
-			flash_px = UiTextScale.px(11)
+			flash_px = maxi(13, UiTextScale.px(13))
 		_mandate_flash_label.add_theme_font_size_override("font_size", flash_px)
 
 
@@ -2111,11 +2122,16 @@ func _ensure_mandate_flash_label() -> void:
 	lab.visible = false
 	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	lab.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	lab.offset_left = -36.0
-	lab.offset_top = -10.0
-	lab.offset_right = 4.0
-	lab.offset_bottom = 8.0
+	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lab.z_index = 4
+	lab.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lab.offset_left = 0.0
+	lab.offset_top = -2.0
+	lab.offset_right = 2.0
+	lab.offset_bottom = 2.0
+	lab.add_theme_color_override("font_outline_color", Color(0.05, 0.08, 0.14, 0.92))
+	lab.add_theme_constant_override("outline_size", 4)
+	_mandate_pill.clip_contents = false
 	_mandate_pill.add_child(lab)
 	_mandate_flash_label = lab
 
@@ -2124,7 +2140,9 @@ func _tick_mandate_flash(delta: float) -> void:
 	if _mandate_flash_left <= 0.0 or _mandate_flash_label == null:
 		return
 	_mandate_flash_left = maxf(0.0, _mandate_flash_left - delta)
-	var a := clampf(_mandate_flash_left / 0.45, 0.0, 1.0)
+	var a := 1.0
+	if _mandate_flash_left <= MANDATE_FLASH_FADE_SEC:
+		a = clampf(_mandate_flash_left / MANDATE_FLASH_FADE_SEC, 0.0, 1.0)
 	_mandate_flash_label.modulate = Color(1, 1, 1, a)
 	if _mandate_flash_left <= 0.0:
 		_mandate_flash_label.visible = false
@@ -2145,24 +2163,82 @@ func _ensure_ascendancy_drawer() -> void:
 	_ascendancy_drawer = drawer
 
 
-func _ensure_war_progress_bar() -> void:
-	if _war_progress_bar != null and is_instance_valid(_war_progress_bar):
-		return
+func _war_progress_is_mounted() -> bool:
+	return (
+		_war_progress_bar != null
+		and is_instance_valid(_war_progress_bar)
+		and _war_progress_bar.get_parent() != null
+	)
+
+
+func _war_progress_host() -> Node:
 	var host := get_parent()
-	if host == null:
-		host = self
-	var existing := host.get_node_or_null("WarProgressBar") as WarProgressBar
-	if existing != null:
-		_war_progress_bar = existing
+	if host != null:
+		return host
+	return self
+
+
+func _ensure_war_progress_bar() -> void:
+	## Live boot: parent may still be setting up children, so add_child() can
+	## fail with "Parent node is busy". Never treat an orphan as mounted.
+	if _war_progress_is_mounted() or _war_progress_add_pending:
 		return
-	var bar := WarProgressBar.new()
-	host.add_child(bar)
-	_war_progress_bar = bar
+	var host := _war_progress_host()
+	if host != null:
+		var existing := host.get_node_or_null("WarProgressBar") as WarProgressBar
+		if existing != null:
+			_war_progress_bar = existing
+			return
+	if _war_progress_bar == null or not is_instance_valid(_war_progress_bar):
+		var bar := WarProgressBar.new()
+		bar.name = "WarProgressBar"
+		_war_progress_bar = bar
+	_queue_mount_war_progress()
+
+
+func _queue_mount_war_progress() -> void:
+	if _war_progress_mount_queued:
+		return
+	_war_progress_mount_queued = true
+	call_deferred("_deferred_mount_war_progress")
+
+
+func _deferred_mount_war_progress() -> void:
+	_war_progress_mount_queued = false
+	if _war_progress_bar == null or not is_instance_valid(_war_progress_bar):
+		return
+	if _war_progress_bar.get_parent() != null:
+		_war_progress_add_pending = false
+		return
+	if _war_progress_add_pending:
+		return
+	var host := _war_progress_host()
+	if host == null or not is_inside_tree():
+		_queue_mount_war_progress()
+		return
+	_war_progress_add_pending = true
+	host.call_deferred("add_child", _war_progress_bar)
+	call_deferred("_after_war_progress_mounted")
+
+
+func _after_war_progress_mounted() -> void:
+	if _war_progress_bar == null or not is_instance_valid(_war_progress_bar):
+		_war_progress_add_pending = false
+		return
+	if _war_progress_bar.get_parent() == null:
+		## Parent was still busy; retry next idle frame.
+		_war_progress_add_pending = false
+		_queue_mount_war_progress()
+		return
+	_war_progress_add_pending = false
+	var tag := _sync_player_tag_from_leader_manager()
+	_war_progress_bar.refresh(tag)
+	_place_meter_overlays()
 
 
 func _refresh_war_progress(tag: String) -> void:
 	_ensure_war_progress_bar()
-	if _war_progress_bar == null:
+	if not _war_progress_is_mounted():
 		return
 	_war_progress_bar.refresh(tag)
 	_place_meter_overlays()
@@ -2179,7 +2255,7 @@ func _place_meter_overlays() -> void:
 	if _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer) and _ascendancy_drawer.visible:
 		_ascendancy_drawer._place_under_anchor(_ascendancy_pill, avoid)
 		avoid.append(_ascendancy_drawer.get_global_rect())
-	if _war_progress_bar != null and is_instance_valid(_war_progress_bar):
+	if _war_progress_is_mounted():
 		_war_progress_bar.place_below_top_bar(self, avoid)
 
 
