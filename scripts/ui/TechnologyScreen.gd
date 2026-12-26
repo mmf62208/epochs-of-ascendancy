@@ -591,6 +591,10 @@ func refresh_screen() -> void:
 		era_key,
 		_view_mode == "graph",
 	)
+	# Available-only filter zeros list counts (locked/completed/compromised) so
+	# the header must snapshot Done/Compromised before that wipe.
+	var header_completed := current_data.completed_count
+	var header_compromised := current_data.compromised_count
 	if _available_only:
 		_filter_available_entries()
 	if not _selected_tech_id.is_empty():
@@ -608,6 +612,8 @@ func refresh_screen() -> void:
 				era_key,
 				_view_mode == "graph",
 			)
+			header_completed = current_data.completed_count
+			header_compromised = current_data.compromised_count
 			if _available_only:
 				_filter_available_entries()
 	elif not current_data.research_entries.is_empty():
@@ -624,17 +630,27 @@ func refresh_screen() -> void:
 	]
 	if current_data.in_progress_count > 0:
 		slots_label.text += " · %d researching" % current_data.in_progress_count
+	elif current_data.has_idle_slot:
+		slots_label.text += " · idle"
 	rp_label.text = "RP/day: %.1f" % current_data.daily_rp
 	var rp_tip := current_data.daily_rp_tooltip
 	if typeof(TechnologyManager) != TYPE_NIL:
 		var support := MapTechnologyContext.build_support_radio_glance_bbcode(country_tag)
 		if not support.is_empty():
 			rp_tip = (rp_tip + "\n" + support) if not rp_tip.is_empty() else _strip_bbcode_tags(support)
+		if current_data.has_idle_slot and not current_data.banked_rp_label.is_empty():
+			rp_tip = (rp_tip + "\n" + current_data.banked_rp_label) if not rp_tip.is_empty() else current_data.banked_rp_label
 	rp_label.tooltip_text = rp_tip
 	year_label.text = "Year: %d" % current_data.current_year
 	available_label.text = "Available: %d" % current_data.available_count
-	completed_label.text = "Done: %d" % current_data.completed_count
-	compromised_label.text = "Compromised: %d" % current_data.compromised_count
+	# Done/Compromised must survive the Available filter wipe. Prefer the
+	# live country completed dict so the header increments on completion
+	# even when the list is showing only researchable rows.
+	var done_n := header_completed
+	if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("get_completed_count"):
+		done_n = int(TechnologyManager.get_completed_count(country_tag))
+	completed_label.text = "Done: %d" % done_n
+	compromised_label.text = "Compromised: %d" % header_compromised
 	if current_data.compromised_count > 0:
 		compromised_label.modulate = RetrowaveTheme.WARNING
 	else:
@@ -673,8 +689,14 @@ func _apply_view_visibility() -> void:
 
 func _populate_active_bar() -> void:
 	if current_data.active_research.is_empty():
-		active_research_label.text = "—"
-		active_research_label.modulate = RetrowaveTheme.TEXT_DIM
+		if current_data.has_idle_slot and not current_data.banked_rp_label.is_empty():
+			active_research_label.text = current_data.banked_rp_label
+			active_research_label.modulate = Color.WHITE
+		else:
+			active_research_label.text = "—"
+			active_research_label.modulate = RetrowaveTheme.TEXT_DIM
+		active_research_label.tooltip_text = current_data.banked_rp_label
+		active_research_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		return
 	var parts: PackedStringArray = []
 	for slot in current_data.active_research:
@@ -693,7 +715,11 @@ func _populate_active_bar() -> void:
 		else:
 			parts.append("%s%s %s %d%%" % [prefix, slot.get("name", ""), bar, pct])
 	active_research_label.text = ", ".join(parts)
+	if current_data.has_idle_slot and not current_data.banked_rp_label.is_empty():
+		active_research_label.text += " · " + current_data.banked_rp_label
 	var tip_parts: PackedStringArray = ["Active research at %.1f RP/day" % current_data.daily_rp]
+	if current_data.has_idle_slot and not current_data.banked_rp_label.is_empty():
+		tip_parts.append(current_data.banked_rp_label)
 	if MapTechnologyContext.has_support_radio_bonuses(country_tag):
 		tip_parts.append(_strip_bbcode_tags(MapTechnologyContext.build_support_supply_effect_bbcode(country_tag)))
 	active_research_label.tooltip_text = "\n".join(tip_parts)

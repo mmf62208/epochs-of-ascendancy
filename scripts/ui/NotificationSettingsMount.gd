@@ -168,6 +168,20 @@ static func fill_into(parent: Node) -> Control:
 		NotificationPreferences.set_manual_dismiss(on)
 		_sync_widgets(block)
 	)
+
+	var pause_research := CheckButton.new()
+	pause_research.name = "AutoPauseResearchComplete"
+	pause_research.text = "Auto-pause on Research Complete"
+	pause_research.tooltip_text = "When a player technology finishes, pause game speed. Default off."
+	pause_research.focus_mode = Control.FOCUS_ALL
+	pause_research.mouse_filter = Control.MOUSE_FILTER_STOP
+	pause_research.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	block.add_child(pause_research)
+	pause_research.toggled.connect(func(on: bool) -> void:
+		NotificationPreferences.set_auto_pause_on_research_complete(on)
+		_sync_widgets(block)
+	)
+
 	_sync_widgets(block)
 	return block
 
@@ -187,3 +201,8 @@ static func _sync_widgets(block: Control) -> void:
 		slider.editable = not NotificationPreferences.manual_dismiss()
 	if manual != null and manual.button_pressed != NotificationPreferences.manual_dismiss():
 		manual.set_pressed_no_signal(NotificationPreferences.manual_dismiss())
+	var pause_research := block.get_node_or_null("AutoPauseResearchComplete") as CheckButton
+	if pause_research != null:
+		var want := NotificationPreferences.auto_pause_on_research_complete()
+		if pause_research.button_pressed != want:
+			pause_research.set_pressed_no_signal(want)
