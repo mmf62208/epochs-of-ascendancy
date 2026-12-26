@@ -11,6 +11,7 @@ const DEFAULT_DURATION_SEC := 12.0
 const DEFAULT_SIMPLE_DURATION_SEC := 6.0
 const MIN_DURATION_SEC := 3.0
 const MAX_DURATION_SEC := 30.0
+const DEFAULT_AUTO_PAUSE_RESEARCH := false
 
 static var _cache: Dictionary = {}
 static var _loaded: bool = false
@@ -38,10 +39,27 @@ static func set_manual_dismiss(on: bool) -> void:
 	_save()
 
 
+static func auto_pause_on_research_complete() -> bool:
+	_ensure_loaded()
+	return bool(_cache.get("auto_pause_on_research_complete", DEFAULT_AUTO_PAUSE_RESEARCH))
+
+
+static func set_auto_pause_on_research_complete(on: bool) -> void:
+	_ensure_loaded()
+	_cache["auto_pause_on_research_complete"] = on
+	_save()
+
+
+static func reload_from_disk() -> void:
+	_loaded = false
+	_ensure_loaded()
+
+
 static func reset_for_test() -> void:
 	_cache = {
 		"duration_sec": DEFAULT_DURATION_SEC,
 		"manual_dismiss": false,
+		"auto_pause_on_research_complete": DEFAULT_AUTO_PAUSE_RESEARCH,
 	}
 	_loaded = true
 
@@ -66,6 +84,7 @@ static func _ensure_loaded() -> void:
 	_cache = {
 		"duration_sec": DEFAULT_DURATION_SEC,
 		"manual_dismiss": false,
+		"auto_pause_on_research_complete": DEFAULT_AUTO_PAUSE_RESEARCH,
 	}
 	if not FileAccess.file_exists(PATH):
 		return
@@ -82,6 +101,10 @@ static func _ensure_loaded() -> void:
 		_cache["duration_sec"] = clampf(float(data.get("duration_sec", DEFAULT_DURATION_SEC)), MIN_DURATION_SEC, MAX_DURATION_SEC)
 	if data.has("manual_dismiss"):
 		_cache["manual_dismiss"] = bool(data.get("manual_dismiss", false))
+	if data.has("auto_pause_on_research_complete"):
+		_cache["auto_pause_on_research_complete"] = bool(
+			data.get("auto_pause_on_research_complete", DEFAULT_AUTO_PAUSE_RESEARCH)
+		)
 
 
 static func _save() -> void:

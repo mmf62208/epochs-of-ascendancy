@@ -24,6 +24,10 @@ const TOAST_PTR_PREV_FILTER_META := "eoa_toast_ptr_prev_filter"
 ## Below TopInfoBar at 1280×800 (bar bottom ~72px). 60.0 still clipped the cyan border.
 const MILESTONE_STRIP_OFFSET_TOP := 76.0
 const MILESTONE_STRIP_OFFSET_BOTTOM := 116.0
+const ALERT_CHIP_MIN_WIDTH := 180.0
+const ALERT_CHIP_MAX_WIDTH := 520.0
+const ALERT_CHIP_TEXT_PAD := 22.0
+const TECH_ADVISOR_HOST := "TechAdvisorHost"
 
 var news_history: Array[Dictionary] = []
 ## Player-initiated milestones stay until click/dismiss — never toast-timeout.
@@ -59,6 +63,8 @@ var force_live_f5_toast_path: bool = false
 ## After campaign_end latches: no new event windows (retirement, replacement).
 var _campaign_end_hold: bool = false
 var _playtest_hud_host: Node = null
+var pending_tech_advisor: Dictionary = {}
+var _tech_advisor_card: Node = null
 
 
 func _ready() -> void:
@@ -238,6 +244,140 @@ func activate_persistent_alert(alert_id: String) -> bool:
 	return false
 
 
+func present_tech_advisor(payload: Dictionary) -> void:
+	pending_tech_advisor = payload.duplicate(true)
+	if payload.is_empty():
+		dismiss_tech_advisor()
+		return
+	if _should_skip_toast_ui():
+		return
+	_ensure_tech_advisor_card()
+	if _tech_advisor_card != null and _tech_advisor_card.has_method("present"):
+		_tech_advisor_card.call("present", pending_tech_advisor)
+
+
+func get_pending_tech_advisor() -> Dictionary:
+	return pending_tech_advisor.duplicate(true)
+
+
+func dismiss_tech_advisor() -> void:
+	pending_tech_advisor = {}
+	if _tech_advisor_card != null and is_instance_valid(_tech_advisor_card) and _tech_advisor_card.has_method("dismiss"):
+		_tech_advisor_card.call("dismiss")
+
+
+func accept_tech_advisor_recommendation() -> bool:
+	if pending_tech_advisor.is_empty():
+		return false
+	if _tech_advisor_card != null and is_instance_valid(_tech_advisor_card) and _tech_advisor_card.has_method("press_research_recommended"):
+		return bool(_tech_advisor_card.call("press_research_recommended"))
+	return _apply_tech_advisor_research()
+
+
+func choose_other_tech_from_advisor() -> bool:
+	if _tech_advisor_card != null and is_instance_valid(_tech_advisor_card) and _tech_advisor_card.has_method("press_choose_other"):
+		return bool(_tech_advisor_card.call("press_choose_other"))
+	var tag := str(pending_tech_advisor.get("tag", ""))
+	dismiss_tech_advisor()
+	_open_technology_screen(tag)
+	return true
+
+
+func is_tech_advisor_open() -> bool:
+	if _tech_advisor_card != null and is_instance_valid(_tech_advisor_card) and _tech_advisor_card.has_method("is_open"):
+		return bool(_tech_advisor_card.call("is_open"))
+	return not pending_tech_advisor.is_empty()
+
+
+func _ensure_tech_advisor_card() -> void:
+	if _tech_advisor_card != null and is_instance_valid(_tech_advisor_card):
+		return
+	var scr: GDScript = load("res://scripts/ui/TechAdvisorCard.gd") as GDScript
+	if scr == null:
+		return
+	_tech_advisor_card = scr.new()
+	_tech_advisor_card.name = TECH_ADVISOR_HOST
+	add_child(_tech_advisor_card)
+	if _tech_advisor_card.has_signal("research_recommended"):
+		_tech_advisor_card.connect("research_recommended", _on_tech_advisor_research_recommended)
+	if _tech_advisor_card.has_signal("choose_other"):
+		_tech_advisor_card.connect("choose_other", _on_tech_advisor_choose_other)
+	if _tech_advisor_card.has_signal("dismissed"):
+		_tech_advisor_card.connect("dismissed", _on_tech_advisor_dismissed)
+
+
+func _on_tech_advisor_research_recommended(_tech_id: String) -> void:
+	_apply_tech_advisor_research()
+
+
+func _on_tech_advisor_choose_other() -> void:
+	var tag := str(pending_tech_advisor.get("tag", ""))
+	pending_tech_advisor = {}
+	_open_technology_screen(tag)
+
+
+func _on_tech_advisor_dismissed() -> void:
+	pending_tech_advisor = {}
+
+
+func _apply_tech_advisor_research() -> bool:
+	var tag := str(pending_tech_advisor.get("tag", "")).strip_edges().to_upper()
+	var rec_id := str(pending_tech_advisor.get("recommended_tech_id", "")).strip_edges()
+	if tag.is_empty() or rec_id.is_empty():
+		dismiss_tech_advisor()
+		return false
+	if typeof(TechnologyManager) == TYPE_NIL or not TechnologyManager.has_method("start_research"):
+		dismiss_tech_advisor()
+		return false
+	var ok := bool(TechnologyManager.start_research(tag, rec_id))
+	dismiss_tech_advisor()
+	return ok
+
+
+func _open_technology_screen(tag: String) -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var bar: Node = tree.root.find_child("TopInfoBar", true, false)
+	if bar != null and bar.has_method("ensure_living_surface"):
+		bar.call("ensure_living_surface", "research", tag)
+		return
+	var existing: Node = tree.root.find_child("TechnologyScreen", true, false)
+	if existing != null:
+		if "country_tag" in existing and not tag.is_empty():
+			existing.set("country_tag", tag)
+		if existing.has_method("refresh_screen"):
+			existing.call("refresh_screen")
+		if existing is CanvasItem:
+			(existing as CanvasItem).visible = true
+		return
+	var packed: PackedScene = load("res://scenes/ui/TechnologyScreen.tscn") as PackedScene
+	if packed == null:
+		return
+	var screen := packed.instantiate() as Control
+	if screen == null:
+		return
+	screen.name = "TechnologyScreen"
+	if "country_tag" in screen and not tag.is_empty():
+		screen.set("country_tag", tag)
+	tree.root.add_child(screen)
+
+
+func pause_on_research_complete() -> void:
+	if typeof(NotificationPreferences) == TYPE_NIL:
+		return
+	if not NotificationPreferences.auto_pause_on_research_complete():
+		return
+	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("set_paused"):
+		TimeManager.set_paused(true)
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var bar: Node = tree.root.find_child("TopInfoBar", true, false)
+	if bar != null and bar.has_method("pause"):
+		bar.call("pause")
+
+
 func clear_persistent_alerts() -> void:
 	persistent_alerts.clear()
 	_rebuild_persistent_alert_strip()
@@ -350,9 +490,19 @@ func _make_persistent_alert_badge(row: Dictionary) -> PanelContainer:
 	open_btn.tooltip_text = str(row.get("body", ""))
 	open_btn.focus_mode = Control.FOCUS_NONE
 	open_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-	open_btn.custom_minimum_size = Vector2(160, 28)
-	open_btn.clip_text = true
+	open_btn.clip_text = false
+	open_btn.autowrap_mode = TextServer.AUTOWRAP_OFF
+	open_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var text_w := measure_alert_title_width(open_btn.text)
+	var want_w := clampf(text_w + ALERT_CHIP_TEXT_PAD, ALERT_CHIP_MIN_WIDTH, ALERT_CHIP_MAX_WIDTH)
+	if text_w + ALERT_CHIP_TEXT_PAD > ALERT_CHIP_MAX_WIDTH:
+		open_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		open_btn.custom_minimum_size = Vector2(ALERT_CHIP_MAX_WIDTH, 40)
+	else:
+		open_btn.custom_minimum_size = Vector2(want_w, 28)
+	open_btn.set_meta("eoa_alert_text_width", text_w)
 	RetrowaveTheme.style_primary_button(open_btn)
+	panel.clip_contents = false
 	var alert_id := str(row.get("id", ""))
 	open_btn.pressed.connect(func() -> void:
 		activate_persistent_alert(alert_id)
@@ -388,6 +538,9 @@ func _open_persistent_alert_target(row: Dictionary) -> void:
 				target = "production"
 			_:
 				target = kind
+	if kind == RESEARCH_COMPLETE_KIND and not pending_tech_advisor.is_empty():
+		present_tech_advisor(pending_tech_advisor)
+		return
 	var payload: Dictionary = row.get("payload", {}) as Dictionary
 	var focus := str(payload.get("tag", "")).strip_edges().to_upper()
 	var tree := get_tree()
@@ -401,6 +554,33 @@ func _open_persistent_alert_target(row: Dictionary) -> void:
 		var dip: Node = tree.root.find_child("DiplomacyView", true, false)
 		if dip != null and dip.has_method("focus_country") and not focus.is_empty():
 			dip.call("focus_country", focus)
+
+
+func measure_alert_title_width(title: String) -> float:
+	var font := ThemeDB.fallback_font
+	var font_size := 15
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		font_size = int(RetrowaveTheme.font_px(15))
+	if font == null:
+		return float(title.length()) * float(font_size) * 0.62
+	return font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+
+
+func find_alert_open_button(alert_id: String = "") -> Button:
+	_rebuild_persistent_alert_strip()
+	if _alert_strip == null or not is_instance_valid(_alert_strip):
+		return null
+	var want := alert_id.strip_edges()
+	for child in _alert_strip.get_children():
+		if not (child is Control):
+			continue
+		var panel := child as Control
+		if not want.is_empty() and str(panel.get_meta("eoa_alert_id", "")) != want:
+			continue
+		var btn := panel.find_child("AlertOpen", true, false) as Button
+		if btn != null:
+			return btn
+	return null
 
 
 func _ensure_toast_layer() -> void:

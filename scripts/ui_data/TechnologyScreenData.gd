@@ -11,6 +11,11 @@ extends Resource
 @export var research_slots_used: int = 0
 @export var daily_rp: float = 1.0
 @export var daily_rp_tooltip: String = ""
+@export var banked_rp: float = 0.0
+@export var banked_rp_cap: float = 0.0
+@export var banked_rp_days: float = 0.0
+@export var banked_rp_label: String = ""
+@export var has_idle_slot: bool = false
 
 @export var available_count: int = 0
 @export var completed_count: int = 0

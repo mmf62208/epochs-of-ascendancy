@@ -14,6 +14,9 @@ const STARTING_DIR := "res://data/technology/starting/"
 const DAYS_PER_YEAR := 365.0
 const DEFAULT_RESEARCH_SLOTS := 2
 const BASE_RP_PER_DAY := 1.0
+## Idle-slot grace: bank up to 30 calendar days of country RP for the player only.
+## AI countries never accrue or pour so multi_ai_decisions stay pinned.
+const BANKED_RP_MAX_DAYS := 30
 
 # Diffusion thresholds (tunable for balance - per user: protect single-rush rewards, allow high-adoption early bonuses)
 const DIFFUSION_MIN_COMPLETERS := 3  # Count bonuses require this many nations before kicking in (lowered per user; protects vs 1-2 rushes but allows earlier with 3+)
@@ -227,6 +230,7 @@ func _ensure_country(tag: String) -> Dictionary:
 		"tech_theft_protection_until": 0,
 		"agent_tech_log": [],
 		"research_slots": DEFAULT_RESEARCH_SLOTS,
+		"banked_rp": 0.0,
 	}
 	country_state[tag] = state
 	_migrate_legacy_state(tag, state)
@@ -263,6 +267,8 @@ func _migrate_legacy_state(tag: String, state: Dictionary) -> void:
 		state["tech_intel_rp_bonus"] = 0.0
 	if not state.has("tech_theft_protection_until"):
 		state["tech_theft_protection_until"] = 0
+	if not state.has("banked_rp"):
+		state["banked_rp"] = 0.0
 
 
 func get_country_state(country_tag: String) -> Dictionary:
@@ -543,6 +549,11 @@ func _on_research_completed_toast(country_tag: String, tech_id: String) -> void:
 			"research",
 			{"tag": country_tag.strip_edges().to_upper(), "tech_id": tech_id},
 		)
+	var is_player := not player_tag.is_empty() and country_tag == player_tag
+	if is_player and LeaderEventUI.has_method("present_tech_advisor"):
+		LeaderEventUI.present_tech_advisor(build_tech_advisor_payload(country_tag, tech_id))
+	if is_player and LeaderEventUI.has_method("pause_on_research_complete"):
+		LeaderEventUI.pause_on_research_complete()
 
 
 func _has_unlocked_design(tag: String, template_id: String) -> bool:
@@ -684,6 +695,231 @@ func get_daily_rp(country_tag: String) -> float:
 		total += special_bonus
 
 	return maxf(total, 0.1)
+
+
+func _is_player_country(tag: String) -> bool:
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_player_country_tag"):
+		return false
+	var player := str(LeaderManager.get_player_country_tag()).strip_edges().to_upper()
+	if player.is_empty():
+		return false
+	return player == tag.strip_edges().to_upper()
+
+
+func has_idle_research_slot(country_tag: String) -> bool:
+	var tag := country_tag.strip_edges().to_upper()
+	return get_active_research_count(tag) < get_research_slots_max(tag)
+
+
+func get_banked_rp(country_tag: String) -> float:
+	return float(_ensure_country(country_tag.strip_edges().to_upper()).get("banked_rp", 0.0))
+
+
+func get_banked_rp_cap(country_tag: String) -> float:
+	return float(BANKED_RP_MAX_DAYS) * get_daily_rp(country_tag)
+
+
+func get_banked_rp_days(country_tag: String) -> float:
+	var daily := get_daily_rp(country_tag)
+	if daily <= 0.01:
+		return 0.0
+	return get_banked_rp(country_tag) / daily
+
+
+func format_banked_rp_label(country_tag: String) -> String:
+	var tag := country_tag.strip_edges().to_upper()
+	var banked := get_banked_rp(tag)
+	var cap := get_banked_rp_cap(tag)
+	var daily := get_daily_rp(tag)
+	var days := 0.0 if daily <= 0.01 else banked / daily
+	return "Banked RP: %.0f / %.0f (%.0f/%d days — applies to next tech)" % [
+		banked,
+		cap,
+		days,
+		BANKED_RP_MAX_DAYS,
+	]
+
+
+func get_completed_count(country_tag: String) -> int:
+	return (_ensure_country(country_tag.strip_edges().to_upper())["completed"] as Dictionary).size()
+
+
+func _accrue_banked_rp(tag: String, days: float, daily_rp: float = -1.0) -> void:
+	if days <= 0.0:
+		return
+	if not _is_player_country(tag):
+		return
+	if not has_idle_research_slot(tag):
+		return
+	var rp := daily_rp
+	if rp < 0.0:
+		rp = get_daily_rp(tag)
+	var cap := float(BANKED_RP_MAX_DAYS) * rp
+	var state := _ensure_country(tag)
+	var current := float(state.get("banked_rp", 0.0))
+	state["banked_rp"] = minf(cap, current + days * rp)
+
+
+func _pour_banked_rp_into_latest(tag: String) -> float:
+	if not _is_player_country(tag):
+		return 0.0
+	var state := _ensure_country(tag)
+	var banked := float(state.get("banked_rp", 0.0))
+	if banked <= 0.001:
+		return 0.0
+	var active: Array = state["active"]
+	if active.is_empty():
+		return 0.0
+	var last: Variant = active[active.size() - 1]
+	if typeof(last) != TYPE_DICTIONARY:
+		return 0.0
+	var entry: Dictionary = last as Dictionary
+	var total := float(entry.get("total_days", 1.0))
+	var progress := float(entry.get("progress_days", 0.0))
+	var room := maxf(total - progress, 0.0)
+	var poured := minf(banked, room)
+	if poured <= 0.001:
+		return 0.0
+	entry["progress_days"] = progress + poured
+	state["banked_rp"] = maxf(banked - poured, 0.0)
+	if float(entry.get("progress_days", 0.0)) + 0.0001 >= total:
+		_complete_research(tag, str(entry.get("tech_id", "")))
+	return poured
+
+
+func recommend_next_tech(country_tag: String, completed_tech_id: String = "") -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	_ensure_country(tag)
+	var done_id := completed_tech_id.strip_edges()
+	var done_node: Dictionary = technology_nodes.get(done_id, {}) as Dictionary
+	var done_domain := str(done_node.get("domain", ""))
+	var done_tree := str(done_node.get("tree_id", ""))
+	var best: Dictionary = {}
+	for raw_id in technology_nodes.keys():
+		var tid := str(raw_id)
+		if tid == done_id:
+			continue
+		if get_node_status(tag, tid) != "available":
+			continue
+		var node: Dictionary = technology_nodes[tid] as Dictionary
+		var research: Dictionary = node.get("research", {}) as Dictionary
+		var cand := {
+			"tech_id": tid,
+			"name": str(node.get("name", tid)),
+			"domain": str(node.get("domain", "")),
+			"tree_id": str(node.get("tree_id", "")),
+			"tier": int(node.get("tier", 0)),
+			"cost_days": float(research.get("base_cost_days", 90.0)),
+			"same_tree": 1 if (not done_tree.is_empty() and str(node.get("tree_id", "")) == done_tree) else 0,
+			"same_domain": 1 if (not done_domain.is_empty() and str(node.get("domain", "")) == done_domain) else 0,
+		}
+		if best.is_empty() or _recommend_sorts_before(cand, best):
+			best = cand
+	if best.is_empty():
+		return {}
+	return best
+
+
+func _recommend_sorts_before(a: Dictionary, b: Dictionary) -> bool:
+	if int(a.get("same_tree", 0)) != int(b.get("same_tree", 0)):
+		return int(a.get("same_tree", 0)) > int(b.get("same_tree", 0))
+	if int(a.get("same_domain", 0)) != int(b.get("same_domain", 0)):
+		return int(a.get("same_domain", 0)) > int(b.get("same_domain", 0))
+	if int(a.get("tier", 0)) != int(b.get("tier", 0)):
+		return int(a.get("tier", 0)) < int(b.get("tier", 0))
+	if float(a.get("cost_days", 0.0)) != float(b.get("cost_days", 0.0)):
+		return float(a.get("cost_days", 0.0)) < float(b.get("cost_days", 0.0))
+	return str(a.get("tech_id", "")) < str(b.get("tech_id", ""))
+
+
+func resolve_tech_advisor_persona(country_tag: String) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	var fallback := {
+		"name": "High Command",
+		"role": "Tech Advisor",
+		"line_name": "High Command · Tech Advisor",
+	}
+	if typeof(AgentManager) == TYPE_NIL or not AgentManager.has_method("get_agents_for_country"):
+		return fallback
+	var best_agent: Variant = null
+	var best_score := -1
+	for agent in AgentManager.get_agents_for_country(tag):
+		if agent == null:
+			continue
+		var score := 0
+		if "technology" in agent:
+			score += int(agent.technology)
+		if "traits" in agent:
+			for raw_t in agent.traits:
+				var t := str(raw_t).strip_edges().to_lower()
+				if t in ["master_researcher", "tech_specialist", "visionary_researcher", "breakthrough_visionary"]:
+					score += 20
+		var portrait := ""
+		if "portrait_path" in agent:
+			portrait = str(agent.portrait_path).to_lower()
+		if "scientist" in portrait or "researcher" in portrait:
+			score += 8
+		if agent.has_method("is_on_mission") and bool(agent.is_on_mission()):
+			var mission_id := str(agent.current_mission_id) if "current_mission_id" in agent else ""
+			if "research" in mission_id or "tech" in mission_id or "scientist" in mission_id:
+				score += 6
+		if score > best_score:
+			best_score = score
+			best_agent = agent
+	if best_agent == null or best_score < 0:
+		return fallback
+	var agent_name := str(best_agent.name) if "name" in best_agent else ""
+	if agent_name.is_empty():
+		return fallback
+	var tech_skill := 0
+	if "technology" in best_agent:
+		tech_skill = int(best_agent.technology)
+	var role := "Chief Scientist" if tech_skill >= 7 else "Research Agent"
+	return {
+		"name": agent_name,
+		"role": role,
+		"line_name": "%s · %s" % [agent_name, role],
+	}
+
+
+func build_tech_advisor_payload(country_tag: String, completed_tech_id: String) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	var tid := completed_tech_id.strip_edges()
+	var completed_name := _tech_display_name(tid)
+	var rec := recommend_next_tech(tag, tid)
+	var persona := resolve_tech_advisor_persona(tag)
+	var banked := get_banked_rp(tag)
+	var banked_label := format_banked_rp_label(tag)
+	var rec_id := str(rec.get("tech_id", ""))
+	var rec_name := str(rec.get("name", ""))
+	var line := ""
+	if rec_id.is_empty():
+		line = (
+			"%s reports %s is filed. No follow-on project is currently available — the idle slot will bank RP for up to %d days."
+			% [str(persona.get("line_name", "High Command · Tech Advisor")), completed_name, BANKED_RP_MAX_DAYS]
+		)
+	else:
+		var bank_bit := "Banked RP will apply the moment we start."
+		if banked > 0.05:
+			bank_bit = "Banked RP (%.0f) will automatically apply." % banked
+		line = (
+			"%s: %s is complete. I recommend we queue %s next. %s"
+			% [str(persona.get("line_name", "High Command · Tech Advisor")), completed_name, rec_name, bank_bit]
+		)
+	return {
+		"tag": tag,
+		"completed_tech_id": tid,
+		"completed_name": completed_name,
+		"advisor_name": str(persona.get("name", "High Command")),
+		"advisor_role": str(persona.get("role", "Tech Advisor")),
+		"advisor_line_name": str(persona.get("line_name", "High Command · Tech Advisor")),
+		"recommended_tech_id": rec_id,
+		"recommended_name": rec_name,
+		"recommendation_line": line,
+		"banked_rp": banked,
+		"banked_label": banked_label,
+		"has_recommendation": not rec_id.is_empty(),
+	}
 
 
 func get_effective_cost_days(node: Dictionary, year: int, country_tag: String = "") -> float:
@@ -968,6 +1204,7 @@ func start_research(country_tag: String, tech_id: String) -> bool:
 		"progress_days": progress_start,
 		"total_days": total_days,
 	})
+	_pour_banked_rp_into_latest(tag)
 	research_started.emit(tag, tech_id)
 	research_state_changed.emit(tag)
 	return true
@@ -1019,6 +1256,7 @@ func _tick_country_research(tag: String, days: float) -> void:
 	var state := _ensure_country(tag)
 	var active: Array = state["active"]
 	if active.is_empty():
+		_accrue_banked_rp(tag, days)
 		return
 	var daily_rp := get_daily_rp(tag)
 	var progress_delta := days * daily_rp
@@ -1045,6 +1283,7 @@ func _tick_country_research(tag: String, days: float) -> void:
 			completed_ids.append(str(entry.get("tech_id", "")))
 	for tech_id in completed_ids:
 		_complete_research(tag, tech_id)
+	_accrue_banked_rp(tag, days, daily_rp)
 	if not completed_ids.is_empty():
 		research_state_changed.emit(tag)
 
@@ -1146,6 +1385,11 @@ func get_technology_screen_data(
 	data.research_slots_used = get_active_research_count(tag)
 	data.daily_rp = get_daily_rp(tag)
 	data.daily_rp_tooltip = "Base %.1f RP/day (+ national modifiers)" % BASE_RP_PER_DAY
+	data.banked_rp = get_banked_rp(tag)
+	data.banked_rp_cap = get_banked_rp_cap(tag)
+	data.banked_rp_days = get_banked_rp_days(tag)
+	data.has_idle_slot = has_idle_research_slot(tag)
+	data.banked_rp_label = format_banked_rp_label(tag) if data.has_idle_slot else ""
 	data.active_research = _build_active_summaries(tag)
 	data.domains_present = _domains_with_nodes()
 	data.selected_tech_id = selected_tech_id
@@ -1974,6 +2218,11 @@ func apply_save_data(data: Dictionary) -> void:
 		_current_year = int(data["current_year"])
 	if data.has("custom_tech_nodes"):
 		custom_tech_nodes = (data["custom_tech_nodes"] as Dictionary).duplicate(true)
+	for raw_tag in country_state.keys():
+		var st: Variant = country_state[raw_tag]
+		if typeof(st) != TYPE_DICTIONARY:
+			continue
+		_migrate_legacy_state(str(raw_tag), st as Dictionary)
 
 	_rebuild_unlock_indices()
 
