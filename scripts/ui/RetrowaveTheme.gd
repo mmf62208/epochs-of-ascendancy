@@ -478,13 +478,18 @@ static func _on_tooltip_node_added(node: Node) -> void:
 static func _deferred_dress_tooltip(node: Node) -> void:
 	if not is_instance_valid(node) or not node.is_inside_tree():
 		return
-	dress_tooltip_popup(node)
 	if not (node is PopupPanel):
 		return
 	var pop := node as PopupPanel
 	if not pop.is_inside_tree():
 		return
-	promote_tooltip_popup(pop)
+	## Never reparent or restyle engine tooltips owned by DesignPickerPopup.
+	## Reparenting off an embedded always_on_top Window breaks Godot 4.7's
+	## tooltip lifecycle; the picker uses its own overlay instead.
+	if _popup_is_under_design_picker(pop):
+		pop.hide()
+		return
+	dress_tooltip_popup(node)
 	_connect_tooltip_placement(pop)
 	if pop.visible and pop.get_viewport() != null:
 		pop.reset_size()
@@ -654,10 +659,8 @@ static func clamp_tooltip_rect(
 ## Tooltip PopupPanel is itself a Window/Viewport. Its get_mouse_position()
 ## is (0, 0) while the cursor is still over the owner control, which used to
 ## pin every hover tip to the top-left speed bar.
-## Placement space is always the outermost embedder (game root). Nested
-## always_on_top Windows (DesignPickerPopup) must not own the tooltip:
-## gui_embed_subwindows interprets child PopupPanel.position in root coords,
-## which parked tips at the bottom-left behind the picker.
+## Placement space is the outermost embedder (game root) for regular HUD
+## panels. Do not reparent engine tooltips out of nested Windows.
 static func tooltip_embedder_viewport(node: Node) -> Viewport:
 	if node == null:
 		return null
@@ -674,26 +677,22 @@ static func tooltip_embedder_viewport(node: Node) -> Viewport:
 	return node.get_viewport()
 
 
-static func promote_tooltip_popup(pop: PopupPanel) -> void:
-	if pop == null or not is_instance_valid(pop):
-		return
-	var host_vp := tooltip_embedder_viewport(pop)
-	if host_vp == null or not (host_vp is Window):
-		return
-	var host := host_vp as Window
-	pop.always_on_top = true
-	pop.unresizable = true
-	var parent_n := pop.get_parent()
-	if parent_n != host:
-		var vis := pop.visible
-		if parent_n != null:
-			pop.reparent(host)
-		else:
-			host.add_child(pop)
-		pop.visible = vis
-		pop.always_on_top = true
-	if pop.has_method("move_to_foreground"):
-		pop.move_to_foreground()
+static func _popup_is_under_design_picker(node: Node) -> bool:
+	var walk: Node = node
+	var guard := 0
+	while walk != null and guard < 12:
+		if walk is Window:
+			var win := walk as Window
+			if str(win.name) == "DesignPickerPopup":
+				return true
+			if win.title == "Select Production Design":
+				return true
+			var scr: Script = win.get_script()
+			if scr != null and str(scr.resource_path).ends_with("DesignPickerPopup.gd"):
+				return true
+		walk = walk.get_parent()
+		guard += 1
+	return false
 
 
 static func is_tooltip_popup(node: Node) -> bool:
@@ -820,7 +819,9 @@ static func place_tooltip_popup(
 ) -> Rect2:
 	if pop == null or not is_instance_valid(pop):
 		return Rect2()
-	promote_tooltip_popup(pop)
+	if _popup_is_under_design_picker(pop):
+		pop.hide()
+		return Rect2()
 	pop.reset_size()
 	var sz := Vector2(pop.size)
 	if sz.x < 8.0 or sz.y < 8.0:
@@ -841,9 +842,6 @@ static func place_tooltip_popup(
 	pop.position = Vector2i(int(round(placed.position.x)), int(round(placed.position.y)))
 	if placed.size.x + 0.5 < sz.x or placed.size.y + 0.5 < sz.y:
 		pop.size = Vector2i(int(ceil(placed.size.x)), int(ceil(placed.size.y)))
-	pop.always_on_top = true
-	if pop.has_method("move_to_foreground"):
-		pop.move_to_foreground()
 	return placed
 
 
