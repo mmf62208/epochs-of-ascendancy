@@ -7,9 +7,12 @@ extends Node
 const CONSTRUCTION_NAME := "ProvinceConstruction"
 const GUARD_NAME := "ProvinceInfoScrollGuardView"
 
+var _bound_pid: int = -999
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process(true)
 	var tree := get_tree()
 	if tree != null and not tree.node_added.is_connected(_on_node_added):
 		tree.node_added.connect(_on_node_added)
@@ -17,6 +20,10 @@ func _ready() -> void:
 		if not MapManager.province_selected.is_connected(_on_province_selected):
 			MapManager.province_selected.connect(_on_province_selected)
 	call_deferred("_scan")
+
+
+func _process(_delta: float) -> void:
+	sync_to_selected_province()
 
 
 func _on_node_added(n: Node) -> void:
@@ -63,6 +70,7 @@ func _mount_on_panel(panel: Control) -> void:
 	var existing := content.get_node_or_null(CONSTRUCTION_NAME)
 	if existing != null:
 		_reorder_content(content)
+		_bind_selected(existing)
 		return
 	var panel_script: GDScript = load("res://scripts/ui/ProvinceConstructionPanel.gd") as GDScript
 	if panel_script == null:
@@ -93,7 +101,51 @@ func _on_info_panel_visibility_changed() -> void:
 	MapViewInput.restore_map_nav_after_chrome(tree.root.get_viewport())
 
 
-func _on_province_selected(_pid: int) -> void:
+func _on_province_selected(pid: int) -> void:
+	_bound_pid = -999
+	_apply_province(pid)
+
+
+func sync_to_selected_province() -> void:
+	if not _has_map_renderer():
+		return
+	var pid := _live_selected_pid()
+	if pid == _bound_pid:
+		return
+	_apply_province(pid)
+
+
+func _has_map_renderer() -> bool:
+	return _map_renderer() != null
+
+
+func _map_renderer() -> Node:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return null
+	var mr: Node = tree.get_first_node_in_group("map_renderer")
+	if mr == null:
+		mr = tree.root.find_child("MapRenderer", true, false)
+	if mr != null and "selected_province_id" in mr:
+		return mr
+	return null
+
+
+func _live_selected_pid() -> int:
+	var mr := _map_renderer()
+	if mr != null:
+		return int(mr.get("selected_province_id"))
+	return -1
+
+
+func _apply_province(pid: int) -> void:
+	_bound_pid = pid
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		var cons := tree.root.find_child(CONSTRUCTION_NAME, true, false)
+		if cons != null and cons.has_method("bind_province"):
+			cons.call("bind_province", pid)
+		ProvinceConstructionReadability.polish_for_province(tree, pid)
 	reset_info_scroll()
 
 
@@ -114,12 +166,10 @@ static func reset_info_scroll(panel: Control = null) -> void:
 
 
 func _bind_selected(cons: Node) -> void:
-	var tree := get_tree()
-	if tree == null:
+	if not _has_map_renderer():
 		return
-	var mr: Node = tree.get_first_node_in_group("map_renderer")
-	if mr == null:
-		mr = tree.root.find_child("MapRenderer", true, false)
-	if mr != null and "selected_province_id" in mr and cons.has_method("bind_province"):
-		cons.call("bind_province", int(mr.get("selected_province_id")))
+	var pid := _live_selected_pid()
+	if cons != null and cons.has_method("bind_province"):
+		cons.call("bind_province", pid)
+	_bound_pid = pid
 	reset_info_scroll()

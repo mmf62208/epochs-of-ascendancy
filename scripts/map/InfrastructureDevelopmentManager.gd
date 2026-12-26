@@ -261,6 +261,13 @@ func can_start_project(province_id: int, axis: String, investor_tag: String) -> 
 		result.reason = "Already at maximum level for current era (%d)." % max_for_era
 		return result
 
+	if axis == "infrastructure" and p.infrastructure > int(p.development_level) + 2:
+		result.reason = "Infrastructure exceeds development (Infra: %d · Dev: %d)" % [
+			int(p.infrastructure),
+			int(p.development_level),
+		]
+		return result
+
 	# MVP cost curve (tune aggressively in Phase B)
 	var gap := 1  # always +1 for MVP simplicity
 	var base_pp := 35 if axis == "infrastructure" else 28

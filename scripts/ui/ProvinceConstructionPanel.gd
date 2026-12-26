@@ -4,6 +4,7 @@ class_name ProvinceConstructionPanel
 extends VBoxContainer
 
 const _Domain := preload("res://scripts/map/ProvinceConstructionDomain.gd")
+const _Readability := preload("res://scripts/ui/ProvinceConstructionReadability.gd")
 
 var _pid: int = -1
 var _status: Label
@@ -51,15 +52,15 @@ func _on_province_selected(pid: int) -> void:
 
 
 func _on_project_ping(_proj: Variant = null) -> void:
-	refresh()
+	call_deferred("refresh")
 
 
 func _on_project_done(_pid: int = -1, _level: int = 0, _axis: String = "", _proj: Variant = null) -> void:
-	refresh()
+	call_deferred("refresh")
 
 
 func _on_project_progress(_pid: int = -1, _proj: Variant = null, _delta: float = 0.0) -> void:
-	refresh()
+	call_deferred("refresh")
 
 
 func _build_chrome() -> void:
@@ -92,14 +93,13 @@ func _build_chrome() -> void:
 func refresh() -> void:
 	if _rows_host == null:
 		return
-	for child in _rows_host.get_children():
-		child.queue_free()
+	_clear_rows_now()
 	var province: Province = null
 	if _pid > 0 and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
 		province = MapManager.get_province(_pid)
-	if province == null or province.is_sea:
+	if province == null or _Domain.is_unowned_or_sea(province):
 		_status.text = "Select a land province you control to build."
-		visible = province != null and not province.is_sea
+		visible = false
 		return
 	visible = true
 	var rows: Array[Dictionary] = _Domain.build_rows(province)
@@ -107,6 +107,15 @@ func refresh() -> void:
 	_status.text = "Level · cost · queue for this hex." if owned else "You do not control this province."
 	for row in rows:
 		_rows_host.add_child(_make_row(province, row))
+
+
+func _clear_rows_now() -> void:
+	if _rows_host == null:
+		return
+	var kids: Array[Node] = _rows_host.get_children()
+	for child in kids:
+		_rows_host.remove_child(child)
+		child.queue_free()
 
 
 func _make_row(province: Province, row: Dictionary) -> Control:
@@ -132,10 +141,8 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_body_label(info)
 	var reason := str(row.get("reason", ""))
-	var unaffordable := (
-		not bool(row.get("enabled", false))
-		and ("Mandate" in reason or "mandate" in reason.to_lower())
-	)
+	if reason.is_empty():
+		reason = str(row.get("disabled_tooltip", ""))
 	if reason != "" and not bool(row.get("enabled", false)):
 		info.tooltip_text = reason
 	box.add_child(info)
@@ -156,9 +163,12 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 		_on_build_pressed(province, kind)
 	)
 	if owned:
-		box.add_child(btn)
+		if btn.disabled and reason != "":
+			box.add_child(_Readability.wrap_disabled_button(btn, reason))
+		else:
+			box.add_child(btn)
 	wrap.add_child(box)
-	if unaffordable and reason != "":
+	if not bool(row.get("enabled", false)) and reason != "":
 		var why := Label.new()
 		why.name = "UnaffordableReason"
 		why.text = reason
@@ -168,7 +178,29 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 		why.add_theme_font_size_override("font_size", _secondary_px(13))
 		why.add_theme_color_override("font_color", Color("#F26B6B"))
 		why.tooltip_text = reason
+		why.mouse_filter = Control.MOUSE_FILTER_STOP
 		wrap.add_child(why)
+	if bool(row.get("under_construction", false)):
+		var pct := int(row.get("progress_pct", 0))
+		var eta_days := int(row.get("eta_days", 0))
+		var uc := Label.new()
+		uc.name = "UnderConstructionEta"
+		uc.text = "Under Construction · %d%% · %dd remaining" % [pct, eta_days]
+		uc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		uc.add_theme_font_size_override("font_size", _secondary_px(13))
+		if typeof(RetrowaveTheme) != TYPE_NIL:
+			uc.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
+		wrap.add_child(uc)
+		var bar := ProgressBar.new()
+		bar.name = "UnderConstructionBar"
+		bar.min_value = 0
+		bar.max_value = 100
+		bar.value = clampf(float(pct), 0.0, 100.0)
+		bar.show_percentage = true
+		bar.custom_minimum_size = Vector2(0, 14)
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.tooltip_text = uc.text
+		wrap.add_child(bar)
 	return wrap
 
 

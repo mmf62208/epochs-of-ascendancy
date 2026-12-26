@@ -2121,18 +2121,18 @@ func _ensure_mandate_flash_label() -> void:
 	lab.name = "MandateDeltaFlash"
 	lab.visible = false
 	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	lab.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lab.z_index = 4
-	lab.set_anchors_preset(Control.PRESET_FULL_RECT)
-	lab.offset_left = 0.0
-	lab.offset_top = -2.0
-	lab.offset_right = 2.0
-	lab.offset_bottom = 2.0
+	lab.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	lab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	lab.add_theme_color_override("font_outline_color", Color(0.05, 0.08, 0.14, 0.92))
 	lab.add_theme_constant_override("outline_size", 4)
 	_mandate_pill.clip_contents = false
-	_mandate_pill.add_child(lab)
+	var hbox := _mandate_pill.get_child(0) if _mandate_pill.get_child_count() > 0 else null
+	if hbox is HBoxContainer:
+		(hbox as HBoxContainer).add_child(lab)
+	else:
+		_mandate_pill.add_child(lab)
 	_mandate_flash_label = lab
 
 
