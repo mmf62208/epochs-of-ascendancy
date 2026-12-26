@@ -21,6 +21,9 @@ const TOAST_DISMISSING_META := "eoa_toast_dismissing"
 const NOTICE_CLOSE_GROUP := "eoa_ui_close_x"
 const TOAST_PTR_MOVE_PX: float = 6.0
 const TOAST_PTR_PREV_FILTER_META := "eoa_toast_ptr_prev_filter"
+## Below TopInfoBar at 1280×800 (bar bottom ~52px). 52.0 clipped the cyan border.
+const MILESTONE_STRIP_OFFSET_TOP := 60.0
+const MILESTONE_STRIP_OFFSET_BOTTOM := 100.0
 
 var news_history: Array[Dictionary] = []
 ## Player-initiated milestones stay until click/dismiss — never toast-timeout.
@@ -292,6 +295,8 @@ func _ensure_alert_strip() -> void:
 	if _should_skip_toast_ui() and not force_toast_ui:
 		return
 	if _alert_strip != null and is_instance_valid(_alert_strip):
+		_alert_strip.offset_top = MILESTONE_STRIP_OFFSET_TOP
+		_alert_strip.offset_bottom = MILESTONE_STRIP_OFFSET_BOTTOM
 		return
 	if _alert_layer == null or not is_instance_valid(_alert_layer):
 		_alert_layer = CanvasLayer.new()
@@ -303,9 +308,9 @@ func _ensure_alert_strip() -> void:
 	_alert_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_alert_strip.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_alert_strip.offset_left = -720.0
-	_alert_strip.offset_top = 52.0
+	_alert_strip.offset_top = MILESTONE_STRIP_OFFSET_TOP
 	_alert_strip.offset_right = -12.0
-	_alert_strip.offset_bottom = 92.0
+	_alert_strip.offset_bottom = MILESTONE_STRIP_OFFSET_BOTTOM
 	_alert_strip.alignment = BoxContainer.ALIGNMENT_END
 	_alert_strip.add_theme_constant_override("separation", 6)
 	_alert_layer.add_child(_alert_strip)

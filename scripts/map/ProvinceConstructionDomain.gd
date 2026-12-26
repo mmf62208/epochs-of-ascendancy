@@ -236,6 +236,9 @@ static func build_rows(province: Province, tag: String = "", status_override: Di
 	out.append(_site_row(province, player, owned, "Airfield", next_airfield_id(province), "AIRFIELD", status))
 	out.append(_site_row(province, player, owned, "Factory", next_factory_id(province), "FACTORY", status))
 	out.append(_site_row(province, player, owned, "Port", next_port_id(province), "PORT", status))
+	var special_uc: Dictionary = _special_site_under_construction_row(province, player, owned, status)
+	if not special_uc.is_empty():
+		out.append(special_uc)
 	return out
 
 
@@ -292,6 +295,58 @@ static func _site_row_is_active(type_name: String, site_id: String, queued_site:
 	if t.is_empty():
 		return false
 	return t in q or q in t
+
+
+static func _is_core_construction_queue(queued_site: String, axis: String) -> bool:
+	var q := queued_site.strip_edges().to_lower()
+	if "airfield" in q or q.begins_with("factory") or "port_tier" in q or q == "port":
+		return true
+	if q.is_empty():
+		var a := axis.strip_edges().to_lower()
+		return a in ["infrastructure", "development", "combined"]
+	return false
+
+
+static func _special_site_under_construction_row(
+	_province: Province,
+	_player: String,
+	owned: bool,
+	status: Dictionary
+) -> Dictionary:
+	if status.is_empty() or not bool(status.get("active", false)):
+		return {}
+	var queued_site := _queued_site_id(status)
+	var axis := _queued_axis(status)
+	if _is_core_construction_queue(queued_site, axis):
+		return {}
+	if queued_site.is_empty() and not axis.begins_with("special_site"):
+		return {}
+	var def := site_definition(queued_site)
+	var nm := str(def.get("name", "")).strip_edges()
+	if nm.is_empty():
+		nm = queued_site if not queued_site.is_empty() else "Special Site"
+	var pct := int(status.get("progress", 0))
+	var eta := int(status.get("eta_days", status.get("days_remaining", 0)))
+	var reason := "In queue · %d%% · ETA %dd" % [pct, eta]
+	return {
+		"kind": "special_site",
+		"label": nm,
+		"level_text": "Under Construction",
+		"cost_text": "",
+		"eta_text": "%dd" % eta if eta > 0 else "",
+		"queue_text": reason,
+		"button_text": "Queued",
+		"enabled": false,
+		"site_id": queued_site,
+		"reason": reason,
+		"owned": owned,
+		"name": nm,
+		"cost_mandate": 0,
+		"under_construction": true,
+		"progress_pct": pct,
+		"eta_days": eta,
+		"disabled_tooltip": reason,
+	}
 
 
 static func _slot_button_text(can: bool, idle_text: String, queued: bool, this_row_active: bool) -> String:

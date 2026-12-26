@@ -52,15 +52,15 @@ func _on_province_selected(pid: int) -> void:
 
 
 func _on_project_ping(_proj: Variant = null) -> void:
-	refresh()
+	call_deferred("refresh")
 
 
 func _on_project_done(_pid: int = -1, _level: int = 0, _axis: String = "", _proj: Variant = null) -> void:
-	refresh()
+	call_deferred("refresh")
 
 
 func _on_project_progress(_pid: int = -1, _proj: Variant = null, _delta: float = 0.0) -> void:
-	refresh()
+	call_deferred("refresh")
 
 
 func _build_chrome() -> void:
@@ -93,8 +93,7 @@ func _build_chrome() -> void:
 func refresh() -> void:
 	if _rows_host == null:
 		return
-	for child in _rows_host.get_children():
-		child.queue_free()
+	_clear_rows_now()
 	var province: Province = null
 	if _pid > 0 and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
 		province = MapManager.get_province(_pid)
@@ -108,6 +107,15 @@ func refresh() -> void:
 	_status.text = "Level · cost · queue for this hex." if owned else "You do not control this province."
 	for row in rows:
 		_rows_host.add_child(_make_row(province, row))
+
+
+func _clear_rows_now() -> void:
+	if _rows_host == null:
+		return
+	var kids: Array[Node] = _rows_host.get_children()
+	for child in kids:
+		_rows_host.remove_child(child)
+		child.queue_free()
 
 
 func _make_row(province: Province, row: Dictionary) -> Control:

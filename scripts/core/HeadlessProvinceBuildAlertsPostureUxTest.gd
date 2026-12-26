@@ -13,8 +13,10 @@ const GER_MD5 := "1435ed36498cb4fb41dcca67043e124a"
 const SEED_PIN := "20fe9063de285f19d4f9b8a105abfd31"
 const ROMA := 710963
 const GROSSETO := 710953
+const VITERBO := 710961
 const LIECHTENSTEIN := 710966
 const TYRRHENIAN := 950120
+const RADAR_SITE := "radar_station_tier_1"
 
 var _failures: int = 0
 var _domain: GDScript
@@ -157,6 +159,8 @@ func _run() -> void:
 	_test_invariants()
 	_test_roma_port_with_airport()
 	await _test_build_factory_and_progress()
+	await _test_special_site_under_construction()
+	await _test_province_switch_refreshes_rows()
 	_test_landlocked_and_sea()
 	await _test_invest_reason_and_disabled_tooltips()
 	_test_milestone_no_auto_expire()
@@ -181,6 +185,11 @@ func _test_invariants() -> void:
 		_fail("Readability must not parse-time reference MapManager (breaks -s tests)")
 	else:
 		_pass("Readability avoids MapManager parse-time identifier")
+	var mount_src := _read("res://scripts/ui/ProvinceHudMount.gd")
+	if "sync_to_selected_province" not in mount_src or "selected_province_id" not in mount_src:
+		_fail("ProvinceHudMount does not poll MapRenderer.selected_province_id on province switch")
+	else:
+		_pass("ProvinceHudMount rebinds construction rows from live selected_province_id")
 	if _domain == null or _insight == null or _opening == null:
 		_fail("failed to load domain/insight/opening scripts")
 		return
@@ -309,6 +318,224 @@ func _test_build_factory_and_progress() -> void:
 	_erase(pid)
 
 
+func _row_blob(panel: Node) -> String:
+	if panel == null:
+		return ""
+	var parts: PackedStringArray = PackedStringArray()
+	for n in panel.find_children("*", "", true, false):
+		if n is Label:
+			parts.append((n as Label).text)
+		elif n is Button:
+			parts.append((n as Button).text)
+	return " ".join(parts)
+
+
+func _assert_disabled_action_hit_tooltips(origin: Node) -> void:
+	var read_scr: GDScript = load("res://scripts/ui/ProvinceConstructionReadability.gd") as GDScript
+	if read_scr == null:
+		_fail("Readability missing for hit-tooltip check")
+		return
+	var found := 0
+	var miss := 0
+	for n in origin.find_children("*", "Button", true, false):
+		var btn := n as Button
+		if btn == null or not btn.disabled:
+			continue
+		var t := str(btn.text)
+		if not ("Build" in t or "Busy" in t or "Invest" in t or "Upgrade" in t or "Queued" in t):
+			continue
+		found += 1
+		var hit_from: Control = btn
+		var parent := btn.get_parent()
+		if parent is Control:
+			hit_from = parent as Control
+		var tip := str(read_scr.call("mouse_hit_tooltip_text", hit_from)).strip_edges()
+		if tip.is_empty():
+			tip = str(btn.tooltip_text).strip_edges()
+		if tip.is_empty() or btn.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+			miss += 1
+			_fail("disabled '%s' mouse-hit tooltip empty (filter=%d tip='%s')" % [
+				t, int(btn.mouse_filter), tip
+			])
+	if found == 0:
+		_fail("no disabled Build/Busy/Invest/Upgrade buttons to hit-test")
+	elif miss == 0:
+		_pass("disabled Build/Busy/Invest/Upgrade mouse-hit target has tooltip")
+
+
+func _test_special_site_under_construction() -> void:
+	if _domain == null:
+		return
+	var tag := "ITA"
+	var p := _make_province()
+	if p == null:
+		_fail("could not instantiate Roma for radar UC")
+		return
+	_fill_land(p, ROMA, "Roma", tag, "coastal_land")
+	p.set("infrastructure", 7)
+	p.set("development_level", 4)
+	_inject(p)
+	var lm := _autoload("LeaderManager")
+	var prev := ""
+	if lm != null:
+		prev = str(lm.get("player_country_tag"))
+		lm.set("player_country_tag", tag)
+	var gd := _autoload("GameData")
+	if gd != null and gd.has_method("add_mandate"):
+		gd.call("add_mandate", tag, 80, "test_radar_build")
+	var idm := _autoload("InfrastructureDevelopmentManager")
+	if idm != null and idm.has_method("cancel_project"):
+		idm.call("cancel_project", ROMA, "test_reset")
+	var status := {
+		"active": true,
+		"axis": "special_site",
+		"progress": 8,
+		"eta_days": 22,
+		"special_site_id": RADAR_SITE,
+		"site_id": RADAR_SITE,
+		"building": RADAR_SITE,
+		"modifiers": {"special_site_id": RADAR_SITE},
+	}
+	var rows: Array = _domain.call("build_rows", p, tag, status)
+	var uc := false
+	var busy_n := 0
+	var uc_label := ""
+	for row in rows:
+		if not (row is Dictionary):
+			continue
+		var d: Dictionary = row
+		if bool(d.get("under_construction", false)) and str(d.get("kind", "")) == "special_site":
+			uc = true
+			uc_label = str(d.get("label", ""))
+		if str(d.get("button_text", "")) == "Busy":
+			busy_n += 1
+	if not uc or "Early Warning" not in uc_label:
+		_fail("radar queue missing Under Construction row (uc=%s label='%s')" % [uc, uc_label])
+	else:
+		_pass("Early Warning Radar queue has Under Construction row")
+	if busy_n < 4:
+		_fail("radar queue did not Busy the 4 core slots (busy=%d)" % busy_n)
+	else:
+		_pass("radar queue marks core slots Busy")
+	var start_row := {"kind": "special_site", "site_id": RADAR_SITE, "cost_mandate": 40}
+	var res: Dictionary = _domain.call("start_row", p, start_row, tag)
+	var panel_scr: GDScript = load("res://scripts/ui/ProvinceConstructionPanel.gd") as GDScript
+	if panel_scr != null:
+		var panel: Control = panel_scr.new()
+		root.add_child(panel)
+		await process_frame
+		if not bool(res.get("ok", false)) and idm != null and idm.has_method("start_special_site_project"):
+			idm.call("start_special_site_project", ROMA, RADAR_SITE, tag)
+		panel.call("bind_province", ROMA)
+		await process_frame
+		await process_frame
+		var bar := panel.find_child("UnderConstructionBar", true, false)
+		var eta := panel.find_child("UnderConstructionEta", true, false) as Label
+		var blob := _row_blob(panel)
+		if bar == null or eta == null or "Under Construction" not in blob:
+			_fail("Special Site build missing Under Construction bar/ETA (ok=%s blob=%s)" % [
+				str(res.get("ok", false)), blob.substr(0, 180)
+			])
+		else:
+			_pass("Special Site Under Construction bar + ETA row")
+		panel.queue_free()
+	if idm != null and idm.has_method("cancel_project"):
+		idm.call("cancel_project", ROMA, "test_cleanup")
+	if lm != null:
+		lm.set("player_country_tag", prev)
+	_erase(ROMA)
+
+
+func _test_province_switch_refreshes_rows() -> void:
+	if _domain == null:
+		return
+	var tag := "ITA"
+	var roma := _make_province()
+	var vit := _make_province()
+	if roma == null or vit == null:
+		_fail("could not instantiate Roma/Viterbo")
+		return
+	_fill_land(roma, ROMA, "Roma", tag, "coastal_land")
+	roma.set("infrastructure", 7)
+	roma.set("development_level", 4)
+	var air := _airfield_t3(ROMA)
+	if air != null and "special_sites" in roma:
+		var sites: Array = roma.get("special_sites")
+		sites.append(air)
+		roma.set("special_sites", sites)
+	_inject(roma)
+	_fill_land(vit, VITERBO, "Viterbo", tag, "coastal_land")
+	vit.set("infrastructure", 4)
+	vit.set("development_level", 2)
+	vit.set("factories", 3)
+	_inject(vit)
+	var lm := _autoload("LeaderManager")
+	var prev := ""
+	if lm != null:
+		prev = str(lm.get("player_country_tag"))
+		lm.set("player_country_tag", tag)
+	var idm := _autoload("InfrastructureDevelopmentManager")
+	if idm != null and idm.has_method("cancel_project"):
+		idm.call("cancel_project", ROMA, "test_reset")
+		idm.call("cancel_project", VITERBO, "test_reset")
+	var panel_scr: GDScript = load("res://scripts/ui/ProvinceConstructionPanel.gd") as GDScript
+	if panel_scr == null:
+		_fail("ProvinceConstructionPanel missing")
+		return
+	var panel: Control = panel_scr.new()
+	panel.name = "ProvinceConstruction"
+	root.add_child(panel)
+	await process_frame
+	panel.call("bind_province", ROMA)
+	await process_frame
+	var roma_blob := _row_blob(panel)
+	if "Lv.7" not in roma_blob:
+		_fail("Roma construction rows missing Lv.7 (%s)" % roma_blob.substr(0, 160))
+	else:
+		_pass("Roma construction rows show Lv.7")
+	panel.call("bind_province", VITERBO)
+	await process_frame
+	var vit_blob := _row_blob(panel)
+	if "Lv.7" in vit_blob or "Airfield · T3" in vit_blob or "T3" in vit_blob:
+		_fail("Viterbo still shows Roma construction rows (%s)" % vit_blob.substr(0, 200))
+	elif "Lv.4" not in vit_blob:
+		_fail("Viterbo construction rows missing Lv.4 (%s)" % vit_blob.substr(0, 160))
+	else:
+		_pass("province switch Roma→Viterbo rebuilds construction rows")
+	var dummy_scr := GDScript.new()
+	dummy_scr.source_code = "extends Node\nvar selected_province_id: int = -1\n"
+	if dummy_scr.reload() == OK:
+		var mr: Node = dummy_scr.new()
+		mr.name = "MapRenderer"
+		mr.add_to_group("map_renderer")
+		root.add_child(mr)
+		var mount_scr: GDScript = load("res://scripts/ui/ProvinceHudMount.gd") as GDScript
+		if mount_scr != null:
+			var mount: Node = mount_scr.new()
+			root.add_child(mount)
+			await process_frame
+			mr.set("selected_province_id", ROMA)
+			if mount.has_method("sync_to_selected_province"):
+				mount.call("sync_to_selected_province")
+			await process_frame
+			mr.set("selected_province_id", VITERBO)
+			if mount.has_method("sync_to_selected_province"):
+				mount.call("sync_to_selected_province")
+			await process_frame
+			var synced := _row_blob(panel)
+			if "Lv.7" in synced or "T3" in synced:
+				_fail("HudMount sync left Roma rows on Viterbo (%s)" % synced.substr(0, 200))
+			else:
+				_pass("HudMount sync_to_selected_province rebinds Viterbo rows")
+			mount.queue_free()
+		mr.queue_free()
+	panel.queue_free()
+	if lm != null:
+		lm.set("player_country_tag", prev)
+	_erase(ROMA)
+	_erase(VITERBO)
+
+
 func _test_landlocked_and_sea() -> void:
 	if _domain == null:
 		return
@@ -428,6 +655,7 @@ func _test_invest_reason_and_disabled_tooltips() -> void:
 			_fail("disabled Invest/Upgrade/Build missing wrapper hover tooltip")
 		else:
 			_pass("disabled buttons expose hover tooltip via wrapper")
+		_assert_disabled_action_hit_tooltips(panel)
 		panel.queue_free()
 	if lm != null:
 		lm.set("player_country_tag", prev)
@@ -471,6 +699,10 @@ func _test_milestone_no_auto_expire() -> void:
 		_fail("LeaderEventUI missing zero auto-expire toast path")
 	else:
 		_pass("milestone toasts skip auto-expire timer")
+	if "MILESTONE_STRIP_OFFSET_TOP" not in src or "offset_top = 52.0" in src:
+		_fail("War Goal Ready strip still uses offset_top 52.0 (clips under top bar)")
+	else:
+		_pass("War Goal Ready strip offset_top is below the top bar")
 	leui.call("clear_persistent_alerts")
 
 

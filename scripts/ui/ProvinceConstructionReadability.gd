@@ -33,9 +33,12 @@ static func polish_in_tree(tree: SceneTree) -> void:
 		if n != container:
 			polish_container(n)
 	_polish_invest_unaffordable(tree.root)
+	_polish_disabled_action_buttons(tree.root)
 
 
 static func polish_for_province(tree: SceneTree, province_id: int) -> void:
+	if last_province_id != province_id:
+		_injected_sig = ""
 	last_province_id = province_id
 	polish_in_tree(tree)
 
@@ -54,10 +57,15 @@ static func _domain_script() -> GDScript:
 
 
 static func wrap_disabled_button(btn: Button, reason: String) -> Control:
-	var host := Control.new()
+	var why := reason.strip_edges()
+	if why.is_empty():
+		why = "Unavailable"
+	var host := MarginContainer.new()
 	host.name = DISABLED_HOST
-	host.mouse_filter = Control.MOUSE_FILTER_STOP
-	host.tooltip_text = reason
+	# Host must not steal the hit: Godot 4 disabled Buttons keep STOP and are the
+	# tooltip target. IGNORE on the host lets _gui_find_control land on the Button.
+	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	host.tooltip_text = why
 	host.focus_mode = Control.FOCUS_NONE
 	host.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	host.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -66,11 +74,46 @@ static func wrap_disabled_button(btn: Button, reason: String) -> Control:
 		min_sz.x = 88.0
 	if min_sz.y < 1.0:
 		min_sz.y = 26.0
-	host.custom_minimum_size = min_sz
-	btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	btn.custom_minimum_size = min_sz
+	btn.tooltip_text = why
+	btn.disabled = true
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.focus_mode = Control.FOCUS_NONE
 	host.add_child(btn)
 	return host
+
+
+static func mouse_hit_tooltip_text(from: Control) -> String:
+	if from == null:
+		return ""
+	var hit := _topmost_stop_control(from)
+	if hit == null:
+		hit = from
+	return str(hit.tooltip_text).strip_edges()
+
+
+static func _topmost_stop_control(n: Control) -> Control:
+	if n == null:
+		return null
+	var kids := n.get_children()
+	var i := kids.size() - 1
+	while i >= 0:
+		var child := kids[i] as Control
+		i -= 1
+		if child == null or not child.visible:
+			continue
+		if child.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+			var nested := _topmost_stop_control(child)
+			if nested != null:
+				return nested
+			continue
+		var deeper := _topmost_stop_control(child)
+		if deeper != null:
+			return deeper
+		return child
+	if n.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+		return null
+	return n
 
 
 static func _polish_invest_unaffordable(origin: Node) -> void:
@@ -96,6 +139,57 @@ static func _polish_invest_unaffordable(origin: Node) -> void:
 	_ensure_disabled_wrap(btn, tip)
 
 
+static func _polish_disabled_action_buttons(origin: Node) -> void:
+	if origin == null:
+		return
+	var roots: Array[Node] = []
+	var info := origin.find_child("InfoPanel", true, false)
+	if info != null:
+		roots.append(info)
+	var cons := origin.find_child("ProvinceConstruction", true, false)
+	if cons != null and cons != info:
+		roots.append(cons)
+	var sites := origin.find_child(CONTAINER_NAME, true, false)
+	if sites != null:
+		roots.append(sites)
+	for r in roots:
+		_wrap_disabled_actions_in(r)
+
+
+static func _wrap_disabled_actions_in(n: Node) -> void:
+	if n == null:
+		return
+	if n is Button:
+		var b := n as Button
+		if not b.disabled:
+			return
+		var t := str(b.text)
+		if not (
+			"Build" in t
+			or "Busy" in t
+			or "Invest" in t
+			or "Upgrade" in t
+			or "Queued" in t
+		):
+			return
+		var reason := str(b.tooltip_text).strip_edges()
+		if reason.is_empty():
+			var p := b.get_parent()
+			if p != null:
+				var why := p.find_child("UnaffordableReason", true, false) as Label
+				if why != null:
+					reason = str(why.text).strip_edges()
+				if reason.is_empty():
+					reason = str(p.get("tooltip_text")).strip_edges()
+		if reason.is_empty():
+			reason = "Unavailable"
+		b.tooltip_text = reason
+		_ensure_disabled_wrap(b, reason)
+		return
+	for child in n.get_children():
+		_wrap_disabled_actions_in(child)
+
+
 static func _ensure_disabled_wrap(btn: Button, reason: String) -> void:
 	if btn == null or not btn.disabled:
 		return
@@ -103,9 +197,14 @@ static func _ensure_disabled_wrap(btn: Button, reason: String) -> void:
 	if parent == null:
 		return
 	if str(parent.name) == DISABLED_HOST and parent is Control:
-		(parent as Control).tooltip_text = reason
-		(parent as Control).mouse_filter = Control.MOUSE_FILTER_STOP
-		btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var why := reason.strip_edges()
+		if why.is_empty():
+			why = "Unavailable"
+		(parent as Control).tooltip_text = why
+		(parent as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.tooltip_text = why
+		btn.disabled = true
+		btn.mouse_filter = Control.MOUSE_FILTER_STOP
 		return
 	var idx := btn.get_index()
 	parent.remove_child(btn)
