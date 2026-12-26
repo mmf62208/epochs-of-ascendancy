@@ -653,17 +653,20 @@ static func clamp_tooltip_rect(
 ## Tooltip PopupPanel is itself a Window/Viewport. Its get_mouse_position()
 ## is (0, 0) while the cursor is still over the owner control, which used to
 ## pin every hover tip to the top-left speed bar.
+## Prefer the tooltip's parent Window (DesignPickerPopup, etc.) so placement
+## stays in that window's coordinates — walking to the outermost embedder
+## hid picker/subwindow tips behind the modal or at the speed bar.
 static func tooltip_embedder_viewport(node: Node) -> Viewport:
 	if node == null:
 		return null
-	# Tooltip PopupPanels are Windows. Their local mouse is always (0, 0).
-	# Prefer the embedding / main viewport. Use has_method: PopupPanel may not
-	# bind Window.get_embedder() in GDScript even though it extends Window.
 	if node is Window:
 		var win := node as Window
+		var parent_n := win.get_parent()
+		if parent_n is Viewport and parent_n != win:
+			return parent_n as Viewport
 		if win.has_method("get_embedder"):
 			var emb: Variant = win.call("get_embedder")
-			if emb is Viewport and emb != null:
+			if emb is Viewport and emb != null and emb != win:
 				return emb as Viewport
 		var tree := win.get_tree()
 		if tree != null and tree.root != null and tree.root != win:
@@ -682,19 +685,36 @@ static func is_tooltip_popup(node: Node) -> bool:
 
 
 static func tooltip_hovered_control(pop: Node) -> Control:
-	var hovered: Control = null
-	var vp := tooltip_embedder_viewport(pop)
-	if vp is Window:
-		hovered = (vp as Window).gui_get_hovered_control()
 	var tree := pop.get_tree() if pop != null else null
-	if hovered == null and tree != null and tree.root != null:
-		hovered = tree.root.gui_get_hovered_control()
-	var walk: Node = hovered
-	while walk != null:
-		if walk == pop or is_tooltip_popup(walk):
-			return null
-		walk = walk.get_parent()
-	return hovered
+	var seen: Dictionary = {}
+	var viewports: Array[Viewport] = []
+	var place := tooltip_embedder_viewport(pop)
+	if place != null:
+		viewports.append(place)
+	if tree != null and tree.root != null:
+		viewports.append(tree.root)
+		for child in tree.root.get_children():
+			if child is Window and (child as Window).visible and child != pop and not is_tooltip_popup(child):
+				viewports.append(child as Viewport)
+	for vp in viewports:
+		if vp == null or seen.has(vp):
+			continue
+		seen[vp] = true
+		if not (vp is Window):
+			continue
+		var hovered: Control = (vp as Window).gui_get_hovered_control()
+		if hovered == null:
+			continue
+		var walk: Node = hovered
+		var skip := false
+		while walk != null:
+			if walk == pop or is_tooltip_popup(walk):
+				skip = true
+				break
+			walk = walk.get_parent()
+		if not skip:
+			return hovered
+	return null
 
 
 static func tooltip_mouse_in_embedder(pop: Node) -> Vector2:
@@ -727,12 +747,25 @@ static func tooltip_mouse_in_embedder(pop: Node) -> Vector2:
 	return Vector2.ZERO
 
 
+static func tooltip_rect_in_place_space(pop: Node, hovered: Control) -> Rect2:
+	if hovered == null:
+		return Rect2()
+	var r := hovered.get_global_rect()
+	if r.size.x < 1.0 or r.size.y < 1.0:
+		return Rect2()
+	var owner_vp := hovered.get_viewport()
+	var place_vp := tooltip_embedder_viewport(pop)
+	if owner_vp is Window and place_vp is Window and owner_vp != place_vp:
+		r.position += Vector2((owner_vp as Window).position)
+	return r
+
+
 static func resolve_tooltip_anchor(pop: PopupPanel, explicit: Rect2 = Rect2()) -> Rect2:
 	if explicit.size != Vector2.ZERO or explicit.position != Vector2.ZERO:
 		return explicit
 	var hovered := tooltip_hovered_control(pop)
 	if hovered != null:
-		var r := hovered.get_global_rect()
+		var r := tooltip_rect_in_place_space(pop, hovered)
 		if r.size.x >= 1.0 and r.size.y >= 1.0:
 			return r
 	var mouse := tooltip_mouse_in_embedder(pop)

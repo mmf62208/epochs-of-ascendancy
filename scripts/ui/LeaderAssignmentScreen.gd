@@ -169,6 +169,89 @@ func _fit_to_viewport() -> void:
 		_pass_title_bar_chrome(title_bar)
 	_fitting_viewport = false
 	_layout_leader_columns()
+	_clamp_panel_inside_viewport()
+
+
+func _constrain_detail_wrap_width() -> void:
+	var scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll"
+	) as ScrollContainer
+	if scroll != null:
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.clip_contents = true
+		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vbox := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"
+	) as Control
+	if vbox != null:
+		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		vbox.custom_minimum_size.x = 0.0
+		vbox.clip_contents = true
+	if detail_label != null:
+		_fit_wrap_label(detail_label)
+	if _inline_assign_button != null and is_instance_valid(_inline_assign_button):
+		_inline_assign_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_inline_assign_button.custom_minimum_size.x = 0.0
+	if _detail_traits_box != null:
+		_detail_traits_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_detail_traits_box.custom_minimum_size.x = 0.0
+		_walk_fit_wrap(_detail_traits_box)
+	if detail_panel != null:
+		detail_panel.clip_contents = true
+		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+func _walk_fit_wrap(n: Node) -> void:
+	if n == null:
+		return
+	if n is Label:
+		_fit_wrap_label(n as Label)
+	elif n is Button:
+		var b := n as Button
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if b.custom_minimum_size.x > 0.0:
+			b.custom_minimum_size.x = 0.0
+	elif n is Control:
+		var c := n as Control
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.clip_contents = true
+	for child in n.get_children():
+		_walk_fit_wrap(child)
+
+
+func _clamp_panel_inside_viewport() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vis := vp.get_visible_rect()
+	if vis.size.x < 8.0 or vis.size.y < 8.0:
+		return
+	clip_contents = true
+	var r := get_global_rect()
+	var max_w: float = maxf(min_panel_size.x, vis.end.x - 8.0 - r.position.x)
+	var max_h: float = maxf(min_panel_size.y, vis.end.y - 8.0 - r.position.y)
+	var next := size
+	if next.x > max_w:
+		next.x = max_w
+	if next.y > max_h:
+		next.y = max_h
+	if next != size:
+		size = next
+	if global_position.x + size.x > vis.end.x - 8.0:
+		global_position.x = maxf(vis.position.x + 8.0, vis.end.x - 8.0 - size.x)
+	if global_position.x < vis.position.x + 8.0:
+		global_position.x = vis.position.x + 8.0
+
+
+func _fit_wrap_label(lab: Label) -> void:
+	if lab == null:
+		return
+	lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lab.clip_text = false
+	## 1px min-x is the Godot autowrap trick: wrap to the parent allocation
+	## instead of reporting the unwrapped string as combined_minimum_size.
+	lab.custom_minimum_size.x = 1.0
 
 
 func _pin_inner_full_rect() -> void:
@@ -302,23 +385,30 @@ func _layout_leader_columns() -> void:
 		title_label.clip_text = false
 		title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if total_leaders_label != null:
-		total_leaders_label.clip_text = false
+		total_leaders_label.clip_text = true
 		total_leaders_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if available_leaders_label != null:
-		available_leaders_label.clip_text = false
+		available_leaders_label.clip_text = true
+		available_leaders_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if injured_leaders_label != null:
-		injured_leaders_label.clip_text = false
+		injured_leaders_label.clip_text = true
 	if captured_leaders_label != null:
-		captured_leaders_label.clip_text = false
+		captured_leaders_label.clip_text = true
 	var summary := get_node_or_null("MarginContainer/VBoxContainer/TopSummaryBar") as Control
 	if summary != null:
 		summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		summary.clip_contents = false
+		summary.clip_contents = true
+	var main_area := get_node_or_null("MarginContainer/VBoxContainer/MainArea") as Control
+	if main_area != null:
+		main_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		main_area.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		main_area.clip_contents = true
 	var lists := get_node_or_null("MarginContainer/VBoxContainer/MainArea/ListsColumn") as Control
 	if lists != null:
 		lists.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lists.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		lists.clip_contents = false
+		lists.size_flags_stretch_ratio = 2.0
+		lists.clip_contents = true
 	var leaders_col := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn"
 	) as Control
@@ -374,17 +464,28 @@ func _layout_leader_columns() -> void:
 		nat_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if national_positions_container != null:
 		national_positions_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		national_positions_container.clip_contents = false
+		national_positions_container.clip_contents = true
 	if detail_panel != null:
-		detail_panel.custom_minimum_size = Vector2(200, 0)
+		detail_panel.custom_minimum_size = Vector2(220, 0)
 		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		detail_panel.size_flags_stretch_ratio = 1.0
 		detail_panel.clip_contents = true
+	var detail_vbox := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"
+	) as Control
+	if detail_vbox != null:
+		detail_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_vbox.clip_contents = true
+	if _detail_traits_box != null:
+		_detail_traits_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if detail_label != null:
 		detail_label.clip_text = false
 		detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		detail_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		detail_label.custom_minimum_size.x = 1.0
+	_constrain_detail_wrap_width()
+	_clamp_panel_inside_viewport()
 
 
 func _on_close_pressed() -> void:
@@ -491,8 +592,10 @@ func _setup_national_spirits_button() -> void:
 	_national_spirits_button = Button.new()
 	_national_spirits_button.text = "National Spirits"
 	_national_spirits_button.clip_text = false
+	_national_spirits_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_national_spirits_button.custom_minimum_size = Vector2(132, 0)
 	_national_spirits_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_national_spirits_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_national_spirits_button.tooltip_text = "View national spirits and temporary modifiers."
 	RetrowaveTheme.style_secondary_button(_national_spirits_button)
 	_national_spirits_button.pressed.connect(_on_national_spirits_pressed)
@@ -1009,22 +1112,34 @@ func _show_role_preview(leader_id: String) -> void:
 		lines.append("")
 		lines.append("Cannot assign: %s" % str(check.get("reason", "ineligible")))
 	detail_label.text = "\n".join(lines)
+	_fit_wrap_label(detail_label)
 	_populate_trait_detail(LeaderManager.get_leader_summary(_selected_leader_id))
 	if not bool(check.get("can_assign", false)):
+		_constrain_detail_wrap_width()
+		_clamp_panel_inside_viewport()
 		return
-	var host := _detail_traits_box
-	if host == null and detail_label != null:
-		host = detail_label.get_parent() as VBoxContainer
+	var host := detail_label.get_parent() as VBoxContainer
 	if host == null:
+		host = _detail_traits_box
+	if host == null:
+		_constrain_detail_wrap_width()
+		_clamp_panel_inside_viewport()
 		return
 	_inline_assign_button = Button.new()
 	_inline_assign_button.name = "InlineAssignButton"
-	_inline_assign_button.text = "Assign to %s" % role
+	_inline_assign_button.text = "Assign Role"
+	_inline_assign_button.tooltip_text = "Assign %s to %s" % [leader.name, role]
 	_inline_assign_button.clip_text = false
 	_inline_assign_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	_inline_assign_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inline_assign_button.custom_minimum_size = Vector2(0, 28)
 	RetrowaveTheme.style_primary_button(_inline_assign_button)
 	_inline_assign_button.pressed.connect(_assign_inline_selection)
 	host.add_child(_inline_assign_button)
+	if detail_label.get_parent() == host:
+		host.move_child(_inline_assign_button, detail_label.get_index() + 1)
+	_constrain_detail_wrap_width()
+	_clamp_panel_inside_viewport()
 
 
 func _assign_inline_selection() -> void:
@@ -1195,6 +1310,8 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	var hbox := HBoxContainer.new()
 	hbox.set_meta("leader_id", str(summary.get("leader_id", "")))
 	hbox.custom_minimum_size = Vector2(0, ROW_HEIGHT)
+	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.clip_contents = true
 	hbox.add_theme_constant_override("separation", 4)
 	if str(summary.get("leader_id", "")) == _selected_leader_id and not _selected_leader_id.is_empty():
 		hbox.modulate = Color(0.85, 1.08, 1.16)
@@ -1227,6 +1344,7 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	name_btn.custom_minimum_size = Vector2(100, 0)
 	name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_btn.clip_text = true
+	name_btn.tooltip_text = _leader_row_tooltip(summary)
 	_style_leader_name_button(name_btn)
 	name_btn.pressed.connect(_on_leader_name_pressed.bind(summary))
 	hbox.add_child(name_btn)
@@ -1243,11 +1361,11 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 				int(summary.get("logistics_skill", 0)),
 				int(summary.get("planning_skill", 0)),
 			],
-			120,
+			96,
 			true,
 		)
 	)
-	hbox.add_child(_row_label(_format_traits_row(summary), 110, true))
+	hbox.add_child(_row_label(_format_traits_row(summary), 88, true))
 
 	var xp_label := Label.new()
 	xp_label.text = str(int(summary.get("experience", 0)))
@@ -1262,19 +1380,36 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	hbox.add_child(spacer)
 
 	var assign_btn := Button.new()
+	assign_btn.name = "RowAssignButton"
 	assign_btn.text = "Assign"
 	assign_btn.clip_text = false
-	assign_btn.custom_minimum_size = Vector2(64, 0)
+	assign_btn.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	assign_btn.custom_minimum_size = Vector2(72, 0)
+	assign_btn.add_theme_font_size_override("font_size", 13)
 	RetrowaveTheme.style_primary_button(assign_btn)
 	var is_assigned := not str(summary.get("assigned_army_id", "")).is_empty()
 	var is_national := _format_leader_status(summary) == "National"
-	assign_btn.disabled = is_assigned or is_national
+	var slot_active := not _selected_position_key.is_empty()
 	assign_btn.visible = not is_national
-	if is_assigned:
-		assign_btn.text = "Assigned"
 	if is_national:
 		assign_btn.text = "National"
 		assign_btn.tooltip_text = "This leader already holds a national post and cannot be assigned to a formation."
+		assign_btn.disabled = true
+	elif slot_active:
+		assign_btn.text = "Assign Role"
+		assign_btn.custom_minimum_size = Vector2(96, 0)
+		assign_btn.tooltip_text = "Assign %s to %s" % [
+			str(summary.get("name", "leader")),
+			_position_display_name(_selected_position_key),
+		]
+		assign_btn.disabled = not _leader_summary_eligible_for_position(summary, _selected_position_key)
+	else:
+		assign_btn.disabled = is_assigned
+		if is_assigned:
+			assign_btn.text = "Assigned"
+			assign_btn.tooltip_text = "This leader already commands a formation."
+		else:
+			assign_btn.tooltip_text = "Assign %s to a formation." % str(summary.get("name", "leader"))
 	assign_btn.pressed.connect(_on_assign_pressed.bind(summary))
 	hbox.add_child(assign_btn)
 
@@ -1477,6 +1612,8 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 			continue
 		var row := entry as Dictionary
 		var trait_row := VBoxContainer.new()
+		trait_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		trait_row.clip_contents = true
 		trait_row.add_theme_constant_override("separation", 2)
 
 		var title := Label.new()
@@ -1485,30 +1622,36 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 		var roman: String = str(row.get("roman", ""))
 		title.text = "%s %s (%d/%d)" % [row.get("name", ""), roman, level, max_level]
 		RetrowaveTheme.style_column_header(title)
+		_fit_wrap_label(title)
 		trait_row.add_child(title)
 
 		var desc := str(row.get("description", ""))
 		var effects_text := str(row.get("effects_text", ""))
 		if not desc.is_empty() or not effects_text.is_empty():
 			var body := Label.new()
-			body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			body.text = desc
 			if not effects_text.is_empty():
 				body.text += "\n" + effects_text if not desc.is_empty() else effects_text
 			RetrowaveTheme.style_body_label(body)
+			_fit_wrap_label(body)
 			trait_row.add_child(body)
 
 		if bool(row.get("can_level_up", false)):
 			var cost := int(row.get("level_up_cost", 0))
-			var lvl_hbox := HBoxContainer.new()
-			lvl_hbox.add_theme_constant_override("separation", 10)
+			var lvl_box := VBoxContainer.new()
+			lvl_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lvl_box.clip_contents = true
+			lvl_box.add_theme_constant_override("separation", 4)
 			var level_btn := Button.new()
-			level_btn.text = "Level Up (%d XP)" % cost
+			level_btn.text = "Level Up"
+			level_btn.clip_text = false
+			level_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			level_btn.custom_minimum_size = Vector2(0, 28)
 			RetrowaveTheme.style_primary_button(level_btn)
 			level_btn.disabled = leader_xp < cost
 			var trait_id: String = str(row.get("id", ""))
 			level_btn.pressed.connect(_on_level_trait_pressed.bind(trait_id))
-			lvl_hbox.add_child(level_btn)
+			lvl_box.add_child(level_btn)
 			var xp_lbl := Label.new()
 			var need := maxi(cost - leader_xp, 0)
 			if need > 0:
@@ -1516,17 +1659,20 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 			else:
 				xp_lbl.text = "XP: %d / %d — Ready" % [leader_xp, cost]
 			RetrowaveTheme.style_body_label(xp_lbl)
+			_fit_wrap_label(xp_lbl)
 			xp_lbl.add_theme_color_override("font_color", RetrowaveTheme.SUCCESS if need == 0 else RetrowaveTheme.TEXT_DIM)
-			lvl_hbox.add_child(xp_lbl)
-			trait_row.add_child(lvl_hbox)
+			lvl_box.add_child(xp_lbl)
+			trait_row.add_child(lvl_box)
 		elif level >= max_level:
 			var cap_lbl := Label.new()
 			cap_lbl.text = "MAX LEVEL (%d/%d)  ·  Leader XP: %d" % [level, max_level, leader_xp]
 			RetrowaveTheme.style_body_label(cap_lbl)
+			_fit_wrap_label(cap_lbl)
 			cap_lbl.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 			trait_row.add_child(cap_lbl)
 
 		_detail_traits_box.add_child(trait_row)
+	_constrain_detail_wrap_width()
 
 
 func _on_level_trait_pressed(trait_id: String) -> void:
@@ -1542,9 +1688,28 @@ func _on_level_trait_pressed(trait_id: String) -> void:
 		_on_details_pressed(leader_summary)
 
 
+func _leader_row_tooltip(summary: Dictionary) -> String:
+	var nm := str(summary.get("name", "Leader"))
+	var tname := str(summary.get("leader_type_name", summary.get("leader_type", ""))).capitalize()
+	var lines: PackedStringArray = [nm]
+	if not tname.is_empty():
+		lines.append(tname)
+	lines.append(_format_leader_status(summary))
+	if not _selected_position_key.is_empty():
+		lines.append("Eligible for %s — Assign Role to post in one click." % _position_display_name(_selected_position_key))
+	else:
+		lines.append("Click Assign to pick a formation, or Details for the character sheet.")
+	return "\n".join(lines)
+
+
 func _on_assign_pressed(summary: Dictionary) -> void:
 	var leader_id: String = str(summary.get("leader_id", ""))
 	if leader_id.is_empty():
+		return
+	if not _selected_position_key.is_empty():
+		_selected_leader_id = leader_id
+		_show_role_preview(leader_id)
+		_assign_inline_selection()
 		return
 
 	var picker_scene: PackedScene = load("res://scenes/ui/FormationPickerPopup.tscn")

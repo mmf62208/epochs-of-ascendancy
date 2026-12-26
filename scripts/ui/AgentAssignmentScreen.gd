@@ -125,6 +125,8 @@ const AGENT_PORTRAIT_USER_DIR := "user://agent_portraits"
 func _ready() -> void:
 	add_to_group("agent_screen")
 	drag_handle = $TitleBar
+	## Narrower than this clips Recruit Agent / All Categories at 1280×800.
+	min_panel_size = Vector2(980, 520)
 	super._ready()
 	z_index = 80
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -148,6 +150,15 @@ func _ready() -> void:
 		resized.connect(_on_panel_resized)
 	recruit_button.pressed.connect(_on_recruit_pressed)
 	recruit_button.tooltip_text = "Hire a new operative into your intelligence service."
+	recruit_button.clip_text = false
+	recruit_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	recruit_button.custom_minimum_size = Vector2(132, 28)
+	recruit_button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	if mission_category_filter != null:
+		mission_category_filter.clip_text = false
+		mission_category_filter.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		mission_category_filter.custom_minimum_size = Vector2(148, 28)
+		mission_category_filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if assign_mission_button != null:
 		assign_mission_button.visible = false
 		assign_mission_button.disabled = true
@@ -159,6 +170,7 @@ func _ready() -> void:
 	if vp != null and not vp.size_changed.is_connected(_on_viewport_size_changed):
 		vp.size_changed.connect(_on_viewport_size_changed)
 	_center_on_viewport()
+	_harden_header_fit()
 	refresh_screen()
 	call_deferred("_center_on_viewport")
 
@@ -284,7 +296,34 @@ func _on_viewport_size_changed() -> void:
 func _on_panel_resized() -> void:
 	_raise_title_chrome()
 	_layout_lists_column()
+	_harden_header_fit()
 	call_deferred("_relayout_agent_detail_wrap")
+
+
+func _harden_header_fit() -> void:
+	if recruit_button != null:
+		recruit_button.clip_text = false
+		recruit_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		recruit_button.custom_minimum_size = Vector2(132, 28)
+	if close_button != null:
+		close_button.clip_text = false
+		close_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		close_button.custom_minimum_size = Vector2(72, 28)
+	if mission_category_filter != null:
+		mission_category_filter.clip_text = false
+		mission_category_filter.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		mission_category_filter.custom_minimum_size = Vector2(148, 28)
+	if total_agents_label != null:
+		total_agents_label.clip_text = true
+	if available_agents_label != null:
+		available_agents_label.clip_text = true
+	if on_mission_label != null:
+		on_mission_label.clip_text = true
+	if compromised_label != null:
+		compromised_label.clip_text = true
+	if inactive_label != null:
+		inactive_label.clip_text = true
+	clip_contents = true
 
 
 func _notification(what: int) -> void:
@@ -328,6 +367,7 @@ func _center_on_viewport() -> void:
 	global_position = Vector2(x, y)
 	clip_contents = true
 	_raise_title_chrome()
+	_harden_header_fit()
 	_fitting_viewport = false
 
 

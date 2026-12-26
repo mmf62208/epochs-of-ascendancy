@@ -1058,6 +1058,7 @@ func _update_summary_hint(catalog: Dictionary) -> void:
 		else:
 			summary = "Search «%s» · %d shown · %s" % [needle, _visible_design_count, domain_label]
 	lock_hint_label.text = summary
+	lock_hint_label.tooltip_text = summary
 	_apply_lock_hint_visibility()
 	if not needle.is_empty() and _visible_design_count == 0:
 		lock_hint_label.add_theme_color_override("font_color", RetrowaveTheme.MAGENTA)

@@ -116,6 +116,8 @@ func _test_source_needles() -> void:
 		_fail("RetrowaveTheme missing embedder tooltip placement")
 	elif "get_mouse_position()" in _slice_func(theme, "place_tooltip_popup"):
 		_fail("place_tooltip_popup still reads tooltip-window mouse")
+	elif "tooltip_rect_in_place_space" not in theme:
+		_fail("tooltip Window/subwindow coord conversion missing")
 	else:
 		_pass("global tooltip placement uses embedder viewport")
 	if "LeaderPickerPopup.open_picker" in lead:
@@ -124,16 +126,22 @@ func _test_source_needles() -> void:
 		_fail("LeaderAssignmentScreen missing inline slot selection")
 	elif 'assign_btn.visible = not is_national' not in lead:
 		_fail("National Assign hide needle missing")
+	elif "Assign Role" not in lead:
+		_fail("row Assign Role label missing")
+	elif "_selected_position_key.is_empty()" not in _slice_func(lead, "_on_assign_pressed"):
+		_fail("row Assign still always opens FormationPicker")
 	else:
-		_pass("Leader Assignment is inline; National Assign still hidden")
+		_pass("Leader Assignment is inline; National Assign still hidden; row Assign Role wired")
 	if "_selected_target_tag = \"\"" not in _slice_func(agents, "_on_target_selected"):
 		_fail("Agents target click does not deselect")
 	elif "_update_feedback_hint" not in _slice_func(agents, "_on_target_selected"):
 		_fail("_on_target_selected dropped _update_feedback_hint")
 	elif "clip_text = false" not in agents:
 		_fail("Agents Close clip_text=false missing")
+	elif "min_panel_size = Vector2(980" not in agents:
+		_fail("Agents min_panel_size.x not raised to protect Recruit Agent")
 	else:
-		_pass("Agents target toggle + Close clip_text=false")
+		_pass("Agents target toggle + Close clip_text=false + min width")
 	if "PanelScroll.harden" not in drag or "PanelScroll.harden" not in spirits:
 		_fail("shared PanelScroll.harden not wired")
 	elif "PanelScroll.harden" not in mount:
@@ -226,6 +234,40 @@ func _rect_inside(r: Rect2, vp: Rect2) -> bool:
 		and r.position.x + r.size.x <= vp.position.x + vp.size.x + 0.01
 		and r.position.y + r.size.y <= vp.position.y + vp.size.y + 0.01
 	)
+
+
+func _rect_inside_outer(inner: Rect2, outer: Rect2) -> bool:
+	if inner.size.x < 1.0 or inner.size.y < 1.0:
+		return false
+	return (
+		inner.position.x + 0.5 >= outer.position.x
+		and inner.position.y + 0.5 >= outer.position.y
+		and inner.end.x <= outer.end.x + 1.5
+		and inner.end.y <= outer.end.y + 1.5
+	)
+
+
+func _rect_inside_x(inner: Rect2, outer: Rect2) -> bool:
+	if inner.size.x < 1.0 or inner.size.y < 1.0:
+		return false
+	return inner.position.x + 0.5 >= outer.position.x and inner.end.x <= outer.end.x + 1.5
+
+
+func _control_fits_panel(ctrl: Control, panel: Control) -> bool:
+	if ctrl == null or panel == null:
+		return false
+	var ir := ctrl.get_global_rect()
+	var pr := panel.get_global_rect()
+	if not _rect_inside_x(ir, pr):
+		return false
+	if _rect_inside_outer(ir, pr):
+		return true
+	var n: Node = ctrl
+	while n != null and n != panel:
+		if n is ScrollContainer:
+			return _rect_inside_outer((n as Control).get_global_rect(), pr)
+		n = n.get_parent()
+	return _rect_inside_outer(ir, pr)
 
 
 func _overlaps_speed_bar(r: Rect2) -> bool:
@@ -347,8 +389,11 @@ func _test_agents_panel() -> void:
 		_fail("Agents Close clip_text is true")
 		return
 	_agents.set("user_placed", true)
+	var min_sz := Vector2(980, 520)
+	if "min_panel_size" in _agents:
+		min_sz = _agents.get("min_panel_size") as Vector2
 	if _agents.has_method("_apply_live_size"):
-		_agents.call("_apply_live_size", Vector2(640, 520))
+		_agents.call("_apply_live_size", min_sz)
 	if _agents.has_method("_on_panel_resized"):
 		_agents.call("_on_panel_resized")
 	await _flush()
@@ -362,8 +407,32 @@ func _test_agents_panel() -> void:
 		)
 	elif close_btn.size.x < 40.0:
 		_fail("Agents Close width %.1f collapsed" % close_btn.size.x)
+	elif close_btn.clip_text:
+		_fail("Agents Close clip_text is true after min resize")
 	else:
 		_pass("Agents Close stays inside panel on resize (end.x=%.1f<=%.1f)" % [close_rect.end.x, panel_rect.end.x])
+	var recruit := _agents.find_child("RecruitButton", true, false) as Button
+	if recruit == null:
+		_fail("Recruit Agent button missing")
+	elif recruit.clip_text:
+		_fail("Recruit Agent clip_text is true")
+	elif not _rect_inside_outer(recruit.get_global_rect(), panel_rect):
+		_fail("Recruit Agent clipped outside Agents panel")
+	elif recruit.size.x + 0.5 < 80.0:
+		_fail("Recruit Agent width %.1f collapsed to Re" % recruit.size.x)
+	else:
+		_pass("Recruit Agent stays unclipped at Agents min width")
+	var cat := _agents.find_child("MissionCategoryFilter", true, false) as OptionButton
+	if cat == null:
+		_fail("All Categories filter missing")
+	elif cat.item_count > 0 and cat.get_item_text(0) != "All Categories":
+		_fail("Mission filter item 0 is '%s' not All Categories" % cat.get_item_text(0))
+	elif not _rect_inside_outer(cat.get_global_rect(), panel_rect):
+		_fail("All Categories clipped outside Agents panel")
+	elif cat.size.x + 0.5 < 120.0:
+		_fail("All Categories width %.1f collapsed to All Ca" % cat.size.x)
+	else:
+		_pass("All Categories stays unclipped at Agents min width")
 	var targets := _agents.get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn/TargetsList"
 	) as ScrollContainer
@@ -633,6 +702,190 @@ func _test_leaders_inline() -> void:
 			_fail("%s opened a modal picker" % other_key)
 			return
 	_pass("Navy / Air Force / Officer Training stay inline (no modal)")
+	await _test_r1_row_assign_and_clip()
+
+
+func _test_r1_row_assign_and_clip() -> void:
+	if _leaders == null:
+		return
+	DisplayServer.window_set_size(PLAY_SIZE)
+	if root is Window:
+		(root as Window).size = PLAY_SIZE
+	if "country_tag" in _leaders:
+		_leaders.set("country_tag", "ITA")
+	_leaders.set("_selected_position_key", "")
+	_leaders.set("_selected_leader_id", "")
+	if _leaders.has_method("refresh_screen"):
+		_leaders.call("refresh_screen")
+	await _flush()
+	_leaders.set("user_placed", true)
+	_leaders.global_position = Vector2(40, 52)
+	if _leaders.has_method("_apply_live_size"):
+		_leaders.call("_apply_live_size", Vector2(1080, 660))
+	if _leaders.has_method("_layout_leader_columns"):
+		_leaders.call("_layout_leader_columns")
+	await _flush()
+	var before_form := _count_named("FormationPickerPopup")
+	_leaders.call("_select_national_position_inline", "chief_of_air_force", false)
+	await _flush()
+	if _count_named("FormationPickerPopup") != before_form or _count_named("LeaderPickerPopup") > 0:
+		_fail("Chief of Air Force row-assign setup opened a modal")
+		return
+	var host := _leaders.find_child("AvailableLeadersContent", true, false)
+	if host == null:
+		_fail("AvailableLeadersContent missing for row Assign")
+		return
+	var row_btn: Button = null
+	var name_btn: Button = null
+	var fallback_btn: Button = null
+	var fallback_name: Button = null
+	for row in host.get_children():
+		var row_assign: Button = null
+		var row_name: Button = null
+		var is_balbo := false
+		for b in _buttons_under(row):
+			if "Balbo" in b.text:
+				is_balbo = true
+				row_name = b
+			if b.flat and row_name == null and b.text.strip_edges() != "" and b.text != "Assign Role":
+				row_name = b
+			if b.name == "RowAssignButton" or b.text == "Assign Role":
+				row_assign = b
+		if is_balbo and row_assign != null:
+			row_btn = row_assign
+			name_btn = row_name
+			break
+		if fallback_btn == null and row_assign != null and row_assign.visible and not row_assign.disabled:
+			fallback_btn = row_assign
+			fallback_name = row_name
+	if row_btn == null:
+		row_btn = fallback_btn
+		name_btn = fallback_name
+	if row_btn == null:
+		_fail("no Assign Role row button while Chief of Air Force is selected")
+		return
+	if name_btn != null:
+		if str(name_btn.tooltip_text).strip_edges().is_empty():
+			_fail("Italo Balbo / leader name has empty tooltip_text")
+		else:
+			var name_tip := _place_tooltip_at(
+				Rect2(Vector2.ZERO, Vector2(PLAY_SIZE)),
+				name_btn.get_global_rect(),
+				name_btn.tooltip_text
+			)
+			if _overlaps_speed_bar(name_tip) or name_tip.size.x < 8.0:
+				_fail("leader-row tooltip suppressed or at (0,0)")
+			else:
+				_pass("Italo Balbo / leader-row tooltip visible near name, not (0,0)")
+	row_btn.pressed.emit()
+	await _flush()
+	await _flush()
+	if _count_named("FormationPickerPopup") != before_form:
+		_fail("row Assign opened Assign ... to Formation modal")
+		return
+	if _count_named("LeaderPickerPopup") > 0:
+		_fail("row Assign opened LeaderPickerPopup")
+		return
+	var lm := root.get_node_or_null("LeaderManager")
+	var occupant: Object = null
+	if lm != null and lm.has_method("get_country_position_leader"):
+		occupant = lm.call("get_country_position_leader", "ITA", "chief_of_air_force")
+	if occupant == null:
+		_fail("row Assign did not set Chief of Air Force")
+		return
+	_pass("row Assign posted eligible leader to Chief of Air Force with no Formation modal")
+	await _flush()
+	var panel_rect := _leaders.get_global_rect()
+	var view := Rect2(Vector2.ZERO, Vector2(PLAY_SIZE))
+	if panel_rect.end.x > view.end.x + 1.5:
+		_fail("Leader Assignment panel overflowed viewport right edge (end.x=%.1f)" % panel_rect.end.x)
+	var spirits_btn: Button = null
+	for b3 in _buttons_under(_leaders):
+		if b3.text == "National Spirits":
+			spirits_btn = b3
+			break
+	if spirits_btn == null:
+		_fail("National Spirits button missing after preview")
+	elif spirits_btn.clip_text:
+		_fail("National Spirits clip_text is true")
+	elif not _rect_inside_outer(spirits_btn.get_global_rect(), panel_rect):
+		_fail("National Spirits clipped to Na / outside panel")
+	elif spirits_btn.size.x + 0.5 < 110.0:
+		_fail("National Spirits width %.1f collapsed" % spirits_btn.size.x)
+	else:
+		_pass("National Spirits stays fully inside Leader Assignment at 1280×800")
+	var cadet := _leaders.find_child("GenerateCadetButton", true, false) as Button
+	if cadet == null:
+		_fail("Generate Cadet missing after preview")
+	elif cadet.clip_text:
+		_fail("Generate Cadet clip_text is true")
+	elif "Prestige" not in cadet.text:
+		_fail("Generate Cadet label truncated ('%s')" % cadet.text)
+	elif not _rect_inside_outer(cadet.get_global_rect(), panel_rect):
+		_fail("Generate Cadet (-3 Prestige) clipped outside panel")
+	else:
+		_pass("Generate Cadet (-3 Prestige) stays inside panel at 1280×800")
+	var detail := _leaders.find_child("DetailLabel", true, false) as Label
+	if detail == null:
+		_fail("detail pane missing after row assign")
+	elif not _rect_inside_outer(detail.get_global_rect(), panel_rect):
+		_fail("detail text overflowed the Leader Assignment right edge")
+	else:
+		_pass("detail text stays inside panel after leader preview")
+	var inline := _leaders.find_child("InlineAssignButton", true, false) as Button
+	var level_btns: Array[Button] = []
+	var traits_box := _leaders.find_child("DetailTraitsVBox", true, false)
+	if traits_box != null:
+		for b4 in _buttons_under(traits_box):
+			if "Level Up" in b4.text:
+				level_btns.append(b4)
+	if inline != null and not _control_fits_panel(inline, _leaders):
+		var ir := inline.get_global_rect()
+		_fail(
+			"inline Assign Role control clipped at right edge (btn=%s panel=%s)"
+			% [str(ir), str(panel_rect)]
+		)
+	elif not level_btns.is_empty() and not _control_fits_panel(level_btns[0], _leaders):
+		var lr := level_btns[0].get_global_rect()
+		_fail(
+			"level-up control clipped at right edge (btn=%s panel=%s)"
+			% [str(lr), str(panel_rect)]
+		)
+	else:
+		_pass("inline assign / level-up controls stay inside panel")
+	_leaders.set("_selected_position_key", "")
+	_leaders.set("_selected_leader_id", "")
+	if _leaders.has_method("_clear_inline_assign_button"):
+		_leaders.call("_clear_inline_assign_button")
+	if _leaders.has_method("_populate_available_leaders"):
+		_leaders.call("_populate_available_leaders")
+	await _flush()
+	var form_btn: Button = null
+	host = _leaders.find_child("AvailableLeadersContent", true, false)
+	if host == null:
+		_fail("AvailableLeadersContent missing for Formation Assign")
+		return
+	for row3 in host.get_children():
+		for b5 in _buttons_under(row3):
+			if b5.text == "Assign" and b5.visible and not b5.disabled:
+				form_btn = b5
+				break
+		if form_btn != null:
+			break
+	if form_btn == null:
+		_fail("Formation Assign missing when no National Position is active")
+		return
+	form_btn.pressed.emit()
+	await _flush()
+	await _flush()
+	if _count_named("FormationPickerPopup") <= before_form:
+		_fail("row Assign did not open Formation picker with no slot selected")
+	else:
+		_pass("Formation assignment still works when no National Position is active")
+		var pop := root.find_child("FormationPickerPopup", true, false)
+		if pop != null:
+			pop.queue_free()
+	await _flush()
 
 
 func _test_province_scroll() -> void:
@@ -686,17 +939,55 @@ func _test_design_picker_tooltip() -> void:
 	var anc := Rect2(Vector2(420, 240), Vector2(160, 24))
 	if hover.get_global_rect().size.x > 1.0:
 		anc = hover.get_global_rect()
+	var origin := _picker.find_child("OriginFilter", true, false) as Control
+	if origin != null and origin.get("tooltip_text") != null and str(origin.get("tooltip_text")).strip_edges().is_empty():
+		_fail("Origin filter tooltip_text was cleared (Domestic hover would show nothing)")
+		_picker.queue_free()
+		_picker = null
+		return
+	if origin != null and origin.get_global_rect().size.x > 1.0:
+		anc = origin.get_global_rect()
+	var tip_text := "Domestic · 1936"
+	if origin != null and not str(origin.get("tooltip_text")).strip_edges().is_empty():
+		tip_text = str(origin.get("tooltip_text"))
 	var placed := _place_tooltip_at(
 		Rect2(Vector2.ZERO, Vector2(PLAY_SIZE)),
 		anc,
-		"Domestic · 1936"
+		tip_text
 	)
-	if _overlaps_speed_bar(placed):
+	if placed.size.x < 8.0 or placed.size.y < 8.0:
+		_fail("Select Production Design tooltip suppressed (size %s)" % str(placed.size))
+	elif _overlaps_speed_bar(placed):
 		_fail("Select Production Design tooltip spawned at (0,0) over speed bar")
 	elif not _rect_inside(placed, Rect2(Vector2.ZERO, Vector2(PLAY_SIZE))):
 		_fail("Select Production Design tooltip left viewport %s" % str(placed))
 	else:
-		_pass("Select Production Design tooltip anchors near control, not (0,0)")
+		_pass("Select Production Design tooltip visible near Origin, not (0,0)")
+	var dlist := _picker.find_child("DesignList", true, false)
+	if dlist != null and dlist.has_method("get_item_tooltip"):
+		var n_items := int(dlist.get("item_count")) if "item_count" in dlist else 0
+		var row_tip := ""
+		var i := 0
+		while i < n_items:
+			var it := str(dlist.call("get_item_tooltip", i)).strip_edges()
+			if not it.is_empty():
+				row_tip = it
+				break
+			i += 1
+		if n_items <= 0:
+			_pass("design list empty in this boot; Origin tooltip still placed")
+		elif row_tip.is_empty():
+			_fail("design rows have no item tooltips (Domestic · 1936 hover empty)")
+		else:
+			var row_placed := _place_tooltip_at(
+				Rect2(Vector2.ZERO, Vector2(PLAY_SIZE)),
+				anc,
+				row_tip
+			)
+			if _overlaps_speed_bar(row_placed) or row_placed.size.x < 8.0:
+				_fail("design-row tooltip suppressed or at (0,0)")
+			else:
+				_pass("design-row tooltip visible near list, not (0,0)")
 	_picker.queue_free()
 	_picker = null
 	await _flush()
