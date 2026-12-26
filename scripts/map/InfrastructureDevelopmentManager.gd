@@ -278,7 +278,7 @@ func can_start_project(province_id: int, axis: String, investor_tag: String) -> 
 		result.reason = "National construction capacity reached (%d/%d active projects)." % [active_for_country, capacity]
 		return result
 	if cost > _available_political_power(tag):
-		result.reason = "Insufficient political power (need %d, have ~%d)." % [cost, _available_political_power(tag)]
+		result.reason = "Insufficient Mandate (need %d, have ~%d)." % [cost, _available_political_power(tag)]
 		return result
 
 	result.ok = true

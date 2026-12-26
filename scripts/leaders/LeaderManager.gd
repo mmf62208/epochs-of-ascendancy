@@ -72,11 +72,13 @@ func _apply_national_position_cost(country_tag: String, cost: Dictionary) -> voi
 		return
 	var tag := country_tag.strip_edges().to_upper()
 
-	var prestige_cost := float(cost.get("prestige", 0.0))
+	var prestige_cost := float(cost.get("prestige", cost.get("ascendancy", 0.0)))
 	if prestige_cost > 0.0:
+		if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_pillar_shift"):
+			GameData.apply_pillar_shift(tag, "ascendancy", -int(round(prestige_cost)), "national_position")
 		var current := float(national_prestige.get(tag, 50.0))
 		national_prestige[tag] = maxf(current - prestige_cost, 0.0)
-		print("Applied %.1f prestige cost for national position change in %s" % [prestige_cost, tag])
+		print("Applied %.1f Ascendancy cost for national position change in %s" % [prestige_cost, tag])
 
 	var stability_cost := float(cost.get("stability", 0.0))
 	if stability_cost > 0.0:
@@ -2330,6 +2332,8 @@ func resolve_retirement(leader_id: String, let_retire: bool, ask_to_stay: bool =
 func apply_retirement_honors(country_tag: String) -> void:
 	if country_tag.is_empty():
 		return
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_pillar_shift"):
+		GameData.apply_pillar_shift(country_tag, "ascendancy", int(RETIREMENT_HONORS_PRESTIGE), "retire_honors")
 	national_prestige[country_tag] = (
 		float(national_prestige.get(country_tag, 50.0)) + RETIREMENT_HONORS_PRESTIGE
 	)
@@ -2339,6 +2343,9 @@ func apply_retirement_honors(country_tag: String) -> void:
 
 
 func get_national_prestige(country_tag: String) -> float:
+	## Prestige is Ascendancy. Keep the local dict as a save alias.
+	if typeof(GameData) != TYPE_NIL and GameData.has_method("get_ascendancy"):
+		return float(GameData.get_ascendancy(country_tag))
 	return float(national_prestige.get(country_tag, 50.0))
 
 
@@ -5081,10 +5088,12 @@ func generate_and_register_leader_from_training(
 	# Apply small Prestige cost for cadet generation (Prestige only, per direction)
 	var prestige_cost := OFFICER_TRAINING_CADET_PRESTIGE_COST
 	if prestige_cost > 0.0:
+		if typeof(GameData) != TYPE_NIL and GameData.has_method("apply_pillar_shift"):
+			GameData.apply_pillar_shift(tag, "ascendancy", -int(round(prestige_cost)), "officer_cadet")
 		var current_prestige := float(national_prestige.get(tag, 50.0))
 		national_prestige[tag] = maxf(current_prestige - prestige_cost, 0.0)
-		print("Generated cadet for %s — applied %.1f Prestige cost (remaining: %.1f)" % [
-			tag, prestige_cost, float(national_prestige.get(tag, 0.0))
+		print("Generated cadet for %s — applied %.1f Ascendancy cost (remaining: %.1f)" % [
+			tag, prestige_cost, float(get_national_prestige(tag))
 		])
 
 	var new_leader := generate_new_leader_from_training(country_tag, leader_type)

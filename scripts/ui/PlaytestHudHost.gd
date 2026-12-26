@@ -124,6 +124,21 @@ func _apply_layouts() -> void:
 	HudHintLayout.apply_from(self)
 	HudBottomLayout.apply_from(self)
 	ProvinceConstructionReadability.polish_from(self)
+	_place_war_progress()
+
+
+func _place_war_progress() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var bar := tree.root.find_child("TopInfoBar", true, false)
+	if bar != null and bar.has_method("_place_meter_overlays"):
+		bar.call("_place_meter_overlays")
+	elif bar != null and bar.has_method("_refresh_war_progress"):
+		var tag := ""
+		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+			tag = str(LeaderManager.get_player_country_tag())
+		bar.call("_refresh_war_progress", tag)
 
 
 func _process(delta: float) -> void:

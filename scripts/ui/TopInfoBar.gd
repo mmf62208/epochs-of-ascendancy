@@ -98,15 +98,28 @@ var energy_label: Label = null
 @onready var _right_container: HBoxContainer = $ContentRow/RightContainer
 @onready var _menu_container: HBoxContainer = $ContentRow/RightContainer/MenuContainer
 @onready var _time_speed_container: HBoxContainer = $ContentRow/LeftContainer/TimeSpeedContainer
-var _national_stats_container: HBoxContainer = null
+var _national_stats_container: GridContainer = null
 var _stability_pill: PanelContainer = null
 var _stability_icon_ctrl: Control = null
 var _stability_value_label: Label = null
 var _war_support_pill: PanelContainer = null
 var _war_support_icon_ctrl: Control = null
 var _war_support_value_label: Label = null
+var _ascendancy_pill: PanelContainer = null
+var _ascendancy_icon_ctrl: Control = null
+var _ascendancy_value_label: Label = null
+var _mandate_pill: PanelContainer = null
+var _mandate_icon_ctrl: Control = null
+var _mandate_value_label: Label = null
+var _mandate_flash_label: Label = null
+var _mandate_flash_left: float = 0.0
+var _ascendancy_drawer: AscendancyDrawer = null
+var _war_progress_bar: WarProgressBar = null
 var _scenario_national_stats_cache: Dictionary = {}
 var _national_stats_last_tag: String = ""
+var _national_stats_last_digest: String = ""
+const ASC_MANDATE_PILL_SIZE := Vector2(78.0, 31.0)
+const ASC_MANDATE_PILL_SIZE_COMPACT := Vector2(68.0, 31.0)
 
 var _nav_overflow: MenuButton = null  # "More ▾" — secondary screens
 var _speed_overflow: MenuButton = null  # collapses 2x/3x/4x on narrow widths
@@ -116,6 +129,8 @@ var units_view_button: Button = null
 
 func _ready() -> void:
 	add_to_group("top_info_bar")
+	add_to_group("eoa_ui_text_scale")
+	add_to_group("eoa_ui_scale")
 	RetrowaveTheme.install_tooltip_theme(get_tree())
 	# PASS on root so empty bar chrome does not steal map pan; buttons still STOP.
 	# ALWAYS so clicks work even if SceneTree is briefly paused during load.
@@ -140,8 +155,9 @@ func _ready() -> void:
 		date_time_label.add_theme_font_size_override("font_size", 13)
 		_update_date_time()
 	# Taller bar + safe top margin so Pause/Menu are not cut by window chrome / Godot game tab.
-	custom_minimum_size.y = 52.0
-	offset_bottom = 52.0
+	# 72px fits the 2×2 national-meter grid (Stab/War stay T14 31px).
+	custom_minimum_size.y = 72.0
+	offset_bottom = 72.0
 	offset_top = 0.0
 	var cr := get_node_or_null("ContentRow") as Control
 	if cr:
@@ -167,6 +183,11 @@ func _ready() -> void:
 	if typeof(SaveLoadManager) != TYPE_NIL and SaveLoadManager.has_signal("load_completed"):
 		if not SaveLoadManager.load_completed.is_connected(_on_save_load_completed):
 			SaveLoadManager.load_completed.connect(_on_save_load_completed)
+	if typeof(GameData) != TYPE_NIL:
+		if GameData.has_signal("mandate_changed") and not GameData.mandate_changed.is_connected(_on_mandate_changed):
+			GameData.mandate_changed.connect(_on_mandate_changed)
+		if GameData.has_signal("ascendancy_changed") and not GameData.ascendancy_changed.is_connected(_on_ascendancy_changed):
+			GameData.ascendancy_changed.connect(_on_ascendancy_changed)
 	_sync_player_tag_from_leader_manager()
 
 	# Wall-clock tick (not Timer + Engine.time_scale). Engine.time_scale=0 freezes Timers and
@@ -462,8 +483,8 @@ func _apply_responsive_layout() -> void:
 		menu_button.size_flags_horizontal = Control.SIZE_SHRINK_END
 		menu_button.tooltip_text = "Command Center\nSave, load, settings, help, policies.\n[Esc] · [Ctrl+S] save · [Ctrl+L] load · [Ctrl+Shift+S] save list"
 
-	# Slim single-row bar (no second-row hotseat chrome cutting into buttons).
-	custom_minimum_size.y = 48.0 if compact else 52.0
+	# 2×2 Stab/War + Asc/Mand grid needs ~55px inside padding (T14 Stab/War stay 31 tall).
+	custom_minimum_size.y = 72.0 if compact else 76.0
 	offset_bottom = custom_minimum_size.y
 	if compact:
 		_shrink_clock_buttons()
@@ -1062,6 +1083,7 @@ func _on_speed_button_pressed(btn: Button) -> void:
 func _process(_delta: float) -> void:
 	# Clock first, leftover refill last. Skip refill when this frame rolled.
 	# SupplyManager must not predict the tick — that sample goes stale after MapRenderer.
+	_tick_mandate_flash(_delta)
 	_step_live_clock()
 	_refill_supply_after_clock()
 
@@ -1474,10 +1496,12 @@ func _on_game_year_advanced(_year: int) -> void:
 func _on_game_month_advanced(_year: int, _month: int) -> void:
 	_update_date_time()
 	_update_resources()
+	_update_national_stats(true)
 
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
 	_update_date_time()
+	_update_national_stats(true)
 
 
 func _sync_pause_from_time_manager() -> void:
@@ -1699,6 +1723,23 @@ class _StatPillGlyph extends Control:
 			])
 			draw_colored_polygon(inner, Color("#131B2A"))
 			draw_line(Vector2(6.5, 3.3), Vector2(6.5, 10.6), glyph_color, 1.4, true)
+		elif kind == "star":
+			var star := PackedVector2Array([
+				Vector2(6.5, 0.8),
+				Vector2(8.0, 4.6),
+				Vector2(12.2, 4.8),
+				Vector2(8.9, 7.4),
+				Vector2(10.2, 12.2),
+				Vector2(6.5, 9.6),
+				Vector2(2.8, 12.2),
+				Vector2(4.1, 7.4),
+				Vector2(0.8, 4.8),
+				Vector2(5.0, 4.6),
+			])
+			draw_colored_polygon(star, glyph_color)
+		elif kind == "seal":
+			draw_arc(Vector2(6.5, 7.0), 5.4, 0.0, TAU, 18, glyph_color, 1.4, true)
+			draw_circle(Vector2(6.5, 7.0), 2.2, glyph_color)
 		else:
 			var outer := PackedVector2Array([
 				Vector2(6.5, 0.9),
@@ -1799,9 +1840,11 @@ func _ensure_national_stats_pills() -> void:
 		return
 	if _national_stats_container != null and is_instance_valid(_national_stats_container):
 		return
-	var box := HBoxContainer.new()
+	var box := GridContainer.new()
 	box.name = "NationalStatsContainer"
-	box.add_theme_constant_override("separation", 6)
+	box.columns = 2
+	box.add_theme_constant_override("h_separation", 6)
+	box.add_theme_constant_override("v_separation", 2)
 	box.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	box.clip_contents = false
@@ -1822,18 +1865,46 @@ func _ensure_national_stats_pills() -> void:
 	_war_support_value_label = war_parts["val"] as Label
 	box.add_child(_war_support_pill)
 
+	var asc_parts := _make_national_stat_pill("AscendancyPill", "star", "Asc", "AscendancyValueLabel")
+	_ascendancy_pill = asc_parts["pill"] as PanelContainer
+	_ascendancy_icon_ctrl = asc_parts["glyph"] as Control
+	_ascendancy_value_label = asc_parts["val"] as Label
+	_ascendancy_pill.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if not _ascendancy_pill.gui_input.is_connected(_on_ascendancy_pill_gui):
+		_ascendancy_pill.gui_input.connect(_on_ascendancy_pill_gui)
+	box.add_child(_ascendancy_pill)
+
+	var man_parts := _make_national_stat_pill("MandatePill", "seal", "Mand", "MandateValueLabel")
+	_mandate_pill = man_parts["pill"] as PanelContainer
+	_mandate_icon_ctrl = man_parts["glyph"] as Control
+	_mandate_value_label = man_parts["val"] as Label
+	box.add_child(_mandate_pill)
+	_ensure_mandate_flash_label()
+
 
 func _apply_national_stats_layout(vp_w: float) -> void:
 	if _national_stats_container == null or not is_instance_valid(_national_stats_container):
 		return
 	var show_pills := vp_w >= WIDTH_NARROW
 	_national_stats_container.visible = show_pills
-	_national_stats_container.add_theme_constant_override("separation", 2 if vp_w < WIDTH_COMPACT else 6)
-	var min_w := STAB_WAR_PILL_SIZE_COMPACT.x if vp_w < WIDTH_COMPACT else STAB_WAR_PILL_SIZE.x
+	var compact := vp_w < WIDTH_COMPACT
+	_national_stats_container.add_theme_constant_override("h_separation", 2 if compact else 6)
+	_national_stats_container.add_theme_constant_override("v_separation", 2)
+	var min_w := STAB_WAR_PILL_SIZE_COMPACT.x if compact else STAB_WAR_PILL_SIZE.x
 	if _stability_pill != null and is_instance_valid(_stability_pill):
 		_stability_pill.custom_minimum_size = Vector2(min_w, STAB_WAR_PILL_SIZE.y)
 	if _war_support_pill != null and is_instance_valid(_war_support_pill):
 		_war_support_pill.custom_minimum_size = Vector2(min_w, STAB_WAR_PILL_SIZE.y)
+	var am_h := 22.0
+	if _ascendancy_pill != null and is_instance_valid(_ascendancy_pill):
+		_ascendancy_pill.custom_minimum_size = Vector2(min_w, am_h)
+	if _mandate_pill != null and is_instance_valid(_mandate_pill):
+		_mandate_pill.custom_minimum_size = Vector2(min_w, am_h)
+	_national_stats_container.custom_minimum_size = Vector2(
+		min_w * 2.0 + (2.0 if compact else 6.0),
+		STAB_WAR_PILL_SIZE.y + 2.0 + am_h
+	)
+	_apply_meter_fonts()
 
 
 func _stability_color_for_value(pct: float) -> Color:
@@ -1857,41 +1928,72 @@ func _update_national_stats(force: bool = false) -> void:
 	if _stability_value_label == null or _war_support_value_label == null:
 		return
 	var tag := _sync_player_tag_from_leader_manager()
-	if not force and tag == _national_stats_last_tag and not _national_stats_last_tag.is_empty():
+	var snap := NationalMetersDomain.snapshot(tag)
+	var stab_m: Dictionary = snap.get("stability", {}) as Dictionary
+	var war_m: Dictionary = snap.get("war_support", {}) as Dictionary
+	var asc_m: Dictionary = snap.get("ascendancy", {}) as Dictionary
+	var man_m: Dictionary = snap.get("mandate", {}) as Dictionary
+	var digest := "%s|%s|%s|%s|%s" % [
+		tag,
+		str(stab_m.get("display", "")),
+		str(war_m.get("display", "")),
+		str(asc_m.get("display", "")),
+		str(man_m.get("display", "")),
+	]
+	if not force and digest == _national_stats_last_digest and not _national_stats_last_digest.is_empty():
+		_refresh_war_progress(tag)
 		return
 	_national_stats_last_tag = tag
-	_load_scenario_national_stats_cache()
-	var rec: Dictionary = _scenario_national_stats_cache.get(tag, {}) as Dictionary
-	var stab := float(rec.get("stability", 65.0))
-	var war := float(rec.get("war_support", 50.0))
-	var stab_i := int(round(clampf(stab, 0.0, 100.0)))
-	var war_i := int(round(clampf(war, 0.0, 100.0)))
+	_national_stats_last_digest = digest
 
+	var stab_i := int(stab_m.get("value", 65))
 	var stab_col := _stability_color_for_value(float(stab_i))
-	_stability_value_label.text = "%d%%" % stab_i
+	_stability_value_label.text = str(stab_m.get("display", "%d%%" % stab_i))
 	_stability_value_label.add_theme_color_override("font_color", stab_col)
 	if _stability_icon_ctrl != null and _stability_icon_ctrl.has_method("set_glyph_color"):
 		_stability_icon_ctrl.call("set_glyph_color", stab_col)
-	var stab_band := "High stability — bonus industrial output and strong domestic cohesion."
-	if stab_i < 40:
-		stab_band = "Low stability — heightened unrest risk and reduced factory efficiency."
-	elif stab_i < 70:
-		stab_band = "Moderate stability — standard industrial output, compliance, and political cohesion."
 	if _stability_pill != null:
-		_stability_pill.tooltip_text = "Stability (%s): %d%%\n%s" % [tag, stab_i, stab_band]
+		_stability_pill.tooltip_text = str(stab_m.get("tooltip", ""))
 
+	var war_i := int(war_m.get("value", 50))
 	var war_col := _war_support_color_for_value(float(war_i))
-	_war_support_value_label.text = "%d%%" % war_i
+	_war_support_value_label.text = str(war_m.get("display", "%d%%" % war_i))
 	_war_support_value_label.add_theme_color_override("font_color", war_col)
 	if _war_support_icon_ctrl != null and _war_support_icon_ctrl.has_method("set_glyph_color"):
 		_war_support_icon_ctrl.call("set_glyph_color", war_col)
-	var war_band := "High war readiness — supports mobilization, war economy, and offensive resolve."
-	if war_i < 30:
-		war_band = "Low war support — public resistance to mobilization and offensive wars."
-	elif war_i < 60:
-		war_band = "Moderate war support — partial mobilization and defensive readiness."
 	if _war_support_pill != null:
-		_war_support_pill.tooltip_text = "War Support (%s): %d%%\n%s" % [tag, war_i, war_band]
+		_war_support_pill.tooltip_text = str(war_m.get("tooltip", ""))
+
+	if _ascendancy_value_label != null:
+		var asc_i := int(asc_m.get("value", 50))
+		var asc_col := Color("#F5C451")
+		if asc_i >= 70:
+			asc_col = Color("#5CE0A8")
+		elif asc_i < 35:
+			asc_col = Color("#F26B6B")
+		_ascendancy_value_label.text = str(asc_m.get("display", str(asc_i)))
+		_ascendancy_value_label.add_theme_color_override("font_color", asc_col)
+		if _ascendancy_icon_ctrl != null and _ascendancy_icon_ctrl.has_method("set_glyph_color"):
+			_ascendancy_icon_ctrl.call("set_glyph_color", asc_col)
+		if _ascendancy_pill != null:
+			_ascendancy_pill.tooltip_text = str(asc_m.get("tooltip", "")) + "\nClick to open the Ascendancy drawer."
+	if _mandate_value_label != null:
+		var man_i := int(man_m.get("value", 50))
+		var man_col := Color("#7CC4FA")
+		if man_i >= 80:
+			man_col = Color("#5CE0A8")
+		elif man_i < 20:
+			man_col = Color("#F26B6B")
+		_mandate_value_label.text = str(man_m.get("display", str(man_i)))
+		_mandate_value_label.add_theme_color_override("font_color", man_col)
+		if _mandate_icon_ctrl != null and _mandate_icon_ctrl.has_method("set_glyph_color"):
+			_mandate_icon_ctrl.call("set_glyph_color", man_col)
+		if _mandate_pill != null:
+			_mandate_pill.tooltip_text = str(man_m.get("tooltip", ""))
+	_apply_meter_fonts()
+	_refresh_war_progress(tag)
+	if _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer) and _ascendancy_drawer.visible:
+		_ascendancy_drawer.refresh(tag)
 
 
 func get_national_stats_summary() -> Dictionary:
@@ -1899,8 +2001,194 @@ func get_national_stats_summary() -> Dictionary:
 		"tag": _national_stats_last_tag,
 		"stability_text": _stability_value_label.text if _stability_value_label != null else "",
 		"war_support_text": _war_support_value_label.text if _war_support_value_label != null else "",
+		"ascendancy_text": _ascendancy_value_label.text if _ascendancy_value_label != null else "",
+		"mandate_text": _mandate_value_label.text if _mandate_value_label != null else "",
 		"visible": _national_stats_container.visible if _national_stats_container != null else false,
+		"drawer_open": _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer) and _ascendancy_drawer.visible,
+		"war_progress_visible": _war_progress_bar != null and is_instance_valid(_war_progress_bar) and _war_progress_bar.visible,
 	}
+
+
+func on_ui_text_scale_changed(_scale: float) -> void:
+	_apply_meter_fonts()
+	_update_national_stats(true)
+	if _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer) and _ascendancy_drawer.has_method("on_ui_text_scale_changed"):
+		_ascendancy_drawer.on_ui_text_scale_changed(_scale)
+	if _war_progress_bar != null and is_instance_valid(_war_progress_bar) and _war_progress_bar.has_method("on_ui_text_scale_changed"):
+		_war_progress_bar.on_ui_text_scale_changed(_scale)
+
+
+func on_ui_scale_changed(_factor: float) -> void:
+	_apply_responsive_layout()
+	_place_meter_overlays()
+
+
+func toggle_ascendancy_drawer() -> void:
+	_ensure_ascendancy_drawer()
+	if _ascendancy_drawer == null:
+		return
+	_ascendancy_drawer.toggle_for(_sync_player_tag_from_leader_manager(), _ascendancy_pill)
+	_place_meter_overlays()
+
+
+func flash_mandate_delta(delta: int) -> void:
+	_ensure_mandate_flash_label()
+	if _mandate_flash_label == null:
+		return
+	_mandate_flash_label.text = NationalMetersDomain.format_delta(delta)
+	_mandate_flash_label.add_theme_color_override(
+		"font_color", Color("#5CE0A8") if delta >= 0 else Color("#F26B6B")
+	)
+	_mandate_flash_label.visible = true
+	_mandate_flash_label.modulate = Color(1, 1, 1, 1)
+	_mandate_flash_left = 1.35
+
+
+func _on_ascendancy_pill_gui(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			toggle_ascendancy_drawer()
+			accept_event()
+
+
+func _on_mandate_changed(tag: String, delta: int, _new_value: int, _source: String) -> void:
+	var player := _sync_player_tag_from_leader_manager()
+	if tag.strip_edges().to_upper() != player:
+		return
+	_update_national_stats(true)
+	if delta != 0:
+		flash_mandate_delta(delta)
+
+
+func _on_ascendancy_changed(tag: String, _delta: int, _new_value: int, _source: String) -> void:
+	var player := _sync_player_tag_from_leader_manager()
+	if tag.strip_edges().to_upper() != player:
+		return
+	_update_national_stats(true)
+
+
+func _apply_meter_fonts() -> void:
+	## Stab/War stay T14 13px. Asc/Mand follow UiTextScale readability.
+	var stab_size := STAB_WAR_FONT_SIZE
+	var am_size := STAB_WAR_FONT_SIZE
+	if typeof(UiTextScale) != TYPE_NIL:
+		am_size = UiTextScale.px(11)
+	if _stability_value_label != null:
+		_stability_value_label.add_theme_font_size_override("font_size", stab_size)
+	if _war_support_value_label != null:
+		_war_support_value_label.add_theme_font_size_override("font_size", stab_size)
+	if _ascendancy_value_label != null:
+		_ascendancy_value_label.add_theme_font_size_override("font_size", am_size)
+	if _mandate_value_label != null:
+		_mandate_value_label.add_theme_font_size_override("font_size", am_size)
+	for pill in [_stability_pill, _war_support_pill]:
+		if pill == null:
+			continue
+		var prefix := pill.find_child("PrefixLabel", true, false) as Label
+		if prefix != null:
+			prefix.add_theme_font_size_override("font_size", stab_size)
+	for pill2 in [_ascendancy_pill, _mandate_pill]:
+		if pill2 == null:
+			continue
+		var prefix2 := pill2.find_child("PrefixLabel", true, false) as Label
+		if prefix2 != null:
+			prefix2.add_theme_font_size_override("font_size", am_size)
+	if _mandate_flash_label != null:
+		var flash_px := 11
+		if typeof(UiTextScale) != TYPE_NIL:
+			flash_px = UiTextScale.px(11)
+		_mandate_flash_label.add_theme_font_size_override("font_size", flash_px)
+
+
+func _ensure_mandate_flash_label() -> void:
+	if _mandate_flash_label != null and is_instance_valid(_mandate_flash_label):
+		return
+	if _mandate_pill == null:
+		return
+	var lab := Label.new()
+	lab.name = "MandateDeltaFlash"
+	lab.visible = false
+	lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lab.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	lab.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	lab.offset_left = -36.0
+	lab.offset_top = -10.0
+	lab.offset_right = 4.0
+	lab.offset_bottom = 8.0
+	_mandate_pill.add_child(lab)
+	_mandate_flash_label = lab
+
+
+func _tick_mandate_flash(delta: float) -> void:
+	if _mandate_flash_left <= 0.0 or _mandate_flash_label == null:
+		return
+	_mandate_flash_left = maxf(0.0, _mandate_flash_left - delta)
+	var a := clampf(_mandate_flash_left / 0.45, 0.0, 1.0)
+	_mandate_flash_label.modulate = Color(1, 1, 1, a)
+	if _mandate_flash_left <= 0.0:
+		_mandate_flash_label.visible = false
+
+
+func _ensure_ascendancy_drawer() -> void:
+	if _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer):
+		return
+	var host := get_parent()
+	if host == null:
+		host = self
+	var existing := host.get_node_or_null("AscendancyDrawer") as AscendancyDrawer
+	if existing != null:
+		_ascendancy_drawer = existing
+		return
+	var drawer := AscendancyDrawer.new()
+	host.add_child(drawer)
+	_ascendancy_drawer = drawer
+
+
+func _ensure_war_progress_bar() -> void:
+	if _war_progress_bar != null and is_instance_valid(_war_progress_bar):
+		return
+	var host := get_parent()
+	if host == null:
+		host = self
+	var existing := host.get_node_or_null("WarProgressBar") as WarProgressBar
+	if existing != null:
+		_war_progress_bar = existing
+		return
+	var bar := WarProgressBar.new()
+	host.add_child(bar)
+	_war_progress_bar = bar
+
+
+func _refresh_war_progress(tag: String) -> void:
+	_ensure_war_progress_bar()
+	if _war_progress_bar == null:
+		return
+	_war_progress_bar.refresh(tag)
+	_place_meter_overlays()
+
+
+func _place_meter_overlays() -> void:
+	var avoid: Array[Rect2] = []
+	var tree := get_tree()
+	if tree != null:
+		for nm in ["PlayNextHookChip", "FirstSessionTipStrip", "InfoPanel", "MarchSelectHint"]:
+			var n := tree.root.find_child(nm, true, false) as Control
+			if n != null and n.is_visible_in_tree():
+				avoid.append(n.get_global_rect())
+	if _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer) and _ascendancy_drawer.visible:
+		_ascendancy_drawer._place_under_anchor(_ascendancy_pill, avoid)
+		avoid.append(_ascendancy_drawer.get_global_rect())
+	if _war_progress_bar != null and is_instance_valid(_war_progress_bar):
+		_war_progress_bar.place_below_top_bar(self, avoid)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		if _ascendancy_drawer != null and is_instance_valid(_ascendancy_drawer):
+			_ascendancy_drawer.queue_free()
+		if _war_progress_bar != null and is_instance_valid(_war_progress_bar):
+			_war_progress_bar.queue_free()
 
 
 func _apply_war_chip_layout(vp_w: float) -> void:
@@ -2433,6 +2721,8 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 			guard += 1
 	_fitted_search_width = search_w
 	_fitted_search_vp = vp_w
+	if _row_min_x() > budget + 0.5:
+		_shrink_asc_mandate_for_budget(60.0)
 	if vp_w >= 800.0 and _row_min_x() > budget + 1.0:
 		print("TopInfoBar: row min %.1f > budget %.1f at vp %.0f (search %.0f)" % [
 			_row_min_x(), budget, vp_w, search_w,
@@ -2442,7 +2732,18 @@ func _fit_top_bar_to_viewport(vp_w: float) -> void:
 	if not is_queued_for_deletion():
 		call_deferred("_clamp_row_to_bar")
 		call_deferred("_ensure_clock_in_viewport")
+		call_deferred("_place_meter_overlays")
 	_fitting_row = false
+
+
+func _shrink_asc_mandate_for_budget(min_w: float) -> void:
+	var w := ASC_MANDATE_PILL_SIZE_COMPACT.x
+	while _row_min_x() > _content_budget(_viewport_layout_width()) + 0.5 and w > min_w:
+		w = maxf(min_w, w - 4.0)
+		if _ascendancy_pill != null and is_instance_valid(_ascendancy_pill):
+			_ascendancy_pill.custom_minimum_size.x = w
+		if _mandate_pill != null and is_instance_valid(_mandate_pill):
+			_mandate_pill.custom_minimum_size.x = w
 
 
 func _ensure_clock_in_viewport() -> void:

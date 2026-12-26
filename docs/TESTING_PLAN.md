@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-national-meters. 4 live national meters (Stab / War / Ascendancy / Mandate)
+
+`HeadlessNationalMeters1Test` folds **Prestige → Ascendancy** and **Political Power → Mandate** (aliases on `GameData` + `NationalMetersDomain`), asserts live Stab/War/Asc/Mand snapshots with modifier-breakdown tooltips, the clickable Ascendancy drawer (score / rank / top nations), Mandate spend flash, and War Progress visibility + tooltip while at war (CampaignWarReadout kept). T14 Stab/War 87×31 / font 13 kept; 2×2 grid so 1280 row-min stays inside 1264. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Wired on `--quick` after `headless_ui_scale_readability`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessNationalMeters1Test.gd
+```
+
 ### 0-ui-scale. Global UI Scale & Text Size / Readability
 
 `HeadlessUiScaleReadabilityTest` covers persisted **UI Scale** (`Auto` + 85/100/115/125/140/150%) and **Text Size / Readability** (`Standard` / `Large` / `Extra Large`) with live apply, plus hard font floors (Standard ≥14, Large ≥16, Extra Large ≥18) on secondary / bonus / tooltip text. Geometry asserts: unit card vs minimap and top-left hint banner vs open Province `InfoPanel` have zero global-rect overlap at 1280×800 and 3840×2160. Does not edit `MapRenderer.gd`, soundtrack, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`). Wired on `--quick` after `headless_t11_starting_ports_airfields`.

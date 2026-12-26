@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **4 live national meters** | Draft HOLD. Top-bar **Stab / War / Asc / Mandate** live-wired; Prestige folded into Ascendancy; PP folded into Mandate; Asc drawer; Mandate flash; War Progress when at war. Guard `HeadlessNationalMeters1Test`. `MapRenderer.gd` / GER json unedited. |
 | **UI Scale / Readability** | Draft HOLD. Settings **UI Scale** (Auto + 85–150%) and **Text Size / Readability** (Standard / Large / Extra Large) persist + live-apply. Font floors 14/16/18 on secondary/bonus/tooltip. Unit card vs minimap and hint vs Province panel non-overlap at 1280 and 4K. Guard `HeadlessUiScaleReadabilityTest`. `MapRenderer.gd` / GER json unedited. |
 | **T1-1 starting ports/airfields** | Draft HOLD. Seed 1936 naval bases + airfields on `world_accurate` economy layer. Guard `HeadlessT11StartingPortsAirfieldsTest` on `--quick`. `MapRenderer.gd` / GER json unedited vs this PR. |
 | **T0-3 map render** | Merged **#269** `154086b9`. Paused pan overlay/border/unit cull; screen-space supply/border/banner clamps; capture invalidates country frontiers (`controller_tag`). Guards `test_map_t0_3_render_clamp_product` + `HeadlessT03MapRenderClampTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
