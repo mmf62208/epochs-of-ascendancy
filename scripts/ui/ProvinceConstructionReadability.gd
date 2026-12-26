@@ -9,11 +9,15 @@ const BONUS_NAME := "ConstructionBonusLabel"
 const CONTAINER_NAME := "SpecialSitesContainer"
 const INJECT_HOST := "HudMountAvailableConstructions"
 const DISABLED_HOST := "DisabledTooltipHost"
+const DISABLED_CATCHER := "DisabledHoverCatcher"
+const REASON_META := "eoa_hover_reason"
+const HOVER_BOUND_META := "eoa_hover_bound"
 
 static var _syncing: bool = false
 static var last_province_id: int = -1
 static var _injected_sig: String = ""
 static var _domain_cached: GDScript = null
+static var _hover_script: GDScript = null
 
 
 static func polish_from(origin: Node) -> void:
@@ -34,13 +38,31 @@ static func polish_in_tree(tree: SceneTree) -> void:
 			polish_container(n)
 	_polish_invest_unaffordable(tree.root)
 	_polish_disabled_action_buttons(tree.root)
+	_bind_info_scroll_hide(tree.root)
 
 
 static func polish_for_province(tree: SceneTree, province_id: int) -> void:
 	if last_province_id != province_id:
 		_injected_sig = ""
+		hide_hover_tooltip(tree)
 	last_province_id = province_id
 	polish_in_tree(tree)
+
+
+static func hide_hover_tooltip(tree: SceneTree = null) -> void:
+	var scr := _hover_panel_script()
+	if scr == null:
+		return
+	var loop: SceneTree = tree
+	if loop == null:
+		loop = Engine.get_main_loop() as SceneTree
+	scr.call("hide_in_tree", loop)
+
+
+static func _hover_panel_script() -> GDScript:
+	if _hover_script == null:
+		_hover_script = load("res://scripts/ui/HoverTooltipPanel.gd") as GDScript
+	return _hover_script
 
 
 static func _autoload_node(node_name: String) -> Node:
@@ -62,10 +84,10 @@ static func wrap_disabled_button(btn: Button, reason: String) -> Control:
 		why = "Unavailable"
 	var host := MarginContainer.new()
 	host.name = DISABLED_HOST
-	# Host must not steal the hit: Godot 4 disabled Buttons keep STOP and are the
-	# tooltip target. IGNORE on the host lets _gui_find_control land on the Button.
-	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	host.tooltip_text = why
+	# Catcher (not native tooltip_text) is the live hover target: Godot 4 disabled
+	# Buttons inside ScrollContainer never dispatch _gui_show_tooltip.
+	host.mouse_filter = Control.MOUSE_FILTER_STOP
+	host.tooltip_text = ""
 	host.focus_mode = Control.FOCUS_NONE
 	host.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	host.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -75,11 +97,23 @@ static func wrap_disabled_button(btn: Button, reason: String) -> Control:
 	if min_sz.y < 1.0:
 		min_sz.y = 26.0
 	btn.custom_minimum_size = min_sz
-	btn.tooltip_text = why
+	btn.tooltip_text = ""
 	btn.disabled = true
-	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.focus_mode = Control.FOCUS_NONE
 	host.add_child(btn)
+	var catcher := ColorRect.new()
+	catcher.name = DISABLED_CATCHER
+	catcher.color = Color(0.0, 0.0, 0.0, 0.0)
+	catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	catcher.custom_minimum_size = min_sz
+	catcher.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	catcher.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	catcher.tooltip_text = ""
+	host.add_child(catcher)
+	_bind_disabled_hover(host, why)
+	_bind_disabled_hover(catcher, why)
+	_bind_disabled_hover(btn, why)
 	return host
 
 
@@ -89,6 +123,9 @@ static func mouse_hit_tooltip_text(from: Control) -> String:
 	var hit := _topmost_stop_control(from)
 	if hit == null:
 		hit = from
+	var meta := str(hit.get_meta(REASON_META, "")).strip_edges()
+	if not meta.is_empty():
+		return meta
 	return str(hit.tooltip_text).strip_edges()
 
 
@@ -114,6 +151,78 @@ static func _topmost_stop_control(n: Control) -> Control:
 	if n.mouse_filter == Control.MOUSE_FILTER_IGNORE:
 		return null
 	return n
+
+
+static func _bind_disabled_hover(ctrl: Control, reason: String) -> void:
+	if ctrl == null:
+		return
+	var why := reason.strip_edges()
+	if why.is_empty():
+		why = "Unavailable"
+	ctrl.set_meta(REASON_META, why)
+	if bool(ctrl.get_meta(HOVER_BOUND_META, false)):
+		return
+	ctrl.mouse_entered.connect(_on_disabled_hover_entered.bind(ctrl))
+	ctrl.mouse_exited.connect(_on_disabled_hover_exited)
+	if not ctrl.tree_exiting.is_connected(_on_disabled_hover_exited):
+		ctrl.tree_exiting.connect(_on_disabled_hover_exited)
+	ctrl.set_meta(HOVER_BOUND_META, true)
+
+
+static func _on_disabled_hover_entered(ctrl: Control) -> void:
+	if ctrl == null or not is_instance_valid(ctrl):
+		return
+	var why := str(ctrl.get_meta(REASON_META, "")).strip_edges()
+	if why.is_empty():
+		why = str(ctrl.tooltip_text).strip_edges()
+	if why.is_empty():
+		return
+	var tree := ctrl.get_tree()
+	var scr := _hover_panel_script()
+	if scr == null or tree == null:
+		return
+	var panel: Variant = scr.call("ensure", tree)
+	if panel != null and panel.has_method("show_for"):
+		panel.call("show_for", ctrl, why)
+
+
+static func _on_disabled_hover_exited() -> void:
+	hide_hover_tooltip()
+
+
+static func _bind_info_scroll_hide(origin: Node) -> void:
+	if origin == null:
+		return
+	var found := origin.find_child("InfoScroll", true, false)
+	if not (found is ScrollContainer):
+		return
+	var sc := found as ScrollContainer
+	if not sc.gui_input.is_connected(_on_info_scroll_gui):
+		sc.gui_input.connect(_on_info_scroll_gui)
+	var bar := sc.get_v_scroll_bar()
+	if bar != null and not bar.value_changed.is_connected(_on_info_scroll_moved):
+		bar.value_changed.connect(_on_info_scroll_moved)
+	var hbar := sc.get_h_scroll_bar()
+	if hbar != null and not hbar.value_changed.is_connected(_on_info_scroll_moved):
+		hbar.value_changed.connect(_on_info_scroll_moved)
+
+
+static func _on_info_scroll_gui(_event: InputEvent) -> void:
+	if _event is InputEventMouseButton:
+		var mb := _event as InputEventMouseButton
+		if mb.pressed and (
+			mb.button_index == MOUSE_BUTTON_WHEEL_UP
+			or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN
+			or mb.button_index == MOUSE_BUTTON_WHEEL_LEFT
+			or mb.button_index == MOUSE_BUTTON_WHEEL_RIGHT
+		):
+			hide_hover_tooltip()
+	elif _event is InputEventPanGesture:
+		hide_hover_tooltip()
+
+
+static func _on_info_scroll_moved(_value: float) -> void:
+	hide_hover_tooltip()
 
 
 static func _polish_invest_unaffordable(origin: Node) -> void:
@@ -183,7 +292,7 @@ static func _wrap_disabled_actions_in(n: Node) -> void:
 					reason = str(p.get("tooltip_text")).strip_edges()
 		if reason.is_empty():
 			reason = "Unavailable"
-		b.tooltip_text = reason
+		b.tooltip_text = ""
 		_ensure_disabled_wrap(b, reason)
 		return
 	for child in n.get_children():
@@ -200,11 +309,19 @@ static func _ensure_disabled_wrap(btn: Button, reason: String) -> void:
 		var why := reason.strip_edges()
 		if why.is_empty():
 			why = "Unavailable"
-		(parent as Control).tooltip_text = why
-		(parent as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
-		btn.tooltip_text = why
+		var host := parent as Control
+		host.tooltip_text = ""
+		host.mouse_filter = Control.MOUSE_FILTER_STOP
+		btn.tooltip_text = ""
 		btn.disabled = true
-		btn.mouse_filter = Control.MOUSE_FILTER_STOP
+		btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bind_disabled_hover(host, why)
+		_bind_disabled_hover(btn, why)
+		var catcher := host.get_node_or_null(DISABLED_CATCHER) as Control
+		if catcher != null:
+			catcher.tooltip_text = ""
+			catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+			_bind_disabled_hover(catcher, why)
 		return
 	var idx := btn.get_index()
 	parent.remove_child(btn)
@@ -335,7 +452,10 @@ static func _make_available_row(province: Object, site_id: String, owned: bool, 
 			can = false
 	btn.disabled = not can
 	btn.visible = owned
-	btn.tooltip_text = reason if reason != "" else "Build %s" % nm
+	if btn.disabled:
+		btn.tooltip_text = ""
+	else:
+		btn.tooltip_text = reason if reason != "" else "Build %s" % nm
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_secondary_button(btn)
 	var captured_id := site_id

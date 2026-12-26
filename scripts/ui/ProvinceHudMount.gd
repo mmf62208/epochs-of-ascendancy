@@ -98,6 +98,7 @@ func _on_info_panel_visibility_changed() -> void:
 	var panel := tree.root.find_child("InfoPanel", true, false)
 	if panel is CanvasItem and (panel as CanvasItem).visible:
 		return
+	ProvinceConstructionReadability.hide_hover_tooltip(tree)
 	MapViewInput.restore_map_nav_after_chrome(tree.root.get_viewport())
 
 
@@ -141,6 +142,7 @@ func _live_selected_pid() -> int:
 func _apply_province(pid: int) -> void:
 	_bound_pid = pid
 	var tree := get_tree()
+	ProvinceConstructionReadability.hide_hover_tooltip(tree)
 	if tree != null and tree.root != null:
 		var cons := tree.root.find_child(CONSTRUCTION_NAME, true, false)
 		if cons != null and cons.has_method("bind_province"):

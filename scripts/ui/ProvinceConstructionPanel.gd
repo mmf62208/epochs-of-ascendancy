@@ -93,6 +93,7 @@ func _build_chrome() -> void:
 func refresh() -> void:
 	if _rows_host == null:
 		return
+	_Readability.hide_hover_tooltip(get_tree())
 	_clear_rows_now()
 	var province: Province = null
 	if _pid > 0 and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
@@ -155,7 +156,10 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	var owned := bool(row.get("owned", true))
 	btn.disabled = not bool(row.get("enabled", false))
 	btn.visible = owned
-	btn.tooltip_text = reason if reason != "" else str(row.get("name", btn.text))
+	if btn.disabled:
+		btn.tooltip_text = ""
+	else:
+		btn.tooltip_text = reason if reason != "" else str(row.get("name", btn.text))
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_secondary_button(btn)
 	var kind := str(row.get("kind", ""))

@@ -21,9 +21,9 @@ const TOAST_DISMISSING_META := "eoa_toast_dismissing"
 const NOTICE_CLOSE_GROUP := "eoa_ui_close_x"
 const TOAST_PTR_MOVE_PX: float = 6.0
 const TOAST_PTR_PREV_FILTER_META := "eoa_toast_ptr_prev_filter"
-## Below TopInfoBar at 1280×800 (bar bottom ~52px). 52.0 clipped the cyan border.
-const MILESTONE_STRIP_OFFSET_TOP := 60.0
-const MILESTONE_STRIP_OFFSET_BOTTOM := 100.0
+## Below TopInfoBar at 1280×800 (bar bottom ~72px). 60.0 still clipped the cyan border.
+const MILESTONE_STRIP_OFFSET_TOP := 76.0
+const MILESTONE_STRIP_OFFSET_BOTTOM := 116.0
 
 var news_history: Array[Dictionary] = []
 ## Player-initiated milestones stay until click/dismiss — never toast-timeout.

@@ -190,6 +190,13 @@ func _test_invariants() -> void:
 		_fail("ProvinceHudMount does not poll MapRenderer.selected_province_id on province switch")
 	else:
 		_pass("ProvinceHudMount rebinds construction rows from live selected_province_id")
+	var hover_src := _read("res://scripts/ui/HoverTooltipPanel.gd")
+	if hover_src.is_empty() or "class_name HoverTooltipPanel" not in hover_src:
+		_fail("HoverTooltipPanel.gd missing")
+	elif "MOUSE_FILTER_IGNORE" not in hover_src:
+		_fail("HoverTooltipPanel must IGNORE mouse so it cannot steal hover")
+	else:
+		_pass("HoverTooltipPanel explicit panel present")
 	if _domain == null or _insight == null or _opening == null:
 		_fail("failed to load domain/insight/opening scripts")
 		return
@@ -330,13 +337,43 @@ func _row_blob(panel: Node) -> String:
 	return " ".join(parts)
 
 
+func _hover_anchor_for_disabled(btn: Button) -> Control:
+	if btn == null:
+		return null
+	var parent := btn.get_parent()
+	if parent is Control and str(parent.name) == "DisabledTooltipHost":
+		var catcher := parent.get_node_or_null("DisabledHoverCatcher") as Control
+		if catcher != null:
+			return catcher
+		return parent as Control
+	return btn
+
+
+func _hover_panel() -> Control:
+	if root == null:
+		return null
+	return root.find_child("HoverTooltipPanel", true, false) as Control
+
+
+func _hover_panel_text(panel: Control) -> String:
+	if panel == null:
+		return ""
+	var lab := panel.find_child("HoverTooltipLabel", true, false) as Label
+	if lab != null:
+		return lab.text.strip_edges()
+	return ""
+
+
 func _assert_disabled_action_hit_tooltips(origin: Node) -> void:
 	var read_scr: GDScript = load("res://scripts/ui/ProvinceConstructionReadability.gd") as GDScript
 	if read_scr == null:
 		_fail("Readability missing for hit-tooltip check")
 		return
+	if origin != null and origin.is_inside_tree():
+		read_scr.call("polish_in_tree", self)
 	var found := 0
-	var miss := 0
+	var shown := 0
+	var first_anchor: Control = null
 	for n in origin.find_children("*", "Button", true, false):
 		var btn := n as Button
 		if btn == null or not btn.disabled:
@@ -345,22 +382,58 @@ func _assert_disabled_action_hit_tooltips(origin: Node) -> void:
 		if not ("Build" in t or "Busy" in t or "Invest" in t or "Upgrade" in t or "Queued" in t):
 			continue
 		found += 1
-		var hit_from: Control = btn
-		var parent := btn.get_parent()
-		if parent is Control:
-			hit_from = parent as Control
-		var tip := str(read_scr.call("mouse_hit_tooltip_text", hit_from)).strip_edges()
-		if tip.is_empty():
-			tip = str(btn.tooltip_text).strip_edges()
-		if tip.is_empty() or btn.mouse_filter == Control.MOUSE_FILTER_IGNORE:
-			miss += 1
-			_fail("disabled '%s' mouse-hit tooltip empty (filter=%d tip='%s')" % [
-				t, int(btn.mouse_filter), tip
+		if not str(btn.tooltip_text).strip_edges().is_empty():
+			_fail("disabled '%s' still has native tooltip_text (would compete with HoverTooltipPanel)" % t)
+		var hit_from := _hover_anchor_for_disabled(btn)
+		if hit_from == null:
+			_fail("disabled '%s' missing hover catcher" % t)
+			continue
+		if hit_from.mouse_filter == Control.MOUSE_FILTER_IGNORE and hit_from == btn:
+			_fail("disabled '%s' hover target IGNORE with no catcher" % t)
+			continue
+		var reason := str(read_scr.call("mouse_hit_tooltip_text", hit_from)).strip_edges()
+		if reason.is_empty():
+			reason = str(hit_from.get_meta("eoa_hover_reason", "")).strip_edges()
+		hit_from.mouse_entered.emit()
+		await process_frame
+		var panel := _hover_panel()
+		var body := _hover_panel_text(panel)
+		var sz := Vector2.ZERO
+		if panel != null:
+			sz = panel.size
+		var vr := Rect2(Vector2.ZERO, Vector2(1280, 800))
+		if root != null:
+			vr = root.get_visible_rect()
+		var pos := panel.global_position if panel != null else Vector2(-999, -999)
+		var clamped := panel != null and panel.visible and pos.x >= vr.position.x - 0.5 and pos.y >= vr.position.y - 0.5 \
+			and pos.x + sz.x <= vr.position.x + vr.size.x + 0.5 and pos.y + sz.y <= vr.position.y + vr.size.y + 0.5
+		if panel == null or not panel.visible or body.is_empty() or sz.x < 8.0 or sz.y < 8.0 or not clamped:
+			_fail("disabled '%s' HoverTooltipPanel missing/blank/unclamped vis=%s sz=%s txt='%s'" % [
+				t, str(panel.visible) if panel != null else "null", str(sz), body
 			])
+		else:
+			shown += 1
+			if first_anchor == null:
+				first_anchor = hit_from
+		hit_from.mouse_exited.emit()
+		await process_frame
+		var after := _hover_panel()
+		if after != null and after.visible:
+			_fail("disabled '%s' HoverTooltipPanel still visible after mouse_exited" % t)
 	if found == 0:
 		_fail("no disabled Build/Busy/Invest/Upgrade buttons to hit-test")
-	elif miss == 0:
-		_pass("disabled Build/Busy/Invest/Upgrade mouse-hit target has tooltip")
+	elif shown > 0:
+		_pass("disabled Build/Busy/Invest/Upgrade HoverTooltipPanel shows on mouse_entered")
+	if first_anchor != null and origin.has_method("bind_province"):
+		first_anchor.mouse_entered.emit()
+		await process_frame
+		origin.call("bind_province", VITERBO)
+		await process_frame
+		var switched := _hover_panel()
+		if switched != null and switched.visible:
+			_fail("HoverTooltipPanel still visible after province switch")
+		else:
+			_pass("HoverTooltipPanel hides on province switch")
 
 
 func _test_special_site_under_construction() -> void:
@@ -647,15 +720,15 @@ func _test_invest_reason_and_disabled_tooltips() -> void:
 		await process_frame
 		var why := panel.find_child("UnaffordableReason", true, false) as Label
 		var host := panel.find_child("DisabledTooltipHost", true, false) as Control
-		if why == null or str(why.text).is_empty() or str(why.tooltip_text).is_empty():
-			_fail("disabled Invest/Build missing inline reason label/tooltip")
+		if why == null or str(why.text).is_empty():
+			_fail("disabled Invest/Build missing inline reason label")
 		else:
-			_pass("disabled reason shown inline and on hover label")
-		if host == null or str(host.tooltip_text).is_empty():
-			_fail("disabled Invest/Upgrade/Build missing wrapper hover tooltip")
+			_pass("disabled reason shown inline")
+		if host == null:
+			_fail("disabled Invest/Upgrade/Build missing DisabledTooltipHost catcher")
 		else:
-			_pass("disabled buttons expose hover tooltip via wrapper")
-		_assert_disabled_action_hit_tooltips(panel)
+			_pass("disabled buttons wrap with hover catcher")
+		await _assert_disabled_action_hit_tooltips(panel)
 		panel.queue_free()
 	if lm != null:
 		lm.set("player_country_tag", prev)
@@ -668,6 +741,7 @@ func _test_milestone_no_auto_expire() -> void:
 		_fail("LeaderEventUI missing persistent alerts")
 		return
 	leui.call("clear_persistent_alerts")
+	leui.set("force_toast_ui", true)
 	var aid := str(leui.call(
 		"post_persistent_alert",
 		"war_goal_ready",
@@ -699,11 +773,21 @@ func _test_milestone_no_auto_expire() -> void:
 		_fail("LeaderEventUI missing zero auto-expire toast path")
 	else:
 		_pass("milestone toasts skip auto-expire timer")
-	if "MILESTONE_STRIP_OFFSET_TOP" not in src or "offset_top = 52.0" in src:
-		_fail("War Goal Ready strip still uses offset_top 52.0 (clips under top bar)")
+	if "MILESTONE_STRIP_OFFSET_TOP := 76.0" not in src or "offset_top = 52.0" in src:
+		_fail("War Goal Ready strip offset_top is not 76.0 (clips under top bar)")
 	else:
-		_pass("War Goal Ready strip offset_top is below the top bar")
+		_pass("War Goal Ready strip offset_top constant is 76.0")
+	var strip := leui.find_child("MilestoneAlertStrip", true, false) as Control
+	if strip == null and root != null:
+		strip = root.find_child("MilestoneAlertStrip", true, false) as Control
+	if strip == null:
+		_fail("War Goal Ready strip not mounted for offset check")
+	elif strip.offset_top + 0.001 < 74.0:
+		_fail("War Goal Ready strip offset_top %.1f < 74 (clips under top bar)" % strip.offset_top)
+	else:
+		_pass("War Goal Ready strip offset_top is %.1f (>= 74)" % strip.offset_top)
 	leui.call("clear_persistent_alerts")
+	leui.set("force_toast_ui", false)
 
 
 func _test_opening_posture_floor_and_factory_boost() -> void:
