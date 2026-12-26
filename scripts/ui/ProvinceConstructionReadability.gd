@@ -153,10 +153,62 @@ static func _topmost_stop_control(n: Control) -> Control:
 	return n
 
 
+static func _is_placeholder_reason(reason: String) -> bool:
+	var s := reason.strip_edges()
+	return s.is_empty() or s == "Unavailable"
+
+
+static func _kept_reason_meta(n: Node) -> String:
+	if n == null:
+		return ""
+	var kept := str(n.get_meta(REASON_META, "")).strip_edges()
+	if _is_placeholder_reason(kept):
+		return ""
+	return kept
+
+
+static func _row_parent_for_disabled(b: Button) -> Node:
+	var p := b.get_parent()
+	if p != null and str(p.name) == DISABLED_HOST:
+		return p.get_parent()
+	return p
+
+
+## Pass-1 wrap clears `b.tooltip_text`. Later `polish_in_tree()` must not treat
+## that empty string as "no reason" and clobber REASON_META with "Unavailable".
+## Fresh non-empty tooltip / UnaffordableReason on the real row wins.
+static func _resolve_disabled_action_reason(b: Button) -> String:
+	var fresh := str(b.tooltip_text).strip_edges()
+	var row := _row_parent_for_disabled(b)
+	if fresh.is_empty() and row != null:
+		var why_lab := row.find_child("UnaffordableReason", true, false) as Label
+		if why_lab != null:
+			fresh = str(why_lab.text).strip_edges()
+		if fresh.is_empty():
+			fresh = str(row.get("tooltip_text")).strip_edges()
+	if not _is_placeholder_reason(fresh):
+		return fresh
+	var kept := _kept_reason_meta(b)
+	if kept.is_empty():
+		var host := b.get_parent()
+		if host != null and str(host.name) == DISABLED_HOST:
+			kept = _kept_reason_meta(host)
+			if kept.is_empty():
+				kept = _kept_reason_meta(host.get_node_or_null(DISABLED_CATCHER))
+	if not kept.is_empty():
+		return kept
+	if not fresh.is_empty():
+		return fresh
+	return "Unavailable"
+
+
 static func _bind_disabled_hover(ctrl: Control, reason: String) -> void:
 	if ctrl == null:
 		return
 	var why := reason.strip_edges()
+	var kept := _kept_reason_meta(ctrl)
+	if _is_placeholder_reason(why) and not kept.is_empty():
+		why = kept
 	if why.is_empty():
 		why = "Unavailable"
 	ctrl.set_meta(REASON_META, why)
@@ -235,8 +287,18 @@ static func _polish_invest_unaffordable(origin: Node) -> void:
 	var tip := str(btn.tooltip_text).strip_edges()
 	if not btn.disabled:
 		return
-	if tip.is_empty():
-		tip = "Cannot invest here."
+	if _is_placeholder_reason(tip):
+		var kept := _kept_reason_meta(btn)
+		if kept.is_empty():
+			var host := btn.get_parent()
+			if host != null and str(host.name) == DISABLED_HOST:
+				kept = _kept_reason_meta(host)
+				if kept.is_empty():
+					kept = _kept_reason_meta(host.get_node_or_null(DISABLED_CATCHER))
+		if not kept.is_empty():
+			tip = kept
+		elif tip.is_empty():
+			tip = "Cannot invest here."
 	if status != null:
 		status.text = tip
 		status.visible = true
@@ -281,17 +343,7 @@ static func _wrap_disabled_actions_in(n: Node) -> void:
 			or "Queued" in t
 		):
 			return
-		var reason := str(b.tooltip_text).strip_edges()
-		if reason.is_empty():
-			var p := b.get_parent()
-			if p != null:
-				var why := p.find_child("UnaffordableReason", true, false) as Label
-				if why != null:
-					reason = str(why.text).strip_edges()
-				if reason.is_empty():
-					reason = str(p.get("tooltip_text")).strip_edges()
-		if reason.is_empty():
-			reason = "Unavailable"
+		var reason := _resolve_disabled_action_reason(b)
 		b.tooltip_text = ""
 		_ensure_disabled_wrap(b, reason)
 		return
@@ -306,10 +358,19 @@ static func _ensure_disabled_wrap(btn: Button, reason: String) -> void:
 	if parent == null:
 		return
 	if str(parent.name) == DISABLED_HOST and parent is Control:
+		var host := parent as Control
 		var why := reason.strip_edges()
+		if _is_placeholder_reason(why):
+			var kept := _kept_reason_meta(host)
+			if kept.is_empty():
+				kept = _kept_reason_meta(btn)
+			if kept.is_empty():
+				var existing_catcher := host.get_node_or_null(DISABLED_CATCHER)
+				kept = _kept_reason_meta(existing_catcher)
+			if not kept.is_empty():
+				why = kept
 		if why.is_empty():
 			why = "Unavailable"
-		var host := parent as Control
 		host.tooltip_text = ""
 		host.mouse_filter = Control.MOUSE_FILTER_STOP
 		btn.tooltip_text = ""

@@ -643,6 +643,13 @@ func _test_guide_overlap_1280() -> void:
 	if guide == null or not guide.has_method("show_guide_card_for_test"):
 		_fail("FirstSessionGuide autoload missing show_guide_card_for_test")
 		return
+	# Default `_player_tag()` is GER. After Opening Posture apply, `_eval_now`
+	# hides a forced test card on the next TICK_S=0.25s `_process` tick because
+	# this SceneTree has no WorldMap (`should_auto_start` is false). Slow
+	# `--quick` frames exceed 0.25s, so GER (second in the loop) flakes
+	# "guide cannot display after apply". Opening panel still calls `_eval_now`
+	# synchronously on open/close, so overlap hide still works.
+	guide.set_process(false)
 	for tag in ["ITA", "GER"]:
 		_domain.call("reset_for_test")
 		var title := "WELCOME — YOU LEAD %s 1936" % tag
@@ -701,5 +708,6 @@ func _test_guide_overlap_1280() -> void:
 			_pass("%s guide displays after apply" % tag)
 		_free_panel(panel)
 		await process_frame
+	guide.set_process(true)
 	_domain.call("reset_for_test")
 

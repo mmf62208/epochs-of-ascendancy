@@ -364,16 +364,25 @@ func _hover_panel_text(panel: Control) -> String:
 	return ""
 
 
+func _is_real_disabled_reason(reason: String) -> bool:
+	var s := reason.strip_edges()
+	return not s.is_empty() and s != "Unavailable"
+
+
 func _assert_disabled_action_hit_tooltips(origin: Node) -> void:
 	var read_scr: GDScript = load("res://scripts/ui/ProvinceConstructionReadability.gd") as GDScript
 	if read_scr == null:
 		_fail("Readability missing for hit-tooltip check")
 		return
 	if origin != null and origin.is_inside_tree():
+		# Pass 1 wraps + stores REASON_META; passes 2–3 must not clobber it to "Unavailable".
+		read_scr.call("polish_in_tree", self)
+		read_scr.call("polish_in_tree", self)
 		read_scr.call("polish_in_tree", self)
 	var found := 0
 	var shown := 0
 	var first_anchor: Control = null
+	var idempotent := 0
 	for n in origin.find_children("*", "Button", true, false):
 		var btn := n as Button
 		if btn == null or not btn.disabled:
@@ -391,9 +400,16 @@ func _assert_disabled_action_hit_tooltips(origin: Node) -> void:
 		if hit_from.mouse_filter == Control.MOUSE_FILTER_IGNORE and hit_from == btn:
 			_fail("disabled '%s' hover target IGNORE with no catcher" % t)
 			continue
+		var meta := str(hit_from.get_meta("eoa_hover_reason", "")).strip_edges()
+		if meta.is_empty():
+			meta = str(btn.get_meta("eoa_hover_reason", "")).strip_edges()
+		if not _is_real_disabled_reason(meta):
+			_fail("disabled '%s' REASON_META after 3× polish_in_tree is '%s' (never Unavailable)" % [t, meta])
+			continue
+		idempotent += 1
 		var reason := str(read_scr.call("mouse_hit_tooltip_text", hit_from)).strip_edges()
 		if reason.is_empty():
-			reason = str(hit_from.get_meta("eoa_hover_reason", "")).strip_edges()
+			reason = meta
 		hit_from.mouse_entered.emit()
 		await process_frame
 		var panel := _hover_panel()
@@ -411,6 +427,8 @@ func _assert_disabled_action_hit_tooltips(origin: Node) -> void:
 			_fail("disabled '%s' HoverTooltipPanel missing/blank/unclamped vis=%s sz=%s txt='%s'" % [
 				t, str(panel.visible) if panel != null else "null", str(sz), body
 			])
+		elif body == "Unavailable" or not _is_real_disabled_reason(body) or body != meta:
+			_fail("disabled '%s' HoverTooltipPanel clobbered: meta='%s' body='%s'" % [t, meta, body])
 		else:
 			shown += 1
 			if first_anchor == null:
@@ -424,6 +442,8 @@ func _assert_disabled_action_hit_tooltips(origin: Node) -> void:
 		_fail("no disabled Build/Busy/Invest/Upgrade buttons to hit-test")
 	elif shown > 0:
 		_pass("disabled Build/Busy/Invest/Upgrade HoverTooltipPanel shows on mouse_entered")
+	if idempotent > 0:
+		_pass("3× polish_in_tree keeps real REASON_META (never Unavailable)")
 	if first_anchor != null and origin.has_method("bind_province"):
 		first_anchor.mouse_entered.emit()
 		await process_frame
