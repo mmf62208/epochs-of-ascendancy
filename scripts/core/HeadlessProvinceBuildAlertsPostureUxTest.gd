@@ -176,6 +176,11 @@ func _test_invariants() -> void:
 		_fail("MapRenderer.gd missing")
 	else:
 		_pass("MapRenderer.gd present and unedited by this test")
+	var read_src := _read("res://scripts/ui/ProvinceConstructionReadability.gd")
+	if "typeof(MapManager)" in read_src or "MapManager.has_method" in read_src or "MapManager.get_" in read_src:
+		_fail("Readability must not parse-time reference MapManager (breaks -s tests)")
+	else:
+		_pass("Readability avoids MapManager parse-time identifier")
 	if _domain == null or _insight == null or _opening == null:
 		_fail("failed to load domain/insight/opening scripts")
 		return

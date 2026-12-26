@@ -9,10 +9,11 @@ const BONUS_NAME := "ConstructionBonusLabel"
 const CONTAINER_NAME := "SpecialSitesContainer"
 const INJECT_HOST := "HudMountAvailableConstructions"
 const DISABLED_HOST := "DisabledTooltipHost"
-const _Domain := preload("res://scripts/map/ProvinceConstructionDomain.gd")
 
 static var _syncing: bool = false
 static var last_province_id: int = -1
+static var _injected_sig: String = ""
+static var _domain_cached: GDScript = null
 
 
 static func polish_from(origin: Node) -> void:
@@ -37,6 +38,19 @@ static func polish_in_tree(tree: SceneTree) -> void:
 static func polish_for_province(tree: SceneTree, province_id: int) -> void:
 	last_province_id = province_id
 	polish_in_tree(tree)
+
+
+static func _autoload_node(node_name: String) -> Node:
+	var loop := Engine.get_main_loop() as SceneTree
+	if loop == null or loop.root == null:
+		return null
+	return loop.root.get_node_or_null(node_name)
+
+
+static func _domain_script() -> GDScript:
+	if _domain_cached == null:
+		_domain_cached = load("res://scripts/map/ProvinceConstructionDomain.gd") as GDScript
+	return _domain_cached
 
 
 static func wrap_disabled_button(btn: Button, reason: String) -> Control:
@@ -117,8 +131,9 @@ static func polish_container(container: Node) -> void:
 	_syncing = false
 
 
-static func _resolve_province() -> Province:
-	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+static func _resolve_province() -> Object:
+	var mm := _autoload_node("MapManager")
+	if mm == null or not mm.has_method("get_province"):
 		return null
 	var pid := last_province_id
 	if pid <= 0:
@@ -131,18 +146,34 @@ static func _resolve_province() -> Province:
 				pid = int(mr.get("selected_province_id"))
 	if pid <= 0:
 		return null
-	return MapManager.get_province(pid)
+	return mm.call("get_province", pid)
 
 
 static func _sync_available_constructions(container: Node) -> void:
+	var domain := _domain_script()
+	if domain == null:
+		return
 	var province := _resolve_province()
 	_hide_native_available_constructions(container)
 	var host := container.get_node_or_null(INJECT_HOST) as VBoxContainer
-	if not _Domain.should_show_available_constructions(province):
+	if not bool(domain.call("should_show_available_constructions", province)):
+		_injected_sig = ""
 		if host != null:
 			host.visible = false
 		_hide_active_build_buttons(container)
 		return
+	var ids_v: Variant = domain.call("available_construction_ids", province)
+	var ids: Array = ids_v as Array if ids_v is Array else []
+	var pid := 0
+	if province != null:
+		pid = int(province.get("id"))
+	var sig_parts: PackedStringArray = PackedStringArray()
+	for sid in ids:
+		sig_parts.append(str(sid))
+	var sig := "%d:%s" % [pid, ",".join(sig_parts)]
+	if host != null and host.visible and host.get_child_count() > 0 and sig == _injected_sig:
+		return
+	_injected_sig = sig
 	if host == null:
 		host = VBoxContainer.new()
 		host.name = INJECT_HOST
@@ -156,25 +187,29 @@ static func _sync_available_constructions(container: Node) -> void:
 	hdr.text = "Available Constructions"
 	_style_header(hdr)
 	host.add_child(hdr)
-	var ids: Array[String] = _Domain.available_construction_ids(province)
 	if ids.is_empty():
 		var empty := Label.new()
 		empty.text = "No additional constructions available."
 		_style_secondary(empty)
 		host.add_child(empty)
 		return
-	var player := _Domain.player_tag()
-	var owned := _Domain.is_player_owned(province, player)
+	var player := str(domain.call("player_tag"))
+	var owned := bool(domain.call("is_player_owned", province, player))
 	for sid in ids:
-		host.add_child(_make_available_row(province, sid, owned, player))
+		host.add_child(_make_available_row(province, str(sid), owned, player))
 
 
-static func _make_available_row(province: Province, site_id: String, owned: bool, player: String) -> Control:
-	var def := _Domain.site_definition(site_id)
+static func _make_available_row(province: Object, site_id: String, owned: bool, player: String) -> Control:
+	var domain := _domain_script()
+	var def: Dictionary = {}
+	if domain != null:
+		def = domain.call("site_definition", site_id) as Dictionary
 	var nm := str(def.get("name", site_id)).strip_edges()
 	if nm.is_empty():
 		nm = site_id
-	var cost := _Domain.site_mandate_cost_from_def(def)
+	var cost := 0
+	if domain != null:
+		cost = int(domain.call("site_mandate_cost_from_def", def))
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	var info := Label.new()
@@ -193,10 +228,11 @@ static func _make_available_row(province: Province, site_id: String, owned: bool
 		can = false
 	elif cost > 0:
 		var have := 0
-		if typeof(GameData) != TYPE_NIL and GameData.has_method("get_mandate"):
-			have = int(GameData.get_mandate(player))
+		var gd := _autoload_node("GameData")
+		if gd != null and gd.has_method("get_mandate"):
+			have = int(gd.call("get_mandate", player))
 		if cost > have:
-			reason = _Domain.format_need_mandate(cost, have)
+			reason = str(domain.call("format_need_mandate", cost, have)) if domain != null else "Need %d Mandate (have %d)" % [cost, have]
 			can = false
 	btn.disabled = not can
 	btn.visible = owned
@@ -226,20 +262,25 @@ static func _make_available_row(province: Province, site_id: String, owned: bool
 	return box
 
 
-static func _start_injected_site(province: Province, site_id: String) -> void:
+static func _start_injected_site(province: Object, site_id: String) -> void:
 	if province == null or site_id.is_empty():
 		return
+	var domain := _domain_script()
+	if domain == null:
+		return
+	var def: Dictionary = domain.call("site_definition", site_id) as Dictionary
 	var row := {
 		"kind": "special_site",
 		"site_id": site_id,
-		"cost_mandate": _Domain.site_mandate_cost_from_def(_Domain.site_definition(site_id)),
+		"cost_mandate": int(domain.call("site_mandate_cost_from_def", def)),
 	}
-	var res: Dictionary = _Domain.start_row(province, row)
-	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
+	var res: Dictionary = domain.call("start_row", province, row) as Dictionary
+	var leui := _autoload_node("LeaderEventUI")
+	if leui != null and leui.has_method("show_toast"):
 		if bool(res.get("ok", false)):
-			LeaderEventUI.show_toast(str(res.get("reason", "Construction queued")), 3.5)
+			leui.call("show_toast", str(res.get("reason", "Construction queued")), 3.5)
 		else:
-			LeaderEventUI.show_toast(str(res.get("reason", "Cannot build")), 3.0, true)
+			leui.call("show_toast", str(res.get("reason", "Cannot build")), 3.0, true)
 
 
 static func _hide_native_available_constructions(container: Node) -> void:
