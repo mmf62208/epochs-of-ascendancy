@@ -8,6 +8,15 @@ const MENU_WIDTH := 960.0
 const MENU_HEIGHT := 680.0
 ## Above living title (120) and UILayer HUD (110) so Esc→CC is not buried under the bar.
 const COMMAND_CENTER_LAYER := 130
+## Pause (`ESC`) inner pad so Resume / Return to Title / Quit sit inside the neon.
+const PAUSE_PAD_LEFT := 20
+const PAUSE_PAD_RIGHT := 16
+const PAUSE_PAD_TOP := 8
+const PAUSE_PAD_BOTTOM := 16
+## SETTINGS pane must stay a readable column, never a ~40px strip.
+const SETTINGS_SCROLL_MIN_PX := 180.0
+const SAVES_SCROLL_MIN_PX := 96.0
+const GAME_SCROLL_MIN_PX := 160.0
 const LIVING_CC_NATIONS := ["GER", "ENG", "FRA", "JAP", "USA", "SOV", "ITA", "POL"]
 const LIVING_CC_ERAS := [1918, 1936, 2026]
 const _DadBuild := preload("res://scripts/core/DadBuild.gd")
@@ -300,6 +309,7 @@ var _era_btns: Dictionary = {}
 ## Edge-trigger for `_process` pointer poll (computerUse leftover on CloseX).
 var _close_ptr_poll_held: bool = false
 var _clock_lock_held: bool = false
+var _pause_layout: bool = false
 
 
 func _ready() -> void:
@@ -504,30 +514,46 @@ func _build_ui() -> void:
 	slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_panel.add_child(slot)
 
+	var pause_menu := not _living_title_is_up() and not has_meta("eoa_opened_from_living_title")
+	_pause_layout = pause_menu
+
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 0)
-	margin.add_theme_constant_override("margin_right", 0)
-	margin.add_theme_constant_override("margin_top", 0)
-	margin.add_theme_constant_override("margin_bottom", 0)
+	margin.name = "MenuInnerPad"
+	# Pad the existing margin (never wrap a second one — that ate SAVES).
+	margin.add_theme_constant_override("margin_left", PAUSE_PAD_LEFT if pause_menu else 0)
+	margin.add_theme_constant_override("margin_right", PAUSE_PAD_RIGHT if pause_menu else 0)
+	margin.add_theme_constant_override("margin_top", PAUSE_PAD_TOP if pause_menu else 0)
+	margin.add_theme_constant_override("margin_bottom", PAUSE_PAD_BOTTOM if pause_menu else 0)
+	margin.clip_contents = false
 	slot.add_child(margin)
 
 	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 12)
+	outer.name = "MenuOuter"
+	outer.add_theme_constant_override("separation", 8 if pause_menu else 12)
+	outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	margin.add_child(outer)
 
-	# Branding wordmark above Command Center title (512 fallback if main missing).
+	# Branding wordmark above Command Center title (alpha first so the neon
+	# frame stays visible; 512 fallback if main missing).
 	var wordmark_tex: Texture2D = null
-	if ResourceLoader.exists("res://assets/graphics/branding/epochs_wordmark.png"):
-		wordmark_tex = load("res://assets/graphics/branding/epochs_wordmark.png") as Texture2D
-	elif ResourceLoader.exists("res://assets/graphics/branding/epochs_wordmark_512.png"):
-		wordmark_tex = load("res://assets/graphics/branding/epochs_wordmark_512.png") as Texture2D
+	var wordmark_paths: PackedStringArray = PackedStringArray([
+		"res://assets/graphics/branding/epochs_wordmark_alpha.png",
+		"res://assets/graphics/branding/epochs_wordmark_512_alpha.png",
+		"res://assets/graphics/branding/epochs_wordmark.png",
+		"res://assets/graphics/branding/epochs_wordmark_512.png",
+	])
+	for wp in wordmark_paths:
+		if ResourceLoader.exists(wp):
+			wordmark_tex = load(wp) as Texture2D
+			if wordmark_tex != null:
+				break
 	if wordmark_tex != null:
 		var wordmark := TextureRect.new()
 		wordmark.name = "Wordmark"
 		wordmark.texture = wordmark_tex
 		wordmark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		wordmark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		var wm_h := 48.0
+		var wm_h := 28.0 if pause_menu else 48.0
 		var wm_aspect := float(wordmark_tex.get_width()) / maxf(1.0, float(wordmark_tex.get_height()))
 		wordmark.custom_minimum_size = Vector2(wm_h * wm_aspect, wm_h)
 		wordmark.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -544,7 +570,6 @@ func _build_ui() -> void:
 	var title := Label.new()
 	title.name = "CommandCenterTitle"
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
-	var pause_menu := not _living_title_is_up() and not has_meta("eoa_opened_from_living_title")
 	title.text = "Paused" if pause_menu else "Command Center"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -573,13 +598,19 @@ func _build_ui() -> void:
 	title_row.add_child(close_x)
 
 	var sub := Label.new()
+	sub.name = "CommandCenterSub"
 	sub.text = "Save · Load · Campaign tools  ·  ✕ or ESC returns to map"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	RetrowaveTheme.style_body_label(sub)
+	# Header ✕ already resumes on pause — hiding this frees footer space so
+	# Resume / Return to Title / Quit sit inside the neon instead of on it.
+	sub.visible = not pause_menu
 	outer.add_child(sub)
 
 	var content := HBoxContainer.new()
+	content.name = "MenuContent"
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 16)
 	outer.add_child(content)
 
@@ -595,13 +626,21 @@ func _build_ui() -> void:
 
 	var left_scroll := ScrollContainer.new()
 	left_scroll.name = "GameActionsScroll"
-	left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	left_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	left_scroll.clip_contents = true
 	# Default deadzone is 0, so a 1px twitch turns the press into a scroll
 	# and a release-mode button never emits. Resume stays press-mode for that.
 	left_scroll.scroll_deadzone = 16
+	if pause_menu:
+		# Shrink-to-content so Resume / Save / Help / Tutorial keep natural
+		# 38px height. Do not floor this at 96 — that crushed Save Game.
+		left_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		left_scroll.size_flags_stretch_ratio = 0.0
+		left_scroll.custom_minimum_size.y = GAME_SCROLL_MIN_PX
+	else:
+		left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	left.add_child(left_scroll)
 
 	var left_inner := VBoxContainer.new()
@@ -704,14 +743,20 @@ func _build_ui() -> void:
 		left_inner.add_child(dbg_hdr)
 		_add_action_button(left_inner, "Open Debug Overlay (F10)", "debug", false)
 
-	# Pinned under the scroll so Mute / Return to Title stay clickable at
-	# 1280×800. Inside GameActionsScroll the first click was a drag-scroll
-	# and the second click fired the button.
-	_add_session_pin(left)
+	# SETTINGS first (expand/fill), then the session footer so Return / Quit
+	# sit at the bottom of the column inside the neon — not on it.
 	_add_audio_settings(left)
+	var footer := VBoxContainer.new()
+	footer.name = "PauseFooter"
+	footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	footer.add_theme_constant_override("separation", 8)
+	left.add_child(footer)
+	_add_session_pin(footer)
 
 	# --- Right: save browser ---
 	var right := PanelContainer.new()
+	right.name = "SavesPane"
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(right)
@@ -745,11 +790,11 @@ func _build_ui() -> void:
 	right_v.add_child(sav_hint)
 
 	var scroll := ScrollContainer.new()
+	scroll.name = "SavesScroll"
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	# No fixed 380 px floor: the neon content box is shorter than that plus the
-	# pinned settings, and the list scrolls inside whatever height remains.
-	scroll.custom_minimum_size = Vector2(0, 0)
+	scroll.clip_contents = true
+	scroll.custom_minimum_size = Vector2(0, SAVES_SCROLL_MIN_PX)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	right_v.add_child(scroll)
@@ -760,8 +805,11 @@ func _build_ui() -> void:
 	scroll.add_child(_save_list_vbox)
 
 	_status_label = Label.new()
+	_status_label.name = "MenuStatus"
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status_label.custom_minimum_size = Vector2(0, 36)
+	_status_label.custom_minimum_size = Vector2(0, 28)
+	_status_label.max_lines_visible = 2
+	_status_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	RetrowaveTheme.style_body_label(_status_label)
 	_status_label.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
 	outer.add_child(_status_label)
@@ -776,11 +824,16 @@ func _build_ui() -> void:
 	close_btn.button_down.connect(_on_close_x_button_down)
 	close_btn.pressed.connect(_force_close)
 	RetrowaveTheme.style_primary_button(close_btn)
+	# Header ✕ already resumes. Hiding the duplicate frees footer space.
+	close_btn.visible = not pause_menu
 	outer.add_child(close_btn)
 
+	_wrap_settings_scroll()
+	_harden_menu_scrolls()
 	_center_panel()
 	if get_viewport():
 		get_viewport().size_changed.connect(_center_panel)
+	call_deferred("_polish_menu_layout")
 
 
 class _PanelSlot extends Container:
@@ -827,6 +880,229 @@ func _center_panel() -> void:
 	_panel.custom_minimum_size = Vector2(w, h)
 	_panel.size = Vector2(w, h)
 	_panel.position = Vector2((vp.x - w) * 0.5, (vp.y - h) * 0.5)
+	_polish_menu_layout()
+
+
+func _is_pause_layout() -> bool:
+	if _pause_layout:
+		return true
+	var title := find_child("CommandCenterTitle", true, false) as Label
+	return title != null and title.text.strip_edges() == "Paused"
+
+
+func _first_scroll_child(scroll: ScrollContainer) -> Control:
+	if scroll == null:
+		return null
+	for child in scroll.get_children():
+		if child is Control and not (child is ScrollBar):
+			return child as Control
+	return null
+
+
+func _harden_one_scroll(scroll: ScrollContainer, min_height: float) -> void:
+	if scroll == null:
+		return
+	PanelScroll.harden(scroll, min_height)
+	scroll.clip_contents = true
+	var bar := scroll.get_v_scroll_bar()
+	if bar != null:
+		bar.custom_minimum_size.x = maxf(bar.custom_minimum_size.x, 18.0)
+		bar.z_index = maxi(bar.z_index, 20)
+		bar.mouse_filter = Control.MOUSE_FILTER_STOP
+
+
+func _settings_scroll() -> ScrollContainer:
+	var named := find_child("SettingsScroll", true, false) as ScrollContainer
+	if named != null:
+		return named
+	return find_child("SettingsPinScroll", true, false) as ScrollContainer
+
+
+func _wrap_settings_scroll() -> void:
+	if _settings_scroll() != null:
+		return
+	var pin := find_child("SettingsPin", true, false) as VBoxContainer
+	var block := find_child("AudioSettings", true, false) as VBoxContainer
+	if pin == null or block == null:
+		return
+	var parent := block.get_parent()
+	if parent == null:
+		return
+	var idx := block.get_index()
+	parent.remove_child(block)
+	var settings_scroll := ScrollContainer.new()
+	settings_scroll.name = "SettingsScroll"
+	settings_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	settings_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	settings_scroll.size_flags_stretch_ratio = 1.4
+	settings_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	settings_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	settings_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	settings_scroll.clip_contents = true
+	settings_scroll.custom_minimum_size.y = SETTINGS_SCROLL_MIN_PX
+	parent.add_child(settings_scroll)
+	parent.move_child(settings_scroll, idx)
+	settings_scroll.add_child(block)
+	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	block.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_harden_one_scroll(settings_scroll, SETTINGS_SCROLL_MIN_PX)
+
+
+func _harden_menu_scrolls() -> void:
+	var game_scroll := find_child("GameActionsScroll", true, false) as ScrollContainer
+	var settings_scroll := _settings_scroll()
+	var saves_scroll := find_child("SavesScroll", true, false) as ScrollContainer
+	if game_scroll != null:
+		_harden_one_scroll(game_scroll, GAME_SCROLL_MIN_PX if _is_pause_layout() else 96.0)
+	if settings_scroll != null:
+		_harden_one_scroll(settings_scroll, SETTINGS_SCROLL_MIN_PX)
+	if saves_scroll != null:
+		_harden_one_scroll(saves_scroll, SAVES_SCROLL_MIN_PX)
+
+
+func _game_actions_target_height(inner: Control) -> float:
+	# Height of GAME header + Resume / Save Game / Help / Tutorial only.
+	# Save As / Refresh / Trade / Victory Paths may scroll; a full-content
+	# floor is what crushed SETTINGS into a ~40px strip at 1280×800.
+	if inner == null:
+		return GAME_SCROLL_MIN_PX
+	var sep := 8.0
+	if inner is VBoxContainer:
+		sep = float((inner as VBoxContainer).get_theme_constant("separation"))
+	var total := 0.0
+	var counted := 0
+	for child in inner.get_children():
+		if not (child is Control):
+			continue
+		var c := child as Control
+		if not c.visible:
+			continue
+		if c.name == "NewGameBlock":
+			continue
+		if c.find_child("VictoryPathsHeading", true, false) != null:
+			continue
+		if c is Label:
+			var hdr := (c as Label).text.strip_edges()
+			if hdr in ["DEBUG", "Victory Paths"]:
+				break
+			if hdr != "GAME":
+				continue
+		elif c is Button:
+			var txt := (c as Button).text.strip_edges()
+			var action_id := str(c.get_meta("eoa_cc_action", ""))
+			var keep := c.name == "BtnResume" or c.name == "BtnTutorial"
+			keep = keep or action_id == "save" or action_id == "help"
+			keep = keep or txt.begins_with("Save Game") or txt.begins_with("Help") or txt.begins_with("?")
+			if not keep:
+				continue
+		else:
+			continue
+		total += c.get_combined_minimum_size().y
+		counted += 1
+	if counted > 1:
+		total += sep * float(counted - 1)
+	if counted <= 0:
+		return GAME_SCROLL_MIN_PX
+	return clampf(total, GAME_SCROLL_MIN_PX, 240.0)
+
+
+func _polish_menu_layout() -> void:
+	if _panel == null or not is_instance_valid(_panel):
+		return
+	_panel.clip_contents = true
+	var pause_menu := _is_pause_layout()
+	var left := find_child("GameActions", true, false) as Control
+	var left_scroll := find_child("GameActionsScroll", true, false) as ScrollContainer
+	var session := find_child("SessionPin", true, false) as Control
+	var pin := find_child("SettingsPin", true, false) as Control
+	var settings_scroll := _settings_scroll()
+	var saves_scroll := find_child("SavesScroll", true, false) as ScrollContainer
+	var footer := find_child("PauseFooter", true, false) as Control
+	var close_dup := find_child("ReturnToGame", true, false) as Control
+	if close_dup != null:
+		close_dup.visible = not pause_menu
+	if left != null:
+		left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if left_scroll != null:
+		left_scroll.clip_contents = true
+		left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		left_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		left_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var inner := _first_scroll_child(left_scroll)
+		if pause_menu:
+			left_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			left_scroll.size_flags_stretch_ratio = 0.0
+			if inner != null:
+				inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				inner.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+				left_scroll.custom_minimum_size.y = _game_actions_target_height(inner)
+			else:
+				left_scroll.custom_minimum_size.y = GAME_SCROLL_MIN_PX
+		else:
+			left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			left_scroll.custom_minimum_size.y = 0.0
+	if session != null:
+		session.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		session.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		if pause_menu:
+			for child in session.get_children():
+				if child is Button:
+					(child as Control).custom_minimum_size.y = 32.0
+	if footer != null:
+		footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		footer.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	if pin != null:
+		pin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		pin.size_flags_stretch_ratio = 1.4
+	if settings_scroll != null:
+		settings_scroll.clip_contents = true
+		settings_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		settings_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		settings_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		settings_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		settings_scroll.custom_minimum_size.y = SETTINGS_SCROLL_MIN_PX
+		_harden_one_scroll(settings_scroll, SETTINGS_SCROLL_MIN_PX)
+	if saves_scroll != null:
+		saves_scroll.clip_contents = true
+		saves_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		saves_scroll.custom_minimum_size.y = SAVES_SCROLL_MIN_PX
+		_harden_one_scroll(saves_scroll, SAVES_SCROLL_MIN_PX)
+	if pause_menu:
+		_fit_status_line()
+
+
+func _fit_status_line() -> void:
+	if _status_label == null or _panel == null:
+		return
+	_status_label.custom_minimum_size = Vector2(0.0, 28.0)
+	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_status_label.max_lines_visible = 2
+
+
+func _add_edge_pan_setting(parent: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.name = "EdgePanRow"
+	row.custom_minimum_size = Vector2(0, 32)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 8)
+	parent.add_child(row)
+	var box := CheckBox.new()
+	box.name = "EdgePanEnabled"
+	box.text = "Edge-of-Screen Camera Pan"
+	box.tooltip_text = "Pan the map when the mouse sits on the screen edge. Default on."
+	box.focus_mode = Control.FOCUS_ALL
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.button_pressed = MapViewInput.is_edge_pan_enabled()
+	box.toggled.connect(_on_edge_pan_toggled)
+	row.add_child(box)
+
+
+func _on_edge_pan_toggled(on: bool) -> void:
+	MapViewInput.set_edge_pan_enabled(on, true)
 
 
 func _audio_node() -> Node:
@@ -851,10 +1127,11 @@ func _add_session_pin(parent: VBoxContainer) -> void:
 	var pin := VBoxContainer.new()
 	pin.name = "SessionPin"
 	pin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pin.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	pin.add_theme_constant_override("separation", 8)
 	parent.add_child(pin)
 	_add_action_button(pin, "Return to Title", "return_to_main", false)
-	_add_action_button(pin, "Exit to Desktop", "exit", false, true)
+	_add_action_button(pin, "Quit", "exit", false, true)
 
 
 func _add_audio_settings(parent: VBoxContainer) -> void:
@@ -862,6 +1139,8 @@ func _add_audio_settings(parent: VBoxContainer) -> void:
 	var pin := VBoxContainer.new()
 	pin.name = "SettingsPin"
 	pin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pin.size_flags_stretch_ratio = 1.4
 	pin.add_theme_constant_override("separation", 8)
 	parent.add_child(pin)
 	var sep := HSeparator.new()
@@ -898,6 +1177,7 @@ func _add_audio_settings(parent: VBoxContainer) -> void:
 	mute.toggled.connect(_on_audio_mute_toggled)
 	mute_row.add_child(mute)
 	block.add_child(mute_row)
+	_add_edge_pan_setting(block)
 	block.add_child(_audio_slider("UI", "UiVolume", _audio_db(audio, "get_ui_db", -12.0), "set_ui_db"))
 	block.add_child(_audio_slider("SFX", "SfxVolume", _audio_db(audio, "get_sfx_db", 0.0), "set_sfx_db"))
 	block.add_child(_audio_percent_slider("Music", "MusicVolume", _audio_music_percent(audio)))
@@ -1454,6 +1734,8 @@ func _add_action_button(parent: VBoxContainer, text: String, id: String, primary
 		btn.name = "RefreshSaveList"
 	elif id == "return_to_main":
 		btn.name = "BtnReturnToTitle"
+	elif id == "exit":
+		btn.name = "BtnQuit"
 	# Press, not release. GameActionsScroll used to eat the first click:
 	# deadzone 0 treated a 1px move as a drag, so `pressed` never fired
 	# until a second, still click. One emit on button-down.

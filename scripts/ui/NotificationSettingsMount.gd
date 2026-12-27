@@ -50,7 +50,7 @@ static func _wrap_pin_in_scroll(pin: Control) -> void:
 		wrap.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		wrap.mouse_filter = Control.MOUSE_FILTER_STOP
 		wrap.clip_contents = true
-		wrap.custom_minimum_size = Vector2(0, 220)
+		wrap.custom_minimum_size = Vector2(0, 180)
 		wrap.size_flags_stretch_ratio = 1.25
 		var idx := pin.get_index()
 		parent.add_child(wrap)

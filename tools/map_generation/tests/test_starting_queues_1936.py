@@ -45,11 +45,11 @@ SCEN = ROOT / "data" / "scenarios" / "world_accurate.json"
 # (T0-5) and must stay editable. Keep the tutorial/HUD files this data PR
 # promised not to touch.
 # Ship Waves 1-3 (#290, #292, #293) are merged; restore MapRenderer.gd fence.
+# Pause (`ESC`) native polish + edge-pan toggle owns MainMenu.gd (no map edits).
 FORBIDDEN_SUFFIXES = (
     "data/tutorial/first_session_1936.json",
     "data/briefing/1936_ITA.json",
     "FirstSessionGuide.gd",
-    "MainMenu.gd",
     "provinces_geometry.json",
     "scripts/map/MapRenderer.gd",
 )
