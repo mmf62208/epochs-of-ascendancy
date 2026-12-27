@@ -38,6 +38,7 @@ func _run() -> void:
 	_test_continuous_rivers()
 	_test_sea_zone_clipping_and_land_clamp(geo_by_id)
 	_test_alpine_terrain(base_by_id)
+	_test_china_city_fix_r1(geo_by_id)
 
 	if _fails.is_empty():
 		print("HeadlessWave3TopologyRiversAlpineTest: ALL PASS")
@@ -255,3 +256,109 @@ func _test_alpine_terrain(base_by_id: Dictionary) -> void:
 		var layer_t := str((terr_map.get(str(pid), {}) as Dictionary).get("terrain", ""))
 		_check(base_t == "hills" and layer_t == "hills",
 			"Pre-Alpine %d (%s) tagged hills in base & layer (base=%s, layer=%s)" % [pid, expected_hills[pid], base_t, layer_t])
+
+func _long_reversed_edges(pts: PackedVector2Array, tol: float = 0.35, min_len: float = 1.2) -> int:
+	var n := pts.size()
+	var hits := 0
+	for i in range(n):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[(i + 1) % n]
+		if a.distance_to(b) < min_len:
+			continue
+		for j in range(i + 1, n):
+			var c: Vector2 = pts[j]
+			var d: Vector2 = pts[(j + 1) % n]
+			if c.distance_to(d) < min_len:
+				continue
+			if a.distance_to(d) <= tol and b.distance_to(c) <= tol:
+				hits += 1
+	return hits
+
+
+func _test_china_city_fix_r1(geo_by_id: Dictionary) -> void:
+	var cities := [906009, 906010, 906011, 906017, 906018]
+	var hosts := [902521, 906121, 906117, 906118]
+	var city_rev := 0
+	var city_tri := 0
+	for pid in cities:
+		var pts := _pts_of(geo_by_id.get(pid, {}))
+		var area := _poly_area(pts)
+		city_rev += _long_reversed_edges(pts)
+		var tris := Geometry2D.triangulate_polygon(pts)
+		if pts.size() < 16 or area < 60.0 or tris.is_empty():
+			city_tri += 1
+		var c := Vector2.ZERO
+		for p in pts:
+			c += p
+		c /= float(maxi(pts.size(), 1))
+		_check(Geometry2D.is_point_in_polygon(c, pts), "China city %d vertex-average lies inside its polygon" % pid)
+	_check(city_rev == 0, "China city polygons have zero interior bridge/chord reversed-edge pairs (hits=%d)" % city_rev)
+	_check(city_tri == 0, "China city polygons triangulate cleanly with area >= 60 (fails=%d)" % city_tri)
+
+	var overlap_hits := 0
+	for cid in cities:
+		var cpts := _pts_of(geo_by_id.get(cid, {}))
+		for oid_v in geo_by_id.keys():
+			var oid := int(oid_v)
+			if oid == cid:
+				continue
+			var opts := _pts_of(geo_by_id.get(oid, {}))
+			if opts.size() < 3 or cpts.size() < 3:
+				continue
+			var pieces: Array = Geometry2D.intersect_polygons(cpts, opts)
+			var area := 0.0
+			for piece_v in pieces:
+				area += _poly_area(piece_v as PackedVector2Array)
+			if area > 0.05:
+				# Cities are drawn on top of a hole-free host. Overlap with that host is expected.
+				var host_ok: bool = (cid in [906009, 906010, 906011] and oid == 902521) or (cid == 906017 and oid == 906121)
+				if host_ok:
+					continue
+				overlap_hits += 1
+				printerr("overlap ", cid, " ", oid, " ", area)
+	_check(overlap_hits == 0, "Five China cities have zero pairwise overlap with neighboring polygons (hits=%d)" % overlap_hits)
+
+	var cross_hits := 0
+	for hid in hosts:
+		var hpts := _pts_of(geo_by_id.get(hid, {}))
+		var n := hpts.size()
+		for i in range(n):
+			var a: Vector2 = hpts[i]
+			var b: Vector2 = hpts[(i + 1) % n]
+			if a.distance_to(b) < 8.0:
+				continue
+			var reversed := false
+			for j in range(n):
+				if j == i:
+					continue
+				var c: Vector2 = hpts[j]
+				var d: Vector2 = hpts[(j + 1) % n]
+				if a.distance_to(d) <= 0.4 and b.distance_to(c) <= 0.4:
+					reversed = true
+					break
+			if not reversed:
+				continue
+			var mid := (a + b) * 0.5
+			for cid in cities:
+				var cpts := _pts_of(geo_by_id.get(cid, {}))
+				if Geometry2D.is_point_in_polygon(mid, cpts):
+					cross_hits += 1
+	_check(cross_hits == 0, "Host keyhole seams do not cross China city interiors (hits=%d)" % cross_hits)
+
+	var host_rev := 0
+	for hid in hosts:
+		var hpts := _pts_of(geo_by_id.get(hid, {}))
+		host_rev += _long_reversed_edges(hpts)
+		_check(not Geometry2D.triangulate_polygon(hpts).is_empty(), "China host %d triangulates cleanly" % hid)
+	_check(host_rev == 0, "China host polygons have zero keyhole bridge/chord reversed-edge pairs (hits=%d)" % host_rev)
+
+	var north_mismatch := 0
+	var north_seen := 0
+	for pid in [902564, 902505]:
+		var pts := _pts_of(geo_by_id.get(pid, {}))
+		for p in pts:
+			if p.x >= 6738.0 and p.x <= 6806.0 and absf(p.y - 1411.50) <= 0.03:
+				north_seen += 1
+			elif p.x >= 6738.0 and p.x <= 6806.0 and absf(p.y - 1411.48) <= 0.012:
+				north_mismatch += 1
+	_check(north_seen >= 3 and north_mismatch == 0, "Yangtze-mouth stray hairline closed: shared boundary y=1411.50 (seen=%d mismatch=%d)" % [north_seen, north_mismatch])

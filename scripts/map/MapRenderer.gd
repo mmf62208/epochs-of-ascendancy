@@ -19693,6 +19693,18 @@ func _create_province_node(province: Province, geo: Dictionary) -> Node2D:
 			node.add_child(area)
 
 	node.add_child(poly)
+	# Hole-free China hosts sit under these city fills. Their shared edges are not
+	# in the host ring, so ink the city outline here instead of cutting a keyhole slit.
+	if int(province.id) in [906009, 906010, 906011, 906017, 906018]:
+		var city_outline := Line2D.new()
+		city_outline.name = "ChinaCityOutline"
+		city_outline.points = points
+		city_outline.closed = true
+		city_outline.width = 1.1
+		city_outline.default_color = Color(0.08, 0.09, 0.12, 0.72)
+		city_outline.antialiased = true
+		city_outline.z_index = 1
+		node.add_child(city_outline)
 
 	var center := _calculate_centroid(points)
 	province_centroids[province.id] = center
