@@ -249,6 +249,58 @@ func _test_live_production_screen() -> void:
 		eq_btn.pressed.emit()
 		await _flush()
 	_expect(str(screen.get_meta("wave2_view", "")) == "equipment", "By Equipment toggle restores grouped view")
+	var hint := screen.find_child("ViewToggleHint", true, false)
+	_expect(hint == null or not (hint as CanvasItem).visible, "no redundant By Equipment | By Province hint label")
+	var label_blob := _collect_labels_only(screen)
+	_expect("By Equipment | By Province" not in label_blob, "no duplicate plain-text By Equipment | By Province label")
+	_seed_idle_generals(6)
+	if screen.has_method("refresh_screen"):
+		screen.refresh_screen()
+	await _flush()
+	_center_if_needed(screen)
+	await _flush()
+	var surplus_txt := _collect_text(screen)
+	_expect("Idle General Factories: 1 (surplus)" in surplus_txt, "Idle General Factories: 1 (surplus) shown on wrapping line")
+	var r_surp := (screen as Control).get_global_rect()
+	_expect(r_surp.position.x >= -0.5, "Production modal left >= 0 with surplus KPI (x=%.1f)" % r_surp.position.x)
+	_expect(r_surp.end.x <= 1280.5, "Production modal right <= 1280 with surplus KPI (end=%.1f)" % r_surp.end.x)
+	_expect(r_surp.size.x <= 1280.5, "Production modal width does not expand past 1280 (w=%.1f)" % r_surp.size.x)
+	var title := screen.find_child("TitleLabel", true, false) as Label
+	if title != null:
+		var tr := title.get_global_rect()
+		_expect(tr.position.x >= r_surp.position.x - 1.0, "Production title not clipped on the left")
+		_expect("Production" in title.text, "title still reads Production (not clipped to roduction)")
+	if prov_btn != null:
+		prov_btn.button_pressed = true
+		prov_btn.pressed.emit()
+		await _flush()
+	if screen.has_method("refresh_screen"):
+		screen.refresh_screen()
+	await _flush()
+	var prov_txt := _collect_text(screen)
+	_expect("Civil Works · Construction" in prov_txt, "By Province labels Civil Works Construction factories")
+	_expect("Unassigned · Idle" not in prov_txt or "Civil Works · Construction" in prov_txt, "Civil Works factories are not Unassigned · Idle")
+	var cw_fid := -1
+	if _pm != null and not _created_factory_ids.is_empty():
+		for fid in _created_factory_ids:
+			if _pm.has_method("civil_works_role_for_factory") and str(_pm.civil_works_role_for_factory(fid)) == "Construction":
+				cw_fid = fid
+				break
+	if cw_fid <= 0:
+		_fail("no Construction Civil Works factory to inspect in Factory Detail")
+	elif screen.has_method("_on_details_pressed"):
+		var summ: Dictionary = _pm.get_factory_summary(cw_fid)
+		screen.call("_on_details_pressed", summ)
+		await _flush()
+		var det := screen.find_child("DetailLabel", true, false) as Label
+		var head := screen.find_child("DetailHeadline", true, false) as Label
+		var det_txt := ""
+		if det != null:
+			det_txt += det.text
+		if head != null:
+			det_txt += "\n" + head.text
+		_expect("Civil Works · Construction" in det_txt, "Factory Detail Status is Civil Works · Construction")
+		_expect("Idle / Unassigned" not in det_txt, "Factory Detail does not say Idle / Unassigned for Civil Works factories")
 	var scroll := screen.find_child("FactoryList", true, false) as ScrollContainer
 	if scroll == null:
 		var fl := screen.get_node_or_null("MarginContainer/VBoxContainer/MainArea/FactoryColumn/FactoryList")
@@ -284,6 +336,12 @@ func _test_stockpile_and_topbar() -> void:
 	var txt := _collect_text(screen)
 	_expect("Equipment Reserves" in txt, "Equipment Reserves header")
 	_expect("Raw Materials" in txt, "Raw Materials header")
+	_expect("+-0.0" not in txt, "Stockpile/Logistics has no +-0.0 (near-zero prints +0.0)")
+	var chrome_scr: GDScript = load("res://scripts/ui/ProductionWave2Chrome.gd") as GDScript
+	if chrome_scr != null:
+		_expect(str(chrome_scr.call("format_signed_flow", -0.0)) == "+0.0", "format_signed_flow(-0.0) is +0.0")
+		_expect(str(chrome_scr.call("format_signed_flow", -0.04)) == "+0.0", "format_signed_flow(-0.04) snaps to +0.0")
+		_expect("+-0.0" not in str(chrome_scr.call("format_signed_flow", -0.04)), "signed flow never emits +-0.0")
 	screen.queue_free()
 	await _flush()
 
@@ -310,6 +368,7 @@ func _test_stockpile_and_topbar() -> void:
 			filled += 1
 		elif not tip.is_empty() and ("steel" in tip.to_lower() or "aluminum" in tip.to_lower() or "energy" in tip.to_lower() or "rubber" in tip.to_lower() or "fuel" in tip.to_lower()):
 			filled += 1
+		_expect("+-0.0" not in tip, "%s tooltip has no +-0.0" % nm)
 	_expect(filled == 5, "all 5 top-bar raw-material icons have human-readable tooltips (%d/5)" % filled)
 	bar.queue_free()
 	await _flush()
@@ -444,6 +503,26 @@ func _test_stationed_rebase() -> void:
 		fm_script.call("clear_march", dummy.formation_id)
 	stationed.queue_free()
 	await _flush()
+
+
+func _collect_labels_only(n: Node) -> String:
+	var bits: PackedStringArray = PackedStringArray()
+	_walk_labels(n, bits)
+	return "\n".join(bits)
+
+
+func _walk_labels(n: Node, bits: PackedStringArray) -> void:
+	if n is Label and not (n is Button):
+		bits.append((n as Label).text)
+	for c in n.get_children():
+		_walk_labels(c, bits)
+
+
+func _center_if_needed(n: Node) -> void:
+	if n != null and n.has_method("_center_on_viewport"):
+		n.call("_center_on_viewport")
+	if n != null and n.has_method("_constrain_modal_to_frame"):
+		n.call("_constrain_modal_to_frame")
 
 
 func _collect_text(n: Node) -> String:

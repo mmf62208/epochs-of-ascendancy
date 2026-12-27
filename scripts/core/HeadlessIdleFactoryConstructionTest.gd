@@ -109,7 +109,7 @@ func _test_bonus_counts_and_header() -> void:
 		[0, 0, "Construction: 0 / 5 (+0%)"],
 		[3, 30, "Construction: 3 / 5 (+30%)"],
 		[5, 50, "Construction: 5 / 5 (+50% MAX)"],
-		[7, 50, "Construction: 5 / 5 (+50% MAX) · Idle General Factories: 2 (surplus)"],
+		[7, 50, "Construction: 5 / 5 (+50% MAX)"],
 	]
 	for c in cases:
 		var n := int(c[0])
@@ -124,6 +124,8 @@ func _test_bonus_counts_and_header() -> void:
 		_expect(header == str(c[2]), "%d idle header '%s' (got '%s')" % [n, str(c[2]), header])
 		var summ: Dictionary = _pm.get_idle_general_factory_construction_summary(TAG)
 		_expect(bool(summ.get("surplus_alert", false)) == (n > 5), "%d idle surplus alert=%s" % [n, str(n > 5)])
+		if n > 5:
+			_expect("surplus" in str(summ.get("idle_label", "")).to_lower(), "%d idle surplus on wrapping line: %s" % [n, str(summ.get("idle_label", ""))])
 	# Shipyards only: bonus stays 0.
 	_clear_factories()
 	_make_factory("shipyard", "")

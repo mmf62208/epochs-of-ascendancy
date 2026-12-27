@@ -5,6 +5,15 @@ extends RefCounted
 ## grouped cards, Civil Works two-bucket cards, Stockpile / Logistics panel.
 
 
+static func format_signed_flow(v: float, _digits: int = 1) -> String:
+	var n := v
+	if absf(n) < 0.05:
+		n = 0.0
+	if n >= 0.0:
+		return "+%.1f" % n
+	return "%.1f" % n
+
+
 static func ensure(screen: ProductionAssignmentScreen) -> void:
 	if screen == null:
 		return
@@ -137,13 +146,6 @@ static func _ensure_view_toggle(screen: ProductionAssignmentScreen, vbox: VBoxCo
 		RetrowaveTheme.style_secondary_button(by_prov)
 	bar.add_child(by_eq)
 	bar.add_child(by_prov)
-	var sep := Label.new()
-	sep.text = "By Equipment | By Province"
-	sep.name = "ViewToggleHint"
-	if typeof(RetrowaveTheme) != TYPE_NIL:
-		RetrowaveTheme.style_body_label(sep)
-		sep.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
-	bar.add_child(sep)
 	vbox.add_child(bar)
 	var summary := vbox.get_node_or_null("TopSummaryBar")
 	var idx := 1
@@ -195,6 +197,11 @@ static func _sync_view_buttons(screen: ProductionAssignmentScreen, view: String)
 		eq.button_pressed = view != "province"
 	if prov != null:
 		prov.button_pressed = view == "province"
+	var hint := screen.find_child("ViewToggleHint", true, false) as Label
+	if hint != null:
+		hint.visible = false
+		hint.text = ""
+		hint.queue_free()
 
 
 static func _add_civil_works_cards(screen: ProductionAssignmentScreen, list: VBoxContainer) -> void:
@@ -458,7 +465,7 @@ static func _fill_stockpile(screen: ProductionAssignmentScreen, panel: Control) 
 		var row: Dictionary = row_v
 		var lab := Label.new()
 		var net := float(row.get("net", 0.0))
-		var net_s := "+%.1f" % net if net >= 0.0 else "%.1f" % net
+		var net_s := format_signed_flow(net)
 		lab.text = "%s  ·  stock %d  ·  produced %.1f/day  ·  need %.1f/day  ·  net %s" % [
 			str(row.get("display_name", row.get("design_id", ""))),
 			int(row.get("stockpile", 0)),
@@ -492,12 +499,12 @@ static func _fill_stockpile(screen: ProductionAssignmentScreen, panel: Control) 
 		var rr: Dictionary = row_v2
 		var rl := Label.new()
 		var rnet := float(rr.get("net", 0.0))
-		rl.text = "%s  ·  stock %.0f  ·  +%.1f/day  ·  −%.1f/day  ·  net %+.1f  ·  %s" % [
+		rl.text = "%s  ·  stock %.0f  ·  %s/day  ·  −%.1f/day  ·  net %s  ·  %s" % [
 			str(rr.get("name", "")),
 			float(rr.get("stockpile", 0.0)),
-			float(rr.get("daily_production", 0.0)),
+			format_signed_flow(float(rr.get("daily_production", 0.0))),
 			float(rr.get("daily_consumption", 0.0)),
-			rnet,
+			format_signed_flow(rnet),
 			str(rr.get("note", "")),
 		]
 		rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

@@ -3422,7 +3422,17 @@ func build_factory_output_view(factory: Factory) -> Dictionary:
 	var design := str(factory.current_production_design).strip_edges()
 	var is_idle := status == "idle" or design.is_empty()
 	var is_yard := _factory_is_shipyard(factory, design)
-	view["is_idle"] = is_idle
+	var cw_role := civil_works_role_for_factory(factory.factory_id)
+	view["civil_works_role"] = cw_role
+	view["is_civil_works"] = not cw_role.is_empty()
+	view["is_idle"] = is_idle and cw_role.is_empty()
+	if not cw_role.is_empty():
+		var cw_label := "Civil Works · %s" % cw_role
+		view["output_kind"] = "civil_works"
+		view["output_label"] = cw_label
+		view["roster_metrics"] = cw_label
+		view["status"] = cw_label
+		return view
 	if is_idle:
 		view["output_kind"] = "idle"
 		view["output_label"] = "Idle"
@@ -3656,12 +3666,9 @@ func format_idle_general_factory_header_for_count(idle_count: int) -> String:
 
 
 func get_idle_general_factory_header_text(country_tag: String) -> String:
-	var snap := get_civil_works_snapshot(country_tag)
-	var header := str(snap.get("construction_header", ""))
-	var surplus := int(snap.get("surplus", 0))
-	if surplus > 0:
-		return "%s · %s" % [header, CivilWorksDomain.idle_label(surplus)]
-	return header
+	## Construction KPI only. Surplus lives on its own wrapping line so the
+	## header HBox cannot stretch the Production modal past its frame.
+	return str(get_civil_works_snapshot(country_tag).get("construction_header", ""))
 
 
 ## Read-only summary for the Production header, surplus banner and tests.
@@ -3860,16 +3867,22 @@ func _ids_size(state: Dictionary, bucket: String) -> int:
 
 
 func is_factory_in_civil_works(factory_id: int) -> bool:
+	return not civil_works_role_for_factory(factory_id).is_empty()
+
+
+func civil_works_role_for_factory(factory_id: int) -> String:
 	var fid := int(factory_id)
+	if fid <= 0:
+		return ""
 	for tag in _civil_works_by_tag.keys():
 		var st: Dictionary = CivilWorksDomain.clone_state(_civil_works_by_tag[tag])
 		for idv in st.get("construction_ids", PackedInt32Array()):
 			if int(idv) == fid:
-				return true
+				return "Construction"
 		for idv in st.get("repair_ids", PackedInt32Array()):
 			if int(idv) == fid:
-				return true
-	return false
+				return "Repair"
+	return ""
 
 
 func _drop_factory_from_civil_works(factory_id: int, country_tag: String) -> void:
@@ -4042,7 +4055,7 @@ func get_logistics_snapshot(country_tag: String) -> Dictionary:
 		seen[did] = true
 		var produced := float(g.get("daily_units", 0.0))
 		var demand := _equipment_daily_demand(tag, did)
-		var net := produced - demand
+		var net := _snapped_flow(produced - demand)
 		equipment.append({
 			"design_id": did,
 			"display_name": str(g.get("display_name", did)),
@@ -4063,7 +4076,7 @@ func get_logistics_snapshot(country_tag: String) -> Dictionary:
 			"stockpile": int(stock[eid]),
 			"daily_produced": 0.0,
 			"daily_demand": _equipment_daily_demand(tag, str(eid)),
-			"net": -_equipment_daily_demand(tag, str(eid)),
+			"net": _snapped_flow(-_equipment_daily_demand(tag, str(eid))),
 			"unit_noun": unit_noun_for_design(str(eid)),
 		})
 	return {
@@ -4071,6 +4084,12 @@ func get_logistics_snapshot(country_tag: String) -> Dictionary:
 		"equipment": equipment,
 		"raw_materials": get_raw_material_flow(tag),
 	}
+
+
+func _snapped_flow(v: float) -> float:
+	if absf(v) < 0.05:
+		return 0.0
+	return v
 
 
 func _equipment_daily_demand(country_tag: String, design_id: String) -> float:
@@ -4139,7 +4158,7 @@ func get_raw_material_flow(country_tag: String) -> Array:
 			"stockpile": stock,
 			"daily_production": prod,
 			"daily_consumption": cons,
-			"net": prod - cons,
+			"net": _snapped_flow(prod - cons),
 			"note": raw_material_usage_note(name),
 		})
 		used[name] = true

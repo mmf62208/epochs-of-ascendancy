@@ -2333,9 +2333,23 @@ func _comma_int(n: int) -> String:
 
 
 func _fmt_rate(v: float) -> String:
-	if absf(v) >= 10.0 or is_equal_approx(v, roundf(v)):
-		return "%d" % int(round(v))
-	return "%.1f" % v
+	var n := v
+	if absf(n) < 0.05:
+		n = 0.0
+	if absf(n) >= 10.0 or is_equal_approx(n, roundf(n)):
+		return "%d" % int(round(n))
+	return "%.1f" % n
+
+
+func _fmt_signed_rate(v: float) -> String:
+	if typeof(ProductionWave2Chrome) != TYPE_NIL:
+		return ProductionWave2Chrome.format_signed_flow(v)
+	var n := v
+	if absf(n) < 0.05:
+		n = 0.0
+	if n >= 0.0:
+		return "+%.1f" % n
+	return "%.1f" % n
 
 
 ## Per-day harvest income. -1 when the cache is empty or the keys are absent.
@@ -2378,7 +2392,7 @@ func _resource_tooltip(title: String, amount: float, body: String, keys: PackedS
 		lines.append("Produced: %s/day" % _fmt_rate(prod))
 	if cons >= 0.0:
 		lines.append("Consumed: %s/day" % _fmt_rate(cons))
-		lines.append("Net: %+s/day" % _fmt_rate(net))
+		lines.append("Net: %s/day" % _fmt_signed_rate(net))
 	elif prod >= 0.0:
 		lines.append("+%s/day" % _fmt_rate(prod))
 	if not hotkey.is_empty():

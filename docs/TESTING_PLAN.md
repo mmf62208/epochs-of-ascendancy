@@ -11,6 +11,8 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
   -s res://scripts/core/HeadlessWave2ProductionLogisticsTest.gd
 ```
 
+Fix R1 (Play MIXED `3b457e05`): surplus KPI wrapping line (modal stays inside 1280×800), no duplicate `By Equipment | By Province` hint, no `+-0.0`, By Province / Factory Detail `Civil Works · Construction`/`Repair` for allocated generals. Guard asserts all four.
+
 This VM (isolated `XDG_*` under `/tmp`): Wave2 **RESULT=PASS** 0 SCRIPT ERROR · Wave1 **RESULT=PASS** 0 SCRIPT ERROR · `python3 -m unittest tools/map_generation/tests/test_starting_queues_1936.py` **OK** (11) · `tools/eoa_full_test_gates.sh --quick` **ALL PASSED (quick)** · `EOA_PERF4_SEED_ONLY=1` 3596 cold==warm md5 `20fe9063de285f19d4f9b8a105abfd31` · GER json md5 `1435ed36498cb4fb41dcca67043e124a`.
 
 ### 0-forge-wave1-4k-ui-polish. 4K chrome, InfoScroll wheel, modal hover, minimap hide, alert chips, inspector

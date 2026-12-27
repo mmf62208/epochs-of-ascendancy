@@ -407,6 +407,7 @@ func refresh_screen() -> void:
 	ProductionWave2Chrome.apply(self)
 	_apply_filters()
 	_refresh_selected_detail()
+	_constrain_modal_to_frame()
 
 
 func _find_factory_summary(fid: String) -> Dictionary:
@@ -439,7 +440,11 @@ func _ensure_idle_general_factory_ui() -> void:
 			_idle_general_label.name = "IdleGeneralFactoriesLabel"
 			summary_bar.add_child(_idle_general_label)
 		RetrowaveTheme.style_summary_metric(_idle_general_label, RetrowaveTheme.CYAN)
-		_idle_general_label.clip_text = false
+		_idle_general_label.clip_text = true
+		_idle_general_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_idle_general_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_idle_general_label.custom_minimum_size = Vector2(0, 0)
+		_idle_general_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if _idle_general_note == null or not is_instance_valid(_idle_general_note):
 		_idle_general_note = vbox.get_node_or_null("IdleGeneralFactoriesNote") as Label
 		if _idle_general_note == null:
@@ -481,6 +486,59 @@ func _ensure_idle_general_factory_ui() -> void:
 		_idle_surplus_banner.visible = false
 
 
+func _ensure_idle_kpi_surplus_line(surplus: int, idle_label: String) -> void:
+	var vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
+	var summary_bar := get_node_or_null("MarginContainer/VBoxContainer/TopSummaryBar") as HBoxContainer
+	if vbox == null or summary_bar == null:
+		return
+	summary_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	summary_bar.clip_contents = true
+	for ch in summary_bar.get_children():
+		if ch is Label:
+			var lab := ch as Label
+			lab.clip_text = true
+			lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lab.custom_minimum_size.x = 0.0
+	var line := vbox.get_node_or_null("IdleKpiSurplusLine") as Label
+	if line == null:
+		line = Label.new()
+		line.name = "IdleKpiSurplusLine"
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.custom_minimum_size = Vector2(0, 0)
+		if typeof(RetrowaveTheme) != TYPE_NIL:
+			RetrowaveTheme.style_summary_metric(line, RetrowaveTheme.CYAN)
+		vbox.add_child(line)
+		vbox.move_child(line, summary_bar.get_index() + 1)
+	line.text = idle_label if surplus > 0 else ""
+	line.visible = surplus > 0
+	line.tooltip_text = idle_label
+	_constrain_modal_to_frame()
+
+
+func _constrain_modal_to_frame() -> void:
+	clip_contents = true
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vis := vp.get_visible_rect()
+	var max_w := maxf(vis.size.x - 16.0, 320.0)
+	var max_h := maxf(vis.size.y - 16.0, 240.0)
+	if size.x > max_w:
+		size.x = max_w
+	if size.y > max_h:
+		size.y = max_h
+	if global_position.x < 0.0:
+		global_position.x = 8.0
+	if global_position.y < 0.0:
+		global_position.y = 8.0
+	if global_position.x + size.x > vis.size.x:
+		global_position.x = maxf(8.0, vis.size.x - size.x - 8.0)
+	if global_position.y + size.y > vis.size.y:
+		global_position.y = maxf(8.0, vis.size.y - size.y - 8.0)
+
+
 func _on_idle_surplus_dismissed() -> void:
 	_idle_surplus_dismissed = true
 	if _idle_surplus_banner != null and is_instance_valid(_idle_surplus_banner):
@@ -496,8 +554,12 @@ func _update_idle_general_factory_ui() -> void:
 	if _idle_general_label != null:
 		_idle_general_label.text = str(summary.get("header_text", ""))
 		_idle_general_label.tooltip_text = str(summary.get("note", ""))
+	_ensure_idle_kpi_surplus_line(int(summary.get("surplus", 0)), str(summary.get("idle_label", "")))
 	if _idle_general_note != null:
 		_idle_general_note.text = str(summary.get("note", ""))
+		_idle_general_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_idle_general_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_idle_general_note.custom_minimum_size.x = 0.0
 	# Dismissal lasts until idle General Factories drop back to 5 or fewer.
 	if idle <= 5:
 		_idle_surplus_dismissed = false
@@ -756,7 +818,10 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 	text_margin.add_child(text_box)
 
 	var design_text: String = str(summary.get("current_design", ""))
-	if design_text.is_empty():
+	var row_cw := _civil_works_role(summary)
+	if not row_cw.is_empty():
+		design_text = "Civil Works · %s" % row_cw
+	elif design_text.is_empty():
 		design_text = "(idle)"
 	else:
 		design_text = _format_design_label(design_text)
@@ -819,8 +884,22 @@ func _create_factory_row(summary: Dictionary) -> PanelContainer:
 	return panel
 
 
+func _civil_works_role(summary: Dictionary) -> String:
+	var role := str(summary.get("civil_works_role", "")).strip_edges()
+	if not role.is_empty():
+		return role
+	if bool(summary.get("is_civil_works", false)):
+		return "Construction"
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("civil_works_role_for_factory"):
+		return str(ProductionManager.civil_works_role_for_factory(int(summary.get("factory_id", 0))))
+	return ""
+
+
 func _add_line_hint_text(summary: Dictionary) -> String:
 	# Text cue only. No create_line / assign_line_to_factory (Q2).
+	var cw := _civil_works_role(summary)
+	if not cw.is_empty():
+		return "Civil Works · %s" % cw
 	var raw_status := str(summary.get("status", "")).strip_edges().to_lower()
 	var design := str(summary.get("current_design", "")).strip_edges()
 	var assigned := int(summary.get("assigned_lines", 0))
@@ -843,6 +922,9 @@ func _add_line_hint_text(summary: Dictionary) -> String:
 
 
 func _format_roster_metrics(summary: Dictionary) -> String:
+	var cw := _civil_works_role(summary)
+	if not cw.is_empty():
+		return "Civil Works · %s" % cw
 	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("format_factory_roster_metrics"):
 		var formatted := str(ProductionManager.format_factory_roster_metrics(summary)).strip_edges()
 		if not formatted.is_empty():
@@ -916,13 +998,23 @@ func _efficiency_color(efficiency: float) -> Color:
 
 func _refresh_detail_output(summary: Dictionary) -> void:
 	var design: String = str(summary.get("current_design", ""))
-	var idle := design.is_empty() or bool(summary.get("is_idle", false))
+	var cw := _civil_works_role(summary)
+	var idle := (design.is_empty() or bool(summary.get("is_idle", false))) and cw.is_empty()
 	var design_disp := "(idle)" if idle else _format_design_label(design)
+	if not cw.is_empty():
+		design_disp = "Civil Works · %s" % cw
 	var output_label := str(summary.get("output_label", "")).strip_edges()
-	if output_label.is_empty():
+	if not cw.is_empty():
+		output_label = "Civil Works · %s" % cw
+	elif output_label.is_empty():
 		output_label = "Idle" if idle else _format_roster_metrics(summary)
 	if detail_headline != null:
-		if idle:
+		if not cw.is_empty():
+			detail_headline.text = "%s  ·  Civil Works · %s" % [
+				_province_display_name(summary.get("province_id", "?")),
+				cw,
+			]
+		elif idle:
 			detail_headline.text = "%s  ·  Unassigned  ·  Idle" % _province_display_name(
 				summary.get("province_id", "?")
 			)
@@ -936,12 +1028,14 @@ func _refresh_detail_output(summary: Dictionary) -> void:
 	var lines: PackedStringArray = []
 	var ftype := str(summary.get("factory_type", "unknown")).replace("_", " ")
 	lines.append("Type: %s" % ftype)
-	if idle:
+	if not cw.is_empty():
+		lines.append("Status: Civil Works · %s" % cw)
+	elif idle:
 		lines.append("Status: Idle / Unassigned")
 	else:
 		lines.append("Status: %s" % str(summary.get("status", "unknown")).replace("_", " "))
 	lines.append("Design: %s" % design_disp)
-	if typeof(TechnologyManager) != TYPE_NIL and not idle:
+	if typeof(TechnologyManager) != TYPE_NIL and not idle and cw.is_empty() and not design.is_empty():
 		var tech_avail: Dictionary = TechnologyManager.get_design_availability(
 			country_tag,
 			str(summary.get("current_design", "")),
@@ -970,6 +1064,8 @@ func _refresh_detail_output(summary: Dictionary) -> void:
 				int(ceili(maxf(float(summary.get("eta_days", 0.0)), 0.0))),
 			]
 		)
+	elif not cw.is_empty():
+		lines.append("Output: Civil Works · %s" % cw)
 	elif idle:
 		lines.append("Output: Idle")
 	else:
