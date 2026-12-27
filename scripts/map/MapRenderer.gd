@@ -580,6 +580,7 @@ var _last_surfaced_player_siege_line: String = ""
 var _btn_attack: Button = null
 var _btn_open_fight: Button = null
 var border_layer: Node2D = null
+var _world_river_layer: Node2D = null
 var _border_lod_tier_built: int = -999  # last tier used when frontiers were rebuilt
 ## T0-3: static shared-edge geometry (keys / endpoints / pids). Classification
 ## rebuilds on owner/controller flip without re-walking every polygon.
@@ -17217,6 +17218,28 @@ func get_batched_mesh_stats() -> Dictionary:
 	}
 
 
+func _ensure_world_river_layer() -> void:
+	if _world_river_layer != null and is_instance_valid(_world_river_layer):
+		return
+	if container == null:
+		return
+	var RiverScript := preload("res://scripts/map/WorldRiverLayer.gd")
+	_world_river_layer = Node2D.new()
+	_world_river_layer.set_script(RiverScript)
+	_world_river_layer.name = "WorldRiverLayer"
+	_world_river_layer.z_index = 12
+	container.add_child(_world_river_layer)
+
+
+func _rebuild_world_river_layer(world_mode: bool, geometry_is_world_native: bool) -> void:
+	_ensure_world_river_layer()
+	if _world_river_layer == null or not _world_river_layer.has_method("load_world_rivers"):
+		return
+	_world_river_layer.call("load_world_rivers", world_mode, geometry_is_world_native)
+	if _world_river_layer.has_method("set_camera_zoom"):
+		_world_river_layer.call("set_camera_zoom", _get_camera_zoom())
+
+
 func _ensure_province_mesh_layer() -> void:
 	if _province_mesh_layer != null and is_instance_valid(_province_mesh_layer):
 		return
@@ -17276,6 +17299,7 @@ func _rebuild_province_mesh_layer() -> void:
 		_is_world_canvas_active(),
 		wn
 	)
+	_rebuild_world_river_layer(_is_world_canvas_active(), wn)
 
 
 func _get_camera_zoom() -> float:
@@ -17386,6 +17410,8 @@ func _sync_border_lod(tier: int) -> void:
 		_update_country_borders()
 		_border_lod_tier_built = tier
 	var z := _get_camera_zoom()
+	if _world_river_layer != null and is_instance_valid(_world_river_layer) and _world_river_layer.has_method("set_camera_zoom"):
+		_world_river_layer.call("set_camera_zoom", z)
 	var w: float = MapZoomLODScript.country_border_world_width(tier, z)
 	var a: float = MapZoomLODScript.country_border_alpha(tier)
 	var cw: float = MapZoomLODScript.coast_border_world_width(z)

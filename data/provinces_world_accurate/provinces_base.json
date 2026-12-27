@@ -417,7 +417,7 @@
     {
       "id": 710023,
       "name": "Klagenfurt-Villach",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -435,7 +435,7 @@
     {
       "id": 710024,
       "name": "Oberkärnten",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -453,7 +453,7 @@
     {
       "id": 710025,
       "name": "Unterkärnten",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -489,7 +489,7 @@
     {
       "id": 710027,
       "name": "Liezen",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -507,7 +507,7 @@
     {
       "id": 710028,
       "name": "Östliche Obersteiermark",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -561,7 +561,7 @@
     {
       "id": 710031,
       "name": "Westliche Obersteiermark",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -651,7 +651,7 @@
     {
       "id": 710036,
       "name": "Traunviertel",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -669,7 +669,7 @@
     {
       "id": 710037,
       "name": "Lungau",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -687,7 +687,7 @@
     {
       "id": 710038,
       "name": "Pinzgau-Pongau",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -705,7 +705,7 @@
     {
       "id": 710039,
       "name": "Salzburg und Umgebung",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -723,7 +723,7 @@
     {
       "id": 710040,
       "name": "Außerfern",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -741,7 +741,7 @@
     {
       "id": 710041,
       "name": "Innsbruck",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -813,7 +813,7 @@
     {
       "id": 710045,
       "name": "Bludenz-Bregenzer Wald",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -831,7 +831,7 @@
     {
       "id": 710046,
       "name": "Rheintal-Bodenseegebiet",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2199,7 +2199,7 @@
     {
       "id": 710122,
       "name": "Bern",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2271,7 +2271,7 @@
     {
       "id": 710126,
       "name": "Jura",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2361,7 +2361,7 @@
     {
       "id": 710131,
       "name": "Glarus",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2397,7 +2397,7 @@
     {
       "id": 710133,
       "name": "Appenzell Ausserrhoden",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2415,7 +2415,7 @@
     {
       "id": 710134,
       "name": "Appenzell Innerrhoden",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2433,7 +2433,7 @@
     {
       "id": 710135,
       "name": "St. Gallen",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2505,7 +2505,7 @@
     {
       "id": 710139,
       "name": "Uri",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2523,7 +2523,7 @@
     {
       "id": 710140,
       "name": "Schwyz",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2541,7 +2541,7 @@
     {
       "id": 710141,
       "name": "Obwalden",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2559,7 +2559,7 @@
     {
       "id": 710142,
       "name": "Nidwalden",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -2595,7 +2595,7 @@
     {
       "id": 710144,
       "name": "Ticino",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -3747,7 +3747,7 @@
     {
       "id": 710208,
       "name": "Berchtesgadener Land",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Germany",
@@ -3765,7 +3765,7 @@
     {
       "id": 710209,
       "name": "Bad Tölz-Wolfratshausen",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Germany",
@@ -3891,7 +3891,7 @@
     {
       "id": 710216,
       "name": "Garmisch-Partenkirchen",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Germany",
@@ -3927,7 +3927,7 @@
     {
       "id": 710218,
       "name": "Miesbach",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Germany",
@@ -5385,7 +5385,7 @@
     {
       "id": 710299,
       "name": "Oberallgäu",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Germany",
@@ -13053,7 +13053,7 @@
     {
       "id": 710725,
       "name": "Doubs",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "France",
@@ -13071,7 +13071,7 @@
     {
       "id": 710726,
       "name": "Jura (FRC22)",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "France",
@@ -13088,7 +13088,7 @@
     },
     {
       "id": 710727,
-      "name": "Haute-Sa\u00f4ne",
+      "name": "Haute-Saône",
       "terrain": "plains",
       "domain": "land",
       "theater": "europe_core",
@@ -14223,7 +14223,7 @@
     {
       "id": 710790,
       "name": "Isère",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "France",
@@ -14313,7 +14313,7 @@
     {
       "id": 710795,
       "name": "Alpes-de-Haute-Provence",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "France",
@@ -14331,7 +14331,7 @@
     {
       "id": 710796,
       "name": "Hautes-Alpes",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "France",
@@ -14349,7 +14349,7 @@
     {
       "id": 710797,
       "name": "Alpes-Maritimes",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "France",
@@ -15519,7 +15519,7 @@
     {
       "id": 710862,
       "name": "Verbano-Cusio-Ossola",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15555,7 +15555,7 @@
     {
       "id": 710864,
       "name": "Cuneo",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15609,7 +15609,7 @@
     {
       "id": 710867,
       "name": "Valle d’Aosta/Vallée d’Aoste",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15627,7 +15627,7 @@
     {
       "id": 710868,
       "name": "Imperia",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15645,7 +15645,7 @@
     {
       "id": 710869,
       "name": "Savona",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15717,7 +15717,7 @@
     {
       "id": 710873,
       "name": "Como",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15735,7 +15735,7 @@
     {
       "id": 710874,
       "name": "Lecco",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15753,7 +15753,7 @@
     {
       "id": 710875,
       "name": "Sondrio",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -15789,7 +15789,7 @@
     {
       "id": 710877,
       "name": "Brescia",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -16599,7 +16599,7 @@
     {
       "id": 710922,
       "name": "Bolzano-Bozen",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -16617,7 +16617,7 @@
     {
       "id": 710923,
       "name": "Trento",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -16671,7 +16671,7 @@
     {
       "id": 710926,
       "name": "Belluno",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -16779,7 +16779,7 @@
     {
       "id": 710932,
       "name": "Udine",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Italy",
@@ -17391,7 +17391,7 @@
     {
       "id": 710966,
       "name": "Liechtenstein",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Central Europe",
@@ -22251,7 +22251,7 @@
     {
       "id": 711236,
       "name": "Koroška",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Balkans",
@@ -22377,7 +22377,7 @@
     {
       "id": 711243,
       "name": "Gorenjska",
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Balkans",
@@ -22395,7 +22395,7 @@
     {
       "id": 711244,
       "name": "Goriška",
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land",
       "theater": "europe_core",
       "strategic_region_hint": "Balkans",
@@ -68155,7 +68155,7 @@
     },
     {
       "id": 711516,
-      "name": "Haute-Sa\u00f4ne East",
+      "name": "Haute-Saône East",
       "terrain": "plains",
       "domain": "land",
       "theater": "europe_core",
