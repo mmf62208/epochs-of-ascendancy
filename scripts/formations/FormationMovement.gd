@@ -7,6 +7,10 @@ extends RefCounted
 
 const ORDER_MOVE_TO_PROVINCE := "move_to_province"
 const ORDER_OWN_LAND_MARCH := "own_land_march"
+const ORDER_NAVAL_MOVE := "naval_move"
+const ORDER_AIR_REBASE := "air_rebase"
+const NAVAL_HOP_DAYS := 1.0
+const AIR_REBASE_DAYS := 0.5
 
 const BASE_HOP_DAYS := 1.0
 const HOP_DAYS_MIN := 0.25
@@ -509,6 +513,373 @@ static func enqueue_own_sea_hop(
 	}
 
 
+
+static func is_naval_formation(formation: Object) -> bool:
+	if formation == null:
+		return false
+	var ft := str(formation.formation_type) if "formation_type" in formation else ""
+	return ft == Formation.TYPE_FLEET or ft == Formation.TYPE_TASK_FORCE or ft == Formation.TYPE_SHIP
+
+
+static func is_air_formation(formation: Object) -> bool:
+	if formation == null:
+		return false
+	var ft := str(formation.formation_type) if "formation_type" in formation else ""
+	return ft == Formation.TYPE_AIR_WING or ft == Formation.TYPE_AIR_SQUADRON or ft == Formation.TYPE_AIR_GROUP
+
+
+static func _is_water_province(province: Province) -> bool:
+	if province == null:
+		return false
+	if bool(province.is_sea):
+		return true
+	var dom := str(province.domain).strip_edges().to_lower() if "domain" in province else ""
+	return dom in ["sea", "strait", "ocean"]
+
+
+static func province_has_friendly_port(province: Province, country_tag: String) -> bool:
+	if province == null or _is_water_province(province):
+		return false
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty() or _ctrl_tag(province) != tag:
+		return false
+	if province.has_method("has_special_site_of_type") and province.has_special_site_of_type(SpecialSite.SiteType.PORT):
+		return true
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_adjacent_provinces"):
+		for nv in MapManager.get_adjacent_provinces(province.id, false):
+			var np: Province = MapManager.get_province(int(nv))
+			if _is_water_province(np):
+				return true
+	return false
+
+
+static func province_has_friendly_airfield(province: Province, country_tag: String) -> bool:
+	if province == null or _is_water_province(province):
+		return false
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty() or _ctrl_tag(province) != tag:
+		return false
+	if province.has_method("has_special_site_of_type") and province.has_special_site_of_type(SpecialSite.SiteType.AIRFIELD):
+		return true
+	# Fallback: capital or major airfield-capable friendly hub if sites were not instantiated in minimal tests.
+	if province.has_method("has_feature") and (province.has_feature("capital") or province.has_feature("airfield")):
+		return true
+	return false
+
+
+## Strait / chokepoint access check: passable unless controlled by a belligerent at war with country_tag.
+static func can_pass_strait(pid: int, country_tag: String) -> bool:
+	if pid <= 0 or typeof(MapManager) == TYPE_NIL:
+		return true
+	if not MapManager.has_method("has_strategic_chokepoint") or not bool(MapManager.has_strategic_chokepoint(pid)):
+		return true
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty():
+		return true
+	var ctrl := ""
+	if MapManager.has_method("get_chokepoint_contest_state"):
+		var st: Dictionary = MapManager.get_chokepoint_contest_state(pid)
+		ctrl = str(st.get("controller", "")).strip_edges().to_upper()
+	if ctrl.is_empty() or ctrl == tag:
+		return true
+	if _at_war_with(tag, ctrl):
+		return false
+	return true
+
+
+
+## Extra sea-zone links from naval_chokepoints.json. Kept out of province_adjacency.json
+## so coarsened Ligurian/Tyrrhenian theater adjacency stays coast-only.
+static var _wave2_sea_links_loaded: bool = false
+static var _wave2_sea_links: Dictionary = {}
+
+static func _wave2_sea_neighbors(pid: int) -> Array:
+	if not _wave2_sea_links_loaded:
+		_wave2_sea_links_loaded = true
+		var path := "res://data/provinces_world_accurate/naval_chokepoints.json"
+		if FileAccess.file_exists(path):
+			var f := FileAccess.open(path, FileAccess.READ)
+			var parsed: Variant = JSON.parse_string(f.get_as_text())
+			f.close()
+			if parsed is Dictionary:
+				for pair_v in (parsed as Dictionary).get("wave2_sea_links", []):
+					if not (pair_v is Array) or (pair_v as Array).size() < 2:
+						continue
+					var a := int((pair_v as Array)[0])
+					var b := int((pair_v as Array)[1])
+					if not _wave2_sea_links.has(a):
+						_wave2_sea_links[a] = []
+					if not _wave2_sea_links.has(b):
+						_wave2_sea_links[b] = []
+					(_wave2_sea_links[a] as Array).append(b)
+					(_wave2_sea_links[b] as Array).append(a)
+	var out: Array = _wave2_sea_links.get(pid, [])
+	return out
+
+
+## BFS across connected sea/strait zones (and friendly coastal port endpoints) respecting strait access.
+static func find_naval_path(from_id: int, to_id: int, country_tag: String, max_hops: int = 80) -> Array[int]:
+	var empty: Array[int] = []
+	if from_id <= 0 or to_id <= 0 or from_id == to_id:
+		return empty
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return empty
+	var from_p: Province = MapManager.get_province(from_id)
+	var to_p: Province = MapManager.get_province(to_id)
+	if from_p == null or to_p == null:
+		return empty
+	var tag := country_tag.strip_edges().to_upper()
+	var to_is_water := _is_water_province(to_p)
+	if not to_is_water and not province_has_friendly_port(to_p, tag):
+		return empty
+	if not can_pass_strait(to_id, tag):
+		return empty
+	var queue: Array[int] = [from_id]
+	var parent: Dictionary = {from_id: -1}
+	var dist: Dictionary = {from_id: 0}
+	var head := 0
+	while head < queue.size():
+		var cur: int = queue[head]
+		head += 1
+		var d: int = int(dist.get(cur, 0))
+		if d >= max_hops:
+			continue
+		var nbrs: Array = []
+		if MapManager.has_method("get_adjacent_provinces"):
+			nbrs = (MapManager.get_adjacent_provinces(cur, false) as Array).duplicate()
+		if nbrs.is_empty():
+			var cp: Province = MapManager.get_province(cur)
+			if cp != null and "adjacencies" in cp:
+				nbrs = (cp.adjacencies as Array).duplicate()
+		for extra_v in _wave2_sea_neighbors(cur):
+			var extra_id := int(extra_v)
+			if extra_id not in nbrs:
+				nbrs.append(extra_id)
+		for nv in nbrs:
+			var nid := int(nv)
+			if parent.has(nid):
+				continue
+			if nid == to_id:
+				parent[nid] = cur
+				var rev: Array[int] = []
+				var walk := to_id
+				while walk != -1:
+					rev.append(walk)
+					walk = int(parent.get(walk, -1))
+				rev.reverse()
+				return rev
+			var np: Province = MapManager.get_province(nid)
+			if not _is_water_province(np):
+				continue
+			if not can_pass_strait(nid, tag):
+				continue
+			parent[nid] = cur
+			dist[nid] = d + 1
+			queue.append(nid)
+	return empty
+
+
+static func preview_naval_move(
+	formation_id: String,
+	dest_id: int,
+	country_tag: String,
+) -> Dictionary:
+	var fid := formation_id.strip_edges()
+	var tag := country_tag.strip_edges().to_upper()
+	if fid.is_empty() or tag.is_empty() or dest_id <= 0:
+		return _preview_fail(fid, dest_id, "bad args")
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return _preview_fail(fid, dest_id, "no formation")
+	var f: Formation = LeaderManager.get_formation(fid)
+	if f == null:
+		return _preview_fail(fid, dest_id, "unknown unit")
+	if str(f.country_tag).strip_edges().to_upper() != tag:
+		return _preview_fail(fid, dest_id, "not your unit")
+	if not is_naval_formation(f):
+		return _preview_fail(fid, dest_id, "not a fleet")
+	var from_id := int(f.stationed_province_id) if "stationed_province_id" in f else -1
+	if from_id <= 0:
+		return _preview_fail(fid, dest_id, "no station", from_id)
+	if from_id == dest_id:
+		return _preview_fail(fid, dest_id, "already here", from_id, true)
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return _preview_fail(fid, dest_id, "no map", from_id)
+	var dest: Province = MapManager.get_province(dest_id)
+	if dest == null:
+		return _preview_fail(fid, dest_id, "no dest", from_id)
+	var to_water := _is_water_province(dest)
+	var to_port := (not to_water) and province_has_friendly_port(dest, tag)
+	if not to_water and not to_port:
+		return _preview_fail(fid, dest_id, "select a sea zone or friendly port", from_id)
+	if not can_pass_strait(dest_id, tag):
+		return _preview_fail(fid, dest_id, "strait blocked by enemy", from_id)
+	var path: Array[int] = find_naval_path(from_id, dest_id, tag)
+	if path.size() < 2:
+		return _preview_fail(fid, dest_id, "no sea route", from_id)
+	var hops_n := path.size() - 1
+	var eta := float(hops_n) * NAVAL_HOP_DAYS
+	return {
+		"ok": true,
+		"reason": "",
+		"already_here": false,
+		"path": path,
+		"hops": hops_n,
+		"eta_days": eta,
+		"calendar_days": calendar_days(eta),
+		"from_id": from_id,
+		"dest_id": dest_id,
+		"formation_id": fid,
+		"hop_cost": NAVAL_HOP_DAYS,
+		"sea": true,
+		"naval": true,
+		"rebase_port": to_port,
+		"order_type": ORDER_NAVAL_MOVE,
+	}
+
+
+static func enqueue_naval_move(
+	formation_id: String,
+	dest_id: int,
+	country_tag: String,
+) -> Dictionary:
+	var preview: Dictionary = preview_naval_move(formation_id, dest_id, country_tag)
+	if not bool(preview.get("ok", false)):
+		return preview
+	var fid := str(preview.get("formation_id", formation_id.strip_edges()))
+	var tag := country_tag.strip_edges().to_upper()
+	var path: Array = preview.get("path", []) as Array
+	var from_id := int(preview.get("from_id", -1))
+	var order := {
+		"formation_id": fid,
+		"country_tag": tag,
+		"path": path,
+		"hop_index": 1,
+		"progress": 0.0,
+		"hop_cost": NAVAL_HOP_DAYS,
+		"dest_id": dest_id,
+		"from_id": from_id,
+		"order_type": ORDER_NAVAL_MOVE,
+		"naval": true,
+		"rebase_port": bool(preview.get("rebase_port", false)),
+	}
+	_orders[fid] = order
+	var out: Dictionary = preview.duplicate(true)
+	out["replaced"] = true
+	return out
+
+
+## Direct friendly-airfield rebasing for Air Wings (hours / ~1 day, never overland march).
+static func preview_air_rebase(
+	formation_id: String,
+	dest_id: int,
+	country_tag: String,
+) -> Dictionary:
+	var fid := formation_id.strip_edges()
+	var tag := country_tag.strip_edges().to_upper()
+	if fid.is_empty() or tag.is_empty() or dest_id <= 0:
+		return _preview_fail(fid, dest_id, "bad args")
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return _preview_fail(fid, dest_id, "no formation")
+	var f: Formation = LeaderManager.get_formation(fid)
+	if f == null:
+		return _preview_fail(fid, dest_id, "unknown unit")
+	if str(f.country_tag).strip_edges().to_upper() != tag:
+		return _preview_fail(fid, dest_id, "not your unit")
+	if not is_air_formation(f):
+		return _preview_fail(fid, dest_id, "not an air wing")
+	var from_id := int(f.stationed_province_id) if "stationed_province_id" in f else -1
+	if from_id <= 0:
+		return _preview_fail(fid, dest_id, "no station", from_id)
+	if from_id == dest_id:
+		return _preview_fail(fid, dest_id, "already here", from_id, true)
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return _preview_fail(fid, dest_id, "no map", from_id)
+	var dest: Province = MapManager.get_province(dest_id)
+	if dest == null:
+		return _preview_fail(fid, dest_id, "no dest", from_id)
+	if not province_has_friendly_airfield(dest, tag):
+		if _is_water_province(dest) or _ctrl_tag(dest) != tag:
+			return _preview_fail(fid, dest_id, "select a friendly airfield", from_id)
+		return _preview_fail(fid, dest_id, "no airfield in province", from_id)
+	var path: Array[int] = [from_id, dest_id]
+	return {
+		"ok": true,
+		"reason": "",
+		"already_here": false,
+		"path": path,
+		"hops": 1,
+		"eta_days": AIR_REBASE_DAYS,
+		"calendar_days": 1,
+		"from_id": from_id,
+		"dest_id": dest_id,
+		"formation_id": fid,
+		"hop_cost": AIR_REBASE_DAYS,
+		"air_rebase": true,
+		"order_type": ORDER_AIR_REBASE,
+	}
+
+
+static func enqueue_air_rebase(
+	formation_id: String,
+	dest_id: int,
+	country_tag: String,
+) -> Dictionary:
+	var preview: Dictionary = preview_air_rebase(formation_id, dest_id, country_tag)
+	if not bool(preview.get("ok", false)):
+		return preview
+	var fid := str(preview.get("formation_id", formation_id.strip_edges()))
+	var tag := country_tag.strip_edges().to_upper()
+	var path: Array = preview.get("path", []) as Array
+	var from_id := int(preview.get("from_id", -1))
+	var order := {
+		"formation_id": fid,
+		"country_tag": tag,
+		"path": path,
+		"hop_index": 1,
+		"progress": 0.0,
+		"hop_cost": AIR_REBASE_DAYS,
+		"dest_id": dest_id,
+		"from_id": from_id,
+		"order_type": ORDER_AIR_REBASE,
+		"air_rebase": true,
+	}
+	_orders[fid] = order
+	var out: Dictionary = preview.duplicate(true)
+	out["replaced"] = true
+	return out
+
+
+## Unified command-pipeline preview/enqueue dispatcher for land, naval, and air formations.
+static func preview_formation_move(
+	formation_id: String,
+	dest_id: int,
+	country_tag: String,
+) -> Dictionary:
+	var fid := formation_id.strip_edges()
+	if not fid.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+		var f: Formation = LeaderManager.get_formation(fid)
+		if is_naval_formation(f):
+			return preview_naval_move(fid, dest_id, country_tag)
+		if is_air_formation(f):
+			return preview_air_rebase(fid, dest_id, country_tag)
+	return preview_own_land_march(fid, dest_id, country_tag)
+
+
+static func enqueue_formation_move(
+	formation_id: String,
+	dest_id: int,
+	country_tag: String,
+) -> Dictionary:
+	var fid := formation_id.strip_edges()
+	if not fid.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+		var f: Formation = LeaderManager.get_formation(fid)
+		if is_naval_formation(f):
+			return enqueue_naval_move(fid, dest_id, country_tag)
+		if is_air_formation(f):
+			return enqueue_air_rebase(fid, dest_id, country_tag)
+	return enqueue_own_land_march(fid, dest_id, country_tag)
+
+
 static func clear_march(formation_id: String) -> bool:
 	var fid := formation_id.strip_edges()
 	if fid.is_empty() or not _orders.has(fid):
@@ -691,7 +1062,13 @@ static func _commit_ready_hops(order: Dictionary) -> Array:
 			order["hop_index"] = path.size()
 			break
 		order["hop_index"] = hop_i + 1
-		order["hop_cost"] = _hop_cost_into(int(path[hop_i + 1]), template_profile(f2), int(path[hop_i]))
+		var otype := str(order.get("order_type", ORDER_OWN_LAND_MARCH))
+		if otype == ORDER_NAVAL_MOVE:
+			order["hop_cost"] = NAVAL_HOP_DAYS
+		elif otype == ORDER_AIR_REBASE:
+			order["hop_cost"] = AIR_REBASE_DAYS
+		else:
+			order["hop_cost"] = _hop_cost_into(int(path[hop_i + 1]), template_profile(f2), int(path[hop_i]))
 	return out
 
 

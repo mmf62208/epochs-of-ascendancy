@@ -38,6 +38,82 @@ static func minor_land_design_id(tag: String) -> String:
 	return "m3_stuart_light_tank"
 
 
+## Nation-accurate 1936 naval design resolver (prevents foreign ship TOE leakage).
+## Keeps Yamato (JAP) untouched.
+static func naval_design_id_for_country(tag: String, is_task_force: bool = false, idx: int = 0) -> String:
+	var t := tag.strip_edges().to_upper()
+	match t:
+		"GER":
+			return "type_viic_uboat" if is_task_force else "deutschland_class_1936"
+		"ENG":
+			return "eng_frigate_1936" if is_task_force else "king_george_v_class_bb"
+		"FRA":
+			return "fra_frigate_1936" if is_task_force else "dunkerque_class_1936"
+		"USA":
+			return "usa_frigate_1936" if is_task_force else "fletcher_class_destroyer"
+		"SOV":
+			return "sov_frigate_1936" if is_task_force else "kirov_class_1936"
+		"ITA":
+			return "zara_class_1936" if is_task_force else "ita_frigate_1936"
+		"JAP":
+			if is_task_force:
+				return "yamato_battleship"
+			return "yamato_battleship" if idx % 2 == 0 else "akagi_carrier_1936"
+		"POL":
+			return "pol_frigate_1936"
+		_:
+			var cand := "%s_frigate_1936" % t.to_lower()
+			if not t.is_empty() and _unit_template_exists(cand):
+				return cand
+			return "v_class_destroyer"
+
+
+## Nation-accurate 1936 air design resolver. Keeps A6M Zero (JAP) untouched.
+static func air_design_id_for_country(tag: String, idx: int = 0) -> String:
+	var t := tag.strip_edges().to_upper()
+	match t:
+		"GER":
+			return "bf109g_fighter" if idx % 2 == 0 else "b17g_fortress"
+		"USA":
+			return "p51d_mustang" if idx % 2 == 0 else "b17g_fortress"
+		"ENG":
+			return "spitfire_mk9_fighter"
+		"FRA":
+			return "fra_fighter_1936" if _unit_template_exists("fra_fighter_1936") else "spitfire_mk9_fighter"
+		"SOV":
+			return "sov_fighter_1936"
+		"ITA":
+			return "ita_fighter_1936"
+		"JAP":
+			return "a6m_zero_fighter"
+		"POL":
+			return "pol_fighter_1936"
+		_:
+			return "bf109_fighter"
+
+
+## Verified 1936 home sea zones on world_accurate (no major starts stranded in wrong ocean).
+const MAJOR_HOME_SEA_ZONES := {
+	"ITA": [950120, 950121, 950119],  # Tyrrhenian Sea, Adriatic Sea, Ligurian Sea
+	"GER": [950000, 950002],          # North Sea Zone, Baltic Sea Zone
+	"FRA": [950127, 950003],          # Bay of Biscay, Western Mediterranean
+	"ENG": [950001, 950000],          # English Channel Zone, North Sea Zone
+	"USA": [950135, 950028],          # Sargasso Sea Waters (US East Coast), Caribbean Zone
+	"SOV": [950006, 950002],          # Black Sea Zone, Baltic Sea Zone
+	"JAP": [950013, 950012],          # Sea of Japan Zone, East China Sea Zone
+	"POL": [950002],                  # Baltic Sea Zone
+}
+
+
+static func home_sea_zone_for_country(tag: String, fleet_idx: int = 0) -> int:
+	var t := tag.strip_edges().to_upper()
+	if MAJOR_HOME_SEA_ZONES.has(t):
+		var arr: Array = MAJOR_HOME_SEA_ZONES[t]
+		if not arr.is_empty():
+			return int(arr[fleet_idx % arr.size()])
+	return -1
+
+
 static func _unit_template_exists(design_id: String) -> bool:
 	return FileAccess.file_exists("res://data/unit_templates/%s.json" % design_id)
 
@@ -233,22 +309,7 @@ func spawn_test_formations_for_country(
 			Formation.TYPE_FLEET:
 				formation.name = "Fleet %d" % i
 				formation.current_naval_order = Formation.NAVAL_ORDER_SEARCH_PATROL if i % 2 == 0 else Formation.NAVAL_ORDER_SEARCH_AND_DESTROY
-				if tag == "GER":
-					formation.naval_design_id = "type_viic_uboat"
-				elif tag == "ENG":
-					formation.naval_design_id = "king_george_v_class_bb"
-				elif tag == "USA":
-					formation.naval_design_id = "fletcher_class_destroyer"
-				elif tag == "SOV":
-					formation.naval_design_id = "kirov_class_1936"
-				elif tag == "ITA":
-					formation.naval_design_id = "ita_frigate_1936"
-				elif tag == "JAP":
-					formation.naval_design_id = "yamato_battleship" if i % 2 == 0 else "akagi_carrier_1936"
-				elif tag == "POL":
-					formation.naval_design_id = "pol_frigate_1936"
-				else:
-					formation.naval_design_id = "v_class_destroyer"
+				formation.naval_design_id = naval_design_id_for_country(tag, false, i)
 			Formation.TYPE_AIR_WING:
 				formation.name = "Air Wing %d" % i
 				var air_missions = [Formation.AIR_MISSION_RECON, Formation.AIR_MISSION_CLOSE_AIR_SUPPORT, Formation.AIR_MISSION_INTERDICTION, Formation.AIR_MISSION_STRATEGIC_BOMBING, Formation.AIR_MISSION_AIR_SUPERIORITY, Formation.AIR_MISSION_NAVAL_STRIKE]
@@ -278,14 +339,7 @@ func spawn_test_formations_for_country(
 				formation.name = "Naval Task Force %d" % i
 				var orders = [Formation.NAVAL_ORDER_CONVOY_DUTY, Formation.NAVAL_ORDER_AMBUSH, Formation.NAVAL_ORDER_MINELAY, Formation.NAVAL_ORDER_ASW]
 				formation.current_naval_order = orders[i % orders.size()]
-				if tag == "GER":
-					formation.naval_design_id = "type_viic_uboat"
-				elif tag == "JAP":
-					formation.naval_design_id = "yamato_battleship"
-				elif tag in ["SOV", "ITA", "POL", "ENG", "USA", "FRA"]:
-					formation.naval_design_id = "fletcher_class_destroyer"
-				else:
-					formation.naval_design_id = "v_class_destroyer"
+				formation.naval_design_id = naval_design_id_for_country(tag, true, i)
 			_:
 				formation.name = "Formation %d" % i
 

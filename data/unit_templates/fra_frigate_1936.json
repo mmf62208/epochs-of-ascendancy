@@ -40,7 +40,7 @@
   },
   "module_loadout": {
     "NavalGun": "uk_4_7inch_qf",
-    "SecondaryWeapon": "type93_long_lance",
+    "SecondaryWeapon": "mk15_torpedo_tube",
     "Engine": "carrier_boiler_yarrow",
     "Sensors": "naval_fire_control_mk37"
   },
@@ -57,7 +57,7 @@
   "era": "interwar",
   "modules": [
     "uk_4_7inch_qf",
-    "type93_long_lance",
+    "mk15_torpedo_tube",
     "carrier_boiler_yarrow",
     "naval_fire_control_mk37"
   ],

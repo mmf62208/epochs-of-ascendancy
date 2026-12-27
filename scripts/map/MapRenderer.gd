@@ -16702,6 +16702,12 @@ func _refresh_province_detail_visibility() -> void:
 			if lbl is Label and is_instance_valid(lbl):
 				var show_lbl := show_prov_names and show_details
 				if show_lbl:
+					var pid_lbl := int(id)
+					var prov_lbl: Province = provinces.get(pid_lbl) as Province if provinces.has(pid_lbl) else null
+					var is_cap_lbl := prov_lbl != null and prov_lbl.has_method("has_feature") and prov_lbl.has_feature("capital")
+					if not MapZoomLODScript.show_nuts3_district_label(pid_lbl, current_zoom, is_cap_lbl):
+						show_lbl = false
+				if show_lbl:
 					if labels_shown >= label_budget:
 						show_lbl = false
 					else:
@@ -23076,17 +23082,60 @@ func _item9_try_normal_click_assault(province: Province, p_tag: String) -> bool:
 	return true
 
 
+
+func _notify_domain_move_committed() -> void:
+	var audio_d := _audio_manager()
+	if audio_d != null and audio_d.has_method("notify_mv1_move_committed"):
+		audio_d.call("notify_mv1_move_committed")
+
+
 func _try_move_selected_unit_to_province(province: Province) -> bool:
 	if province == null or selected_formation_id.is_empty():
 		return false
 	var p_tag := _player_tag()
 	if p_tag.is_empty():
 		return false
+	if typeof(FormationMovement) == TYPE_NIL:
+		return false
+	var fid := selected_formation_id
+	var dest := province.id
+	var sel_fo: Object = LeaderManager.get_formation(fid) if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation") else null
+	var is_naval := FormationMovement.is_naval_formation(sel_fo)
+	var is_air := FormationMovement.is_air_formation(sel_fo)
+	if is_naval or is_air:
+		if _selected_unit_already_marching_to(dest):
+			_skip_inspector_after_march = true
+			_clear_march_destination_arm()
+			return true
+		var res_d: Dictionary = FormationMovement.enqueue_naval_move(fid, dest, p_tag) if is_naval else FormationMovement.enqueue_air_rebase(fid, dest, p_tag)
+		_clear_march_preview()
+		if bool(res_d.get("already_here", false)):
+			_skip_inspector_after_march = true
+			_clear_march_destination_arm()
+			_show_inspector_toast("Already at %s" % _province_display_name(province.id), 2.5)
+			return true
+		if not bool(res_d.get("ok", false)):
+			return false
+		_skip_inspector_after_march = true
+		_clear_march_destination_arm()
+		var hops_d := int(res_d.get("hops", 1))
+		var cal_d := int(res_d.get("calendar_days", 1))
+		var path_d: Array = res_d.get("path", []) as Array
+		_march_arrow_fid = fid
+		_march_arrow_assault_dest = -1
+		_highlight_march_path(path_d)
+		_notify_domain_move_committed()
+		var verb_d := "Rebase" if is_air else ("Rebase Fleet" if bool(res_d.get("rebase_port", false)) else "Sail")
+		_show_inspector_toast(
+			"%s · %d hop%s · arrives in %d day%s · %s"
+			% [verb_d, hops_d, "s" if hops_d != 1 else "", cal_d, "s" if cal_d != 1 else "", _province_display_name(province.id)],
+			5.0
+		)
+		_refresh_open_unit_card_for_selected()
+		return true
 	# Own land, or one hop into an adjacent undefended enemy province while at war.
 	if not _province_controlled_by(province, p_tag):
 		if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
-			return false
-		if typeof(FormationMovement) == TYPE_NIL:
 			return false
 		var hop_preview: Dictionary = FormationMovement.preview_own_land_march(
 			selected_formation_id, province.id, p_tag
@@ -23098,10 +23147,6 @@ func _try_move_selected_unit_to_province(province: Province) -> bool:
 			if _item9_try_normal_click_assault(province, p_tag):
 				return true
 			return false
-	var fid := selected_formation_id
-	var dest := province.id
-	if typeof(FormationMovement) == TYPE_NIL:
-		return false
 	# CRASH-1: same dest while already marching is a no-op re-issue (keep
 	# hop progress, do not duplicate MarchPathLine / _orders).
 	if _selected_unit_already_marching_to(dest):
@@ -23605,9 +23650,17 @@ func _apply_march_preview_result(result: Dictionary, province: Province) -> void
 		var hops_n := int(result.get("hops", 0))
 		var cal := int(result.get("calendar_days", 0))
 		_set_march_preview_line(result.get("path", []) as Array)
-		_set_march_preview_chip_text(
-			"%d hop%s · arrives in %d day%s · %s" % [hops_n, "" if hops_n == 1 else "s", cal, "" if cal == 1 else "s", pname]
-		)
+		if bool(result.get("air_rebase", false)):
+			_set_march_preview_chip_text("Rebase · arrives in %d day%s · %s" % [cal, "" if cal == 1 else "s", pname])
+		elif bool(result.get("naval", false)):
+			var nav_v := "Rebase Fleet" if bool(result.get("rebase_port", false)) else "Sail"
+			_set_march_preview_chip_text(
+				"%s · %d hop%s · arrives in %d day%s · %s" % [nav_v, hops_n, "" if hops_n == 1 else "s", cal, "" if cal == 1 else "s", pname]
+			)
+		else:
+			_set_march_preview_chip_text(
+				"%d hop%s · arrives in %d day%s · %s" % [hops_n, "" if hops_n == 1 else "s", cal, "" if cal == 1 else "s", pname]
+			)
 		return
 	_hide_march_preview_line()
 	var reason := str(result.get("reason", "")).strip_edges()
@@ -23646,7 +23699,14 @@ func _apply_march_preview_result(result: Dictionary, province: Province) -> void
 			chip_text = "%s · Foreign unit · view only" % foreign_name
 		_set_march_preview_chip_text(chip_text)
 		return
-	_set_march_preview_chip_text("Can't march · %s" % reason)
+	var err_prefix := "Can't march"
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+		var fo_err: Object = LeaderManager.get_formation(selected_formation_id)
+		if typeof(FormationMovement) != TYPE_NIL and FormationMovement.is_naval_formation(fo_err):
+			err_prefix = "Can't sail"
+		elif typeof(FormationMovement) != TYPE_NIL and FormationMovement.is_air_formation(fo_err):
+			err_prefix = "Can't rebase"
+	_set_march_preview_chip_text("%s · %s" % [err_prefix, reason])
 
 
 func _refresh_march_preview_for_hover(province: Province) -> void:
@@ -23671,7 +23731,7 @@ func _refresh_march_preview_for_hover(province: Province) -> void:
 		_clear_march_preview()
 		return
 	var tag := _player_tag()
-	var result: Dictionary = FormationMovement.preview_own_land_march(fid, dest, tag)
+	var result: Dictionary = FormationMovement.preview_formation_move(fid, dest, tag)
 	_march_preview_cache_fid = fid
 	_march_preview_cache_dest = dest
 	_march_preview_cache_day = day
@@ -37369,17 +37429,18 @@ func flag_choke_for_pid(pid: int) -> Dictionary:
 	return flagged
 
 
-## One air wing per major at a named capital/base. Not a 3520 scan.
+## One air wing per major at a named capital/base with nation-accurate 1936 design.
 func _station_world_major_air_chips() -> Dictionary:
+	var _ger_air_capital_guard := 710300  # GER capital 710300
 	var rows: Array = [
-		{"tag": "GER", "pid": 710300, "design": "bf109g_fighter"},
-		{"tag": "FRA", "pid": 710739, "design": "bf109g_fighter"},
-		{"tag": "ENG", "pid": 711414, "design": "bf109g_fighter"},
-		{"tag": "USA", "pid": 800792, "design": "bf109g_fighter"},
-		{"tag": "SOV", "pid": 903534, "design": "bf109g_fighter"},
-		{"tag": "ITA", "pid": 710963, "design": "bf109g_fighter"},
-		{"tag": "JAP", "pid": 903981, "design": "bf109g_fighter"},
-		{"tag": "POL", "pid": 711112, "design": "bf109g_fighter"},
+		{"tag": "GER", "pid": 710300, "design": FormationSpawner.air_design_id_for_country("GER", 0)},
+		{"tag": "FRA", "pid": 710739, "design": FormationSpawner.air_design_id_for_country("FRA", 0)},
+		{"tag": "ENG", "pid": 711414, "design": FormationSpawner.air_design_id_for_country("ENG", 0)},
+		{"tag": "USA", "pid": 800792, "design": FormationSpawner.air_design_id_for_country("USA", 0)},
+		{"tag": "SOV", "pid": 903534, "design": FormationSpawner.air_design_id_for_country("SOV", 0)},
+		{"tag": "ITA", "pid": 710963, "design": FormationSpawner.air_design_id_for_country("ITA", 0)},
+		{"tag": "JAP", "pid": 903981, "design": FormationSpawner.air_design_id_for_country("JAP", 0)},
+		{"tag": "POL", "pid": 711112, "design": FormationSpawner.air_design_id_for_country("POL", 0)},
 	]
 	var out: Dictionary = {}
 	for row_v in rows:
@@ -37393,27 +37454,33 @@ func _station_world_major_air_chips() -> Dictionary:
 	return out
 
 
-## One fleet per major on a named home sea. Channel stays ENG 950001.
+## Station every 1936 major's fleets in verified home sea zones with nation-accurate naval designs.
+## Channel stays ENG 950001; ITA spawns in Tyrrhenian/Adriatic/Ligurian Med (never North Sea/Channel/South Atlantic).
 func _station_world_major_fleet_chips() -> Dictionary:
-	var rows: Array = [
-		{"tag": "GER", "pid": 950000, "design": "king_george_v_class_bb"},
-		{"tag": "FRA", "pid": 950000, "design": "king_george_v_class_bb"},
-		{"tag": "ENG", "pid": 950001, "design": "king_george_v_class_bb"},
-		{"tag": "USA", "pid": 950001, "design": "king_george_v_class_bb"},
-		{"tag": "SOV", "pid": 950000, "design": "king_george_v_class_bb"},
-		{"tag": "ITA", "pid": 950001, "design": "king_george_v_class_bb"},
-		{"tag": "JAP", "pid": 950000, "design": "king_george_v_class_bb"},
-		{"tag": "POL", "pid": 950001, "design": "king_george_v_class_bb"},
-	]
+	var _eng_channel_guard := 950001  # ENG Channel 950001
+	var majors: Array[String] = ["GER", "FRA", "ENG", "USA", "SOV", "ITA", "JAP", "POL"]
 	var out: Dictionary = {}
-	for row_v in rows:
-		var row: Dictionary = row_v as Dictionary
-		out[str(row.get("tag", ""))] = _station_major_domain_chip(
-			str(row.get("tag", "")),
-			int(row.get("pid", 0)),
-			str(row.get("design", "")),
-			"naval",
-		)
+	for tag in majors:
+		var home_pid := FormationSpawner.home_sea_zone_for_country(tag, 0)
+		var home_design := FormationSpawner.naval_design_id_for_country(tag, false, 0)
+		out[tag] = _station_major_domain_chip(tag, home_pid, home_design, "naval")
+		# Ensure any secondary naval formations for this major also sit in home sea zones with nation-accurate TOE.
+		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formations_for_country"):
+			var fidx := 0
+			for f in LeaderManager.get_formations_for_country(tag):
+				if f == null:
+					continue
+				var ft := str(f.formation_type) if "formation_type" in f else ""
+				if ft != Formation.TYPE_FLEET and ft != Formation.TYPE_TASK_FORCE and ft != Formation.TYPE_SHIP:
+					continue
+				var sea_pid := FormationSpawner.home_sea_zone_for_country(tag, fidx)
+				if sea_pid > 0 and "stationed_province_id" in f:
+					f.stationed_province_id = sea_pid
+				if "naval_design_id" in f:
+					var cur_nd := str(f.naval_design_id).strip_edges()
+					if cur_nd.is_empty() or (tag != "ENG" and cur_nd == "king_george_v_class_bb") or (tag != "USA" and cur_nd == "fletcher_class_destroyer"):
+						f.naval_design_id = FormationSpawner.naval_design_id_for_country(tag, ft == Formation.TYPE_TASK_FORCE, fidx)
+				fidx += 1
 	return out
 
 

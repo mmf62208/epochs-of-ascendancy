@@ -56,6 +56,8 @@ var _geometry_world_space: bool = false
 ## True when province points are already full-world equirectangular (not Europe-local theater).
 var _geometry_world_native: bool = false
 var _naval_chokepoint_ids: Array[int] = []
+var _naval_chokepoint_anchors: Dictionary = {}
+var _strait_marker_ids: Dictionary = {}
 ## Prototype named sea-zone theaters (pid -> zone name) from sea_zone_theaters.json
 var _sea_zone_by_province: Dictionary = {}  # int pid -> String zone name
 var _sea_zone_names: Array[String] = []
@@ -2253,6 +2255,8 @@ func _try_build_pick_grid() -> void:
 
 func _load_naval_chokepoints() -> void:
 	_naval_chokepoint_ids.clear()
+	_naval_chokepoint_anchors.clear()
+	_strait_marker_ids.clear()
 	var loader := get_node_or_null("/root/ScenarioLoader") as ScenarioLoader
 	# Prefer active scenario board; never leave phase1's 132 chokes on world_accurate.
 	var data_dir := "provinces_world_accurate"
@@ -2276,7 +2280,15 @@ func _load_naval_chokepoints() -> void:
 			continue
 		seen[pid] = true
 		_naval_chokepoint_ids.append(pid)
-	print("MapManager: loaded %d data-driven naval chokepoint provinces (dir=%s)" % [_naval_chokepoint_ids.size(), data_dir])
+	var raw_anchors: Variant = parsed.get("chokepoint_water_anchors", {})
+	if raw_anchors is Dictionary:
+		for k_v in (raw_anchors as Dictionary).keys():
+			var arr_v: Variant = (raw_anchors as Dictionary)[k_v]
+			if arr_v is Array and (arr_v as Array).size() >= 2:
+				_naval_chokepoint_anchors[int(str(k_v))] = Vector2(float((arr_v as Array)[0]), float((arr_v as Array)[1]))
+	for mid_v in parsed.get("strait_marker_province_ids", []):
+		_strait_marker_ids[int(mid_v)] = true
+	print("MapManager: loaded %d data-driven naval chokepoint provinces (dir=%s, water_anchors=%d, strait_markers=%d)" % [_naval_chokepoint_ids.size(), data_dir, _naval_chokepoint_anchors.size(), _strait_marker_ids.size()])
 
 
 ## Call after ScenarioLoader switches boards so chokes match world_accurate (not phase1).
@@ -2286,6 +2298,20 @@ func reload_naval_chokepoints() -> void:
 
 func get_naval_chokepoint_provinces() -> Array[int]:
 	return _naval_chokepoint_ids.duplicate()
+
+
+## Verified open-water anchor for a naval chokepoint (falls back to province centroid).
+func get_chokepoint_anchor(province_id: int) -> Vector2:
+	if _naval_chokepoint_anchors.has(province_id):
+		return _naval_chokepoint_anchors[province_id] as Vector2
+	return get_province_centroid(province_id) if has_method("get_province_centroid") else Vector2.ZERO
+
+
+## True when this choke should paint a strait marker. Empty marker list = draw every loaded choke.
+func is_strait_marker(province_id: int) -> bool:
+	if _strait_marker_ids.is_empty():
+		return true
+	return _strait_marker_ids.has(int(province_id))
 
 
 ## Contest state for a naval chokepoint province (controlled / contested / unowned).

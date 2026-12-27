@@ -222,6 +222,33 @@ func _clear_labels() -> void:
 	_built = false
 
 
+## Microstate tags gated to closer zoom so world/Europe view stays uncluttered.
+const MICROSTATE_LABEL_MIN_ZOOM: float = 0.72
+const _MICROSTATE_TAGS := {
+	"LIE": true,
+	"LUX": true,
+	"MLT": true,
+	"CYP": true,
+	"AND": true,
+	"MCO": true,
+	"SMR": true,
+	"VAT": true,
+}
+
+
+static func is_microstate_label(tag: String, province_count: int = 0) -> bool:
+	var t := tag.strip_edges().to_upper()
+	if _MICROSTATE_TAGS.has(t):
+		return true
+	return province_count > 0 and province_count <= 2
+
+
+static func nation_label_min_zoom(tag: String, province_count: int = 0) -> float:
+	if is_microstate_label(tag, province_count):
+		return MICROSTATE_LABEL_MIN_ZOOM
+	return 0.0
+
+
 const _NATION_DISPLAY_NAMES := {
 	"GER": "Germany",
 	"FRA": "France",
@@ -535,8 +562,13 @@ func _build_nation_labels(province_centroids: Dictionary, provinces: Dictionary)
 			font_px = 17
 		else:
 			font_px = 14
+		var min_z := nation_label_min_zoom(tag, n)
+		if min_z > 0.0:
+			font_px = mini(font_px, 12)
 		var lbl := _make_label(str(e["name"]), center, font_px, e["color"] as Color)
 		lbl.name = "NationLabel_%s" % tag
+		if min_z > 0.0:
+			lbl.set_meta("min_zoom", min_z)
 		add_child(lbl)
 		_fit_and_center_label(lbl)
 		_nation_labels[tag] = lbl
@@ -893,6 +925,10 @@ func _layout_nation_labels() -> void:
 		if l.has_meta("label_home") and not _nation_label_is_fixed(l):
 			l.set_meta("label_anchor", l.get_meta("label_home"))
 		l.set_meta("collision_hidden", false)
+		if not _nation_label_is_fixed(l) and l.has_meta("min_zoom") and z < float(l.get_meta("min_zoom")):
+			l.set_meta("collision_hidden", true)
+			l.visible = false
+			continue
 		var px := _nation_font_px_for_zoom(_nation_rank_px(l, MapZoomLODScript.nation_label_font_px(_current_tier)))
 		if px <= 0 and not _nation_label_is_fixed(l):
 			continue

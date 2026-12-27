@@ -39,9 +39,9 @@
     }
   },
   "module_loadout": {
-    "NavalGun": "ijn_12_7cm_type89",
-    "SecondaryWeapon": "type93_long_lance",
-    "Engine": "ijn_kampon_turbine"
+    "NavalGun": "uk_4_7inch_qf",
+    "SecondaryWeapon": "mk15_torpedo_tube",
+    "Engine": "geared_steam_turbine_60k"
   },
   "unlock_tech": [
     "naval_1936",
@@ -55,9 +55,9 @@
   "production_category": "destroyer",
   "era": "interwar",
   "modules": [
-    "ijn_12_7cm_type89",
-    "type93_long_lance",
-    "ijn_kampon_turbine"
+    "uk_4_7inch_qf",
+    "mk15_torpedo_tube",
+    "geared_steam_turbine_60k"
   ],
   "production_cost": 218.4,
   "daily_resource_cost": {
