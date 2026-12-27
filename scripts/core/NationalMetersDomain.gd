@@ -196,6 +196,17 @@ static func format_meter_tooltip(meter: Dictionary) -> String:
 			if is_zero_approx(amt) and str(row.get("category", "")) != "base":
 				continue
 			lines.append("  %s  %s" % [str(row.get("label", "?")), format_signed_float(amt, 1)])
+			if str(row.get("label", "")) == "Temporary national effects":
+				var named: Variant = meter.get("nmm_named", [])
+				if named is Array:
+					for nraw in named as Array:
+						if not (nraw is Dictionary):
+							continue
+						var nrow: Dictionary = nraw
+						lines.append("    %s  %s" % [
+							str(nrow.get("label", "?")).strip_edges(),
+							format_signed_float(float(nrow.get("amount", 0.0)), 1),
+						])
 	var trend := float(meter.get("trend", 0.0))
 	var trend_label := str(meter.get("trend_label", ""))
 	if not trend_label.is_empty():
@@ -205,6 +216,28 @@ static func format_meter_tooltip(meter: Dictionary) -> String:
 	var band := str(meter.get("band", "")).strip_edges()
 	if not band.is_empty():
 		lines.append(band)
+	if str(meter.get("id", "")) == "ascendancy":
+		var recent: Variant = meter.get("recent", [])
+		if not (recent is Array) or (recent as Array).is_empty():
+			recent = _recent_ledger(tag, "ascendancy")
+		if recent is Array and not (recent as Array).is_empty():
+			lines.append("Recent changes:")
+			var rows: Array = recent as Array
+			var start := maxi(0, rows.size() - 5)
+			var i := rows.size() - 1
+			var shown := 0
+			while i >= start and shown < 5:
+				var rec: Variant = rows[i]
+				i -= 1
+				if not (rec is Dictionary):
+					continue
+				var rd: Dictionary = rec
+				var delta := float(rd.get("delta", 0))
+				var src := str(rd.get("source", "change")).replace("_", " ")
+				var day := int(rd.get("day", 0))
+				var date_bit := " (day %d)" % day if day > 0 else ""
+				lines.append("  %s %s%s" % [format_signed_float(delta, 0), src, date_bit])
+				shown += 1
 	return "\n".join(lines)
 
 
@@ -508,6 +541,7 @@ static func _stability_meter(tag: String) -> Dictionary:
 		"trend_label": "%s / month" % format_signed_float(trend, 1) if not is_zero_approx(trend) else "Stable",
 		"band": band,
 	}
+	meter["nmm_named"] = _nmm_named_parts(tag, "stability")
 	meter["tooltip"] = format_meter_tooltip(meter)
 	return meter
 
@@ -568,7 +602,10 @@ static func _ascendancy_meter(tag: String) -> Dictionary:
 	var gain_rate := _nmm_mod_raw(tag, "prestige_gain")
 	_append_parts(mods, spirits.get("parts", []))
 	_append_parts(mods, agents.get("parts", []))
-	if not is_zero_approx(nmm_other):
+	var named_asc := _nmm_named_parts(tag, "ascendancy")
+	if not named_asc.is_empty():
+		_append_parts(mods, named_asc)
+	elif not is_zero_approx(nmm_other):
 		mods.append({"category": "national_spirits", "label": "Temporary national effects", "amount": nmm_other})
 	if not is_zero_approx(honors):
 		mods.append({"category": "agents", "label": "Honors / officer tradition", "amount": honors})
@@ -598,6 +635,7 @@ static func _ascendancy_meter(tag: String) -> Dictionary:
 		"trend_label": "%s / month" % format_signed_float(trend, 1) if not is_zero_approx(trend) else "Stable",
 		"band": band,
 	}
+	meter["recent"] = _recent_ledger(tag, "ascendancy")
 	meter["tooltip"] = format_meter_tooltip(meter)
 	return meter
 
@@ -640,6 +678,46 @@ static func _mandate_meter(tag: String) -> Dictionary:
 	}
 	meter["tooltip"] = format_meter_tooltip(meter)
 	return meter
+
+
+static func _nmm_named_parts(tag: String, key: String) -> Array[Dictionary]:
+	var parts: Array[Dictionary] = []
+	var nmm := _autoload("NationalModifierManager")
+	if nmm == null or not nmm.has_method("get_active_effects"):
+		return parts
+	var effects: Variant = nmm.call("get_active_effects", tag)
+	if not (effects is Array):
+		return parts
+	for effect_v in effects as Array:
+		if not (effect_v is Dictionary):
+			continue
+		var effect: Dictionary = effect_v
+		var src := str(effect.get("source", "")).to_lower()
+		if src.contains("agent") or src.contains("influence") or src.contains("advisor"):
+			continue
+		var mods: Dictionary = effect.get("modifiers", {}) if effect.get("modifiers") is Dictionary else {}
+		var hit := 0.0
+		if mods.has(key):
+			hit += float(mods[key])
+		if key == "ascendancy" and mods.has("prestige"):
+			hit += float(mods["prestige"])
+		if key == "mandate" and mods.has("political_power"):
+			hit += float(mods["political_power"])
+		if is_zero_approx(hit):
+			continue
+		var label := str(effect.get("source_detail", "")).strip_edges()
+		if label.is_empty():
+			label = str(effect.get("name", "")).strip_edges()
+		if label.is_empty():
+			label = str(effect.get("source", "")).replace("_", " ").strip_edges()
+		if label.is_empty():
+			label = str(effect.get("effect_id", "Temporary effect")).replace("_", " ")
+		parts.append({
+			"category": "national_spirits",
+			"label": "  %s" % label,
+			"amount": hit,
+		})
+	return parts
 
 
 static func _append_parts(mods: Array[Dictionary], parts: Variant) -> void:

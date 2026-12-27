@@ -72,16 +72,28 @@ var _heat_swatch_hit: Rect2 = Rect2()
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(180, 100)
-	mouse_filter = Control.MOUSE_FILTER_STOP
+	# Keep the node (tests / MapRenderer look up "MapMinimap") but hide the
+	# empty decorative neon oval — Mike: it adds no operational value.
+	visible = false
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_draw_area = Control.new()
 	_draw_area.custom_minimum_size = Vector2(180, 100)
-	_draw_area.mouse_filter = Control.MOUSE_FILTER_STOP
+	_draw_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_draw_area.gui_input.connect(_on_minimap_input)
 	_draw_area.draw.connect(_on_draw_minimap)
 	_draw_area.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_draw_area)
 	_apply_minimap_frame()
 	_mark_minimap_dirty()
+	set_process(false)
+	if not visibility_changed.is_connected(_keep_decorative_minimap_hidden):
+		visibility_changed.connect(_keep_decorative_minimap_hidden)
+
+
+func _keep_decorative_minimap_hidden() -> void:
+	if visible:
+		visible = false
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 func bind(map_renderer: Node, camera: Camera2D) -> void:

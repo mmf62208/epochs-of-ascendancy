@@ -93,6 +93,12 @@ func _ready() -> void:
 	if not ProductionManager.day_advanced.is_connected(_on_day_advanced):
 		ProductionManager.day_advanced.connect(_on_day_advanced)
 	_center_on_viewport()
+	if factory_list != null:
+		var fl := factory_list.get_parent() as ScrollContainer
+		if fl != null:
+			PanelScroll.harden(fl, 160.0)
+	if detail_scroll != null:
+		PanelScroll.harden(detail_scroll, 96.0)
 	# First visible frame, then load factory rows. Sync refresh in `_ready`
 	# could stall the live click for minutes (TechnologyScreen same class).
 	call_deferred("_deferred_first_refresh")

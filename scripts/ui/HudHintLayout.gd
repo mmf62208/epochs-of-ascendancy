@@ -143,7 +143,12 @@ static func _place_tip_strip(search: Node, vp: Rect2) -> void:
 	if size.y < 8.0:
 		size.y = 38.0
 	if size.x < 8.0:
-		size.x = minf(640.0, maxf(320.0, vp.size.x - 440.0))
+		size.x = minf(720.0, maxf(480.0, vp.size.x - 360.0))
+	for child in strip.find_children("*", "Label", true, false):
+		if child is Label:
+			var lab := child as Label
+			lab.clip_text = false
+			lab.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var avoid_root: Node = search
 	if search != null and search.get_tree() != null and search.get_tree().root != null:
 		avoid_root = search.get_tree().root

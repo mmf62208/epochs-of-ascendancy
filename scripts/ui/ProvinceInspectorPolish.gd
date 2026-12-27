@@ -1,0 +1,334 @@
+# scripts/ui/ProvinceInspectorPolish.gd
+## Foreign / own / sea-zone inspector chrome without editing MapRenderer.gd.
+class_name ProvinceInspectorPolish
+extends RefCounted
+
+const SEA_INSPECTOR := "SeaZoneInspector"
+const LAND_HIDE_ON_SEA: PackedStringArray = [
+	"LabelDev",
+	"LabelFactories",
+	"LabelSpecial",
+	"LabelPopulation",
+	"LabelResources",
+	"LabelCore",
+	"LabelCombat",
+	"LabelNationalHeader",
+	"BtnInvestInfrastructure",
+	"BtnDevelop",
+	"BtnOpenFight",
+	"BtnAttackProvince",
+	"LabelInvestStatus",
+	"LabelInvestModifiers",
+]
+
+const HEX_COPY := "hex"
+
+
+static func apply(panel: Control, province: Object, player_tag: String) -> void:
+	if panel == null or not is_instance_valid(panel):
+		return
+	var sea := is_sea_province(province)
+	var owned := is_player_owned(province, player_tag)
+	_ensure_sea_inspector(panel)
+	if sea:
+		_apply_sea(panel, province)
+		return
+	_hide_sea_inspector(panel)
+	_restore_land_labels(panel)
+	if not owned:
+		_apply_foreign(panel)
+	else:
+		_apply_own(panel, province)
+	_replace_hex_copy(panel)
+	_hide_open_fight_at_peace(panel, province, owned)
+
+
+static func is_sea_province(province: Object) -> bool:
+	if province == null:
+		return false
+	if "is_sea" in province and bool(province.get("is_sea")):
+		return true
+	var terrain := ""
+	if "terrain" in province:
+		terrain = str(province.get("terrain")).strip_edges().to_lower()
+	if terrain == "sea" or terrain == "ocean" or terrain == "water":
+		return true
+	var domain := ""
+	if "domain" in province:
+		domain = str(province.get("domain")).strip_edges().to_lower()
+	if domain == "sea" or domain == "ocean":
+		return true
+	return false
+
+
+static func is_player_owned(province: Object, player_tag: String) -> bool:
+	if province == null:
+		return false
+	var t := player_tag.strip_edges().to_upper()
+	if t.is_empty():
+		return false
+	var owner := ""
+	var ctrl := ""
+	if "owner_tag" in province:
+		owner = str(province.get("owner_tag")).strip_edges().to_upper()
+	if "controller_tag" in province:
+		ctrl = str(province.get("controller_tag")).strip_edges().to_upper()
+	return owner == t or ctrl == t
+
+
+static func sea_inspector_text(province: Object) -> String:
+	var name := "Sea zone"
+	if province != null and "name" in province:
+		var nm := str(province.get("name")).strip_edges()
+		if not nm.is_empty():
+			name = nm
+	var strait := _strait_line(province)
+	var naval := "Naval presence: none spotted"
+	var trade := "Trade / supply: sea lane"
+	return "%s\n%s\n%s\n%s" % [name, strait, naval, trade]
+
+
+static func _apply_sea(panel: Control, province: Object) -> void:
+	for nm in LAND_HIDE_ON_SEA:
+		var n := panel.find_child(nm, true, false) as CanvasItem
+		if n != null:
+			n.visible = false
+	var cons := panel.find_child("ProvinceConstruction", true, false) as CanvasItem
+	if cons != null:
+		cons.visible = false
+	var sea := panel.find_child(SEA_INSPECTOR, true, false) as Control
+	if sea != null:
+		sea.visible = true
+		var body := sea.find_child("SeaZoneBody", true, false) as Label
+		if body != null:
+			body.text = sea_inspector_text(province)
+	_hide_named(panel, "BtnOpenFight")
+	_hide_named(panel, "BtnAttackProvince")
+	var spec := panel.find_child("LabelSpecial", true, false) as Label
+	if spec != null:
+		spec.visible = false
+
+
+static func _apply_foreign(panel: Control) -> void:
+	_hide_named(panel, "BtnOpenFight")
+	_hide_named(panel, "BtnAttackProvince")
+	_hide_named(panel, "BtnInvestInfrastructure")
+	var cons := panel.find_child("ProvinceConstruction", true, false)
+	if cons != null:
+		_strip_not_your_province_spam(cons)
+	_hide_named(panel, "SpecialSitesContainer")
+
+
+static func _apply_own(panel: Control, province: Object) -> void:
+	_dedupe_airfield_airport(panel)
+	_sync_factory_count(panel, province)
+	var landlocked := not _can_show_port(province)
+	if landlocked:
+		_hide_port_none_rows(panel)
+
+
+static func _hide_open_fight_at_peace(panel: Control, province: Object, owned: bool) -> void:
+	if owned:
+		return
+	_hide_named(panel, "BtnOpenFight")
+	_hide_named(panel, "BtnAttackProvince")
+	if province == null:
+		return
+
+
+static func _ensure_sea_inspector(panel: Control) -> void:
+	if panel.find_child(SEA_INSPECTOR, true, false) != null:
+		return
+	var content := panel.find_child("InfoContent", true, false) as VBoxContainer
+	if content == null:
+		content = panel as VBoxContainer
+	if content == null:
+		return
+	var box := VBoxContainer.new()
+	box.name = SEA_INSPECTOR
+	box.visible = false
+	box.add_theme_constant_override("separation", 4)
+	var hdr := Label.new()
+	hdr.name = "SeaZoneHeader"
+	hdr.text = "Sea Zone"
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_column_header(hdr)
+	box.add_child(hdr)
+	var body := Label.new()
+	body.name = "SeaZoneBody"
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.clip_text = false
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_body_label(body)
+	box.add_child(body)
+	content.add_child(box)
+
+
+static func _hide_sea_inspector(panel: Control) -> void:
+	var sea := panel.find_child(SEA_INSPECTOR, true, false) as CanvasItem
+	if sea != null:
+		sea.visible = false
+
+
+static func _restore_land_labels(panel: Control) -> void:
+	for nm in ["LabelDev", "LabelFactories", "LabelSpecial", "LabelPopulation", "LabelResources", "LabelCore"]:
+		var n := panel.find_child(nm, true, false) as CanvasItem
+		if n != null:
+			n.visible = true
+
+
+static func _dedupe_airfield_airport(panel: Control) -> void:
+	var spec := panel.find_child("LabelSpecial", true, false) as Label
+	if spec == null:
+		return
+	var t := spec.text
+	if "Airfield" in t and "Airport" in t:
+		t = t.replace("Airport (Lv.2)", "").replace("Airport", "")
+		while "  " in t:
+			t = t.replace("  ", " ")
+		t = t.replace(", ,", ",").replace("·  ·", "·")
+		spec.text = t.strip_edges()
+	var cons := panel.find_child("ProvinceConstruction", true, false)
+	if cons == null:
+		return
+	var saw_air := false
+	for child in cons.find_children("*", "Label", true, false):
+		if not (child is Label):
+			continue
+		var lab := child as Label
+		var low := lab.text.to_lower()
+		if "airfield" in low or "airport" in low:
+			if saw_air and "airport" in low:
+				lab.get_parent().visible = false
+			else:
+				saw_air = true
+				if "airport" in low:
+					lab.text = lab.text.replace("Airport", "Airfield")
+
+
+static func _sync_factory_count(panel: Control, province: Object) -> void:
+	var count := 0
+	if province != null and "factories" in province:
+		count = int(province.get("factories"))
+	var glance := panel.find_child("LabelFactories", true, false) as Label
+	var cons := panel.find_child("ProvinceConstruction", true, false)
+	if cons != null:
+		if glance != null:
+			glance.visible = false
+		for child in cons.find_children("*", "Label", true, false):
+			if not (child is Label):
+				continue
+			var lab := child as Label
+			if lab.text.begins_with("Factory"):
+				if "None" in lab.text and count > 0:
+					lab.text = lab.text.replace("None", str(count))
+				elif count > 0 and "Factory" in lab.text:
+					pass
+	elif glance != null:
+		glance.text = "Factories: %d" % count
+		glance.visible = true
+
+
+static func _hide_port_none_rows(panel: Control) -> void:
+	var cons := panel.find_child("ProvinceConstruction", true, false)
+	if cons == null:
+		return
+	for child in cons.find_children("*", "Label", true, false):
+		if not (child is Label):
+			continue
+		var lab := child as Label
+		var t := lab.text
+		if t.begins_with("Port") and ("None" in t or "Max level" in t):
+			lab.visible = false
+			var wrap := lab.get_parent()
+			if wrap != null and wrap != panel and str(wrap.name) != "InfoContent" and str(wrap.name) != "ProvinceConstruction":
+				(wrap as CanvasItem).visible = false
+
+
+static func _can_show_port(province: Object) -> bool:
+	if province == null or is_sea_province(province):
+		return false
+	if province.has_method("resolve_has_port") and bool(province.call("resolve_has_port")):
+		return true
+	var domain := ""
+	if "domain" in province:
+		domain = str(province.get("domain")).strip_edges().to_lower()
+	if domain in ["coastal_land", "coastal", "strait"]:
+		return true
+	var tags_blob := ""
+	if "tags" in province:
+		tags_blob = str(province.get("tags")).to_lower()
+	if "coast" in tags_blob or "port" in tags_blob or "harbor" in tags_blob:
+		return true
+	var pid := 0
+	if "id" in province:
+		pid = int(province.get("id"))
+	if pid > 0:
+		var mm := _map_manager()
+		if mm != null and mm.has_method("get_adjacent_provinces"):
+			var adj: Variant = mm.call("get_adjacent_provinces", pid, false)
+			if adj is Array:
+				for n_id in adj as Array:
+					if not mm.has_method("get_province"):
+						break
+					var n: Variant = mm.call("get_province", int(n_id))
+					if n is Object and "is_sea" in n and bool(n.get("is_sea")):
+						return true
+			return false
+	return false
+
+
+static func _map_manager() -> Node:
+	var loop := Engine.get_main_loop()
+	if loop == null or not (loop is SceneTree):
+		return null
+	return (loop as SceneTree).root.get_node_or_null("MapManager")
+
+
+static func _strip_not_your_province_spam(root: Node) -> void:
+	if root == null:
+		return
+	for child in root.find_children("UnaffordableReason", "", true, false):
+		if child is Label and "Not your province" in (child as Label).text:
+			(child as CanvasItem).visible = false
+	var cons := root as CanvasItem
+	if cons != null:
+		# Hide player build buttons on foreign land.
+		for b in root.find_children("*", "Button", true, false):
+			if b is Button:
+				var txt := (b as Button).text
+				if "Build" in txt or "Invest" in txt or "Upgrade" in txt or "Open fight" in txt:
+					(b as CanvasItem).visible = false
+
+
+static func _replace_hex_copy(root: Node) -> void:
+	if root == null:
+		return
+	for child in root.find_children("*", "Label", true, false):
+		if not (child is Label):
+			continue
+		var lab := child as Label
+		if HEX_COPY in lab.text:
+			lab.text = lab.text.replace("this hex.", "this province.").replace(" hex", " province")
+
+
+static func _strait_line(province: Object) -> String:
+	if province == null:
+		return "Open water"
+	var blob := ""
+	if "name" in province:
+		blob += str(province.get("name")) + " "
+	if "tags" in province:
+		blob += str(province.get("tags")) + " "
+	if "special_features" in province:
+		blob += str(province.get("special_features"))
+	var low := blob.to_lower()
+	if "strait" in low or "chokepoint" in low or "canal" in low:
+		return "Strait / chokepoint"
+	return "Open water"
+
+
+static func _hide_named(panel: Control, nm: String) -> void:
+	var n := panel.find_child(nm, true, false) as CanvasItem
+	if n != null:
+		n.visible = false

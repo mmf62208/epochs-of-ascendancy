@@ -474,7 +474,7 @@ func _post_resolved_operation_alert(agent: Agent, mission_id: String, outcome: S
 		"Resolved Operation: %s" % mission_name,
 		"%s — %s" % [str(agent.name), outcome],
 		"agents",
-		{"tag": agent_tag, "mission_id": mission_id, "agent_id": str(agent.agent_id), "outcome": outcome},
+		{"tag": agent_tag, "mission_id": mission_id, "agent_id": str(agent.agent_id), "outcome": outcome, "agent_name": str(agent.name)},
 	)
 
 

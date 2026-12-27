@@ -449,6 +449,12 @@ func _show_beat(framed: bool) -> void:
 	_caption.text = str(beat.get("caption", ""))
 	_now.text = "Now: %s" % str(beat.get("now", ""))
 	var note := str(_doc.get("map_note", ""))
+	var scenario_v2: Variant = _doc.get("scenario", {})
+	var player_tag := ""
+	if scenario_v2 is Dictionary:
+		player_tag = str((scenario_v2 as Dictionary).get("player_tag", "")).strip_edges().to_upper()
+	if player_tag == "ITA" and "are being corrected" in note:
+		note = ""
 	var show_note := bool(beat.get("map_note", false)) or _index == _beats.size() - 1
 	_note.visible = show_note and not note.is_empty()
 	_note.text = note

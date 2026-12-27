@@ -25,6 +25,8 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	sync_to_selected_province()
+	var tree := get_tree()
+	MapHoverModalGuard.tick(tree)
 
 
 func _on_node_added(n: Node) -> void:
@@ -98,6 +100,7 @@ func _on_info_panel_visibility_changed() -> void:
 	if panel is CanvasItem and (panel as CanvasItem).visible:
 		return
 	ProvinceConstructionReadability.hide_hover_tooltip(tree)
+	MapHoverModalGuard.hide_in_tree(tree)
 	MapViewInput.restore_map_nav_after_chrome(tree.root.get_viewport())
 
 
@@ -163,6 +166,7 @@ func _apply_province(pid: int) -> void:
 		if st != null and st.has_method("bind_province"):
 			st.call("bind_province", pid)
 		ProvinceConstructionReadability.polish_for_province(tree, pid)
+		_polish_inspector(tree, pid)
 	reset_info_scroll()
 
 
@@ -195,3 +199,21 @@ func _bind_selected(cons: Node) -> void:
 			st.call("bind_province", pid)
 	_bound_pid = pid
 	reset_info_scroll()
+	_polish_inspector(tree, pid)
+
+
+func _polish_inspector(tree: SceneTree, pid: int) -> void:
+	if tree == null or tree.root == null:
+		return
+	var panel := tree.root.find_child("InfoPanel", true, false) as Control
+	if panel == null:
+		return
+	var province: Object = null
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province") and pid > 0:
+		province = MapManager.get_province(pid)
+	var player := ""
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		player = str(LeaderManager.get_player_country_tag())
+	ProvinceInspectorPolish.apply(panel, province, player)
+	if MapHoverModalGuard.any_modal_open(tree):
+		MapHoverModalGuard.hide_in_tree(tree)

@@ -978,7 +978,11 @@ static func living_diplomacy_from_province(province_id: int, player_tag: String 
 	if place.is_empty():
 		place = _nation_display(other)
 	band_label = _relation_label(player, other, band_label)
-	var sentence := "Influence %s · %s · CRS %.0f · trade %d" % [_nation_display(other), band_label, crs, offers]
+	var sentence := "Influence %s · %s" % [_nation_display(other), band_label]
+	if absf(crs) > 0.05:
+		sentence += " · CRS %.0f" % crs
+	if offers > 0:
+		sentence += " · trade %d" % offers
 	if remember:
 		last_diplomacy_pid = pid
 	return {
@@ -1017,9 +1021,12 @@ static func apply_living_diplomacy(province_id: int, player_tag: String = "") ->
 	facts["applied"] = true
 	var applied_band := _relation_label(player, other, str(facts.get("band_label", "Neutral")))
 	facts["band_label"] = applied_band
-	facts["sentence"] = "Influence %s · %s · CRS %.0f" % [
-		_nation_display(other), applied_band, crs_after
-	]
+	if absf(crs_after) > 0.05:
+		facts["sentence"] = "Influence %s · %s · CRS %.0f" % [
+			_nation_display(other), applied_band, crs_after
+		]
+	else:
+		facts["sentence"] = "Influence %s · %s" % [_nation_display(other), applied_band]
 	return facts
 
 

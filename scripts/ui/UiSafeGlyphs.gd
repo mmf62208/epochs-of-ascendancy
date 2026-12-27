@@ -22,7 +22,7 @@ const NAVAL := "[NAV]"
 const GRAIN := "[F]"
 
 const HOVER_MAX_LINES := 10
-const TOFU_CODEPOINTS: PackedStringArray = ["📡", "🔬", "🔧", "🔒"]
+const TOFU_CODEPOINTS: PackedStringArray = ["📡", "🔬", "🔧", "🔒", "🌊", "⚓", "□"]
 
 
 static func sanitize(text: String) -> String:
@@ -31,6 +31,10 @@ static func sanitize(text: String) -> String:
 	out = out.replace("🔬", SCI)
 	out = out.replace("🔧", FIX)
 	out = out.replace("🔒", LOCK)
+	out = out.replace("🌊", "Coast")
+	out = out.replace("⚓", "Port")
+	out = out.replace("□ Coast", "Coast")
+	out = out.replace("□Coast", "Coast")
 	return out
 
 

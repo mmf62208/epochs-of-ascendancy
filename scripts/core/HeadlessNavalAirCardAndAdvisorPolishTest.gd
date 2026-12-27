@@ -12,7 +12,7 @@ const PLAY_SIZE := Vector2i(1280, 800)
 const VIEW := Rect2(0, 0, 1280, 800)
 const FLUSH_FRAMES := 8
 const TAG := "GER"
-const TITLE_RADAR := "Completed Research: Early Radar"
+const TITLE_RADAR := "✓ Early Radar"
 const RENDERER := "res://scripts/map/MapRenderer.gd"
 const STRIP := "res://scripts/ui/UnitCardCombatStrip.gd"
 const FORM := "res://scripts/formations/Formation.gd"
@@ -398,10 +398,21 @@ func _test_land_card() -> void:
 	if btn == null:
 		_fail("land card missing BtnOpenFight")
 		return
-	if not btn.visible:
-		_fail("land card Open fight must stay visible")
+	if btn.visible:
+		_fail("land card Open fight must stay hidden when not in combat")
 		return
-	_pass("land combat unit card: Open fight visible")
+	_pass("land unit card: Open fight hidden out of combat")
+	land.set("is_in_combat", true)
+	if _strip.has_method("apply_open_fight_visibility"):
+		_strip.call("apply_open_fight_visibility", card, land)
+	btn = _open_fight_btn(card)
+	if btn == null or not btn.visible:
+		_fail("land card View Battle must show when in combat")
+		return
+	if btn.text != "View Battle":
+		_fail("in-combat land Open fight label is '%s' want View Battle" % btn.text)
+		return
+	_pass("land combat unit card: View Battle visible in combat")
 
 
 func _test_fleet2_live_style() -> void:

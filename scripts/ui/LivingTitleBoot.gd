@@ -305,9 +305,19 @@ func _build_ui() -> void:
 	margin.add_theme_constant_override("margin_bottom", 0)
 	panel.add_child(margin)
 
+	# Extra inner pad so subtitle / scale rows / LOAD GAME / status never sit
+	# on the neon 9-slice chrome (texture_margin 48, content_margin 40).
+	var inner := MarginContainer.new()
+	inner.name = "TitleInnerPad"
+	inner.add_theme_constant_override("margin_left", 16)
+	inner.add_theme_constant_override("margin_right", 12)
+	inner.add_theme_constant_override("margin_top", 4)
+	inner.add_theme_constant_override("margin_bottom", 16)
+	margin.add_child(inner)
+
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 8)
-	margin.add_child(col)
+	inner.add_child(col)
 
 	var title := Label.new()
 	title.text = "Epochs of Ascendancy"
@@ -322,7 +332,7 @@ func _build_ui() -> void:
 	else:
 		sub.text = "The world is live. Click a playable country on the map, pick a date, or load a save."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sub.custom_minimum_size = Vector2(400, 0)
+	sub.custom_minimum_size = Vector2(368, 0)
 	RetrowaveTheme.style_body_label(sub)
 	col.add_child(sub)
 
@@ -383,13 +393,21 @@ func _build_ui() -> void:
 
 	fill_system_toggles(col)
 	UiScaleSettings.attach_settings_row(col)
-	var size_row := UiTextScale.attach_text_size_row(col)
-	UiTextScale.attach_settings_row(col, size_row)
+	UiTextScale.attach_text_size_row(col)
 
 	var sav_h := Label.new()
 	sav_h.text = "LOAD GAME"
 	RetrowaveTheme.style_column_header(sav_h)
 	col.add_child(sav_h)
+	var save_scroll := ScrollContainer.new()
+	save_scroll.name = "SaveRowsScroll"
+	save_scroll.custom_minimum_size = Vector2(0, 112)
+	save_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	save_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	save_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	col.add_child(save_scroll)
+	PanelScroll.harden(save_scroll, 96.0)
 	_fill_save_rows(col)
 
 	# Mouse-reachable Command Center while living title is up. Play 2a4ed6b:
@@ -432,6 +450,8 @@ func _build_ui() -> void:
 
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size = Vector2(368, 0)
+	_status.clip_text = false
 	RetrowaveTheme.style_body_label(_status)
 	col.add_child(_status)
 
@@ -534,15 +554,19 @@ func commit_setup_toggles() -> Dictionary:
 	return _SystemToggles.apply_setup(chosen)
 
 
-func _fill_save_rows(col: VBoxContainer) -> void:
+func _fill_save_rows(col: VBoxContainer = null) -> void:
 	var host := _save_rows_host
 	if host == null or not is_instance_valid(host):
-		host = col.get_node_or_null("SaveRowsHost") as VBoxContainer
-		if host == null and col != null:
+		host = find_child("SaveRowsHost", true, false) as VBoxContainer
+		if host == null:
 			host = VBoxContainer.new()
 			host.name = "SaveRowsHost"
 			host.add_theme_constant_override("separation", 4)
-			col.add_child(host)
+			var scroll := find_child("SaveRowsScroll", true, false) as ScrollContainer
+			if scroll != null:
+				scroll.add_child(host)
+			elif col != null:
+				col.add_child(host)
 		_save_rows_host = host
 	if host == null:
 		return
@@ -586,8 +610,7 @@ func _fill_save_rows(col: VBoxContainer) -> void:
 
 
 func _on_save_list_changed_fill() -> void:
-	if _save_rows_host != null and is_instance_valid(_save_rows_host):
-		_fill_save_rows(_save_rows_host.get_parent() as VBoxContainer)
+	_fill_save_rows()
 
 
 func select_from_province(province_id: int) -> Dictionary:
@@ -2115,6 +2138,7 @@ func _instance_command_center_now() -> void:
 	menu.process_mode = Node.PROCESS_MODE_ALWAYS
 	menu.set_meta("eoa_opened_from_living_title", true)
 	tree.root.add_child(menu)
+	PauseMenuPolish.apply(menu)
 
 
 func _on_cc_pressed() -> void:

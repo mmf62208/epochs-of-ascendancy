@@ -105,8 +105,21 @@ func refresh() -> void:
 	visible = true
 	var rows: Array[Dictionary] = _Domain.build_rows(province)
 	var owned := _Domain.is_player_owned(province)
-	_status.text = "Level · cost · queue for this hex." if owned else "You do not control this province."
+	_status.text = "Level · cost · queue for this province." if owned else "You do not control this province."
+	var player := _Domain.player_tag()
+	var landlocked := not _Domain.can_build_port_here(province)
 	for row in rows:
+		var kind := str(row.get("kind", ""))
+		if kind == "infrastructure":
+			row = InvestStabilityGate.repair_infra_row(row, player, _pid)
+		if kind == "port" and landlocked and str(row.get("level_text", "")) == "None":
+			continue
+		if kind == "factory":
+			var fac := int(province.factories) if province != null else 0
+			if fac > 0 and str(row.get("level_text", "")) == "None":
+				row["level_text"] = str(fac)
+		if not owned and str(row.get("reason", "")) == "Not your province":
+			continue
 		_rows_host.add_child(_make_row(province, row))
 
 
@@ -138,6 +151,7 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.clip_text = false
+	info.mouse_filter = Control.MOUSE_FILTER_PASS
 	info.add_theme_font_size_override("font_size", _secondary_px(14))
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_body_label(info)
@@ -172,7 +186,7 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 		else:
 			box.add_child(btn)
 	wrap.add_child(box)
-	if not bool(row.get("enabled", false)) and reason != "":
+	if not bool(row.get("enabled", false)) and reason != "" and reason != "Not your province":
 		var why := Label.new()
 		why.name = "UnaffordableReason"
 		why.text = reason
@@ -182,7 +196,7 @@ func _make_row(province: Province, row: Dictionary) -> Control:
 		why.add_theme_font_size_override("font_size", _secondary_px(13))
 		why.add_theme_color_override("font_color", Color("#F26B6B"))
 		why.tooltip_text = reason
-		why.mouse_filter = Control.MOUSE_FILTER_STOP
+		why.mouse_filter = Control.MOUSE_FILTER_PASS
 		wrap.add_child(why)
 	if bool(row.get("under_construction", false)):
 		var pct := int(row.get("progress_pct", 0))
@@ -223,7 +237,13 @@ func _on_build_pressed(province: Province, kind: String) -> void:
 		if str(row.get("kind", "")) == kind:
 			chosen = row
 			break
-	var res: Dictionary = _Domain.start_row(province, chosen)
+	var res: Dictionary = {}
+	if kind == "infrastructure":
+		res = InvestStabilityGate.try_start_infrastructure(int(province.id), _Domain.player_tag())
+		if not bool(res.get("ok", res.get("success", false))):
+			res = _Domain.start_row(province, chosen)
+	else:
+		res = _Domain.start_row(province, chosen)
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
 		if bool(res.get("ok", false)):
 			LeaderEventUI.show_toast(str(res.get("reason", "Construction queued")), 3.5)
