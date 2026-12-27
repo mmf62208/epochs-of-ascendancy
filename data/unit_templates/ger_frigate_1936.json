@@ -40,7 +40,7 @@
   },
   "module_loadout": {
     "NavalGun": "ger_10_5cm_tb",
-    "SecondaryWeapon": "type93_long_lance",
+    "SecondaryWeapon": "g7a_torpedo",
     "Engine": "german_wagner_turbine",
     "Sensors": "naval_fire_control_mk37"
   },
@@ -57,7 +57,7 @@
   "era": "interwar",
   "modules": [
     "ger_10_5cm_tb",
-    "type93_long_lance",
+    "g7a_torpedo",
     "german_wagner_turbine",
     "naval_fire_control_mk37"
   ],

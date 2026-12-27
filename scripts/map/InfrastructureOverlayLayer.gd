@@ -2670,7 +2670,10 @@ func _collect_hub_label_candidates() -> Array:
         if not vr.has_point(screen):
             continue
         var est: Vector2 = Vector2(maxi(int(text.length()) * 8 + 12, 36), 20)
-        var pos: Vector2 = screen - Vector2(est.x * 0.5, est.y + 6.0)
+        var is_cap_hub: bool = bool(rec2.get("capital", false))
+        # Offset capital city labels cleanly clear of capital stars and unit counters.
+        var y_off: float = (est.y + 18.0) if is_cap_hub else (est.y + 6.0)
+        var pos: Vector2 = screen - Vector2(est.x * 0.5, y_off)
         out.append({
             "text": text,
             "key": key,
@@ -2986,8 +2989,14 @@ func _draw():
 
         # Naval chokepoint marker: contest-aware color (cyan controlled, amber contested, dim unowned).
         if map_manager and map_manager.has_method("has_strategic_chokepoint") and map_manager.has_strategic_chokepoint(province_id):
-            if zoom > 0.10:
-                _draw_chokepoint_for_pid(province_id, province, center)
+            var paint_marker := true
+            if map_manager.has_method("is_strait_marker"):
+                paint_marker = bool(map_manager.is_strait_marker(province_id))
+            if zoom > 0.10 and paint_marker:
+                var choke_c: Vector2 = map_manager.get_chokepoint_anchor(province_id) if map_manager.has_method("get_chokepoint_anchor") else center
+                _draw_chokepoint_for_pid(province_id, province, choke_c)
+                drawn_chokes[int(province_id)] = true
+            elif not paint_marker:
                 drawn_chokes[int(province_id)] = true
 
         # HH monthly map signal marker on targeted province (+ secondary concurrent pulse).
@@ -3017,7 +3026,9 @@ func _draw():
             var cid := int(cid_v)
             if drawn_chokes.has(cid):
                 continue
-            var ccent: Vector2 = map_manager.get_province_centroid(cid) if map_manager.has_method("get_province_centroid") else Vector2.ZERO
+            if map_manager.has_method("is_strait_marker") and not bool(map_manager.is_strait_marker(cid)):
+                continue
+            var ccent: Vector2 = map_manager.get_chokepoint_anchor(cid) if map_manager.has_method("get_chokepoint_anchor") else (map_manager.get_province_centroid(cid) if map_manager.has_method("get_province_centroid") else Vector2.ZERO)
             if ccent == Vector2.ZERO:
                 continue
             var cp: Province = map_manager.get_province(cid) if map_manager.has_method("get_province") else null
@@ -3100,14 +3111,15 @@ func _draw_active_project_marker(center: Vector2, progress: float, sabotaged: bo
 
 
 func _draw_naval_chokepoint_marker(center: Vector2, col: Color = Color(0.35, 0.82, 1.0, 0.92)) -> void:
-    ## Soft diamond + anchor glyph for data-driven naval straits (MapManager chokepoint IDs).
+    ## Subtle screen-space-bounded strait buoy + vector anchor (no unscaled world-space glyphs).
     ## Draw ON the sea centroid — no +Y offset (was sliding English Channel onto Pas-de-Calais).
     var z := maxf(_get_current_zoom(), 0.04)
     var pos := center
-    var pulse := 0.85 + sin(Time.get_ticks_msec() / 520.0) * 0.12
-    draw_circle(pos, clamped_marker_world_radius(11.0 * pulse, z, 12.0, 4.5), Color(col.r, col.g, col.b, 0.12 * pulse))
-    # Diamond outline (screen-space bounded)
-    var d := clamped_marker_world_radius(9.0, z, 10.0, 4.0)
+    var subtle_col := Color(col.r, col.g, col.b, minf(col.a, 0.72))
+    var halo_r := clamped_marker_world_radius(7.0, z, 7.5, 3.0)
+    draw_circle(pos, halo_r, Color(subtle_col.r, subtle_col.g, subtle_col.b, 0.10))
+    # Subtle diamond ring (screen-space bounded, 4-7px)
+    var d := clamped_marker_world_radius(6.0, z, 6.5, 3.0)
     var pts := PackedVector2Array([
         pos + Vector2(0, -d),
         pos + Vector2(d, 0),
@@ -3115,11 +3127,14 @@ func _draw_naval_chokepoint_marker(center: Vector2, col: Color = Color(0.35, 0.8
         pos + Vector2(-d, 0),
         pos + Vector2(0, -d),
     ])
-    draw_polyline(pts, col, 1.85 / z, true)
-    # Inner fill hint (control readability at strategic zoom)
-    draw_circle(pos, clamped_marker_world_radius(3.2, z, 4.0, 1.8), Color(col.r, col.g, col.b, 0.55))
-    var font := ThemeDB.fallback_font
-    draw_string(font, pos - Vector2(6, 6), "⚓", HORIZONTAL_ALIGNMENT_CENTER, -1, 13, col)
+    draw_polyline(pts, subtle_col, clampf(1.25 / z, 0.4, 8.0), true)
+    # Crisp vector anchor crossbar inside diamond (never blows up at close zoom)
+    var a := d * 0.52
+    var lw := clampf(1.1 / z, 0.35, 6.0)
+    draw_line(pos + Vector2(0, -a), pos + Vector2(0, a), subtle_col, lw, true)
+    draw_line(pos + Vector2(-a * 0.75, -a * 0.2), pos + Vector2(a * 0.75, -a * 0.2), subtle_col, lw, true)
+    draw_line(pos + Vector2(-a * 0.7, a * 0.55), pos + Vector2(0, a), subtle_col, lw, true)
+    draw_line(pos + Vector2(a * 0.7, a * 0.55), pos + Vector2(0, a), subtle_col, lw, true)
 
 
 func _draw_damage_sabotage_marker(center: Vector2, dmg: Dictionary) -> void:

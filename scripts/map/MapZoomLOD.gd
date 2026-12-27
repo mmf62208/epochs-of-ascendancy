@@ -356,6 +356,19 @@ static func max_resource_icons_for_board(province_count: int, zoom: float = 0.5)
 
 
 ## Max province name labels drawn in tactical zoom on large boards (viewport-culled further).
+## Wave 2 label LOD: gate tiny NUTS-3 district labels (710000..799999, non-capital)
+## to deeper tactical zoom so mid-zoom Europe stays crisp and readable.
+const NUTS3_DISTRICT_LABEL_MIN_ZOOM: float = 1.85
+
+
+static func show_nuts3_district_label(province_id: int, zoom: float, is_capital: bool = false, is_major_city: bool = false) -> bool:
+	if is_capital or is_major_city:
+		return true
+	if province_id >= 710000 and province_id < 800000:
+		return zoom >= NUTS3_DISTRICT_LABEL_MIN_ZOOM
+	return true
+
+
 static func max_province_labels_for_board(province_count: int) -> int:
 	if province_count >= WORLD_BOARD_CULL_THRESHOLD:
 		return 140
