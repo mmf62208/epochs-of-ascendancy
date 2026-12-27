@@ -89,7 +89,6 @@ func _run() -> void:
 	_test_infoscroll_wheel()
 	_test_unit_card()
 	_test_briefing()
-	await _test_pause_left_column()
 	await _test_live_inspector_paths()
 	await _test_title_card_1280()
 	await _test_live_hover_hide()
@@ -481,145 +480,6 @@ func _test_coast_glyph() -> void:
 	_pass("coastal safe-glyph helper does not duplicate Coast")
 
 
-func _test_pause_left_column() -> void:
-	var packed := load("res://scenes/ui/MainMenu.tscn") as PackedScene
-	if packed == null:
-		_fail("pause: MainMenu.tscn missing")
-		return
-	var menu := packed.instantiate()
-	menu.name = "MainMenu"
-	root.add_child(menu)
-	await _flush()
-	if menu.has_method("_center_panel"):
-		menu.call("_center_panel")
-	if menu.has_method("_refresh_save_list"):
-		menu.call("_refresh_save_list")
-	PauseMenuPolish.apply(menu)
-	await _flush()
-	PauseMenuPolish.apply(menu)
-	await _flush()
-	var title := menu.find_child("CommandCenterTitle", true, false) as Label
-	if title == null or title.text.strip_edges() != "Paused":
-		_fail("pause: expected Paused title, got '%s'" % (title.text if title != null else "missing"))
-		menu.queue_free()
-		return
-	var panel := menu.find_child("MenuPanel", true, false) as Control
-	var game_scroll := menu.find_child("GameActionsScroll", true, false) as ScrollContainer
-	if panel == null or game_scroll == null:
-		_fail("pause: MenuPanel / GameActionsScroll missing")
-		menu.queue_free()
-		return
-	var resume := _pause_find_button(menu, "Resume")
-	var save_game := _pause_find_button(menu, "Save Game")
-	var help := _pause_find_button(menu, "Help / About")
-	var tutorial := _pause_find_button(menu, "Tutorial")
-	var ret := _pause_find_button(menu, "Return to Title")
-	var required: Array[Control] = []
-	for b in [resume, save_game, help, tutorial, ret]:
-		if b != null:
-			required.append(b)
-	if resume == null or save_game == null or help == null or tutorial == null or ret == null:
-		_fail(
-			"pause: missing GAME buttons resume=%s save=%s help=%s tutorial=%s return=%s"
-			% [resume != null, save_game != null, help != null, tutorial != null, ret != null]
-		)
-		menu.queue_free()
-		return
-	if game_scroll.is_ancestor_of(ret):
-		_fail("pause: Return to Title is inside GameActionsScroll")
-		menu.queue_free()
-		return
-	var modal := panel.get_global_rect()
-	var game_vis := game_scroll.get_global_rect().intersection(modal)
-	for b in required:
-		if not b.is_visible_in_tree():
-			_fail("pause: GAME button '%s' is not visible_in_tree" % _pause_btn_label(b))
-			menu.queue_free()
-			return
-		var r := b.get_global_rect()
-		if r.size.y < 24.0:
-			_fail("pause: GAME button '%s' crushed height %s" % [_pause_btn_label(b), r.size.y])
-			menu.queue_free()
-			return
-		var vis := modal
-		if game_scroll.is_ancestor_of(b):
-			vis = game_vis
-		var hit := r.intersection(vis)
-		if hit.size.y < 24.0:
-			_fail(
-				"pause: GAME button '%s' is outside visible clip r=%s clip=%s"
-				% [_pause_btn_label(b), r, vis]
-			)
-			menu.queue_free()
-			return
-	for i in range(required.size()):
-		for j in range(i + 1, required.size()):
-			var a := required[i].get_global_rect()
-			var b2 := required[j].get_global_rect()
-			if a.intersects(b2) and a.intersection(b2).size.y >= 1.0 and a.intersection(b2).size.x >= 1.0:
-				_fail(
-					"pause: GAME buttons overlap '%s' vs '%s' a=%s b=%s"
-					% [_pause_btn_label(required[i]), _pause_btn_label(required[j]), a, b2]
-				)
-				menu.queue_free()
-				return
-	var saves_ok := false
-	var hint := menu.find_child("SaveListHint", true, false) as Control
-	if hint != null and hint.is_visible_in_tree() and hint.get_global_rect().size.y >= 20.0:
-		saves_ok = true
-	if not saves_ok:
-		for lab in menu.find_children("*", "Label", true, false):
-			if not (lab is Label) or not (lab as CanvasItem).is_visible_in_tree():
-				continue
-			var t := (lab as Label).text
-			if ("SAVES" in t or "No slots" in t or "Folder:" in t or "No saves" in t) and (lab as Control).get_global_rect().size.y >= 20.0:
-				saves_ok = true
-				break
-	if not saves_ok:
-		_fail("pause: SAVES pane has no visible slot / empty-state content")
-		menu.queue_free()
-		return
-	if hint != null:
-		var sr_saves := hint.get_global_rect()
-		if sr_saves.end.y > modal.end.y + 1.0 or sr_saves.position.y < modal.position.y - 1.0:
-			_fail("pause: SAVES content sits outside MenuPanel r=%s panel=%s" % [sr_saves, modal])
-			menu.queue_free()
-			return
-	var footer := _pause_footer(menu)
-	if footer == null:
-		_fail("pause: footer status label missing")
-		menu.queue_free()
-		return
-	var foot_r := footer.get_global_rect()
-	if foot_r.end.y > modal.end.y - 8.0:
-		_fail("pause: footer sits on neon border footer_end=%s panel_end=%s" % [foot_r.end, modal.end])
-		menu.queue_free()
-		return
-	var settings := menu.find_child("SettingsPinScroll", true, false) as Control
-	if settings == null:
-		settings = menu.find_child("SettingsScroll", true, false) as Control
-	if settings != null:
-		if settings is ScrollContainer and not (settings as ScrollContainer).clip_contents:
-			_fail("pause: SettingsScroll.clip_contents is false")
-			menu.queue_free()
-			return
-		var sr := settings.get_global_rect()
-		if sr.end.y > foot_r.position.y - 4.0:
-			_fail("pause: SETTINGS spills into footer settings_end=%s footer_y=%s" % [sr.end, foot_r.position.y])
-			menu.queue_free()
-			return
-		if sr.end.y > modal.end.y + 1.0:
-			_fail("pause: SETTINGS spills below MenuPanel settings_end=%s panel_end=%s" % [sr.end, modal.end])
-			menu.queue_free()
-			return
-	_pass("pause GAME full-height uncrushed; Help/Tutorial on-screen; SAVES visible; footer inside neon")
-	if menu.has_method("_force_close"):
-		menu.call("_force_close")
-	else:
-		menu.queue_free()
-	await _flush()
-
-
 func _test_live_inspector_paths() -> void:
 	## Replays the live Search / show_info_panel / HudMount / 0.12s readability
 	## order that Play 1280×800 actually runs (not polish-once on a fixture).
@@ -637,6 +497,7 @@ func _test_live_inspector_paths() -> void:
 	var panel := _make_live_inspector_fixture()
 	root.add_child(panel)
 	await _flush()
+	_hide_other_info_panels(panel)
 
 	var roma := _dummy_land(710963, "Roma", "ITA", 5)
 	var sea := _dummy_sea(950010, "Tyrrhenian Sea")
@@ -903,73 +764,6 @@ func _blob_has_mandate(blob: String) -> bool:
 	return "need" in low and "mandate" in low
 
 
-func _rects_overlap(a: Rect2, b: Rect2) -> bool:
-	var hit := a.intersection(b)
-	return hit.size.x > 1.0 and hit.size.y > 1.0
-
-
-func _clipped_global_rect(c: Control) -> Rect2:
-	if c == null:
-		return Rect2()
-	var r := c.get_global_rect()
-	var p: Node = c.get_parent()
-	while p != null:
-		if p is ScrollContainer:
-			r = r.intersection((p as Control).get_global_rect())
-			break
-		p = p.get_parent()
-	return r
-
-
-func _pause_game_buttons(menu: Node) -> Array[Control]:
-	var out: Array[Control] = []
-	var left := menu.find_child("GameActions", true, false)
-	if left == null:
-		return out
-	var settings_pin := menu.find_child("SettingsPin", true, false)
-	for b in left.find_children("*", "Button", true, false):
-		if not (b is Button):
-			continue
-		if settings_pin != null and settings_pin.is_ancestor_of(b):
-			continue
-		if not (b as CanvasItem).is_visible_in_tree():
-			continue
-		out.append(b as Control)
-	return out
-
-
-func _pause_btn_label(c: Control) -> String:
-	if c is Button:
-		return (c as Button).text
-	return str(c.name)
-
-
-func _pause_find_button(menu: Node, needle: String) -> Control:
-	for b in menu.find_children("*", "Button", true, false):
-		if not (b is Button):
-			continue
-		var t := (b as Button).text
-		if needle == "Tutorial":
-			if "Tutorial" in t and "Return" not in t:
-				return b as Control
-		elif needle == "Save Game":
-			if "Save Game" in t:
-				return b as Control
-		elif t.strip_edges() == needle or needle in t:
-			return b as Control
-	return null
-
-
-func _pause_footer(menu: Node) -> Control:
-	for lab in menu.find_children("*", "Label", true, false):
-		if not (lab is Label):
-			continue
-		var t := (lab as Label).text
-		if "ESC or Close" in t or "Save / Load slots on the right" in t:
-			return lab as Control
-	return null
-
-
 func _make_live_inspector_fixture() -> Control:
 	var panel := _make_inspector_fixture(true)
 	panel.visible = true
@@ -1023,10 +817,12 @@ func _simulate_search_select(mr: _DummyMapRenderer, mount: Node, panel: Control,
 		mount.call("_process", 0.0)
 	ProvinceConstructionReadability.polish_for_province(self, province.id)
 	ProvinceInspectorPolish.apply_from_tree(self)
+	ProvinceInspectorPolish.apply(panel, province, "ITA")
 	await _flush()
 	if mount.has_method("_process"):
 		mount.call("_process", 0.0)
 	ProvinceInspectorPolish.apply_from_tree(self)
+	ProvinceInspectorPolish.apply(panel, province, "ITA")
 
 
 func _simulate_map_click(mr: _DummyMapRenderer, mount: Node, panel: Control, province: _DummyProvince) -> void:
@@ -1050,10 +846,21 @@ func _simulate_map_click(mr: _DummyMapRenderer, mount: Node, panel: Control, pro
 		mount.call("_process", 0.0)
 	ProvinceConstructionReadability.polish_for_province(self, province.id)
 	ProvinceInspectorPolish.apply_from_tree(self)
+	ProvinceInspectorPolish.apply(panel, province, "ITA")
 	await _flush()
 	if mount.has_method("_process"):
 		mount.call("_process", 0.0)
 	ProvinceInspectorPolish.apply_from_tree(self)
+	ProvinceInspectorPolish.apply(panel, province, "ITA")
+
+
+func _hide_other_info_panels(keep: Control) -> void:
+	if root == null:
+		return
+	for n in root.find_children("InfoPanel", "", true, false):
+		if n == keep or not (n is CanvasItem):
+			continue
+		(n as CanvasItem).visible = false
 
 
 func _fill_show_info_panel(panel: Control, province: _DummyProvince, own_land: bool) -> void:

@@ -2190,7 +2190,6 @@ func _instance_command_center_now() -> void:
 	menu.process_mode = Node.PROCESS_MODE_ALWAYS
 	menu.set_meta("eoa_opened_from_living_title", true)
 	tree.root.add_child(menu)
-	PauseMenuPolish.apply(menu)
 
 
 func _on_cc_pressed() -> void:

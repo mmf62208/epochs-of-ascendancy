@@ -93,9 +93,6 @@ func _inject_settings() -> void:
 	NotificationSettingsMount.ensure_in_pause_scroll(tree)
 	UiScaleSettings.attach_from_tree(tree)
 	UiTextScale.attach_from_tree(tree)
-	var mm := tree.root.get_node_or_null("MainMenu")
-	if mm != null:
-		PauseMenuPolish.apply(mm)
 
 
 func _apply_ui_scale_if_live() -> void:

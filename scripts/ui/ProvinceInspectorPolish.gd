@@ -64,10 +64,8 @@ static func apply(panel: Control, province: Object, player_tag: String) -> void:
 static func apply_from_tree(tree: SceneTree) -> void:
 	if tree == null or tree.root == null:
 		return
-	var panel := tree.root.find_child("InfoPanel", true, false) as Control
+	var panel := _visible_info_panel(tree)
 	if panel == null or not is_instance_valid(panel):
-		return
-	if not panel.visible:
 		return
 	var pid := _live_selected_pid(tree)
 	var province := resolve_province(tree, pid)
@@ -103,6 +101,15 @@ static func _live_selected_pid(tree: SceneTree) -> int:
 	if mr != null and "selected_province_id" in mr:
 		return int(mr.get("selected_province_id"))
 	return -1
+
+
+static func _visible_info_panel(tree: SceneTree) -> Control:
+	if tree == null or tree.root == null:
+		return null
+	for n in tree.root.find_children("InfoPanel", "", true, false):
+		if n is Control and (n as Control).visible:
+			return n as Control
+	return null
 
 
 static func _map_renderer(tree: SceneTree) -> Node:

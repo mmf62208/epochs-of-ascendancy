@@ -3611,7 +3611,6 @@ func _attach_ui_text_scale_to_menu(menu: Node) -> void:
 		return
 	UiScaleSettings.attach_to_command_center(menu)
 	UiTextScale.attach_to_command_center(menu)
-	PauseMenuPolish.apply(menu)
 
 
 func _open_command_center(refresh_list: bool = true) -> void:
