@@ -9,6 +9,7 @@ const MODAL_NAMES: PackedStringArray = [
 	"ProductionAssignmentScreen",
 	"ProductionDesignPicker",
 	"DesignPickerOverlay",
+	"DesignPickerPopup",
 	"SelectProductionDesign",
 	"TechnologyScreen",
 	"AgentAssignmentScreen",

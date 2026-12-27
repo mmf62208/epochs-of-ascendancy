@@ -14,6 +14,7 @@ var _scale_connected: bool = false
 func _ready() -> void:
 	name = "PlaytestHudHost"
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process_input(true)
 	add_to_group("eoa_ui_scale")
 	add_to_group("eoa_ui_text_scale")
 	var log_script: GDScript = load("res://scripts/ui/NotificationLogPanel.gd") as GDScript
@@ -142,6 +143,29 @@ func _place_war_progress() -> void:
 		if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
 			tag = str(LeaderManager.get_player_country_tag())
 		bar.call("_refresh_war_progress", tag)
+
+
+func _input(event: InputEvent) -> void:
+	# HUD-side Search unfocus: map clicks must not leave LineEdit focused so
+	# WASD camera pan works without Esc. Do not edit scripts/map/.
+	if not (event is InputEventMouseButton):
+		return
+	var mb: InputEventMouseButton = event
+	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var search := _find_map_search()
+	if search != null and search.has_method("release_focus_if_click_outside"):
+		search.call("release_focus_if_click_outside", mb.global_position)
+
+
+func _find_map_search() -> Node:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return null
+	var n := tree.root.find_child("MapProvinceSearch", true, false)
+	if n != null:
+		return n
+	return tree.root.find_child("SearchLineEdit", true, false)
 
 
 func _process(delta: float) -> void:

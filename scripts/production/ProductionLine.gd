@@ -58,16 +58,23 @@ func add_progress(amount: float) -> void:
 
 func refresh_design_production_cost() -> void:
 	var template: UnitTemplate = get_current_template()
+	if template == null and _design_data != null and not design_id.is_empty():
+		template = _design_data.get_template(design_id)
+	if template == null and typeof(GameData) != TYPE_NIL and GameData.design_data != null and not design_id.is_empty():
+		template = GameData.design_data.get_template(design_id)
 	if template == null:
 		if design_id.begins_with("civilian_"):
 			# Fixed low cost for civilian consumer goods demo (happiness loop).
 			design_production_cost = 60.0
 			daily_resource_cost = {"steel": 2, "energy": 1}  # light inputs for goods
 		else:
-			design_production_cost = 100.0
+			var verified := ProductionCostCalculator.verified_production_cost_for_id(
+				design_id, _design_data
+			)
+			design_production_cost = verified if verified > 0.0 else 100.0
 			daily_resource_cost = {}
 	else:
-		design_production_cost = ProductionCostCalculator.resolve_cost(
+		design_production_cost = ProductionCostCalculator.verified_production_cost(
 			template, _design_data, get_effective_loadout()
 		)
 		daily_resource_cost = template.get_daily_resource_cost_dict()

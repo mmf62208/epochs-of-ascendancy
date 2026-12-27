@@ -2333,9 +2333,23 @@ func _comma_int(n: int) -> String:
 
 
 func _fmt_rate(v: float) -> String:
-	if absf(v) >= 10.0 or is_equal_approx(v, roundf(v)):
-		return "%d" % int(round(v))
-	return "%.1f" % v
+	var n := v
+	if absf(n) < 0.05:
+		n = 0.0
+	if absf(n) >= 10.0 or is_equal_approx(n, roundf(n)):
+		return "%d" % int(round(n))
+	return "%.1f" % n
+
+
+func _fmt_signed_rate(v: float) -> String:
+	if typeof(ProductionWave2Chrome) != TYPE_NIL:
+		return ProductionWave2Chrome.format_signed_flow(v)
+	var n := v
+	if absf(n) < 0.05:
+		n = 0.0
+	if n >= 0.0:
+		return "+%.1f" % n
+	return "%.1f" % n
 
 
 ## Per-day harvest income. -1 when the cache is empty or the keys are absent.
@@ -2368,14 +2382,55 @@ func _income_per_day(keys: PackedStringArray) -> float:
 
 func _resource_tooltip(title: String, amount: float, body: String, keys: PackedStringArray, hotkey: String = "") -> String:
 	var lines: PackedStringArray = PackedStringArray()
-	lines.append("%s · %s" % [title, _comma_int(int(round(amount)))])
+	lines.append("%s · stockpile %s" % [title, _comma_int(int(round(amount)))])
 	lines.append(body)
-	var inc := _income_per_day(keys)
-	if inc >= 0.0:
-		lines.append("+%s/day" % _fmt_rate(inc))
+	var flow := _resource_flow_for_keys(keys)
+	var prod := float(flow.get("produced", _income_per_day(keys)))
+	var cons := float(flow.get("consumed", -1.0))
+	var net := float(flow.get("net", prod))
+	if prod >= 0.0:
+		lines.append("Produced: %s/day" % _fmt_rate(prod))
+	if cons >= 0.0:
+		lines.append("Consumed: %s/day" % _fmt_rate(cons))
+		lines.append("Net: %s/day" % _fmt_signed_rate(net))
+	elif prod >= 0.0:
+		lines.append("+%s/day" % _fmt_rate(prod))
 	if not hotkey.is_empty():
 		lines.append(hotkey)
 	return "\n".join(lines)
+
+
+func _resource_flow_for_keys(keys: PackedStringArray) -> Dictionary:
+	var out := {"produced": -1.0, "consumed": -1.0, "net": 0.0}
+	if typeof(ProductionManager) == TYPE_NIL or ProductionManager == null:
+		return out
+	if not ProductionManager.has_method("get_raw_material_flow"):
+		out["produced"] = _income_per_day(keys)
+		return out
+	var tag := player_country_tag.strip_edges().to_upper()
+	if tag.is_empty() and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
+		tag = str(LeaderManager.get_player_country_tag())
+	var rows: Array = ProductionManager.get_raw_material_flow(tag)
+	var produced := 0.0
+	var consumed := 0.0
+	var any := false
+	for row_v in rows:
+		if not (row_v is Dictionary):
+			continue
+		var row: Dictionary = row_v
+		var rid := str(row.get("id", "")).to_lower()
+		for k in keys:
+			if rid == str(k).to_lower():
+				any = true
+				produced += float(row.get("daily_production", 0.0))
+				consumed += float(row.get("daily_consumption", 0.0))
+	if not any:
+		out["produced"] = _income_per_day(keys)
+		return out
+	out["produced"] = produced
+	out["consumed"] = consumed
+	out["net"] = produced - consumed
+	return out
 
 
 func _resource_labels() -> Array[Label]:

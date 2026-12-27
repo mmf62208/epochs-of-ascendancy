@@ -919,6 +919,15 @@ static func soonest_calendar_eta_to(province_id: int, country_tag: String = "") 
 	return best
 
 
+## Test / HUD helper: record an in-flight order so Stationed Units can drop a
+## departing Air Wing from the origin province immediately on rebase.
+static func put_order(order: Dictionary) -> void:
+	var fid := str(order.get("formation_id", "")).strip_edges()
+	if fid.is_empty():
+		return
+	_orders[fid] = order.duplicate(true)
+
+
 static func get_march(formation_id: String) -> Dictionary:
 	var fid := formation_id.strip_edges()
 	if not _orders.has(fid):

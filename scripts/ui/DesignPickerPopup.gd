@@ -156,7 +156,7 @@ func _legend_key_text() -> String:
 		"ACTIVE: buildable domestic & foreign acquired  ·  "
 		+ "ARCHIVE: older lines (toggle above)  ·  LOCKED: needs research\n"
 		+ "🏠 Domestic  ·  🌐 ⚔/💰/📜 Foreign  ·  ◇ Universal  ·  ★ sole role  ·  ↺/⏳ archive\n"
-		+ "📉/🏔/[LOCK] on rows = dev / terrain / tech lock  ·  Good for/Weak for in context  ·  ↻ retool here  ·  ↗ relocate line"
+		+ "Locked rows need research  ·  Good for/Weak for in context  ·  retool here  ·  relocate line"
 	)
 
 
@@ -815,18 +815,31 @@ func _design_lock_action(design_id: String) -> String:
 func _design_lock_kind_icon(design_id: String) -> String:
 	var gate := _evaluate_design_gate(design_id)
 	if bool(gate.get("allowed", true)):
-		return "[LOCK]"
+		return "Locked"
 	match str(gate.get("kind", "tech")):
 		"development":
-			return "📉"
+			return "Development"
 		"terrain":
-			return "🏔"
+			return "Terrain"
 		"factory":
-			return "🏭"
+			return "Factory"
 		"catalog":
-			return "🌐"
+			return "Catalog"
 		_:
-			return "[LOCK]"
+			return "Locked"
+
+
+func _humanize_lock_reason(reason: String) -> String:
+	var t := reason.strip_edges()
+	t = t.replace("_", " ")
+	if t.length() > 48:
+		t = t.left(45) + "…"
+	# Prefer role words over truncated tech ids (Monopl… / prop_figh…).
+	if "monoplane" in t.to_lower():
+		return "Requires Fighter research"
+	if "prop_figh" in t.to_lower() or "prop fighter" in t.to_lower():
+		return "Requires Fighter research"
+	return t
 
 
 func _is_searching() -> bool:
@@ -981,7 +994,7 @@ func _rebuild_list() -> void:
 		if not searching:
 			_append_locked_tier_hint()
 		var had_locked_domestic := _append_design_section(
-			"[LOCK] LOCKED · 🏠 DOMESTIC",
+			"Locked · Domestic",
 			locked_domestic,
 			DesignManager.DesignStatus.ACTIVE,
 			needle,
@@ -993,7 +1006,7 @@ func _rebuild_list() -> void:
 		if had_locked_domestic:
 			_append_section_divider()
 		_append_design_section(
-			"[LOCK] LOCKED · 🌐 FOREIGN",
+			"Locked · Foreign",
 			locked_foreign,
 			DesignManager.DesignStatus.ACTIVE,
 			needle,
@@ -1357,18 +1370,23 @@ func _design_row_tooltip(
 		var role := DesignManager.get_lifecycle_role(design_id)
 		if not role.is_empty():
 			lines.append("Role: %s" % role.replace("_", " "))
-	# Visual model flavor for choosing base in designer (different models for #engines, fighter/bomber types, carrier variants, jets vs prop, biplanes, ship sizes/types/eras, tank light/med/heavy per era, helos/transports)
-	if GameData.design_data != null:
+	if typeof(ProductionManager) != TYPE_NIL:
+		var role_h := str(ProductionManager.role_label_for_design(design_id))
+		if not role_h.is_empty():
+			lines.append("Role: %s" % role_h)
+	elif GameData.design_data != null:
 		var template: UnitTemplate = GameData.design_data.get_template(design_id)
-		if template != null and not template.visual_archetype.is_empty():
-			lines.append("Base Visual Model: " + template.visual_archetype + " (affects map icons + designer flavor; modules customize further for special variants)")
+		if template != null:
+			lines.append("Role: %s" % ProductionCostCalculator.role_label_for_category(
+				ProductionCostCalculator.infer_category(template)
+			))
 	match status:
 		DesignManager.DesignStatus.PREVIOUSLY_USED:
 			lines.append("Previously used in this role — still authorized for production.")
 		DesignManager.DesignStatus.OBSOLETE:
 			lines.append("Obsolete line — suitable for export stock or emergency runs.")
 	if locked_section:
-		lines.append(_lock_suffix(design_id).replace("[LOCK] ", "Requires research: "))
+		lines.append(_lock_suffix(design_id))
 		if province_id > 0 and typeof(MapTechnologyContext) != TYPE_NIL:
 			var prov_locked := _get_province()
 			if prov_locked != null:
@@ -1544,38 +1562,57 @@ func _design_list_label(
 		design_id,
 		_get_factory(),
 	):
-		ship = "  ·  ⚓"
+		ship = "  ·  shipyard"
 
-	# Add visual model flavor for base model choice in designer (different fighters/bombers by engines, carrier variants, jets vs prop, biplanes, ship sizes, tank classes/eras etc.)
-	var vis := ""
-	if GameData.design_data != null:
+	var role := ""
+	var pp := 0.0
+	var noun := "units"
+	if typeof(ProductionManager) != TYPE_NIL:
+		role = ProductionManager.role_label_for_design(design_id)
+		pp = ProductionManager.verified_production_cost(design_id)
+		noun = ProductionManager.unit_noun_for_design(design_id)
+	elif GameData.design_data != null:
 		var template: UnitTemplate = GameData.design_data.get_template(design_id)
-		if template != null and not template.visual_archetype.is_empty():
-			vis = " · " + _truncate_list_label(template.visual_archetype, 18)
+		if template != null:
+			role = ProductionCostCalculator.role_label_for_category(
+				ProductionCostCalculator.infer_category(template)
+			)
+			pp = ProductionCostCalculator.verified_production_cost(template, GameData.design_data, {})
+			noun = ProductionCostCalculator.unit_noun_for_category(
+				ProductionCostCalculator.infer_category(template), design_id
+			)
+	var daily := 0.0
+	if pp > 0.0:
+		daily = ProductionCostCalculator.get_base_daily_points() / pp
+	var stats := ""
+	if pp > 0.0:
+		stats = "  ·  %.0f PP  ·  ~%.1f %s/day" % [pp, daily, noun]
+	if not role.is_empty():
+		stats = "  ·  %s%s" % [role, stats]
 
 	if locked_section:
 		var line := "%s  ·  %s  ·  %s%s%s" % [
-			_truncate_list_label(_lock_suffix(design_id), 24),
+			_lock_suffix(design_id),
 			display,
 			badge,
 			ship,
-			vis,
+			stats,
 		]
-		return _truncate_list_label(line)
+		return line
 
-	var line := "%s%s%s  ·  %s%s" % [role_mark, status_mark, display, badge, ship]
-	return _truncate_list_label(line)
+	var line := "%s%s%s  ·  %s%s%s" % [role_mark, status_mark, display, badge, ship, stats]
+	return line
 
 
 func _lock_prefix(design_id: String) -> String:
-	return _lock_suffix(design_id).replace("[LOCK] ", "[LOCK] RESEARCH: ")
+	return "Locked: %s" % _lock_suffix(design_id)
 
 
 func _lock_suffix(design_id: String) -> String:
 	var reason := _design_lock_reason(design_id)
 	if reason.is_empty():
-		return "[LOCK] Research required"
-	return "%s %s" % [_design_lock_kind_icon(design_id), reason]
+		return "Locked — research required"
+	return "Locked — %s" % _humanize_lock_reason(reason)
 
 
 func _apply_row_color(

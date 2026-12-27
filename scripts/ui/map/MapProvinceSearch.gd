@@ -974,6 +974,24 @@ func _go_to_province(pid: int) -> void:
 	MapViewInput.restore_map_nav_after_chrome(vp)
 
 
+func release_focus_if_click_outside(global_pos: Vector2) -> bool:
+	if keep_click_focus():
+		return false
+	if not _typing_session and not has_typable_focus() and not esc_layer_open():
+		if _line != null and is_instance_valid(_line) and _line.has_focus():
+			pass
+		else:
+			return false
+	if get_global_rect().grow(6.0).has_point(global_pos):
+		return false
+	var results := get_node_or_null("SearchResults") as Control
+	if results != null and results.visible and results.get_global_rect().grow(4.0).has_point(global_pos):
+		return false
+	end_typing_session()
+	_release_line_focus()
+	return true
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	# Map click outside Search chrome ends the typing session so LineEdit
 	# cannot keep WASD / edge-pan / drag blocked after Go or inspector Close.
@@ -982,18 +1000,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	var mb: InputEventMouseButton = event
 	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
-	if keep_click_focus():
-		return
-	if not _typing_session and not has_typable_focus() and not esc_layer_open():
-		return
-	var gp: Vector2 = mb.global_position
-	if get_global_rect().grow(6.0).has_point(gp):
-		return
-	var results := get_node_or_null("SearchResults") as Control
-	if results != null and results.visible and results.get_global_rect().grow(4.0).has_point(gp):
-		return
-	dismiss_esc_layer()
-	MapViewInput.restore_map_nav_after_chrome(get_viewport())
+	if release_focus_if_click_outside(mb.global_position):
+		MapViewInput.restore_map_nav_after_chrome(get_viewport())
 
 
 func _toast_search_miss(text: String) -> void:

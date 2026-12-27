@@ -439,6 +439,11 @@ func get_design_availability(country_tag: String, template_id: String) -> Dictio
 	if tid.is_empty():
 		return {"available": false, "reason": "Invalid design", "tech_id": "", "tech_name": ""}
 
+	# Any design already in this nation's 1936 starting production queue is
+	# unlocked at campaign start (CR.32, Carcano, L3/33, …).
+	if typeof(StartingQueues1936) != TYPE_NIL and StartingQueues1936.design_in_country_recipe(tag, tid):
+		return {"available": true, "reason": "", "tech_id": "", "tech_name": ""}
+
 	if typeof(DesignManager) != TYPE_NIL and DesignManager.has_method("get_unlock_year"):
 		var unlock_year := int(DesignManager.get_unlock_year(tid))
 		var cur_year := _current_year

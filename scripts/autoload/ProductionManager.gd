@@ -32,6 +32,10 @@ var production_stance: String = "balanced"
 var last_stockpile_toe_plain: String = ""
 ## Last successful daily_resource_harvest_tick report (income only, not saved).
 var last_daily_harvest_report: Dictionary = {}
+## country_tag -> CivilWorksDomain state (construction_ids, repair_ids, auto_repair).
+var _civil_works_by_tag: Dictionary = {}
+## design_id -> verified PP cost (JSON production_cost when set).
+var _verified_cost_cache: Dictionary = {}
 
 
 func get_last_daily_harvest_report() -> Dictionary:
@@ -3418,7 +3422,17 @@ func build_factory_output_view(factory: Factory) -> Dictionary:
 	var design := str(factory.current_production_design).strip_edges()
 	var is_idle := status == "idle" or design.is_empty()
 	var is_yard := _factory_is_shipyard(factory, design)
-	view["is_idle"] = is_idle
+	var cw_role := civil_works_role_for_factory(factory.factory_id)
+	view["civil_works_role"] = cw_role
+	view["is_civil_works"] = not cw_role.is_empty()
+	view["is_idle"] = is_idle and cw_role.is_empty()
+	if not cw_role.is_empty():
+		var cw_label := "Civil Works · %s" % cw_role
+		view["output_kind"] = "civil_works"
+		view["output_label"] = cw_label
+		view["roster_metrics"] = cw_label
+		view["status"] = cw_label
+		return view
 	if is_idle:
 		view["output_kind"] = "idle"
 		view["output_label"] = "Idle"
@@ -3436,10 +3450,16 @@ func build_factory_output_view(factory: Factory) -> Dictionary:
 		progress = maxf(line.progress, 0.0)
 		if daily_pp <= 0.0:
 			daily_pp = _get_base_daily_points() * maxf(line.get_factory_efficiency(), 0.01)
+	var verified := verified_production_cost(design)
+	if verified > 0.0:
+		cost = verified
+		if line != null and absf(line.design_production_cost - verified) > 0.01:
+			line.design_production_cost = verified
+			line.required_progress = verified
 	if cost <= 0.0 and not design.is_empty() and typeof(GameData) != TYPE_NIL and GameData.design_data != null:
 		var tpl: UnitTemplate = GameData.design_data.get_template(design)
 		if tpl != null:
-			cost = ProductionCostCalculator.resolve_cost(tpl, GameData.design_data, {})
+			cost = ProductionCostCalculator.verified_production_cost(tpl, GameData.design_data, {})
 	if cost <= 0.0:
 		cost = 100.0
 	if daily_pp <= 0.0:
@@ -3525,45 +3545,29 @@ func unit_noun_for_design(design_id: String) -> String:
 	var did := design_id.strip_edges().to_lower()
 	if did.is_empty():
 		return "units"
+	var cat := ""
 	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
 		var template: UnitTemplate = GameData.design_data.get_template(design_id)
 		if template != null:
-			# Infantry first: ProductionNavalRules treats "_ca" in carcano as cruiser.
-			var eq := str(template.infantry_equipment_type).strip_edges().to_lower()
-			if eq == "rifle" or "rifle" in eq or eq == "bolt":
-				return "rifles"
-			if "lmg" in eq or "machine" in eq:
-				return "machine guns"
-			if template.is_infantry_equipment() or str(template.production_category) == "infantry_equipment":
-				return "rifles"
-			var cat := str(template.production_category).strip_edges().to_lower()
-			var bt := str(template.base_type).strip_edges().to_lower()
-			var vis := str(template.visual_archetype).strip_edges().to_lower()
-			if "tank" in cat or "tank" in vis or "armor" in bt or "armour" in bt or "tankette" in did:
-				return "tanks"
-			if (
-				"fighter" in cat
-				or "bomber" in cat
-				or "aircraft" in cat
-				or "air" in bt
-				or "fighter" in vis
-			):
-				return "aircraft"
-			if "artillery" in cat or "howitzer" in cat:
-				return "guns"
-			if "truck" in cat or "truck" in vis:
-				return "trucks"
-			if cat == "infantry_equipment" or "infantry" in did:
-				return "rifles"
 			if ProductionNavalRules.is_naval_template(template):
 				return "hulls"
+			cat = str(template.production_category).strip_edges().to_lower()
+			if cat.is_empty():
+				cat = ProductionCostCalculator.infer_category(template)
+			return ProductionCostCalculator.unit_noun_for_category(cat, design_id)
+	if "sustainment" in did:
+		return "sustainment kits"
 	if "rifle" in did or "infantry" in did or "carcano" in did or "enfield" in did or "mosin" in did:
-		return "rifles"
-	if "tank" in did or "panzer" in did or "tankette" in did:
+		return "infantry kits"
+	if "tankette" in did or "cv33" in did:
+		return "tankettes"
+	if "truck" in did:
+		return "trucks"
+	if "tank" in did or "panzer" in did:
 		return "tanks"
 	if "fighter" in did or "bomber" in did:
 		return "aircraft"
-	return "units"
+	return ProductionCostCalculator.unit_noun_for_category(cat, design_id)
 
 
 func _factory_is_shipyard(factory: Factory, _design_id: String) -> bool:
@@ -3596,18 +3600,20 @@ func _get_line_layers_for_factory(factory: Factory) -> Dictionary:
 			res[lid] = ln.get_current_layer()
 	return res
 
-# === Idle General Factories -> national construction speed (Tier 2) ===
-## +8% national construction speed per idle General Factory, capped at +40% (5 idle).
-## Idle Shipyards and resource/energy plants are excluded.
-const IDLE_GENERAL_FACTORY_CONSTRUCTION_BONUS_PER: float = 0.08
+# === Civil Works two-bucket model (Forge Wave 2) ===
+## Construction and Repair each take up to 5 General Factories at +10% each (+50% max).
+## Idle leftover past both buckets is surplus. Idle Shipyards do not count.
+const IDLE_GENERAL_FACTORY_CONSTRUCTION_BONUS_PER: float = 0.10
 const IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED: int = 5
 const IDLE_GENERAL_FACTORY_CONSTRUCTION_NOTE: String = (
-	"Up to 5 idle General Factories boost national construction speed (+8% each, up to +40% max). "
-	+ "Idle Shipyards do not count."
+	"Civil Works: up to 5 General Factories on Construction (+10% each, +50% max) "
+	+ "and up to 5 on Repair (+10% each, +50% max). A factory boosts Construction "
+	+ "or Repair, never both. Unassigned factories fill Construction first. "
+	+ "Auto-repair shifts them to Repair while provinces or sites are damaged."
 )
 const IDLE_GENERAL_FACTORY_SURPLUS_ALERT_TEXT: String = (
-	"Surplus idle General Factories: only 5 boost construction (+40% max). "
-	+ "Assign the surplus to equipment lines, or use them for Shipyard Priority Surge."
+	"Idle General Factories (surplus): assign them to equipment lines, or keep them as Construction / Repair overflow. "
+	+ "Only 5 factories boost Construction and 5 boost Repair."
 )
 
 
@@ -3644,49 +3650,537 @@ func count_idle_general_factories(country_tag: String) -> int:
 
 
 func get_idle_general_factory_construction_bonus_for_count(idle_count: int) -> float:
-	var counted := clampi(idle_count, 0, IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED)
-	return float(counted) * IDLE_GENERAL_FACTORY_CONSTRUCTION_BONUS_PER
+	return CivilWorksDomain.bonus_for_count(idle_count)
 
 
 func get_idle_general_factory_construction_bonus(country_tag: String) -> float:
-	return get_idle_general_factory_construction_bonus_for_count(count_idle_general_factories(country_tag))
+	return get_civil_works_construction_bonus(country_tag)
 
 
 func get_idle_general_factory_construction_multiplier(country_tag: String) -> float:
-	return 1.0 + get_idle_general_factory_construction_bonus(country_tag)
+	return get_civil_works_construction_multiplier(country_tag)
 
 
 func format_idle_general_factory_header_for_count(idle_count: int) -> String:
-	var idle := maxi(idle_count, 0)
-	var pct := int(round(get_idle_general_factory_construction_bonus_for_count(idle) * 100.0))
-	if idle > IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED:
-		var surplus := idle - IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED
-		return "Idle: %d (+%d%% Construction MAX · %d surplus)" % [idle, pct, surplus]
-	return "Idle: %d (+%d%% Construction)" % [idle, pct]
+	return CivilWorksDomain.bucket_header("Construction", clampi(idle_count, 0, CivilWorksDomain.BUCKET_CAP))
 
 
 func get_idle_general_factory_header_text(country_tag: String) -> String:
-	return format_idle_general_factory_header_for_count(count_idle_general_factories(country_tag))
+	## Construction KPI only. Surplus lives on its own wrapping line so the
+	## header HBox cannot stretch the Production modal past its frame.
+	return str(get_civil_works_snapshot(country_tag).get("construction_header", ""))
 
 
 ## Read-only summary for the Production header, surplus banner and tests.
 func get_idle_general_factory_construction_summary(country_tag: String) -> Dictionary:
+	var snap := get_civil_works_snapshot(country_tag)
 	var idle := count_idle_general_factories(country_tag)
-	var surplus := maxi(0, idle - IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED)
+	var surplus := int(snap.get("surplus", 0))
 	return {
 		"country_tag": country_tag.strip_edges().to_upper(),
 		"idle_general_factories": idle,
-		"counted": mini(idle, IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED),
+		"counted": int(snap.get("construction", 0)),
 		"surplus": surplus,
-		"bonus": get_idle_general_factory_construction_bonus_for_count(idle),
-		"bonus_pct": int(round(get_idle_general_factory_construction_bonus_for_count(idle) * 100.0)),
-		"at_max": idle >= IDLE_GENERAL_FACTORY_CONSTRUCTION_MAX_COUNTED,
-		"multiplier": 1.0 + get_idle_general_factory_construction_bonus_for_count(idle),
-		"header_text": format_idle_general_factory_header_for_count(idle),
+		"bonus": float(snap.get("construction_bonus", 0.0)),
+		"bonus_pct": int(snap.get("construction_pct", 0)),
+		"at_max": int(snap.get("construction", 0)) >= CivilWorksDomain.BUCKET_CAP,
+		"multiplier": float(snap.get("construction_multiplier", 1.0)),
+		"header_text": get_idle_general_factory_header_text(country_tag),
 		"surplus_alert": surplus > 0,
 		"surplus_alert_text": IDLE_GENERAL_FACTORY_SURPLUS_ALERT_TEXT,
 		"note": IDLE_GENERAL_FACTORY_CONSTRUCTION_NOTE,
+		"construction": int(snap.get("construction", 0)),
+		"repair": int(snap.get("repair", 0)),
+		"repair_bonus": float(snap.get("repair_bonus", 0.0)),
+		"auto_repair": bool(snap.get("auto_repair", false)),
+		"idle_label": str(snap.get("idle_label", "")),
 	}
+
+
+func verified_production_cost(design_id: String) -> float:
+	var did := design_id.strip_edges()
+	if did.is_empty():
+		return 0.0
+	if _verified_cost_cache.has(did):
+		return float(_verified_cost_cache[did])
+	var loader: DesignDataLoader = null
+	if typeof(GameData) != TYPE_NIL:
+		loader = GameData.design_data
+	var cost := ProductionCostCalculator.verified_production_cost_for_id(did, loader)
+	if cost > 0.0:
+		_verified_cost_cache[did] = cost
+	return cost
+
+
+func role_label_for_design(design_id: String) -> String:
+	var cat := ""
+	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var tpl: UnitTemplate = GameData.design_data.get_template(design_id)
+		if tpl != null:
+			cat = str(tpl.production_category).strip_edges().to_lower()
+			if cat.is_empty():
+				cat = ProductionCostCalculator.infer_category(tpl)
+	return ProductionCostCalculator.role_label_for_category(cat)
+
+
+func display_name_for_design(design_id: String) -> String:
+	if typeof(GameData) != TYPE_NIL and GameData.design_data != null:
+		var tpl: UnitTemplate = GameData.design_data.get_template(design_id)
+		if tpl != null and not str(tpl.display_name).strip_edges().is_empty():
+			return str(tpl.display_name)
+	return design_id
+
+
+func _civil_works_state(country_tag: String) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty():
+		return CivilWorksDomain.empty_state()
+	if not _civil_works_by_tag.has(tag):
+		_civil_works_by_tag[tag] = CivilWorksDomain.empty_state()
+	return CivilWorksDomain.clone_state(_civil_works_by_tag[tag])
+
+
+func reset_civil_works(country_tag: String) -> void:
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty():
+		return
+	_civil_works_by_tag.erase(tag)
+	invalidate_production_cache(tag)
+
+
+func _store_civil_works(country_tag: String, state: Dictionary) -> void:
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty():
+		return
+	_civil_works_by_tag[tag] = CivilWorksDomain.clone_state(state)
+
+
+func list_available_civil_works_factory_ids(country_tag: String) -> Array:
+	var out: Array = []
+	var tag := country_tag.strip_edges().to_upper()
+	for f in get_all_factories_for_country(tag):
+		if f == null or f.is_seized:
+			continue
+		if not is_general_factory(f):
+			continue
+		if not str(f.current_production_design).strip_edges().is_empty():
+			continue
+		if f.is_retooling:
+			continue
+		out.append(int(f.factory_id))
+	out.sort()
+	return out
+
+
+func country_has_repair_demand(country_tag: String) -> bool:
+	var tag := country_tag.strip_edges().to_upper()
+	if factory_manager == null:
+		return false
+	for fid in factory_manager.factories:
+		var f: Factory = factory_manager.factories[fid] as Factory
+		if f == null:
+			continue
+		if str(f.owner_tag).strip_edges().to_upper() != tag:
+			continue
+		if float(f.current_damage) > 0.01:
+			return true
+	return false
+
+
+func reconcile_civil_works(country_tag: String, auto_fill: bool = false) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	var available := list_available_civil_works_factory_ids(tag)
+	var has_damage := country_has_repair_demand(tag)
+	var current := _civil_works_state(tag)
+	var fill := auto_fill
+	if not fill:
+		var cons_n := (current.get("construction_ids", PackedInt32Array()) as PackedInt32Array).size()
+		var repair_n := (current.get("repair_ids", PackedInt32Array()) as PackedInt32Array).size()
+		if cons_n == 0 and repair_n == 0 and not available.is_empty():
+			fill = true
+	var st := CivilWorksDomain.reconcile(current, available, has_damage, fill)
+	_store_civil_works(tag, st)
+	return st
+
+
+func get_civil_works_snapshot(country_tag: String) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	var st := reconcile_civil_works(tag, false)
+	return CivilWorksDomain.snapshot(
+		st,
+		list_available_civil_works_factory_ids(tag).size(),
+		country_has_repair_demand(tag),
+	)
+
+
+func get_civil_works_construction_bonus(country_tag: String) -> float:
+	return float(get_civil_works_snapshot(country_tag).get("construction_bonus", 0.0))
+
+
+func get_civil_works_construction_multiplier(country_tag: String) -> float:
+	return 1.0 + get_civil_works_construction_bonus(country_tag)
+
+
+func get_civil_works_repair_bonus(country_tag: String) -> float:
+	return float(get_civil_works_snapshot(country_tag).get("repair_bonus", 0.0))
+
+
+func get_civil_works_repair_multiplier(country_tag: String) -> float:
+	return 1.0 + get_civil_works_repair_bonus(country_tag)
+
+
+func set_civil_works_auto_repair(country_tag: String, enabled: bool) -> void:
+	var tag := country_tag.strip_edges().to_upper()
+	var st := _civil_works_state(tag)
+	st["auto_repair"] = enabled
+	_store_civil_works(tag, st)
+	reconcile_civil_works(tag, true)
+	invalidate_production_cache(tag)
+
+
+func assign_civil_works_factory(country_tag: String, bucket: String) -> bool:
+	var tag := country_tag.strip_edges().to_upper()
+	var before := _civil_works_state(tag)
+	var after := CivilWorksDomain.assign_one(before, bucket, list_available_civil_works_factory_ids(tag))
+	_store_civil_works(tag, after)
+	invalidate_production_cache(tag)
+	var before_n := CivilWorksDomain.clone_state(before)
+	return (
+		_ids_size(after, bucket) > _ids_size(before_n, bucket)
+	)
+
+
+func unassign_civil_works_factory(country_tag: String, bucket: String) -> bool:
+	var tag := country_tag.strip_edges().to_upper()
+	var before := _civil_works_state(tag)
+	var after := CivilWorksDomain.unassign_one(before, bucket)
+	_store_civil_works(tag, after)
+	invalidate_production_cache(tag)
+	return _ids_size(after, bucket) < _ids_size(before, bucket)
+
+
+func _ids_size(state: Dictionary, bucket: String) -> int:
+	var st := CivilWorksDomain.clone_state(state)
+	if bucket == CivilWorksDomain.BUCKET_REPAIR:
+		return (st.get("repair_ids", PackedInt32Array()) as PackedInt32Array).size()
+	return (st.get("construction_ids", PackedInt32Array()) as PackedInt32Array).size()
+
+
+func is_factory_in_civil_works(factory_id: int) -> bool:
+	return not civil_works_role_for_factory(factory_id).is_empty()
+
+
+func civil_works_role_for_factory(factory_id: int) -> String:
+	var fid := int(factory_id)
+	if fid <= 0:
+		return ""
+	for tag in _civil_works_by_tag.keys():
+		var st: Dictionary = CivilWorksDomain.clone_state(_civil_works_by_tag[tag])
+		for idv in st.get("construction_ids", PackedInt32Array()):
+			if int(idv) == fid:
+				return "Construction"
+		for idv in st.get("repair_ids", PackedInt32Array()):
+			if int(idv) == fid:
+				return "Repair"
+	return ""
+
+
+func _drop_factory_from_civil_works(factory_id: int, country_tag: String) -> void:
+	var tag := country_tag.strip_edges().to_upper()
+	var st := _civil_works_state(tag)
+	var cons: PackedInt32Array = CivilWorksDomain.clone_state(st).get("construction_ids", PackedInt32Array()) as PackedInt32Array
+	var repair: PackedInt32Array = CivilWorksDomain.clone_state(st).get("repair_ids", PackedInt32Array()) as PackedInt32Array
+	var c2 := PackedInt32Array()
+	for idv in cons:
+		if int(idv) != factory_id:
+			c2.append(int(idv))
+	var r2 := PackedInt32Array()
+	for idv in repair:
+		if int(idv) != factory_id:
+			r2.append(int(idv))
+	st["construction_ids"] = c2
+	st["repair_ids"] = r2
+	_store_civil_works(tag, st)
+
+
+func get_equipment_groups(country_tag: String) -> Array:
+	var groups: Dictionary = {}
+	var order: Array = []
+	for f in get_all_factories_for_country(country_tag):
+		if f == null:
+			continue
+		var did := str(f.current_production_design).strip_edges()
+		if did.is_empty():
+			continue
+		if not groups.has(did):
+			groups[did] = {
+				"design_id": did,
+				"display_name": display_name_for_design(did),
+				"role": role_label_for_design(did),
+				"unit_noun": unit_noun_for_design(did),
+				"pp_cost": verified_production_cost(did),
+				"factories": [],
+				"factory_ids": [],
+				"province_counts": {},
+				"total_factories": 0,
+				"daily_units": 0.0,
+				"daily_pp": 0.0,
+				"avg_efficiency": 0.0,
+				"resource_cost": {},
+			}
+			order.append(did)
+		var g: Dictionary = groups[did]
+		var summary := get_factory_summary(f.factory_id)
+		(g["factories"] as Array).append(summary)
+		(g["factory_ids"] as Array).append(f.factory_id)
+		var pname := _province_name_for_group(int(f.province_id))
+		var pc: Dictionary = g["province_counts"]
+		pc[pname] = int(pc.get(pname, 0)) + 1
+		g["total_factories"] = int(g["total_factories"]) + 1
+		g["daily_units"] = float(g["daily_units"]) + float(summary.get("units_per_day", 0.0))
+		g["daily_pp"] = float(g["daily_pp"]) + float(summary.get("daily_output_estimate", 0.0))
+		g["avg_efficiency"] = float(g["avg_efficiency"]) + float(summary.get("efficiency", 0.0))
+		var preview: Dictionary = get_design_resource_preview(did)
+		g["resource_cost"] = preview.get("daily_cost", {})
+		groups[did] = g
+	var out: Array = []
+	for did in order:
+		var row: Dictionary = groups[did]
+		var n := maxi(int(row.get("total_factories", 1)), 1)
+		row["avg_efficiency"] = float(row.get("avg_efficiency", 0.0)) / float(n)
+		var counts_v: Variant = row.get("province_counts", {})
+		var counts: Dictionary = counts_v as Dictionary if counts_v is Dictionary else {}
+		row["province_breakdown"] = _format_province_breakdown(counts)
+		out.append(row)
+	return out
+
+
+func _province_name_for_group(pid: int) -> String:
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+		var p: Variant = MapManager.get_province(pid)
+		if p != null and p is Object and "name" in p:
+			var nm := str(p.name).strip_edges()
+			if not nm.is_empty():
+				return nm
+	return "Province %d" % pid
+
+
+func _format_province_breakdown(counts: Dictionary) -> String:
+	var bits: PackedStringArray = PackedStringArray()
+	var keys: Array = counts.keys()
+	keys.sort()
+	for k in keys:
+		bits.append("%s ×%d" % [str(k), int(counts[k])])
+	return ", ".join(bits)
+
+
+func assign_best_factory_to_design(country_tag: String, design_id: String) -> int:
+	var tag := country_tag.strip_edges().to_upper()
+	var did := design_id.strip_edges()
+	if did.is_empty():
+		return 0
+	var fid := _try_assign_idle_to_design(tag, did)
+	if fid > 0:
+		return fid
+	# Steal from Construction leftover, then Repair, so + on a line still works
+	# after auto-fill. Never exceed total General Factories.
+	if unassign_civil_works_factory(tag, CivilWorksDomain.BUCKET_CONSTRUCTION):
+		fid = _try_assign_idle_to_design(tag, did)
+		if fid > 0:
+			return fid
+	if unassign_civil_works_factory(tag, CivilWorksDomain.BUCKET_REPAIR):
+		fid = _try_assign_idle_to_design(tag, did)
+		if fid > 0:
+			return fid
+	return 0
+
+
+func _try_assign_idle_to_design(tag: String, design_id: String) -> int:
+	var candidates := get_idle_factories_for_design(tag, design_id)
+	if candidates.is_empty():
+		return 0
+	var pick: Factory = candidates[0]
+	if reassign_factory(pick.factory_id, design_id):
+		_drop_factory_from_civil_works(pick.factory_id, tag)
+		return pick.factory_id
+	return 0
+
+
+func unassign_one_factory_from_design(country_tag: String, design_id: String) -> int:
+	var tag := country_tag.strip_edges().to_upper()
+	var did := design_id.strip_edges()
+	var factories := get_factories_producing(did)
+	for i in range(factories.size() - 1, -1, -1):
+		var f: Factory = factories[i]
+		if f == null:
+			continue
+		if str(f.owner_tag).strip_edges().to_upper() != tag:
+			continue
+		if unassign_factory(f.factory_id):
+			reconcile_civil_works(tag, true)
+			return f.factory_id
+	return 0
+
+
+func unassign_factory(factory_id: int) -> bool:
+	if factory_manager == null:
+		return false
+	var factory: Factory = factory_manager.get_factory(factory_id)
+	if factory == null:
+		return false
+	for line_id in factory.assigned_lines.duplicate():
+		var line := get_line(str(line_id))
+		if line == null:
+			continue
+		line.reset_progress()
+		line.design_id = ""
+		line.current_template_id = ""
+		line.refresh_design_production_cost()
+	factory.current_production_design = ""
+	factory.is_retooling = false
+	factory.retooling_progress = 0.0
+	factory.retooling_required = 0.0
+	invalidate_production_cache(factory.owner_tag)
+	return true
+
+
+func get_logistics_snapshot(country_tag: String) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	var equipment: Array = []
+	var stock := get_country_equipment_stockpile(tag)
+	var groups := get_equipment_groups(tag)
+	var seen: Dictionary = {}
+	for g in groups:
+		var did := str(g.get("design_id", ""))
+		seen[did] = true
+		var produced := float(g.get("daily_units", 0.0))
+		var demand := _equipment_daily_demand(tag, did)
+		var net := _snapped_flow(produced - demand)
+		equipment.append({
+			"design_id": did,
+			"display_name": str(g.get("display_name", did)),
+			"role": str(g.get("role", "")),
+			"stockpile": int(stock.get(did, 0)),
+			"daily_produced": produced,
+			"daily_demand": demand,
+			"net": net,
+			"unit_noun": str(g.get("unit_noun", "units")),
+		})
+	for eid in stock.keys():
+		if seen.has(str(eid)):
+			continue
+		equipment.append({
+			"design_id": str(eid),
+			"display_name": display_name_for_design(str(eid)),
+			"role": role_label_for_design(str(eid)),
+			"stockpile": int(stock[eid]),
+			"daily_produced": 0.0,
+			"daily_demand": _equipment_daily_demand(tag, str(eid)),
+			"net": _snapped_flow(-_equipment_daily_demand(tag, str(eid))),
+			"unit_noun": unit_noun_for_design(str(eid)),
+		})
+	return {
+		"country_tag": tag,
+		"equipment": equipment,
+		"raw_materials": get_raw_material_flow(tag),
+	}
+
+
+func _snapped_flow(v: float) -> float:
+	if absf(v) < 0.05:
+		return 0.0
+	return v
+
+
+func _equipment_daily_demand(country_tag: String, design_id: String) -> float:
+	if _equipment_shortage_tracker != null and _equipment_shortage_tracker.has_method("daily_need"):
+		return float(_equipment_shortage_tracker.daily_need(country_tag, design_id))
+	return 0.0
+
+
+func get_raw_material_flow(country_tag: String) -> Array:
+	var tag := country_tag.strip_edges().to_upper()
+	var consume: Dictionary = {}
+	for f in get_all_factories_for_country(tag):
+		if f == null or str(f.current_production_design).strip_edges().is_empty():
+			continue
+		var line := _primary_line_for_factory(f)
+		if line == null:
+			continue
+		for res in line.daily_resource_cost:
+			consume[str(res)] = float(consume.get(str(res), 0.0)) + float(line.daily_resource_cost[res])
+	var harvest: Dictionary = {}
+	var report := get_last_daily_harvest_report()
+	var by_tag: Variant = report.get("by_tag", {})
+	if by_tag is Dictionary and (by_tag as Dictionary).has(tag):
+		var row: Variant = (by_tag as Dictionary)[tag]
+		if row is Dictionary:
+			var row_d: Dictionary = row
+			if row_d.has("added") and row_d["added"] is Dictionary:
+				harvest = (row_d["added"] as Dictionary).duplicate(true)
+			else:
+				harvest = row_d.duplicate(true)
+	if harvest.is_empty():
+		var added_v: Variant = report.get("total_added", {})
+		if added_v is Dictionary:
+			var days := maxf(float(report.get("days", 1.0)), 1.0)
+			for k in added_v:
+				harvest[str(k)] = float((added_v as Dictionary)[k]) / days
+	var keys: Dictionary = {}
+	for k in national_stockpile.keys():
+		keys[str(k)] = true
+	for k in consume.keys():
+		keys[str(k)] = true
+	for k in harvest.keys():
+		keys[str(k)] = true
+	var names: Array[String] = ["steel", "aluminum", "energy", "rubber", "fuel", "oil", "electronics"]
+	var majors: Array[String] = ["steel", "aluminum", "energy", "rubber", "fuel"]
+	var out: Array = []
+	var used: Dictionary = {}
+	for name in names:
+		if not keys.has(name) and float(national_stockpile.get(name, 0.0)) <= 0.0 and not consume.has(name):
+			if name != "electronics" and name not in majors:
+				continue
+		if name == "oil" and used.has("fuel"):
+			continue
+		var stock_key: String = name
+		if name == "fuel":
+			stock_key = "fuel" if national_stockpile.has("fuel") else "oil"
+		var stock := float(national_stockpile.get(stock_key, national_stockpile.get(name, 0.0)))
+		var prod := float(harvest.get(stock_key, harvest.get(name, 0.0)))
+		var cons := float(consume.get(stock_key, consume.get(name, 0.0)))
+		if name == "fuel":
+			prod += float(harvest.get("oil", 0.0)) if stock_key != "oil" else 0.0
+			cons += float(consume.get("oil", 0.0)) if stock_key != "oil" else 0.0
+		out.append({
+			"id": name,
+			"name": name.capitalize() if name != "fuel" else "Fuel",
+			"stockpile": stock,
+			"daily_production": prod,
+			"daily_consumption": cons,
+			"net": _snapped_flow(prod - cons),
+			"note": raw_material_usage_note(name),
+		})
+		used[name] = true
+	return out
+
+
+func raw_material_usage_note(resource_id: String) -> String:
+	match resource_id.strip_edges().to_lower():
+		"steel":
+			return "Used by factories, ships, tanks, artillery, and infantry kits."
+		"aluminum":
+			return "Used by aircraft frames and light vehicles."
+		"energy":
+			return "Powers factories. Shortages cut industrial output."
+		"rubber":
+			return "Used by trucks, tires, and motorized equipment."
+		"fuel", "oil":
+			return "Used by ships, aircraft, tanks, and motorized units."
+		"electronics":
+			return "Used by sensors and later-era fire control (not 1936 starting lines)."
+		_:
+			return "Strategic resource for industry and the armed forces."
 
 
 func get_country_production_overview(country_tag: String) -> Dictionary:
@@ -3907,6 +4401,8 @@ func get_idle_factories_for_design(
 			continue
 		if not str(factory.current_production_design).strip_edges().is_empty():
 			continue
+		if is_factory_in_civil_works(factory.factory_id):
+			continue
 		if typeof(DesignManager) != TYPE_NIL and not DesignManager.is_design_factory_compatible(design_id, factory):
 			continue
 		if typeof(TechnologyManager) != TYPE_NIL and TechnologyManager.has_method("factory_can_build_design"):
@@ -4032,6 +4528,7 @@ func reassign_factory(factory_id: int, new_design_id: String, new_category: Stri
 			float(params.get("recovery_days", 0.0)),
 		]
 	)
+	_drop_factory_from_civil_works(factory_id, factory.owner_tag)
 	invalidate_production_cache(factory.owner_tag)
 	if typeof(DesignManager) != TYPE_NIL:
 		DesignManager.mark_design_used(factory.owner_tag, new_design_id)
@@ -4119,7 +4616,41 @@ func get_save_data() -> Dictionary:
 		"active_modifiers": _serialize_active_modifiers(),
 		"family_units_produced": _family_units_produced.duplicate(true),
 		"lines": lines_data,
+		"civil_works": _serialize_civil_works(),
 	}
+
+
+func _serialize_civil_works() -> Dictionary:
+	var out: Dictionary = {}
+	for tag in _civil_works_by_tag.keys():
+		var st := CivilWorksDomain.clone_state(_civil_works_by_tag[tag])
+		out[str(tag)] = {
+			"construction_ids": Array(st.get("construction_ids", PackedInt32Array())),
+			"repair_ids": Array(st.get("repair_ids", PackedInt32Array())),
+			"auto_repair": bool(st.get("auto_repair", false)),
+		}
+	return out
+
+
+func _restore_civil_works(raw: Dictionary) -> void:
+	_civil_works_by_tag.clear()
+	for tag in raw.keys():
+		_civil_works_by_tag[str(tag).to_upper()] = CivilWorksDomain.clone_state(raw[tag])
+
+
+func _reconcile_all_civil_works() -> void:
+	var tags: Dictionary = {}
+	for tag in _civil_works_by_tag.keys():
+		tags[str(tag).to_upper()] = true
+	if factory_manager != null:
+		for fid in factory_manager.factories:
+			var f: Factory = factory_manager.factories[fid] as Factory
+			if f != null:
+				var t := str(f.owner_tag).strip_edges().to_upper()
+				if not t.is_empty():
+					tags[t] = true
+	for tag in tags.keys():
+		reconcile_civil_works(str(tag), true)
 
 
 func _serialize_design_states(line: ProductionLine) -> Dictionary:
@@ -4185,6 +4716,10 @@ func apply_save_data(data: Dictionary) -> void:
 		_family_units_produced = (data["family_units_produced"] as Dictionary).duplicate(true)
 	else:
 		_family_units_produced = {}
+	if data.has("civil_works") and data["civil_works"] is Dictionary:
+		_restore_civil_works(data["civil_works"] as Dictionary)
+	else:
+		_civil_works_by_tag = {}
 
 	if data.has("lines"):
 		var lines_data: Dictionary = data["lines"]
@@ -4240,6 +4775,7 @@ func daily_production_tick() -> void:
 	# Province deposits → major stockpiles before equipment lines consume inputs.
 	daily_resource_harvest_tick(1.0)
 	advance_days(1.0)
+	_reconcile_all_civil_works()
 
 
 ## Auto-harvest strategic resources from owned provinces into national_stockpile.

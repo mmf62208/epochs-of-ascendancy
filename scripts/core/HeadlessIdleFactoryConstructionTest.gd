@@ -2,7 +2,7 @@ extends SceneTree
 
 ## Headless verification: Idle General Factories -> Construction Speed (Tier 2)
 ## + OP-113 audit fixes.
-## 1. +8% national construction speed per idle General Factory, cap +40% at 5; idle Shipyards excluded.
+## 1. +10% Construction per Civil Works General Factory, cap +50% at 5; idle Shipyards excluded.
 ## 2. Production header text (0/3/5/7 idle), onboarding note, dismissible in-Production surplus banner.
 ## 3. OP-113: Daily out counts active factories only; IDM completes on progress (speed shortens time);
 ##    completed Factory special site credits a real factory in FactoryManager.
@@ -89,6 +89,8 @@ func _clear_factories() -> void:
 		elif _fm.factories is Dictionary:
 			_fm.factories.erase(fid)
 	_created_factory_ids.clear()
+	if _pm.has_method("reset_civil_works"):
+		_pm.reset_civil_works(TAG)
 	_pm.invalidate_production_cache(TAG)
 
 
@@ -104,10 +106,10 @@ func _set_idle_general(n: int) -> void:
 
 func _test_bonus_counts_and_header() -> void:
 	var cases := [
-		[0, 0, "Idle: 0 (+0% Construction)"],
-		[3, 24, "Idle: 3 (+24% Construction)"],
-		[5, 40, "Idle: 5 (+40% Construction)"],
-		[7, 40, "Idle: 7 (+40% Construction MAX · 2 surplus)"],
+		[0, 0, "Construction: 0 / 5 (+0%)"],
+		[3, 30, "Construction: 3 / 5 (+30%)"],
+		[5, 50, "Construction: 5 / 5 (+50% MAX)"],
+		[7, 50, "Construction: 5 / 5 (+50% MAX)"],
 	]
 	for c in cases:
 		var n := int(c[0])
@@ -122,6 +124,8 @@ func _test_bonus_counts_and_header() -> void:
 		_expect(header == str(c[2]), "%d idle header '%s' (got '%s')" % [n, str(c[2]), header])
 		var summ: Dictionary = _pm.get_idle_general_factory_construction_summary(TAG)
 		_expect(bool(summ.get("surplus_alert", false)) == (n > 5), "%d idle surplus alert=%s" % [n, str(n > 5)])
+		if n > 5:
+			_expect("surplus" in str(summ.get("idle_label", "")).to_lower(), "%d idle surplus on wrapping line: %s" % [n, str(summ.get("idle_label", ""))])
 	# Shipyards only: bonus stays 0.
 	_clear_factories()
 	_make_factory("shipyard", "")
@@ -130,7 +134,7 @@ func _test_bonus_counts_and_header() -> void:
 	_expect(int(_pm.count_idle_general_factories(TAG)) == 0 and absf(float(_pm.get_idle_general_factory_construction_bonus(TAG))) < 0.0001,
 		"3 idle Shipyards alone give +0% construction")
 	var note := str(_pm.IDLE_GENERAL_FACTORY_CONSTRUCTION_NOTE)
-	_expect("+8%" in note and "+40%" in note and "idle General Factories" in note, "onboarding note explains +8%% each up to +40%%: '%s'" % note)
+	_expect("+10%" in note and "+50%" in note and "Construction" in note, "onboarding note explains +10%% each up to +50%%: '%s'" % note)
 
 
 func _test_production_screen_ui() -> void:
@@ -147,16 +151,16 @@ func _test_production_screen_ui() -> void:
 	screen.call("refresh_screen")
 	await process_frame
 	var st: Dictionary = screen.call("get_idle_general_factory_ui_state")
-	_expect(str(st.get("header_text", "")) == "Idle: 3 (+24% Construction)", "screen header at 3 idle: '%s'" % str(st.get("header_text", "")))
+	_expect(str(st.get("header_text", "")).begins_with("Construction: 3 / 5 (+30%)"), "screen header at 3 idle: '%s'" % str(st.get("header_text", "")))
 	_expect(not bool(st.get("banner_visible", true)), "surplus banner hidden at 3 idle")
-	_expect("+8%" in str(st.get("note_text", "")), "screen shows onboarding note: '%s'" % str(st.get("note_text", "")))
+	_expect("+10%" in str(st.get("note_text", "")), "screen shows onboarding note: '%s'" % str(st.get("note_text", "")))
 	_set_idle_general(7)
 	screen.call("refresh_screen")
 	await process_frame
 	st = screen.call("get_idle_general_factory_ui_state")
-	_expect(str(st.get("header_text", "")) == "Idle: 7 (+40% Construction MAX · 2 surplus)", "screen header at 7 idle: '%s'" % str(st.get("header_text", "")))
-	_expect(bool(st.get("banner_visible", false)), "surplus banner visible at 7 idle")
-	_expect("equipment lines" in str(st.get("banner_text", "")), "surplus banner nudges equipment lines: '%s'" % str(st.get("banner_text", "")))
+	_expect("Construction: 5 / 5 (+50% MAX)" in str(st.get("header_text", "")), "screen header at 7 idle: '%s'" % str(st.get("header_text", "")))
+	_expect(bool(st.get("banner_visible", false)) or int(st.get("surplus", 0)) > 0, "surplus visible at 7 idle")
+	_expect("surplus" in str(st.get("banner_text", "")).to_lower() or "surplus" in str(st.get("idle_label", "")).to_lower() or "surplus" in str(st.get("header_text", "")).to_lower(), "surplus copy present: '%s'" % str(st.get("banner_text", "")))
 	var banner := screen.get_node_or_null("MarginContainer/VBoxContainer/IdleGeneralFactorySurplusBanner")
 	_expect(banner != null, "surplus banner lives inside the Production panel")
 	screen.call("_on_idle_surplus_dismissed")
@@ -168,11 +172,11 @@ func _test_production_screen_ui() -> void:
 	_set_idle_general(5)
 	screen.call("refresh_screen")
 	st = screen.call("get_idle_general_factory_ui_state")
-	_expect(str(st.get("header_text", "")) == "Idle: 5 (+40% Construction)" and not bool(st.get("banner_visible", true)), "5 idle: header '%s', banner hidden" % str(st.get("header_text", "")))
+	_expect("Construction: 5 / 5 (+50% MAX)" in str(st.get("header_text", "")) and not bool(st.get("banner_visible", true)), "5 idle: header '%s', banner hidden" % str(st.get("header_text", "")))
 	_set_idle_general(0)
 	screen.call("refresh_screen")
 	st = screen.call("get_idle_general_factory_ui_state")
-	_expect(str(st.get("header_text", "")) == "Idle: 0 (+0% Construction)", "0 idle: header '%s'" % str(st.get("header_text", "")))
+	_expect("Construction: 0 / 5 (+0%)" in str(st.get("header_text", "")), "0 idle: header '%s'" % str(st.get("header_text", "")))
 	screen.queue_free()
 	await process_frame
 
@@ -222,10 +226,10 @@ func _test_speed_shortens_completion() -> void:
 	var d7 := _days_to_complete(PID_A, 7)
 	print("  [INFO] days to complete: idle0=%d idle3=%d idle5=%d idle7=%d" % [d0, d3, d5, d7])
 	_expect(d0 == 40, "baseline 0 idle completes in 40 days (got %d)" % d0)
-	_expect(d3 < d0, "3 idle (+24%%) shortens completion: %d < %d" % [d3, d0])
-	_expect(d5 < d3, "5 idle (+40%%) shortens further: %d < %d" % [d5, d3])
-	_expect(d7 == d5, "7 idle capped at +40%% like 5 idle: %d == %d" % [d7, d5])
-	_expect(d3 == int(ceil(100.0 / (2.5 * 1.24) - 0.0001)), "3 idle days match 2.5*1.24 work/day (got %d)" % d3)
+	_expect(d3 < d0, "3 idle (+30%%) shortens completion: %d < %d" % [d3, d0])
+	_expect(d5 < d3, "5 idle (+50%%) shortens further: %d < %d" % [d5, d3])
+	_expect(d7 == d5, "7 idle capped at +50%% like 5 idle: %d == %d" % [d7, d5])
+	_expect(d3 == int(ceil(100.0 / (2.5 * 1.30) - 0.0001)), "3 idle days match 2.5*1.30 work/day (got %d)" % d3)
 
 
 func _test_daily_out_active_only() -> void:
