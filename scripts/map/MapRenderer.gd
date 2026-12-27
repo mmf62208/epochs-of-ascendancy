@@ -31204,6 +31204,129 @@ func _formation_may_appear_in_water(ff: Object, dom: String = "") -> bool:
 	return false
 
 
+## Local-space bounds of a unit counter plate (44x30) plus any visible child that sticks out (flag, badge).
+func _unit_counter_local_bounds(icon: Node2D) -> Rect2:
+	var r := Rect2(Vector2(-22.0, -15.0), Vector2(44.0, 30.0))
+	var plate := icon.get_node_or_null("NationPlate") as Polygon2D
+	if plate != null and plate.polygon.size() >= 3:
+		var pr := Rect2(plate.polygon[0], Vector2.ZERO)
+		for pt in plate.polygon:
+			pr = pr.expand(pt)
+		r = r.merge(Rect2(pr.position + plate.position, pr.size))
+	for ch in icon.get_children():
+		if not (ch is CanvasItem) or not (ch as CanvasItem).visible:
+			continue
+		if ch is Sprite2D:
+			var sp := ch as Sprite2D
+			if sp.texture == null:
+				continue
+			var sz := sp.texture.get_size() * sp.scale.abs()
+			var origin := sp.position - (sz * 0.5 if sp.centered else Vector2.ZERO) + sp.offset * sp.scale
+			r = r.merge(Rect2(origin, sz))
+	return r
+
+
+func _counter_bounds_inside_polys(icon: Node2D, bounds: Rect2, s: float, polys: Array[PackedVector2Array]) -> bool:
+	var c := icon.position
+	var corners: Array[Vector2] = [
+		c + bounds.position * s,
+		c + Vector2(bounds.end.x, bounds.position.y) * s,
+		c + bounds.end * s,
+		c + Vector2(bounds.position.x, bounds.end.y) * s,
+	]
+	for corner in corners:
+		var inside := false
+		for poly in polys:
+			if poly.size() >= 3 and Geometry2D.is_point_in_polygon(corner, poly):
+				inside = true
+				break
+		if not inside:
+			return false
+	return true
+
+
+## Keep a land-stationed counter's whole plate on its drawn land polygon.
+## 1) If the plate already lies on land, leave it.
+## 2) Otherwise slide the anchor toward the province interior until the plate is on land
+##    (large provinces: coastal / capital offsets that push the plate edge into water).
+## 3) Only if the province cannot contain the plate at all (Malta, Gozo, tiny islands),
+##    centre it on the interior and shrink it until the plate fits.
+## Sea-province counters (fleets at sea, planes over sea, embarked armies) are never touched.
+func _fit_land_counter_to_province(icon: Node2D) -> void:
+	if icon == null or not is_instance_valid(icon):
+		return
+	if bool(icon.get_meta("sea_nation_disk", false)):
+		return
+	var pid := int(icon.get_meta("province_id", -1))
+	if pid < 0 or pid >= 950000:
+		return
+	var parent := icon.get_parent()
+	if parent == null or not str(parent.name).begins_with("Prov_"):
+		return
+	var pv: Province = provinces.get(pid) as Province
+	if pv != null and bool(pv.is_sea):
+		return
+	var polys: Array[PackedVector2Array] = _land_province_polys_world(pid)
+	if polys.is_empty():
+		return
+	var s := icon.scale.x
+	if s <= 0.0:
+		return
+	var bounds := _unit_counter_local_bounds(icon)
+	if _counter_bounds_inside_polys(icon, bounds, s, polys):
+		return
+	var host: PackedVector2Array = polys[0]
+	var best_area := ProvincePolygonUtil.approx_area(host)
+	for idx in range(1, polys.size()):
+		var a := ProvincePolygonUtil.approx_area(polys[idx])
+		if a > best_area:
+			best_area = a
+			host = polys[idx]
+	var interior: Vector2 = _strict_interior_point_of_poly(pid, host)
+	var anchor := _clamp_land_unit_pos_to_province(pid, icon.position)
+	# Does the full-size plate fit when centred on the interior point?
+	var saved := icon.position
+	icon.position = interior
+	var fits_inside := _counter_bounds_inside_polys(icon, bounds, s, polys)
+	if fits_inside:
+		# Slide from the clamped anchor toward the interior until the plate is on land.
+		var lo := 0.0  # interior (fits)
+		var hi := 1.0  # anchor (does not fit)
+		for _i in range(12):
+			var mid := (lo + hi) * 0.5
+			icon.position = interior.lerp(anchor, mid)
+			if _counter_bounds_inside_polys(icon, bounds, s, polys):
+				lo = mid
+			else:
+				hi = mid
+		icon.position = interior.lerp(anchor, lo * 0.96)
+		if not _counter_bounds_inside_polys(icon, bounds, s, polys):
+			icon.position = interior
+		return
+	# Province is smaller than the counter: centre and shrink. Only for small true islands
+	# (Malta, Gozo, ...), whose drawn land is tiny at every zoom. Ordinary provinces can be
+	# smaller than the inverse-zoom counter at strategic zoom-out; shrinking those would make
+	# regular land counters unreadable specks, so they keep their normal scale.
+	var host_rect := Rect2(host[0], Vector2.ZERO)
+	for hp in host:
+		host_rect = host_rect.expand(hp)
+	var tiny_island := maxf(host_rect.size.x, host_rect.size.y) <= 24.0
+	if not tiny_island:
+		icon.position = saved
+		return
+	var lo_s := 0.0
+	var hi_s := s
+	for _j in range(14):
+		var mid_s := (lo_s + hi_s) * 0.5
+		if _counter_bounds_inside_polys(icon, bounds, mid_s, polys):
+			lo_s = mid_s
+		else:
+			hi_s = mid_s
+	var fitted := lo_s * 0.92
+	icon.scale = Vector2(fitted, fitted)
+	icon.set_meta("eoa_land_fit_scale", fitted)
+
+
 ## All rendered land polygons for a province in exact renderer world space (never centroid-shifted).
 func _land_province_polys_world(pid: int) -> Array[PackedVector2Array]:
 	var out: Array[PackedVector2Array] = []
@@ -32731,6 +32854,8 @@ func _apply_unit_lod_to_icon(icon: Node2D, z: float, selected_own: bool, is_flee
 		icon.scale = Vector2(gs, gs)
 	else:
 		icon.scale = Vector2(base_s, base_s)
+	if not is_fleet:
+		_fit_land_counter_to_province(icon)
 
 
 func _apply_unit_lod_plate(plate: Polygon2D, pol: Dictionary, icon: Node2D) -> void:
@@ -37613,7 +37738,7 @@ func _rebuild_demo_unit_icons(only_pids: Dictionary) -> void:
 			if pnd_list.size() > 1:
 				chip_pos += pnd_offsets[gi % pnd_offsets.size()]
 			var is_land_prov: bool = (p == null or not bool(p.is_sea)) and id < 950000
-			if is_land_prov and not _formation_may_appear_in_water(g_ff, g_dom):
+			if is_land_prov:
 				chip_pos = _clamp_land_unit_pos_to_province(id, chip_pos)
 			if gi == 0 and _defer_garrison_icon(g_ff, id, chip_pos):
 				_icon_cull_hold[id] = true
@@ -38551,6 +38676,79 @@ func _pid_is_sea(pid: int) -> bool:
 	return false
 
 
+## True when world point lies inside any land province other than exclude_pid.
+func _point_hits_other_land_province(world: Vector2, exclude_pid: int) -> bool:
+	if _pick_poly.is_empty():
+		return false
+	if not _pick_grid.is_empty():
+		var cell: float = MapCanvasConfig.PICK_GRID_CELL_SIZE
+		var key := Vector2i(int(floor(world.x / cell)), int(floor(world.y / cell)))
+		var cands: PackedInt32Array = _pick_grid.get(key, PackedInt32Array())
+		for pid in cands:
+			if pid == exclude_pid or _pick_pid_is_sea(pid):
+				continue
+			if _pick_aabb.has(pid) and not (_pick_aabb[pid] as Rect2).has_point(world):
+				continue
+			var poly: PackedVector2Array = _pick_poly.get(pid, PackedVector2Array())
+			if poly.size() >= 3 and Geometry2D.is_point_in_polygon(world, poly):
+				return true
+		return false
+	for pid_v in _pick_poly.keys():
+		var pid := int(pid_v)
+		if pid == exclude_pid or _pick_pid_is_sea(pid):
+			continue
+		if _pick_aabb.has(pid) and not (_pick_aabb[pid] as Rect2).has_point(world):
+			continue
+		var poly: PackedVector2Array = _pick_poly[pid]
+		if poly.size() >= 3 and Geometry2D.is_point_in_polygon(world, poly):
+			return true
+	return false
+
+
+## True ONLY when an unmatched land edge (count == 1) actually faces open water/lake,
+## NEVER when it is an interior land-to-land T-junction, quantization mismatch, or micro-gap.
+func _is_outer_edge_true_coastline(rec: Dictionary) -> bool:
+	if rec.has("outer_coast"):
+		return bool(rec["outer_coast"])
+	var pids: Array = rec.get("pids", [])
+	if pids.size() != 1:
+		rec["outer_coast"] = false
+		return false
+	var pid := int(pids[0])
+	if _pid_is_sea(pid) or _pick_poly.is_empty():
+		rec["outer_coast"] = false
+		return false
+	var own_poly: PackedVector2Array = _pick_poly.get(pid, PackedVector2Array())
+	if own_poly.size() < 3:
+		rec["outer_coast"] = false
+		return false
+	var a: Vector2 = rec.get("a", Vector2.ZERO) as Vector2
+	var b: Vector2 = rec.get("b", Vector2.ZERO) as Vector2
+	var d := b - a
+	if d.length_squared() < 0.01:
+		rec["outer_coast"] = false
+		return false
+	var n := Vector2(-d.y, d.x).normalized()
+	var mid := (a + b) * 0.5
+	var in_pos := Geometry2D.is_point_in_polygon(mid + n * 1.5, own_poly)
+	var in_neg := Geometry2D.is_point_in_polygon(mid - n * 1.5, own_poly)
+	if in_pos and in_neg:
+		rec["outer_coast"] = false
+		return false
+	var out_dir := -n if in_pos else n
+	for eps in [3.0, 8.0, 16.0]:
+		if _point_hits_other_land_province(mid + out_dir * float(eps), pid):
+			rec["outer_coast"] = false
+			return false
+	var q1 := a.lerp(b, 0.25) + out_dir * 6.0
+	var q2 := a.lerp(b, 0.75) + out_dir * 6.0
+	if _point_hits_other_land_province(q1, pid) or _point_hits_other_land_province(q2, pid):
+		rec["outer_coast"] = false
+		return false
+	rec["outer_coast"] = true
+	return true
+
+
 func _edge_kind_from_rec(rec: Dictionary) -> String:
 	var pids: Array = rec.get("pids", [])
 	var has_sea := bool(rec.get("has_sea", false))
@@ -38565,9 +38763,9 @@ func _edge_kind_from_rec(rec: Dictionary) -> String:
 			land_tags[tag] = true
 	if has_land and has_sea:
 		return "coast"
-	# Outer land boundary bordering open ocean / Adriatic / Ligurian / inland lakes
-	# where sea polygons do not share exact quantized vertices.
-	if has_land and not has_sea and int(rec.get("count", 0)) == 1:
+	# Outer land boundary bordering open ocean / Adriatic / Ligurian / inland lakes:
+	# verify outward normal opens onto water/void, never an adjacent interior land province.
+	if has_land and not has_sea and int(rec.get("count", 0)) == 1 and _is_outer_edge_true_coastline(rec):
 		return "coast"
 	if land_tags.size() >= 2:
 		return "intl"

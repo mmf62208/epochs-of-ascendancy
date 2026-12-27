@@ -195,7 +195,7 @@ func _test_item3_land_unit_clamping(mr: Node2D, container: Node2D) -> void:
 		else:
 			geo_map = pd
 
-	var sicily_pids: Array[int] = [710908, 710909, 710910, 710914, 710915, 710916]
+	var sicily_pids: Array[int] = [710908, 710909, 710910, 710914, 710915, 710916, 710993, 710994]
 	var sicily_tested := 0
 	var sicily_all_inside := true
 	var offsets: Array[Vector2] = [
@@ -204,6 +204,7 @@ func _test_item3_land_unit_clamping(mr: Node2D, container: Node2D) -> void:
 		Vector2(26.0, -16.0),   # stack offset 1
 		Vector2(-26.0, -16.0),  # stack offset 2
 		Vector2(0.0, -24.0),    # stack offset 3
+		Vector2(48.0, -44.0),   # capital + stack offset (Malta/Gozo repro!)
 	]
 	for spid in sicily_pids:
 		var g_entry: Variant = geo_map.get(str(spid), geo_map.get(spid, null))
@@ -229,8 +230,8 @@ func _test_item3_land_unit_clamping(mr: Node2D, container: Node2D) -> void:
 			if not Geometry2D.is_point_in_polygon(clamped, sp2d.polygon):
 				sicily_all_inside = false
 				print("    Sicily clamp miss pid=%d desired=%s clamped=%s" % [spid, str(desired), str(clamped)])
-	_check("Item3: tested >= 5 real Sicily coastal provinces (%d)" % sicily_tested, sicily_tested >= 5)
-	_check("Item3: all Sicily unembarked land-unit positions strictly inside land polygon", sicily_all_inside)
+	_check("Item3: tested >= 7 real Sicily/Malta coastal provinces (%d)" % sicily_tested, sicily_tested >= 7)
+	_check("Item3: all Sicily/Malta land-stationed positions (incl. stacked/capital offsets) strictly inside land polygon", sicily_all_inside)
 
 
 func _test_item4_triangulation_and_ne10m_polish(mr: Node2D) -> void:
@@ -259,11 +260,27 @@ func _test_item4_triangulation_and_ne10m_polish(mr: Node2D) -> void:
 	var tiny_sliver := PackedVector2Array([Vector2(0, 0), Vector2(0.01, 0), Vector2(0.02, 0.001)])
 	_check("Item4a: tiny sliver rejected before triangulate", not ProvincePolygonUtil.is_drawable(tiny_sliver))
 
-	# 4b. NE10m coastline edge classification (including outer Adriatic/Ligurian/Sicily/lake shores)
+	# 4b. NE10m coastline edge classification: true outer coast vs interior land-to-land T-junction/micro-gap
 	var rec_land_sea := {"pids": [710916, 950121], "count": 2, "has_land": true, "has_sea": true}
-	var rec_outer_coast := {"pids": [710916], "count": 1, "has_land": true, "has_sea": false}
 	_check("Item4b: land+sea edge classified as coast", str(mr.call("_edge_kind_from_rec", rec_land_sea)) == "coast")
-	_check("Item4b: outer land edge (count==1, Adriatic/Ligurian/Sicily) classified as coast", str(mr.call("_edge_kind_from_rec", rec_outer_coast)) == "coast")
+
+	# Two adjacent interior land provinces (e.g. France/Germany/Italy/Poland) with a 2u micro-gap / T-junction
+	var land_a := PackedVector2Array([Vector2(1000, 1000), Vector2(1100, 1000), Vector2(1100, 1100), Vector2(1000, 1100)])
+	var land_b := PackedVector2Array([Vector2(1102, 1000), Vector2(1200, 1000), Vector2(1200, 1100), Vector2(1102, 1100)])
+	mr.call("_pick_cache_add", 710707, land_a, false)
+	mr.call("_pick_cache_add", 710708, land_b, false)
+	# Interior unshared edge (x=1100 facing land_b at x=1102): MUST NOT be inked as coast!
+	var rec_interior_gap := {
+		"pids": [710707], "count": 1, "has_land": true, "has_sea": false,
+		"a": Vector2(1100, 1000), "b": Vector2(1100, 1100),
+	}
+	_check("Item4b: interior land-to-land unshared edge produces 0 stray coast ink", str(mr.call("_edge_kind_from_rec", rec_interior_gap)) == "")
+	# True outer coastline edge (x=1000 facing open water to the west): MUST be inked as coast!
+	var rec_true_coast := {
+		"pids": [710707], "count": 1, "has_land": true, "has_sea": false,
+		"a": Vector2(1000, 1000), "b": Vector2(1000, 1100),
+	}
+	_check("Item4b: true outer coast edge opening onto water classified as coast", str(mr.call("_edge_kind_from_rec", rec_true_coast)) == "coast")
 
 	# 4c. Inland lake z-index (z=5 above land z=2..4) and freshwater color
 	var prov_script: Script = load("res://scripts/data/Province.gd") as Script
