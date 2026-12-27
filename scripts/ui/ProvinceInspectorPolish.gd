@@ -22,6 +22,15 @@ const LAND_HIDE_ON_SEA: PackedStringArray = [
 ]
 
 const HEX_COPY := "hex"
+const VIS_META := "eoa_wave1_vis"
+const KEEP_PARENTS: PackedStringArray = [
+	"InfoContent",
+	"InfoPanel",
+	"InfoScroll",
+	"InfoContentMargin",
+	"ProvinceConstruction",
+	"SeaZoneInspector",
+]
 
 
 static func apply(panel: Control, province: Object, player_tag: String) -> void:
@@ -29,6 +38,7 @@ static func apply(panel: Control, province: Object, player_tag: String) -> void:
 		return
 	var sea := is_sea_province(province)
 	var owned := is_player_owned(province, player_tag)
+	_restore_wave1_visibility(panel)
 	_ensure_sea_inspector(panel)
 	if sea:
 		_apply_sea(panel, province)
@@ -90,33 +100,34 @@ static func sea_inspector_text(province: Object) -> String:
 
 static func _apply_sea(panel: Control, province: Object) -> void:
 	for nm in LAND_HIDE_ON_SEA:
-		var n := panel.find_child(nm, true, false) as CanvasItem
-		if n != null:
-			n.visible = false
-	var cons := panel.find_child("ProvinceConstruction", true, false) as CanvasItem
-	if cons != null:
-		cons.visible = false
+		_remember_and_hide_named(panel, nm)
+	_remember_and_hide_named(panel, "ProvinceConstruction")
+	_remember_and_hide_named(panel, "SpecialSitesContainer")
+	_remember_and_hide_named(panel, "LabelSpecialSitesHeader")
+	_remember_and_hide_named(panel, "LabelInvestStatus")
+	_hide_matching_copy(panel, func(text: String) -> bool: return _is_sea_land_chrome(text))
 	var sea := panel.find_child(SEA_INSPECTOR, true, false) as Control
 	if sea != null:
 		sea.visible = true
 		var body := sea.find_child("SeaZoneBody", true, false) as Label
 		if body != null:
 			body.text = sea_inspector_text(province)
-	_hide_named(panel, "BtnOpenFight")
-	_hide_named(panel, "BtnAttackProvince")
-	var spec := panel.find_child("LabelSpecial", true, false) as Label
-	if spec != null:
-		spec.visible = false
+	_remember_and_hide_named(panel, "BtnOpenFight")
+	_remember_and_hide_named(panel, "BtnAttackProvince")
 
 
 static func _apply_foreign(panel: Control) -> void:
-	_hide_named(panel, "BtnOpenFight")
-	_hide_named(panel, "BtnAttackProvince")
-	_hide_named(panel, "BtnInvestInfrastructure")
+	_remember_and_hide_named(panel, "BtnOpenFight")
+	_remember_and_hide_named(panel, "BtnAttackProvince")
+	_remember_and_hide_named(panel, "BtnInvestInfrastructure")
+	_remember_and_hide_named(panel, "LabelInvestStatus")
+	_remember_and_hide_named(panel, "SpecialSitesContainer")
+	_remember_and_hide_named(panel, "LabelSpecialSitesHeader")
 	var cons := panel.find_child("ProvinceConstruction", true, false)
 	if cons != null:
 		_strip_not_your_province_spam(cons)
-	_hide_named(panel, "SpecialSitesContainer")
+		_hide_matching_copy(cons, func(text: String) -> bool: return _is_foreign_invest_chrome(text))
+	_hide_matching_copy(panel, func(text: String) -> bool: return _is_foreign_invest_chrome(text))
 
 
 static func _apply_own(panel: Control, province: Object) -> void:
@@ -171,7 +182,23 @@ static func _hide_sea_inspector(panel: Control) -> void:
 
 
 static func _restore_land_labels(panel: Control) -> void:
-	for nm in ["LabelDev", "LabelFactories", "LabelSpecial", "LabelPopulation", "LabelResources", "LabelCore"]:
+	for nm in [
+		"LabelDev",
+		"LabelFactories",
+		"LabelSpecial",
+		"LabelPopulation",
+		"LabelResources",
+		"LabelCore",
+		"LabelCombat",
+		"LabelNationalHeader",
+		"BtnInvestInfrastructure",
+		"BtnDevelop",
+		"LabelInvestStatus",
+		"LabelInvestModifiers",
+		"ProvinceConstruction",
+		"SpecialSitesContainer",
+		"LabelSpecialSitesHeader",
+	]:
 		var n := panel.find_child(nm, true, false) as CanvasItem
 		if n != null:
 			n.visible = true
@@ -329,6 +356,111 @@ static func _strait_line(province: Object) -> String:
 
 
 static func _hide_named(panel: Control, nm: String) -> void:
+	_remember_and_hide_named(panel, nm)
+
+
+static func _remember_and_hide_named(panel: Control, nm: String) -> void:
+	if panel == null or nm.is_empty():
+		return
 	var n := panel.find_child(nm, true, false) as CanvasItem
-	if n != null:
-		n.visible = false
+	_remember_and_hide(n)
+
+
+static func _remember_and_hide(n: CanvasItem) -> void:
+	if n == null or not is_instance_valid(n):
+		return
+	if not n.has_meta(VIS_META):
+		n.set_meta(VIS_META, n.visible)
+	n.visible = false
+
+
+static func _restore_wave1_visibility(root: Node) -> void:
+	if root == null:
+		return
+	if root is CanvasItem and root.has_meta(VIS_META):
+		(root as CanvasItem).visible = bool(root.get_meta(VIS_META))
+		root.remove_meta(VIS_META)
+	for child in root.get_children():
+		_restore_wave1_visibility(child)
+
+
+static func _plain_text(n: Node) -> String:
+	if n is Label:
+		return (n as Label).text
+	if n is Button:
+		return (n as Button).text
+	if n is RichTextLabel:
+		var rtl := n as RichTextLabel
+		var parsed := rtl.get_parsed_text()
+		if parsed.strip_edges().is_empty():
+			return rtl.text
+		return parsed
+	return ""
+
+
+static func _is_sea_land_chrome(text: String) -> bool:
+	var t := text.strip_edges()
+	if t.is_empty():
+		return false
+	var low := t.to_lower()
+	if "assign agent" in low:
+		return false
+	if "need" in low and "mandate" in low:
+		return true
+	if "special sites" in low or "no special sites" in low:
+		return true
+	if "sabotage" in low:
+		return true
+	if "repair winning" in low:
+		return true
+	if "engineers" in low:
+		return true
+	if t.begins_with("Infrastructure ·") or t.begins_with("Infrastructure ·"):
+		return true
+	if "not your province" in low:
+		return true
+	return false
+
+
+static func _is_foreign_invest_chrome(text: String) -> bool:
+	var t := text.strip_edges()
+	if t.is_empty():
+		return false
+	var low := t.to_lower()
+	if "assign agent" in low:
+		return false
+	if "not your province" in low:
+		return true
+	if "need" in low and "mandate" in low:
+		return true
+	if t.begins_with("Infrastructure ·") or "infrastructure · lv" in low:
+		return true
+	if "special sites" in low or "no special sites" in low:
+		return true
+	return false
+
+
+static func _hide_matching_copy(root: Node, pred: Callable) -> void:
+	if root == null or not pred.is_valid():
+		return
+	var nodes: Array[Node] = []
+	_collect_text_nodes(root, nodes)
+	for n in nodes:
+		if not (n is CanvasItem):
+			continue
+		if not pred.call(_plain_text(n)):
+			continue
+		_remember_and_hide(n as CanvasItem)
+		var p := n.get_parent()
+		if p is CanvasItem and not (str(p.name) in KEEP_PARENTS):
+			if p.get_child_count() <= 8:
+				_remember_and_hide(p as CanvasItem)
+
+
+static func _collect_text_nodes(root: Node, out: Array[Node]) -> void:
+	if root == null:
+		return
+	if root is Label or root is Button or root is RichTextLabel:
+		out.append(root)
+	for child in root.get_children():
+		_collect_text_nodes(child, out)

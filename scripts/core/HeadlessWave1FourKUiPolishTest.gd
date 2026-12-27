@@ -81,6 +81,7 @@ func _run() -> void:
 	_test_minimap_hidden()
 	_test_stability_lockout()
 	_test_era_gating()
+	_test_coast_glyph()
 	_test_inspector_polish()
 	_test_sea_zone()
 	_test_hover_modal_and_clamp()
@@ -88,6 +89,8 @@ func _run() -> void:
 	_test_infoscroll_wheel()
 	_test_unit_card()
 	_test_briefing()
+	await _test_pause_left_column()
+	await _test_title_card_1280()
 	await _test_live_hover_hide()
 
 
@@ -189,7 +192,30 @@ func _test_inspector_polish() -> void:
 	var invest := panel.find_child("BtnInvestInfrastructure", true, false) as Button
 	if invest != null and invest.visible:
 		_fail("foreign inspector still shows Invest")
-	_pass("foreign inspector is read-only")
+	var foreign_blob := _visible_blob(panel)
+	if "Not your province" in foreign_blob:
+		_fail("foreign inspector still shows Not your province row: %s" % foreign_blob)
+	if _blob_has_mandate(foreign_blob):
+		_fail("foreign inspector still shows Mandate row: %s" % foreign_blob)
+	var agent := panel.find_child("BtnAssignAgentHere", true, false) as Button
+	if agent == null or not agent.visible:
+		_fail("foreign inspector hid Assign Agent Here")
+	else:
+		_pass("foreign inspector is read-only (no infra/mandate invest row)")
+	var own_from_foreign := _DummyProvince.new()
+	own_from_foreign.id = 710963
+	own_from_foreign.name = "Roma"
+	own_from_foreign.owner_tag = "ITA"
+	own_from_foreign.controller_tag = "ITA"
+	own_from_foreign.is_sea = false
+	own_from_foreign.terrain = "plains"
+	own_from_foreign.factories = 5
+	ProvinceInspectorPolish.apply(panel, own_from_foreign, "ITA")
+	var restored_foreign := _visible_blob(panel)
+	if not _blob_has_mandate(restored_foreign) or "Special Sites" not in restored_foreign:
+		_fail("own land after foreign did not restore invest/special-site rows: %s" % restored_foreign)
+	else:
+		_pass("own land restores invest/special-site rows after foreign")
 	panel.queue_free()
 
 	var own := _make_inspector_fixture(true)
@@ -245,7 +271,35 @@ func _test_sea_zone() -> void:
 		_fail("sea inspector missing zone name: %s" % txt)
 		panel.queue_free()
 		return
+	var sea_blob := _visible_blob(panel)
+	var sea_low := sea_blob.to_lower()
+	if _blob_has_mandate(sea_blob):
+		_fail("sea inspector still shows Need Mandate: %s" % sea_blob)
+		panel.queue_free()
+		return
+	if "special sites" in sea_low:
+		_fail("sea inspector still shows Special Sites: %s" % sea_blob)
+		panel.queue_free()
+		return
+	if "sabotage" in sea_low or "repair winning" in sea_low or "engineers" in sea_low:
+		_fail("sea inspector still shows sabotage/repair: %s" % sea_blob)
+		panel.queue_free()
+		return
 	_pass("dedicated sea zone inspector (no Dev/Infra/VP/tank/Mandate/Sabotage/Open fight)")
+	var own_land := _DummyProvince.new()
+	own_land.id = 710963
+	own_land.name = "Roma"
+	own_land.owner_tag = "ITA"
+	own_land.controller_tag = "ITA"
+	own_land.is_sea = false
+	own_land.terrain = "plains"
+	own_land.factories = 5
+	ProvinceInspectorPolish.apply(panel, own_land, "ITA")
+	var land_blob := _visible_blob(panel)
+	if not _blob_has_mandate(land_blob) or "Special Sites" not in land_blob or "Sabotage" not in land_blob:
+		_fail("own land after sea did not restore mandate/special-site/sabotage: %s" % land_blob)
+	else:
+		_pass("own land restores mandate/special-site/sabotage after sea")
 	var hover := MapHoverModalGuard.polish_hover_text(
 		"Tyrrhenian Sea\nDev 4 · Infra 2 · VP 3\ntank plant none\nMandate 12\nSabotage 0\nOpen fight\nTechnology / Active research: steel_industry_1895\n✓ land,support ✗ tank plant\nair,air\nroutes: routes: 2",
 		true
@@ -408,6 +462,129 @@ func _test_briefing() -> void:
 	_pass("ITA 1936 opening briefing strips the stale border sentence")
 
 
+func _test_coast_glyph() -> void:
+	var cases: PackedStringArray = PackedStringArray([
+		"Selected - Roma - Italy - 🌊 Coast - Plains",
+		"Selected - Roma - Italy - ⚓ Coast - Plains",
+		"Selected - Roma - Italy - □ Coast - Plains",
+		"Selected - Roma - Italy - Coast Coast - Plains",
+	])
+	for raw in cases:
+		var out := UiSafeGlyphs.sanitize(raw)
+		if "Coast Coast" in out:
+			_fail("coast glyph still duplicates Coast: '%s' -> '%s'" % [raw, out])
+			return
+		if "Coast" not in out:
+			_fail("coast glyph dropped Coast: '%s' -> '%s'" % [raw, out])
+			return
+	_pass("coastal safe-glyph helper does not duplicate Coast")
+
+
+func _test_pause_left_column() -> void:
+	var packed := load("res://scenes/ui/MainMenu.tscn") as PackedScene
+	if packed == null:
+		_fail("pause: MainMenu.tscn missing")
+		return
+	var menu := packed.instantiate()
+	menu.name = "MainMenu"
+	root.add_child(menu)
+	await _flush()
+	PauseMenuPolish.apply(menu)
+	await _flush()
+	PauseMenuPolish.apply(menu)
+	await _flush()
+	var title := menu.find_child("CommandCenterTitle", true, false) as Label
+	if title == null or title.text.strip_edges() != "Paused":
+		_fail("pause: expected Paused title, got '%s'" % (title.text if title != null else "missing"))
+		menu.queue_free()
+		return
+	var game_scroll := menu.find_child("GameActionsScroll", true, false) as Control
+	var settings := menu.find_child("SettingsScroll", true, false) as Control
+	if settings == null:
+		settings = menu.find_child("AudioSettings", true, false) as Control
+	if game_scroll == null or settings == null:
+		_fail("pause: GAME/SETTINGS containers missing")
+		menu.queue_free()
+		return
+	var game_rect := game_scroll.get_global_rect()
+	var set_rect := settings.get_global_rect()
+	if game_rect.size.x < 8.0 or game_rect.size.y < 8.0 or set_rect.size.x < 8.0 or set_rect.size.y < 8.0:
+		_fail("pause: GAME/SETTINGS collapsed game=%s settings=%s" % [game_rect, set_rect])
+		menu.queue_free()
+		return
+	if _rects_overlap(game_rect, set_rect):
+		_fail("pause: GAME overlaps SETTINGS game=%s settings=%s" % [game_rect, set_rect])
+		menu.queue_free()
+		return
+	var save_as: Control = null
+	for b in menu.find_children("*", "Button", true, false):
+		if b is Button and "Save As" in (b as Button).text:
+			save_as = b as Control
+			break
+	var mute := menu.find_child("MuteAudio", true, false) as Control
+	if save_as != null and mute != null and _rects_overlap(_clipped_global_rect(save_as), _clipped_global_rect(mute)):
+		_fail(
+			"pause: Save As overlaps Mute save=%s mute=%s"
+			% [_clipped_global_rect(save_as), _clipped_global_rect(mute)]
+		)
+		menu.queue_free()
+		return
+	_pass("pause GAME and SETTINGS have zero bounding-box overlap")
+	if menu.has_method("_force_close"):
+		menu.call("_force_close")
+	else:
+		menu.queue_free()
+	await _flush()
+
+
+func _test_title_card_1280() -> void:
+	var boot_script: Script = load("res://scripts/ui/LivingTitleBoot.gd") as Script
+	if boot_script == null:
+		_fail("title: LivingTitleBoot missing")
+		return
+	var title: Node = boot_script.new()
+	title.name = "LivingTitleBoot"
+	root.add_child(title)
+	await _flush()
+	if title.has_method("_ensure_title_card_fits_viewport"):
+		title.call("_ensure_title_card_fits_viewport")
+	await _flush()
+	var host := title.find_child("SaveRowsHost", true, false) as Control
+	if host == null:
+		host = title.find_child("SaveRowsEmpty", true, false) as Control
+	if host == null:
+		_fail("title: LOAD GAME host missing")
+		title.queue_free()
+		return
+	var host_w := host.get_global_rect().size.x
+	if host_w < 120.0:
+		_fail("title: LOAD GAME inner width %s < 120 (1-char wrap)" % host_w)
+		title.queue_free()
+		return
+	var empty := title.find_child("SaveRowsEmpty", true, false) as Label
+	if empty != null and empty.get_global_rect().size.x < 120.0:
+		_fail("title: empty save label width %s < 120" % empty.get_global_rect().size.x)
+		title.queue_free()
+		return
+	var begin := title.find_child("LivingTitleBegin", true, false) as Control
+	if begin == null:
+		_fail("title: Begin button missing")
+		title.queue_free()
+		return
+	var begin_bottom := begin.get_global_rect().end.y
+	if begin_bottom < 200.0:
+		_fail("title: Begin not laid out (bottom y=%.1f)" % begin_bottom)
+		title.queue_free()
+		return
+	if begin_bottom > 790.0:
+		_fail("title: Begin bottom y=%.1f > 790 at 1280x800" % begin_bottom)
+		title.queue_free()
+		return
+	_pass("title LOAD GAME width >= 120 and Begin bottom y=%.1f <= 790" % begin_bottom)
+	title.queue_free()
+	await _flush()
+
+
 func _test_live_hover_hide() -> void:
 	var hover := Control.new()
 	hover.name = "ProvinceHoverTooltip"
@@ -466,24 +643,93 @@ func _make_inspector_fixture(owned: bool) -> Control:
 	var fac_row := Label.new()
 	fac_row.text = "Factory · None"
 	cons.add_child(fac_row)
+	var infra := Label.new()
+	infra.name = "LabelInfraInvest"
+	infra.text = "Infrastructure · Lv.4"
+	cons.add_child(infra)
+	var mandate := Label.new()
+	mandate.name = "LabelInvestStatus"
+	mandate.text = "Need 67 Mandate (have 50)"
+	cons.add_child(mandate)
 	if not owned:
 		var why := Label.new()
 		why.name = "UnaffordableReason"
-		why.text = "Not your province"
+		why.text = "Not your province — Infra: 4 · Dev: 2 (Dev cap)"
 		cons.add_child(why)
 		var build := Button.new()
 		build.text = "Build Factory"
 		cons.add_child(build)
 	content.add_child(cons)
+	var sites := VBoxContainer.new()
+	sites.name = "SpecialSitesContainer"
+	var sites_h := Label.new()
+	sites_h.name = "LabelSpecialSitesHeader"
+	sites_h.text = "Special Sites (None)"
+	sites.add_child(sites_h)
+	var sites_b := Label.new()
+	sites_b.text = "No special sites available at current infrastructure level."
+	sites.add_child(sites_b)
+	content.add_child(sites)
+	var sab := RichTextLabel.new()
+	sab.name = "SabotageInsight"
+	sab.bbcode_enabled = false
+	sab.fit_content = true
+	sab.scroll_active = false
+	sab.text = "— Sabotage & repair —\nREPAIR WINNING\n— [FIX] Engineers —"
+	content.add_child(sab)
+	var agent := Button.new()
+	agent.name = "BtnAssignAgentHere"
+	agent.text = "Assign Agent Here"
+	content.add_child(agent)
 	return panel
 
 
 func _panel_text(root_n: Node) -> String:
+	return _visible_blob(root_n)
+
+
+func _visible_blob(root_n: Node) -> String:
 	var bits: PackedStringArray = PackedStringArray()
-	for child in root_n.find_children("*", "Label", true, false):
-		if child is Label and (child as CanvasItem).is_visible_in_tree():
-			bits.append((child as Label).text)
+	_collect_visible_text(root_n, bits)
 	return " ".join(bits)
+
+
+func _collect_visible_text(n: Node, bits: PackedStringArray) -> void:
+	if n is CanvasItem and not (n as CanvasItem).is_visible_in_tree():
+		return
+	if n is Label:
+		bits.append((n as Label).text)
+	elif n is Button:
+		bits.append((n as Button).text)
+	elif n is RichTextLabel:
+		var rtl := n as RichTextLabel
+		var parsed := rtl.get_parsed_text()
+		bits.append(parsed if not parsed.strip_edges().is_empty() else rtl.text)
+	for child in n.get_children():
+		_collect_visible_text(child, bits)
+
+
+func _blob_has_mandate(blob: String) -> bool:
+	var low := blob.to_lower()
+	return "need" in low and "mandate" in low
+
+
+func _rects_overlap(a: Rect2, b: Rect2) -> bool:
+	var hit := a.intersection(b)
+	return hit.size.x > 1.0 and hit.size.y > 1.0
+
+
+func _clipped_global_rect(c: Control) -> Rect2:
+	if c == null:
+		return Rect2()
+	var r := c.get_global_rect()
+	var p: Node = c.get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			r = r.intersection((p as Control).get_global_rect())
+			break
+		p = p.get_parent()
+	return r
 
 
 class _DummyProvince:

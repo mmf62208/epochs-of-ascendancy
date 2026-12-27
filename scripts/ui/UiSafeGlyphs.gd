@@ -31,10 +31,33 @@ static func sanitize(text: String) -> String:
 	out = out.replace("🔬", SCI)
 	out = out.replace("🔧", FIX)
 	out = out.replace("🔒", LOCK)
+	# Glyph + already-present "Coast" must not become "Coast Coast".
+	out = out.replace("🌊 Coast", "Coast")
+	out = out.replace("🌊Coast", "Coast")
 	out = out.replace("🌊", "Coast")
+	out = out.replace("⚓ Coast", "Coast")
+	out = out.replace("⚓Coast", "Coast")
 	out = out.replace("⚓", "Port")
 	out = out.replace("□ Coast", "Coast")
 	out = out.replace("□Coast", "Coast")
+	out = out.replace("☐ Coast", "Coast")
+	out = out.replace("☐Coast", "Coast")
+	out = out.replace("□", "")
+	out = out.replace("☐", "")
+	out = _collapse_duplicate_token(out, "Coast")
+	return out
+
+
+static func _collapse_duplicate_token(text: String, token: String) -> String:
+	if token.is_empty():
+		return text
+	var out := text
+	var doubled := "%s %s" % [token, token]
+	while doubled in out:
+		out = out.replace(doubled, token)
+	var hy := "%s-%s" % [token, token]
+	while hy in out:
+		out = out.replace(hy, token)
 	return out
 
 
