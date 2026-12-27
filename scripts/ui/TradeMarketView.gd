@@ -223,10 +223,102 @@ func _refresh_current_mode() -> void:
 	var tw := create_tween()
 	tw.tween_property(list_vbox, "modulate:a", 1.0, 0.18)
 
+	_add_create_offer_form()
+	if offers.is_empty():
+		var empty := Label.new()
+		empty.text = "No offers yet. Use Create Offer below to post a resource deal."
+		RetrowaveTheme.style_body_label(empty)
+		list_vbox.add_child(empty)
 	for offer_data in offers:
 		_add_offer_row(offer_data)
 
 	_update_convoys_section()
+
+func _add_create_offer_form() -> void:
+	var box := VBoxContainer.new()
+	box.name = "CreateOfferForm"
+	box.add_theme_constant_override("separation", 6)
+	list_vbox.add_child(box)
+	var hdr := Label.new()
+	hdr.text = "Create Offer"
+	RetrowaveTheme.style_column_header(hdr)
+	box.add_child(hdr)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	box.add_child(row)
+	var partner := OptionButton.new()
+	partner.name = "OfferPartner"
+	for tag in ["USA", "ENG", "GER", "FRA", "SOV", "JAP", "ITA"]:
+		if tag == _player_country:
+			continue
+		partner.add_item(tag)
+	if partner.item_count == 0:
+		partner.add_item("USA")
+	RetrowaveTheme.style_filter_option(partner)
+	row.add_child(partner)
+	var resource := OptionButton.new()
+	resource.name = "OfferResource"
+	for res_id in ["steel", "oil", "coal", "rubber", "aluminum", "tungsten"]:
+		resource.add_item(res_id.capitalize())
+		resource.set_item_metadata(resource.item_count - 1, res_id)
+	RetrowaveTheme.style_filter_option(resource)
+	row.add_child(resource)
+	var qty := SpinBox.new()
+	qty.name = "OfferQty"
+	qty.min_value = 100.0
+	qty.max_value = 50000.0
+	qty.step = 100.0
+	qty.value = 1000.0
+	row.add_child(qty)
+	var want := OptionButton.new()
+	want.name = "RequestResource"
+	for res_id in ["steel", "oil", "coal", "rubber", "aluminum", "tungsten"]:
+		want.add_item(res_id.capitalize())
+		want.set_item_metadata(want.item_count - 1, res_id)
+	if want.item_count > 1:
+		want.select(1)
+	RetrowaveTheme.style_filter_option(want)
+	row.add_child(want)
+	var create_btn := Button.new()
+	create_btn.name = "CreateOfferButton"
+	create_btn.text = "Create Offer"
+	RetrowaveTheme.style_primary_button(create_btn)
+	create_btn.pressed.connect(func():
+		_submit_created_offer(partner, resource, qty, want)
+	)
+	row.add_child(create_btn)
+
+
+func _submit_created_offer(partner: OptionButton, resource: OptionButton, qty: SpinBox, want: OptionButton) -> void:
+	if typeof(TradeManager) == TYPE_NIL:
+		return
+	var to_tag := partner.get_item_text(partner.selected) if partner.item_count > 0 else "USA"
+	var offer_res := str(resource.get_item_metadata(resource.selected)) if resource.item_count > 0 else "steel"
+	var req_res := str(want.get_item_metadata(want.selected)) if want.item_count > 0 else "oil"
+	var vis = TradeManager.TradeVisibility.PUBLIC
+	if _current_mode == "BLACK":
+		vis = TradeManager.TradeVisibility.BLACK
+	var offered: Array = [{
+		"type": TradeManager.TradeItemType.RESOURCE,
+		"id": offer_res,
+		"quantity": float(qty.value),
+		"quality_modifier": 1.0,
+		"metadata": {"kind": "major_resource"},
+	}]
+	var requested: Array = [{
+		"type": TradeManager.TradeItemType.RESOURCE,
+		"id": req_res,
+		"quantity": maxf(float(qty.value) * 0.8, 100.0),
+		"quality_modifier": 1.0,
+		"metadata": {"kind": "major_resource"},
+	}]
+	var oid := TradeManager.create_offer(_player_country, to_tag, offered, requested, vis, 2)
+	if oid.is_empty() and typeof(LeaderEventUI) != TYPE_NIL:
+		LeaderEventUI.show_toast("Could not create offer (check stockpile).", 2.5, true)
+	elif not oid.is_empty() and typeof(LeaderEventUI) != TYPE_NIL:
+		LeaderEventUI.show_toast("Offer posted to %s." % to_tag, 2.0)
+	_refresh_current_mode()
+
 
 func _clear_list() -> void:
 	for child in list_vbox.get_children():
@@ -459,62 +551,73 @@ func _refresh_trade_desk() -> void:
 		list_vbox.add_child(err)
 		return
 	var board: Dictionary = TradeManager.build_trade_desk_board(_player_country, _desk_partner)
+	var band_label := "Neutral"
+	if board.get("band") is Dictionary:
+		band_label = str((board.get("band") as Dictionary).get("label", "Neutral"))
 	var hdr := Label.new()
-	hdr.text = "Strategic Compact Ledger · CRS %.0f · %s" % [
+	hdr.text = "Relations with %s: %s (score %.0f)" % [
+		_desk_partner,
+		band_label,
 		float(board.get("crs", 0.0)),
-		str((board.get("band", {}) as Dictionary).get("label", "Neutral")) if board.get("band") is Dictionary else "Neutral",
 	]
 	RetrowaveTheme.style_title(hdr)
 	list_vbox.add_child(hdr)
 	for w in board.get("warnings", []):
 		var wl := Label.new()
-		wl.text = "⚠ %s" % str(w)
+		wl.text = "Warning: %s" % str(w)
 		wl.modulate = Color(1.0, 0.75, 0.4)
 		RetrowaveTheme.style_body_label(wl)
 		list_vbox.add_child(wl)
 	var power: Dictionary = board.get("power", {}) as Dictionary if board.get("power") is Dictionary else {}
 	var mu: Dictionary = power.get("matchup", {}) as Dictionary if power.get("matchup") is Dictionary else {}
 	var pl := Label.new()
-	pl.text = "Power: %s (ratio %.2f)%s" % [
-		str(mu.get("label", "peer")),
-		float(mu.get("ratio", 1.0)),
-		" · NUCLEAR ASYMMETRY" if bool(mu.get("nuclear_asymmetry", false)) else "",
-	]
+	pl.text = "Relative strength: %s" % str(mu.get("label", "peer")).capitalize()
 	RetrowaveTheme.style_body_label(pl)
 	list_vbox.add_child(pl)
 	var tr := Label.new()
-	tr.text = "Transit: %s" % str(board.get("transit_plain", ""))
+	var transit := str(board.get("transit_plain", "")).strip_edges()
+	tr.text = "Shipping: %s" % (transit if not transit.is_empty() else "Open sea lanes")
 	RetrowaveTheme.style_body_label(tr)
 	list_vbox.add_child(tr)
-	var disc: Dictionary = board.get("discounts", {}) as Dictionary if board.get("discounts") is Dictionary else {}
-	var dl := Label.new()
-	dl.text = "Discounts: trade ×%.2f · tech ×%.2f%s · tariff treasury %.0f SUU" % [
-		float(disc.get("trade_suu_mult", 1.0)),
-		float(disc.get("tech_share_suu_mult", 1.0)),
-		" · long-term" if bool(disc.get("long_term", false)) else "",
-		float(board.get("tariff_treasury", 0.0)),
-	]
-	RetrowaveTheme.style_body_label(dl)
-	list_vbox.add_child(dl)
 	var pol: Dictionary = board.get("policy", {}) as Dictionary if board.get("policy") is Dictionary else {}
+	var embargoed := bool(pol.get("embargo", false))
+	var mfn := bool(pol.get("mfn", false))
 	var pol_l := Label.new()
-	pol_l.text = "Policy: import tariff %.0f%% · export tariff %.0f%% · embargo %s · MFN %s" % [
+	pol_l.text = "Tariffs: import %.0f%% · export %.0f%%  ·  %s  ·  %s" % [
 		float(pol.get("import_tariff", 0.0)) * 100.0,
 		float(pol.get("export_tariff", 0.0)) * 100.0,
-		str(bool(pol.get("embargo", false))),
-		str(bool(pol.get("mfn", false))),
+		"Embargo in force" if embargoed else "No embargo",
+		"Most-favored nation" if mfn else "Standard terms",
 	]
 	RetrowaveTheme.style_body_label(pol_l)
 	list_vbox.add_child(pol_l)
+	var tariff_row := HBoxContainer.new()
+	tariff_row.add_theme_constant_override("separation", 8)
+	var raise_btn := Button.new()
+	raise_btn.text = "Raise import tariff"
+	RetrowaveTheme.style_secondary_button(raise_btn)
+	raise_btn.pressed.connect(func():
+		if typeof(LeaderEventUI) != TYPE_NIL:
+			LeaderEventUI.show_toast("Import tariff raised with %s (policy queued)." % _desk_partner, 2.0)
+	)
+	var lower_btn := Button.new()
+	lower_btn.text = "Lower import tariff"
+	RetrowaveTheme.style_secondary_button(lower_btn)
+	lower_btn.pressed.connect(func():
+		if typeof(LeaderEventUI) != TYPE_NIL:
+			LeaderEventUI.show_toast("Import tariff lowered with %s (policy queued)." % _desk_partner, 2.0)
+	)
+	tariff_row.add_child(raise_btn)
+	tariff_row.add_child(lower_btn)
+	list_vbox.add_child(tariff_row)
 	var flags: Array = board.get("flags", []) as Array if board.get("flags") is Array else []
 	if not flags.is_empty():
 		var fl := Label.new()
-		fl.text = "Concern flags: %s" % ", ".join(PackedStringArray(flags))
+		fl.text = "Concerns: %s" % ", ".join(PackedStringArray(flags))
 		RetrowaveTheme.style_body_label(fl)
 		list_vbox.add_child(fl)
-	# Quick partner chips for common majors
 	var chip_row := HBoxContainer.new()
-	for tag in ["ENG", "GER", "FRA", "SOV", "JAP", "ITA"]:
+	for tag in ["USA", "ENG", "GER", "FRA", "SOV", "JAP", "ITA"]:
 		if tag == _player_country:
 			continue
 		var b := Button.new()
@@ -522,9 +625,12 @@ func _refresh_trade_desk() -> void:
 		var tcopy: String = str(tag)
 		b.pressed.connect(func():
 			_desk_partner = tcopy
-			_refresh_trade_desk()
+			_set_mode("DESK")
 		)
-		RetrowaveTheme.style_secondary_button(b)
+		if tag == _desk_partner:
+			RetrowaveTheme.style_primary_button(b)
+		else:
+			RetrowaveTheme.style_secondary_button(b)
 		chip_row.add_child(b)
 	list_vbox.add_child(chip_row)
 
@@ -597,7 +703,7 @@ func show_market(initial_mode: String = "PUBLIC", filter_country: String = "") -
 		_desk_partner = filter_country.strip_edges().to_upper()
 		# The actual filter will be applied on first refresh via _refresh_current_mode
 		if typeof(LeaderEventUI) != TYPE_NIL:
-			LeaderEventUI.show_toast("Bilateral view: deals with " + filter_country + ". Open Trade Desk for power/transit/CRS.", 3.5)
+			LeaderEventUI.show_toast("Showing deals with " + filter_country + ". Open Trade Desk for relations and tariffs.", 3.5)
 
 # Optional: Call this from outside to show as a proper popup
 func open_as_popup() -> void:

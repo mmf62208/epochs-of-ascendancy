@@ -74,7 +74,7 @@ static func _format_effect_label(effect: String, magnitude: float) -> String:
 		"stability_damage":
 			return "~%.0f stability pressure on target" % magnitude
 		"research_progress":
-			return "~%.0f research progress stolen" % magnitude
+			return "+%d%% research speed" % int(round(magnitude * 100.0)) if magnitude <= 2.0 else "~%.0f research progress stolen" % magnitude
 		"long_term_tech_intel":
 			return "Long-term technology intel source"
 		"production_boost":
@@ -106,6 +106,8 @@ static func _format_effect_label(effect: String, magnitude: float) -> String:
 		"term_modifier":
 			return "Direct term influence applied (%.0f weight toward favorable outcome)" % magnitude
 		_:
+			if magnitude > 0.0 and magnitude <= 2.0:
+				return "%s +%d%%" % [effect.replace("_", " "), int(round(magnitude * 100.0))]
 			if magnitude > 0.0:
-				return "%s (%.2f)" % [effect.replace("_", " "), magnitude]
+				return "%s (%.0f)" % [effect.replace("_", " "), magnitude]
 			return effect.replace("_", " ").capitalize()

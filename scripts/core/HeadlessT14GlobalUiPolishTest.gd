@@ -158,8 +158,8 @@ func _test_source_needles() -> void:
 	else:
 		_pass("map hover tooltips cap lines and never enable a scrollbar")
 	var lead := _read("res://scripts/ui/LeaderAssignmentScreen.gd")
-	if "NO_NAVAL_FLEETS_HINT" not in lead or "(No naval fleets available)" not in lead:
-		_fail("Leaders panel missing (No naval fleets available) hint")
+	if "NO_NAVAL_FLEETS_HINT" not in lead or "No unassigned fleets/naval formations" not in lead:
+		_fail("Leaders panel missing No unassigned fleets/naval formations hint")
 	elif '"text": "Type", "width": 110' not in lead:
 		_fail("Available Leaders Type column was not widened")
 	elif "GenerateCadetButton" not in lead or "generate_btn.clip_text = false" not in lead:
@@ -789,8 +789,8 @@ func _test_leaders_panel() -> void:
 	await _flush()
 	var hint := _leaders.find_child("NoFleetsHint", true, false) as Label
 	var blob := _node_text(_leaders.find_child("FormationsContent", true, false))
-	if (hint != null and "(No naval fleets available)" in hint.text) or "(No naval fleets available)" in blob:
-		_pass("Admiral with 0 fleets shows (No naval fleets available)")
+	if (hint != null and "No unassigned fleets/naval formations" in hint.text) or "No unassigned fleets/naval formations" in blob:
+		_pass("Admiral with 0 fleets shows No unassigned fleets/naval formations")
 	elif "No unassigned naval fleets." in blob:
 		_pass("Admiral selected with existing fleets (unassigned-empty copy)")
 	else:
@@ -807,7 +807,7 @@ func _assert_cadet_button_unclipped() -> void:
 	if btn.clip_text:
 		_fail("Generate Cadet still clip_text=true")
 		return
-	if not ("Prestige" in btn.text):
+	if not ("Ascendancy" in btn.text):
 		_fail("Generate Cadet label truncated ('%s')" % btn.text)
 		return
 	var need: float = 180.0

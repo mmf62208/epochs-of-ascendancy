@@ -25,7 +25,7 @@
       {
         "type": "modifier",
         "stat": "reconnaissance",
-        "value": 0.05
+        "value": 0.1
       },
       {
         "type": "doctrine_key",
@@ -112,7 +112,7 @@
       {
         "type": "modifier",
         "stat": "planning_speed",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "division_capability",
@@ -154,7 +154,7 @@
       {
         "type": "modifier",
         "stat": "naval_firepower",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "equipment_module",

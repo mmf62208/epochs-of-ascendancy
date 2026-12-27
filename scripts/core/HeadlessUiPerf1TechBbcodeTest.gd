@@ -105,10 +105,13 @@ func _test_footer_uses_strip() -> void:
 	if src.find("footer_label.text = footer") < 0:
 		_fail("footer_label.text assignment missing")
 		return
-	if src.find("footer += \" · \" + _strip_bbcode_tags(current_data.map_legend_bbcode)") < 0:
-		_fail("footer appends raw map_legend_bbcode")
+	if src.find("footer += \" · \" + _strip_bbcode_tags(current_data.map_legend_bbcode)") >= 0:
+		_fail("footer still appends stray Unlocks: refinery legend")
+		return
+	if "Unlocks: refinery" in src:
+		_fail("hardcoded Unlocks: refinery still in TechnologyScreen")
 		return
 	if ctx.find("[color=#6ec8ff]%s[/color]") < 0:
 		_fail("legend source lost the refinery color wrap")
 		return
-	_pass("footer strips legend; source still wraps the unlock name")
+	_pass("footer omits stray Unlocks: refinery; legend wrap remains for map tooltips")

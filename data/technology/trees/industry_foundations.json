@@ -181,12 +181,12 @@
       {
         "type": "modifier",
         "stat": "reconnaissance",
-        "value": 0.05
+        "value": 0.1
       }
     ],
     "ui": {
       "icon": "res://assets/graphics/icons/space_race/steampunk_rocket.png",
-      "short_effect": "Unlocks early rockets, +5% recon",
+      "short_effect": "Unlocks early rockets, +10% recon",
       "flavor": "Ballistic missiles open the door to space and long range strikes. Alt-history steampunk variants possible."
     }
   },
@@ -367,7 +367,7 @@
       {
         "type": "modifier",
         "stat": "reconnaissance",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -485,11 +485,11 @@
       {
         "type": "modifier",
         "stat": "combat_width",
-        "value": -0.05
+        "value": -0.1
       }
     ],
     "ui": {
-      "short_effect": "Unlock mech units, -5% combat width",
+      "short_effect": "Unlock mech units, -10% combat width",
       "flavor": "Bipedal or quad mechs for alt-history warfare. Dieselpunk and Expanse inspired designs."
     }
   },
@@ -703,7 +703,7 @@
       {
         "type": "modifier",
         "stat": "air_ground_attack",
-        "value": 0.05
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -746,7 +746,7 @@
       {
         "type": "modifier",
         "stat": "reconnaissance",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -759,7 +759,7 @@
     ],
     "ui": {
       "icon": "res://assets/graphics/icons/space_race/space_station.png",
-      "short_effect": "Permanent orbital presence, +8% recon, lab building",
+      "short_effect": "Permanent orbital presence, +10% recon, lab building",
       "flavor": "Skylab / Salyut style station. Public prestige or secret military platform choice."
     },
     "agent": {
@@ -831,7 +831,7 @@
       {
         "type": "modifier",
         "stat": "reconnaissance",
-        "value": 0.07
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -839,7 +839,7 @@
       }
     ],
     "ui": {
-      "short_effect": "Uncrewed Mars missions, +7% recon from deep space intel",
+      "short_effect": "Uncrewed Mars missions, +10% recon from deep space intel",
       "flavor": "Mariner/Viking style probes. Public science or secret military observation variants."
     }
   },
@@ -1169,7 +1169,7 @@
       {
         "type": "modifier",
         "stat": "jet_engine_efficiency",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1207,7 +1207,7 @@
       {
         "type": "modifier",
         "stat": "fuel_efficiency",
-        "value": 0.07
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1247,7 +1247,7 @@
       {
         "type": "modifier",
         "stat": "naval_speed",
-        "value": 0.04
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1255,7 +1255,7 @@
       }
     ],
     "ui": {
-      "short_effect": "+4% naval speed early; coal-powered. Base for turbines.",
+      "short_effect": "+10% naval speed early; coal-powered. Base for turbines.",
       "flavor": "Reciprocating steam for early industrial/ship power. Cheap with local coal.",
       "icon": "res://assets/graphics/icons/engines/synth_fuel_plant.png"
     }
@@ -1285,7 +1285,7 @@
       {
         "type": "modifier",
         "stat": "land_speed",
-        "value": 0.05
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1323,7 +1323,7 @@
       {
         "type": "modifier",
         "stat": "fuel_efficiency",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1331,7 +1331,7 @@
       }
     ],
     "ui": {
-      "short_effect": "+8% fuel efficiency, sub range. Miniaturization path to tanks.",
+      "short_effect": "+10% fuel efficiency, sub range. Miniaturization path to tanks.",
       "flavor": "Efficient diesel for subs and heavy logistics. Cross to land easier.",
       "icon": "res://assets/graphics/icons/engines/diesel_engine.png"
     }
@@ -1361,7 +1361,7 @@
       {
         "type": "modifier",
         "stat": "land_speed",
-        "value": 0.06
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1399,7 +1399,7 @@
       {
         "type": "modifier",
         "stat": "fuel_efficiency",
-        "value": 0.05
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1620,7 +1620,7 @@
       {
         "type": "modifier",
         "stat": "intel_civilian",
-        "value": 0.05
+        "value": 0.1
       },
       {
         "type": "rule_flag",
@@ -1664,7 +1664,7 @@
       {
         "type": "modifier",
         "stat": "civilian_morale",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "rule_flag",

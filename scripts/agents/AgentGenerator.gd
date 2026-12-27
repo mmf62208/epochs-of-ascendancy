@@ -60,6 +60,7 @@ static func generate_agent(
 	country_tag: String,
 	year: int = 1936,
 	used_names: PackedStringArray = PackedStringArray(),
+	used_portraits: PackedStringArray = PackedStringArray(),
 ) -> Agent:
 	var agent := Agent.new()
 	var tag := country_tag.strip_edges().to_upper()
@@ -99,14 +100,22 @@ static func generate_agent(
 	agent.status = "available"
 	agent.current_mission_id = ""
 	agent.mission_progress = 0.0
-	agent.portrait_path = _portrait_for(tag, female)
-	if agent.portrait_path.is_empty() or not ResourceLoader.exists(agent.portrait_path):
+	agent.portrait_path = _portrait_for(tag, female, used_portraits)
+	if agent.portrait_path.is_empty():
 		agent.portrait_path = FEMALE_PORTRAIT if female else MALE_PORTRAIT
 
 	return agent
 
 
-static func _portrait_for(country_tag: String, female: bool) -> String:
+static func _portrait_for(
+	country_tag: String,
+	female: bool,
+	used_portraits: PackedStringArray = PackedStringArray(),
+) -> String:
+	var gender := "female" if female else "male"
+	var picked := AgentPortraitCatalog.pick_portrait(country_tag, gender, used_portraits)
+	if not picked.is_empty():
+		return picked
 	if female:
 		return FEMALE_PORTRAIT
 	var tag := country_tag.strip_edges().to_upper()

@@ -85,7 +85,7 @@ var _bilateral_filter: String = "ALL"  # ALL, SENT, RECEIVED
 func _ready() -> void:
 	set_meta("eoa_open_seq", Time.get_ticks_msec())
 	_ensure_drag_title_bar()
-	panel_resizable = false
+	panel_resizable = true
 	super._ready()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -121,6 +121,12 @@ func _ready() -> void:
 		if RelationsManager.has_signal("alliance_proposed") and not RelationsManager.alliance_proposed.is_connected(_on_alliance_proposed):
 			RelationsManager.alliance_proposed.connect(_on_alliance_proposed)
 
+	RetrowaveTheme.style_primary_button(refresh_btn)
+	RetrowaveTheme.style_primary_button(trade_btn)
+	RetrowaveTheme.style_secondary_button(close_btn)
+	refresh_btn.text = "Refresh"
+	trade_btn.text = "View Deals in Trade Market"
+	close_btn.text = "Close"
 	refresh_btn.pressed.connect(_refresh_view)
 	trade_btn.pressed.connect(_open_trade_market_filtered)
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_signal("game_day_advanced"):
@@ -1231,7 +1237,8 @@ func _refresh_view() -> void:
 			lower_scroll.custom_minimum_size.y = 0
 		var empty := Label.new()
 		empty.name = "EmptyOffers"
-		empty.text = "No active trade or alliance offers with %s" % UiLabels.nation(_selected_country)
+		empty.name = "EmptyTradeDeals"
+		empty.text = "No active trade deals with %s" % UiLabels.nation(_selected_country)
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		empty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		RetrowaveTheme.style_body_label(empty)
@@ -1802,9 +1809,14 @@ func _relations_overview_lines() -> PackedStringArray:
 		if RelationsManager.has_method("get_band"):
 			var info: Dictionary = RelationsManager.get_band(player, other)
 			band = str(info.get("label", info.get("id", band)))
-		lines.append("Relations: %s · CRS %.0f" % [band, crs])
+		lines.append("Relations score: %s (%.0f)" % [band, crs])
+		lines.append("Diplomatic Stance / Treaties: %s" % ("Allied" if allied else ("Guarantee" if guaranteed else "None")))
 	else:
-		lines.append("Relations: —")
+		lines.append("Relations score: —")
+		lines.append("Diplomatic Stance / Treaties: none")
+	lines.append("Ideology: %s" % _nation_ideology_label(other))
+	var threat := _relative_strength_label(player, other)
+	lines.append("Threat / Relative Strength: %s" % threat)
 	if typeof(WarStateDomain) != TYPE_NIL:
 		if bool(WarStateDomain.player_justify_is_ready_for(other)):
 			var left := 60
@@ -1821,6 +1833,25 @@ func _relations_overview_lines() -> PackedStringArray:
 	else:
 		lines.append("War Goal: none")
 	return lines
+
+
+func _nation_ideology_label(tag: String) -> String:
+	var known := {
+		"USA": "Democratic", "ENG": "Democratic", "FRA": "Democratic",
+		"GER": "Fascist", "ITA": "Fascist", "JAP": "Fascist",
+		"SOV": "Communist", "CHI": "Authoritarian",
+	}
+	return str(known.get(tag.strip_edges().to_upper(), "Unaligned"))
+
+
+func _relative_strength_label(player: String, other: String) -> String:
+	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("get_power_matchup_report"):
+		var report: Dictionary = RelationsManager.get_power_matchup_report(player, other)
+		var mu: Dictionary = report.get("matchup", {}) as Dictionary if report.get("matchup") is Dictionary else {}
+		var label := str(mu.get("label", "")).strip_edges()
+		if not label.is_empty():
+			return label.capitalize()
+	return "Peer"
 
 
 func _build_armistice_block(host: VBoxContainer) -> void:
@@ -1970,11 +2001,12 @@ func _compute_below_top_bar_rect() -> Rect2i:
 		if vp_size.x >= 320 and vp_size.y >= 240:
 			host_size = vp_size
 	var max_w := maxi(320, host_size.x - 176)
-	var max_h := maxi(240, host_size.y - TOP_BAR_CLEARANCE - 156)
+	var notice_reserve := 240
+	var max_h := maxi(240, host_size.y - TOP_BAR_CLEARANCE - notice_reserve)
 	var w := mini(1040, max_w)
-	var h := mini(720, max_h)
+	var h := mini(640, max_h)
 	var x := maxi(8, int((host_size.x - w) / 2))
 	var y := maxi(TOP_BAR_CLEARANCE, int((host_size.y - h) / 2))
-	if y + h > host_size.y - 8:
-		y = maxi(TOP_BAR_CLEARANCE, host_size.y - h - 8)
+	if y + h > host_size.y - notice_reserve:
+		y = maxi(TOP_BAR_CLEARANCE, host_size.y - h - notice_reserve)
 	return Rect2i(Vector2i(x, y), Vector2i(w, h))

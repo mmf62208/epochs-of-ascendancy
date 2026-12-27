@@ -1,0 +1,243 @@
+{
+  "smokeless_powder_1884": {
+    "id": "smokeless_powder_1884",
+    "name": "Smokeless Powder",
+    "domain": "industry",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 0,
+    "row": 1,
+    "tier": 0,
+    "era_min": 1884,
+    "era_max": 1930,
+    "epoch": "pre_war",
+    "prerequisites": [],
+    "research": {
+      "base_cost_days": 40,
+      "category": "industry",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "production_category",
+        "category": "infantry",
+        "min_factory_type": "any"
+      }
+    ],
+    "ui": {
+      "short_effect": "Standardizes modern infantry ammunition production",
+      "flavor": "Cordite and nitrocellulose replace black powder."
+    }
+  },
+  "basic_machine_tools": {
+    "id": "basic_machine_tools",
+    "name": "Basic Machine Tools",
+    "domain": "industry",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 0,
+    "row": 2,
+    "tier": 0,
+    "era_min": 1890,
+    "era_max": 1935,
+    "epoch": "pre_war",
+    "prerequisites": [],
+    "research": {
+      "base_cost_days": 50,
+      "category": "industry",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "modifier",
+        "stat": "factory_output",
+        "value": 0.1
+      }
+    ],
+    "ui": {
+      "short_effect": "+10% Factory Output",
+      "flavor": "Lathes and milling machines make interchangeable parts possible."
+    }
+  },
+  "assembly_line_production_1913": {
+    "id": "assembly_line_production_1913",
+    "name": "Assembly Line Production",
+    "domain": "industry",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 1,
+    "row": 2,
+    "tier": 1,
+    "era_min": 1913,
+    "era_max": 1945,
+    "epoch": "pre_war",
+    "prerequisites": [
+      "basic_machine_tools"
+    ],
+    "research": {
+      "base_cost_days": 70,
+      "category": "industry",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "modifier",
+        "stat": "production_speed",
+        "value": 0.1
+      }
+    ],
+    "ui": {
+      "short_effect": "+10% Production Speed",
+      "flavor": "Moving assembly lines cut unit hours."
+    }
+  },
+  "early_radio_telegraphy_1895": {
+    "id": "early_radio_telegraphy_1895",
+    "name": "Early Radio Telegraphy",
+    "domain": "support",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 0,
+    "row": 3,
+    "tier": 0,
+    "era_min": 1895,
+    "era_max": 1935,
+    "epoch": "pre_war",
+    "prerequisites": [],
+    "research": {
+      "base_cost_days": 45,
+      "category": "electronics",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "rule_flag",
+        "flag": "wireless_telegraphy"
+      }
+    ],
+    "ui": {
+      "short_effect": "Enables wireless telegraphy for fleets and armies",
+      "flavor": "Spark-gap sets carry Morse beyond the horizon."
+    }
+  },
+  "dreadnought_revolution_1906": {
+    "id": "dreadnought_revolution_1906",
+    "name": "Dreadnought Revolution",
+    "domain": "naval_equipment",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 0,
+    "row": 4,
+    "tier": 0,
+    "era_min": 1906,
+    "era_max": 1936,
+    "epoch": "pre_war",
+    "prerequisites": [],
+    "research": {
+      "base_cost_days": 80,
+      "category": "naval",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "production_category",
+        "category": "capital_ship",
+        "min_factory_type": "dockyard"
+      }
+    ],
+    "ui": {
+      "short_effect": "All-big-gun capital ships enter the design pool",
+      "flavor": "HMS Dreadnought resets the naval race overnight."
+    }
+  },
+  "military_aviation_industry_1911": {
+    "id": "military_aviation_industry_1911",
+    "name": "Military Aviation Industry",
+    "domain": "air_equipment",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 0,
+    "row": 5,
+    "tier": 0,
+    "era_min": 1911,
+    "era_max": 1936,
+    "epoch": "pre_war",
+    "prerequisites": [],
+    "research": {
+      "base_cost_days": 60,
+      "category": "air",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "factory_type",
+        "factory_type": "aircraft_plant"
+      }
+    ],
+    "ui": {
+      "short_effect": "Unlocks aircraft plants and 1914–18 airframes",
+      "flavor": "National aviation works turn scouts into a service."
+    }
+  },
+  "tank_prototypes_1916": {
+    "id": "tank_prototypes_1916",
+    "name": "Tank Prototypes",
+    "domain": "land_equipment",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 0,
+    "row": 6,
+    "tier": 0,
+    "era_min": 1916,
+    "era_max": 1936,
+    "epoch": "industrial_war",
+    "prerequisites": [
+      "basic_machine_tools"
+    ],
+    "research": {
+      "base_cost_days": 70,
+      "category": "armor",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "production_category",
+        "category": "armor",
+        "min_factory_type": "any"
+      }
+    ],
+    "ui": {
+      "short_effect": "Unlocks early armored fighting vehicles",
+      "flavor": "Landships crawl out of the Somme mud."
+    }
+  },
+  "port_shipyard_i": {
+    "id": "port_shipyard_i",
+    "name": "Port Shipyards I",
+    "domain": "naval_equipment",
+    "tree_id": "historical_baseline_1890_1918",
+    "node_kind": "research",
+    "column": 0,
+    "row": 7,
+    "tier": 0,
+    "era_min": 1890,
+    "era_max": 1940,
+    "epoch": "pre_war",
+    "prerequisites": [],
+    "research": {
+      "base_cost_days": 55,
+      "category": "naval",
+      "repeatable": false
+    },
+    "unlocks": [
+      {
+        "type": "factory_type",
+        "factory_type": "dockyard"
+      }
+    ],
+    "ui": {
+      "short_effect": "Unlocks naval dockyards for destroyers and submarines",
+      "flavor": "Slipways and fitting-out basins become national infrastructure."
+    }
+  }
+}

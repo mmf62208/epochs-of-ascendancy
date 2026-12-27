@@ -316,7 +316,11 @@ func _test_unique_names_and_portraits() -> void:
 		names[agent.name] = true
 		if agent.gender == "female":
 			females += 1
-			if agent.portrait_path != FEMALE_PORTRAIT:
+			var catalog_gender := str(AgentPortraitCatalog.gender_for_path(agent.portrait_path))
+			if catalog_gender.is_empty():
+				if agent.portrait_path != FEMALE_PORTRAIT:
+					mismatched += 1
+			elif catalog_gender != "female":
 				mismatched += 1
 		i += 1
 	if mismatched > 0:

@@ -45,11 +45,14 @@ theme_override_constants/separation = 12
 
 [node name="TopSummaryBar" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2
-theme_override_constants/separation = 24
+theme_override_constants/separation = 16
+custom_minimum_size = Vector2(0, 32)
 
 [node name="TotalAgentsLabel" type="Label" parent="MarginContainer/VBoxContainer/TopSummaryBar"]
 layout_mode = 2
+custom_minimum_size = Vector2(120, 24)
 text = "Roster 0/0"
+clip_text = false
 
 [node name="AvailableAgentsLabel" type="Label" parent="MarginContainer/VBoxContainer/TopSummaryBar"]
 layout_mode = 2

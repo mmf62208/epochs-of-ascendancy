@@ -1,5 +1,18 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-forge-wave3-leaders-tech-agents-diplomacy. Leader roster, >=10% tech, 72 portraits, Diplomacy/Trade
+
+`HeadlessWave3LeadersTechAgentsDiplomacyTest` covers Forge Wave 3 at **1280×800** on the real `LeaderAssignmentScreen`, `TechnologyScreen`, `AgentAssignmentScreen`, `DiplomacyView`, and `TradeMarketView` (not mock nodes; no WorldMap geometry): (1) 1936 ITA Douhet absent, differentiated admirals (no A:6/D:6/L:6 500 XP clones, no Cautious+Bold+Aggressive), Day-1 Officer Training not `Poor (0%)`, right panel `Chief of Navy Effects:` / `Currently Assigned` / selected leader name; (2) zero `<10%` or raw-decimal tech buffs, no `Rule:` labels, 1936 baseline `Done>0`, auto-selected first visible tech matches filter, no `· Unlocks: refinery`; (3) 72 portraits from `portraits_manifest.json` load as `ImageTexture`s (0 `.import`), regional+gender matching, zero duplicate portraits, compromise 3–6 months (≤12 severe), industrial `>=10%` for 6–12 months, Intel Reports show country name + factory/resource estimates, Agents summary/cap label visible; (4) Diplomacy centered (no notice-stack overlap) with full dossier + `No active trade deals with <Nation>` + styled buttons; Trade Market one Public/Black header, wired Create Offer, plain-English Trade Desk (no `CRS 0` / `0 SUU` / `embargo false`) with USA listed. Wired on `--quick` after `headless_wave2_production_logistics`. Does not edit `scripts/map/`, soundtrack, `MainMenu.gd`, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`).
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . --resolution 1280x800 \
+  -s res://scripts/core/HeadlessWave3LeadersTechAgentsDiplomacyTest.gd
+```
+
+This VM (isolated `XDG_*` under `/tmp`): Wave3 **RESULT=PASS** 0 SCRIPT ERROR · Wave2 **RESULT=PASS** 0 SCRIPT ERROR · Wave1 **RESULT=PASS** 0 SCRIPT ERROR · `python3 -m unittest tools/map_generation/tests/test_starting_queues_1936.py` **OK** (11/11) · `tools/eoa_full_test_gates.sh --quick` **ALL PASSED (quick)** · `EOA_PERF4_SEED_ONLY=1` 3596 cold==warm md5 `20fe9063de285f19d4f9b8a105abfd31` · GER json md5 `1435ed36498cb4fb41dcca67043e124a`.
+
 ### 0-pause-esc-edge-pan. Native Pause (`ESC`) layout + camera/edge_pan_enabled checkbox
 
 `HeadlessPauseMenuEdgePanTest` covers native `MainMenu.gd` Pause (`ESC`) at **1280×800** (real `MainMenu.tscn`, no WorldMap, no `PauseMenuPolish` monkey-patch): (1) Pause opens with title `Paused`; (2) SETTINGS pane height stays well above a 40px collapse and Mute / Volume / **Edge-of-Screen Camera Pan** have positive readable rects; (3) SAVES pane and primary buttons (`Save Game`, `Help / About`, `? Tutorial`, `Resume`, `Return to Title`, `Quit`) are visible and uncrushed; (4) footer sits strictly inside `MenuPanel` with positive inner padding; (5) SETTINGS + SAVES use Wave 1 18px scrollbar grabbers; (6) toggling the checkbox updates `MapViewInput.is_edge_pan_enabled` / `camera/edge_pan_enabled`, persists to `user://camera_settings.cfg`, and reopens reflecting the saved state. Wired on `--quick` after `headless_wave1_4k_ui_polish`. Does not edit `scripts/map/`, soundtrack, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`).
