@@ -27,6 +27,14 @@ func _process(_delta: float) -> void:
 	sync_to_selected_province()
 	var tree := get_tree()
 	MapHoverModalGuard.tick(tree)
+	# Live MapRenderer.show_info_panel / Search / 0.12s readability re-show
+	# land rows AFTER the pid-change polish. Re-apply every frame while the
+	# inspector is open so sea / foreign chrome cannot leak a stale Roma line.
+	if tree == null or tree.root == null:
+		return
+	var panel := tree.root.find_child("InfoPanel", true, false) as Control
+	if panel != null and panel.visible:
+		_polish_inspector(tree, _live_selected_pid())
 
 
 func _on_node_added(n: Node) -> void:
@@ -34,10 +42,12 @@ func _on_node_added(n: Node) -> void:
 		return
 	if str(n.name) == "InfoPanel" or str(n.name) == "InfoContent" or str(n.name) == "SpecialSitesContainer":
 		call_deferred("_scan")
+		call_deferred("_repolish")
 		return
 	var parent := n.get_parent()
 	if parent != null and str(parent.name) == "InfoContent" and parent is VBoxContainer:
 		call_deferred("_reorder_content", parent as VBoxContainer)
+		call_deferred("_repolish")
 
 
 func _scan() -> void:
@@ -167,6 +177,7 @@ func _apply_province(pid: int) -> void:
 			st.call("bind_province", pid)
 		ProvinceConstructionReadability.polish_for_province(tree, pid)
 		_polish_inspector(tree, pid)
+		call_deferred("_repolish")
 	reset_info_scroll()
 
 
@@ -200,6 +211,14 @@ func _bind_selected(cons: Node) -> void:
 	_bound_pid = pid
 	reset_info_scroll()
 	_polish_inspector(tree, pid)
+	call_deferred("_repolish")
+
+
+func _repolish() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	_polish_inspector(tree, _live_selected_pid())
 
 
 func _polish_inspector(tree: SceneTree, pid: int) -> void:
@@ -208,9 +227,7 @@ func _polish_inspector(tree: SceneTree, pid: int) -> void:
 	var panel := tree.root.find_child("InfoPanel", true, false) as Control
 	if panel == null:
 		return
-	var province: Object = null
-	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province") and pid > 0:
-		province = MapManager.get_province(pid)
+	var province: Object = ProvinceInspectorPolish.resolve_province(tree, pid)
 	var player := ""
 	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_player_country_tag"):
 		player = str(LeaderManager.get_player_country_tag())

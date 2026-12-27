@@ -13,10 +13,15 @@ const LAND_HIDE_ON_SEA: PackedStringArray = [
 	"LabelCore",
 	"LabelCombat",
 	"LabelNationalHeader",
+	"RichTextModifiers",
 	"BtnInvestInfrastructure",
 	"BtnDevelop",
+	"BtnDevelopResource",
 	"BtnOpenFight",
 	"BtnAttackProvince",
+	"BtnAssignAgent",
+	"ProgressInvest",
+	"BtnCancelInvest",
 	"LabelInvestStatus",
 	"LabelInvestModifiers",
 ]
@@ -51,6 +56,62 @@ static func apply(panel: Control, province: Object, player_tag: String) -> void:
 		_apply_own(panel, province)
 	_replace_hex_copy(panel)
 	_hide_open_fight_at_peace(panel, province, owned)
+
+
+## Live Search / map-click / 0.12s tick: polish whatever InfoPanel is currently
+## bound to MapRenderer.selected_province_id (falls back to MapRenderer.provinces
+## when MapManager has not yet answered). Safe to call every frame.
+static func apply_from_tree(tree: SceneTree) -> void:
+	if tree == null or tree.root == null:
+		return
+	var panel := tree.root.find_child("InfoPanel", true, false) as Control
+	if panel == null or not is_instance_valid(panel):
+		return
+	if not panel.visible:
+		return
+	var pid := _live_selected_pid(tree)
+	var province := resolve_province(tree, pid)
+	var player := ""
+	var lm := tree.root.get_node_or_null("LeaderManager")
+	if lm != null and lm.has_method("get_player_country_tag"):
+		player = str(lm.call("get_player_country_tag"))
+	apply(panel, province, player)
+
+
+static func resolve_province(tree: SceneTree, pid: int) -> Object:
+	if pid <= 0:
+		return null
+	var mm := _map_manager()
+	if mm != null and mm.has_method("get_province"):
+		var from_mm: Variant = mm.call("get_province", pid)
+		if from_mm is Object and from_mm != null:
+			return from_mm as Object
+	if tree == null or tree.root == null:
+		return null
+	var mr := _map_renderer(tree)
+	if mr != null and "provinces" in mr:
+		var bag: Variant = mr.get("provinces")
+		if bag is Dictionary and (bag as Dictionary).has(pid):
+			var hit: Variant = (bag as Dictionary)[pid]
+			if hit is Object:
+				return hit as Object
+	return null
+
+
+static func _live_selected_pid(tree: SceneTree) -> int:
+	var mr := _map_renderer(tree)
+	if mr != null and "selected_province_id" in mr:
+		return int(mr.get("selected_province_id"))
+	return -1
+
+
+static func _map_renderer(tree: SceneTree) -> Node:
+	if tree == null:
+		return null
+	var mr: Node = tree.get_first_node_in_group("map_renderer")
+	if mr == null and tree.root != null:
+		mr = tree.root.find_child("MapRenderer", true, false)
+	return mr
 
 
 static func is_sea_province(province: Object) -> bool:
@@ -99,12 +160,13 @@ static func sea_inspector_text(province: Object) -> String:
 
 
 static func _apply_sea(panel: Control, province: Object) -> void:
+	_clear_stale_status(panel)
 	for nm in LAND_HIDE_ON_SEA:
 		_remember_and_hide_named(panel, nm)
 	_remember_and_hide_named(panel, "ProvinceConstruction")
 	_remember_and_hide_named(panel, "SpecialSitesContainer")
 	_remember_and_hide_named(panel, "LabelSpecialSitesHeader")
-	_remember_and_hide_named(panel, "LabelInvestStatus")
+	_remember_and_hide_named(panel, "HudMountAvailableConstructions")
 	_hide_matching_copy(panel, func(text: String) -> bool: return _is_sea_land_chrome(text))
 	var sea := panel.find_child(SEA_INSPECTOR, true, false) as Control
 	if sea != null:
@@ -114,15 +176,21 @@ static func _apply_sea(panel: Control, province: Object) -> void:
 			body.text = sea_inspector_text(province)
 	_remember_and_hide_named(panel, "BtnOpenFight")
 	_remember_and_hide_named(panel, "BtnAttackProvince")
+	_remember_and_hide_named(panel, "BtnAssignAgent")
 
 
 static func _apply_foreign(panel: Control) -> void:
+	_clear_stale_status(panel)
 	_remember_and_hide_named(panel, "BtnOpenFight")
 	_remember_and_hide_named(panel, "BtnAttackProvince")
 	_remember_and_hide_named(panel, "BtnInvestInfrastructure")
+	_remember_and_hide_named(panel, "ProgressInvest")
+	_remember_and_hide_named(panel, "BtnCancelInvest")
 	_remember_and_hide_named(panel, "LabelInvestStatus")
+	_remember_and_hide_named(panel, "LabelInvestModifiers")
 	_remember_and_hide_named(panel, "SpecialSitesContainer")
 	_remember_and_hide_named(panel, "LabelSpecialSitesHeader")
+	_remember_and_hide_named(panel, "HudMountAvailableConstructions")
 	var cons := panel.find_child("ProvinceConstruction", true, false)
 	if cons != null:
 		_strip_not_your_province_spam(cons)
@@ -193,11 +261,16 @@ static func _restore_land_labels(panel: Control) -> void:
 		"LabelNationalHeader",
 		"BtnInvestInfrastructure",
 		"BtnDevelop",
+		"BtnDevelopResource",
+		"BtnAssignAgent",
+		"ProgressInvest",
+		"BtnCancelInvest",
 		"LabelInvestStatus",
 		"LabelInvestModifiers",
 		"ProvinceConstruction",
 		"SpecialSitesContainer",
 		"LabelSpecialSitesHeader",
+		"HudMountAvailableConstructions",
 	]:
 		var n := panel.find_child(nm, true, false) as CanvasItem
 		if n != null:
@@ -398,6 +471,35 @@ static func _plain_text(n: Node) -> String:
 	return ""
 
 
+static func _clear_stale_status(panel: Control) -> void:
+	if panel == null:
+		return
+	var status := panel.find_child("LabelInvestStatus", true, false) as Label
+	if status != null:
+		var low := str(status.text).strip_edges().to_lower()
+		if "exceeds development" in low or "not your province" in low:
+			status.text = ""
+			status.tooltip_text = ""
+		_remember_and_hide(status)
+	var btn := panel.find_child("BtnInvestInfrastructure", true, false) as Button
+	if btn != null:
+		var tip := str(btn.tooltip_text).strip_edges().to_lower()
+		if "exceeds development" in tip or "not your province" in tip:
+			btn.tooltip_text = ""
+		_remember_and_hide(btn)
+	# Any leftover Roma "Infrastructure exceeds development" line, wherever it sits.
+	var nodes: Array[Node] = []
+	_collect_text_nodes(panel, nodes)
+	for n in nodes:
+		if not (n is CanvasItem):
+			continue
+		var low2 := _plain_text(n).strip_edges().to_lower()
+		if "exceeds development" in low2 or "not your province" in low2:
+			if n is Label:
+				(n as Label).text = ""
+			_remember_and_hide(n as CanvasItem)
+
+
 static func _is_sea_land_chrome(text: String) -> bool:
 	var t := text.strip_edges()
 	if t.is_empty():
@@ -405,19 +507,27 @@ static func _is_sea_land_chrome(text: String) -> bool:
 	var low := t.to_lower()
 	if "assign agent" in low:
 		return false
+	if "sea zone" in low:
+		return false
+	if t.begins_with("Development:") or t.begins_with("Factories:") or t.begins_with("Population:"):
+		return true
+	if t.begins_with("Combat:") or "combat: width" in low:
+		return true
+	if t.begins_with("Special:") or "special sites" in low or "no special sites" in low:
+		return true
 	if "need" in low and "mandate" in low:
 		return true
-	if "special sites" in low or "no special sites" in low:
+	if "sabotage" in low or "repair winning" in low or "engineers" in low:
 		return true
-	if "sabotage" in low:
+	if t.begins_with("Infrastructure ·") or "infrastructure · lv" in low:
 		return true
-	if "repair winning" in low:
+	if "not your province" in low or "exceeds development" in low:
 		return true
-	if "engineers" in low:
+	if "available constructions" in low:
 		return true
-	if t.begins_with("Infrastructure ·") or t.begins_with("Infrastructure ·"):
+	if "select a land province" in low:
 		return true
-	if "not your province" in low:
+	if "open fight" in low:
 		return true
 	return false
 
@@ -436,6 +546,12 @@ static func _is_foreign_invest_chrome(text: String) -> bool:
 	if t.begins_with("Infrastructure ·") or "infrastructure · lv" in low:
 		return true
 	if "special sites" in low or "no special sites" in low:
+		return true
+	if "sabotage" in low or "repair winning" in low or "engineers" in low:
+		return true
+	if "exceeds development" in low:
+		return true
+	if "open fight" in low:
 		return true
 	return false
 

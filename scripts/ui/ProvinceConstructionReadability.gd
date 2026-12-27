@@ -39,6 +39,9 @@ static func polish_in_tree(tree: SceneTree) -> void:
 	_polish_invest_unaffordable(tree.root)
 	_polish_disabled_action_buttons(tree.root)
 	_bind_info_scroll_hide(tree.root)
+	# Live 0.12s tick used to re-show Roma's "Infrastructure exceeds development"
+	# on Tyrrhenian Sea / Hildesheim. Inspector polish must win this race.
+	ProvinceInspectorPolish.apply_from_tree(tree)
 
 
 static func polish_for_province(tree: SceneTree, province_id: int) -> void:
@@ -70,6 +73,34 @@ static func _autoload_node(node_name: String) -> Node:
 	if loop == null or loop.root == null:
 		return null
 	return loop.root.get_node_or_null(node_name)
+
+
+static func _invest_status_belongs_to_other_province(origin: Node) -> bool:
+	var tree: SceneTree = null
+	if origin != null:
+		tree = origin.get_tree()
+	if tree == null:
+		tree = Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return false
+	var pid := last_province_id
+	var province := ProvinceInspectorPolish.resolve_province(tree, pid)
+	if province == null:
+		var status: Label = null
+		if origin != null:
+			status = origin.find_child("LabelInvestStatus", true, false) as Label
+		if status != null:
+			var low := str(status.text).strip_edges().to_lower()
+			if "exceeds development" in low or "not your province" in low:
+				return true
+		return false
+	if ProvinceInspectorPolish.is_sea_province(province):
+		return true
+	var player := ""
+	var lm := _autoload_node("LeaderManager")
+	if lm != null and lm.has_method("get_player_country_tag"):
+		player = str(lm.call("get_player_country_tag"))
+	return not ProvinceInspectorPolish.is_player_owned(province, player)
 
 
 static func _domain_script() -> GDScript:
@@ -284,6 +315,12 @@ static func _polish_invest_unaffordable(origin: Node) -> void:
 	var btn := origin.find_child("BtnInvestInfrastructure", true, false) as Button
 	var status := origin.find_child("LabelInvestStatus", true, false) as Label
 	if btn == null:
+		return
+	if _invest_status_belongs_to_other_province(origin):
+		if status != null:
+			status.text = ""
+			status.tooltip_text = ""
+			status.visible = false
 		return
 	var tip := str(btn.tooltip_text).strip_edges()
 	if tip.is_empty() and status != null:

@@ -118,8 +118,14 @@ func refresh() -> void:
 			var fac := int(province.factories) if province != null else 0
 			if fac > 0 and str(row.get("level_text", "")) == "None":
 				row["level_text"] = str(fac)
-		if not owned and str(row.get("reason", "")) == "Not your province":
-			continue
+		if not owned:
+			# Live IDM reason is "Not your province — Infra: 4 · Dev: 2 (Dev cap)",
+			# not the exact "Not your province" string. Never render the player
+			# infrastructure invest row on foreign land.
+			if kind == "infrastructure":
+				continue
+			if "Not your province" in str(row.get("reason", "")):
+				continue
 		_rows_host.add_child(_make_row(province, row))
 
 

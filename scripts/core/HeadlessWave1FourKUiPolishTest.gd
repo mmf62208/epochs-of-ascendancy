@@ -90,6 +90,7 @@ func _run() -> void:
 	_test_unit_card()
 	_test_briefing()
 	await _test_pause_left_column()
+	await _test_live_inspector_paths()
 	await _test_title_card_1280()
 	await _test_live_hover_hide()
 
@@ -489,6 +490,8 @@ func _test_pause_left_column() -> void:
 	menu.name = "MainMenu"
 	root.add_child(menu)
 	await _flush()
+	if menu.has_method("_center_panel"):
+		menu.call("_center_panel")
 	PauseMenuPolish.apply(menu)
 	await _flush()
 	PauseMenuPolish.apply(menu)
@@ -498,42 +501,171 @@ func _test_pause_left_column() -> void:
 		_fail("pause: expected Paused title, got '%s'" % (title.text if title != null else "missing"))
 		menu.queue_free()
 		return
-	var game_scroll := menu.find_child("GameActionsScroll", true, false) as Control
-	var settings := menu.find_child("SettingsScroll", true, false) as Control
+	var panel := menu.find_child("MenuPanel", true, false) as Control
+	var game_scroll := menu.find_child("GameActionsScroll", true, false) as ScrollContainer
+	var settings := menu.find_child("SettingsScroll", true, false) as ScrollContainer
 	if settings == null:
 		settings = menu.find_child("AudioSettings", true, false) as Control
-	if game_scroll == null or settings == null:
-		_fail("pause: GAME/SETTINGS containers missing")
+	var saves := menu.find_child("SavesScroll", true, false) as ScrollContainer
+	if game_scroll == null or settings == null or panel == null:
+		_fail("pause: GAME/SETTINGS/MenuPanel missing")
 		menu.queue_free()
 		return
-	var game_rect := game_scroll.get_global_rect()
-	var set_rect := settings.get_global_rect()
-	if game_rect.size.x < 8.0 or game_rect.size.y < 8.0 or set_rect.size.x < 8.0 or set_rect.size.y < 8.0:
-		_fail("pause: GAME/SETTINGS collapsed game=%s settings=%s" % [game_rect, set_rect])
+	if not panel.clip_contents:
+		_fail("pause: MenuPanel.clip_contents is false (SETTINGS/SAVES will spill)")
 		menu.queue_free()
 		return
-	if _rects_overlap(game_rect, set_rect):
-		_fail("pause: GAME overlaps SETTINGS game=%s settings=%s" % [game_rect, set_rect])
+	if not game_scroll.clip_contents:
+		_fail("pause: GameActionsScroll.clip_contents is false")
 		menu.queue_free()
 		return
-	var save_as: Control = null
+	if settings is ScrollContainer and not (settings as ScrollContainer).clip_contents:
+		_fail("pause: SettingsScroll.clip_contents is false")
+		menu.queue_free()
+		return
+	if saves != null and not saves.clip_contents:
+		_fail("pause: SavesScroll.clip_contents is false")
+		menu.queue_free()
+		return
+	var session := menu.find_child("SessionPin", true, false) as Control
+	var ret: Control = null
 	for b in menu.find_children("*", "Button", true, false):
-		if b is Button and "Save As" in (b as Button).text:
-			save_as = b as Control
+		if b is Button and (b as Button).text.strip_edges() == "Return to Title":
+			ret = b as Control
 			break
-	var mute := menu.find_child("MuteAudio", true, false) as Control
-	if save_as != null and mute != null and _rects_overlap(_clipped_global_rect(save_as), _clipped_global_rect(mute)):
-		_fail(
-			"pause: Save As overlaps Mute save=%s mute=%s"
-			% [_clipped_global_rect(save_as), _clipped_global_rect(mute)]
-		)
+	if session != null and game_scroll.is_ancestor_of(session):
+		_fail("pause: SessionPin was pulled into GameActionsScroll (first Return click would be a drag)")
 		menu.queue_free()
 		return
-	_pass("pause GAME and SETTINGS have zero bounding-box overlap")
+	if ret != null and game_scroll.is_ancestor_of(ret):
+		_fail("pause: Return to Title is inside GameActionsScroll")
+		menu.queue_free()
+		return
+	var game_btns: Array[Control] = _pause_game_buttons(menu)
+	if game_btns.size() < 6:
+		_fail("pause: expected GAME buttons, found %d" % game_btns.size())
+		menu.queue_free()
+		return
+	for i in range(game_btns.size()):
+		for j in range(i + 1, game_btns.size()):
+			var a := _clipped_global_rect(game_btns[i])
+			var b := _clipped_global_rect(game_btns[j])
+			if a.size.x < 2.0 or a.size.y < 2.0 or b.size.x < 2.0 or b.size.y < 2.0:
+				continue
+			if _rects_overlap(a, b):
+				_fail(
+					"pause: GAME buttons overlap '%s' vs '%s' a=%s b=%s"
+					% [_pause_btn_label(game_btns[i]), _pause_btn_label(game_btns[j]), a, b]
+				)
+				menu.queue_free()
+				return
+	var modal := panel.get_global_rect()
+	for sc in [game_scroll, settings, saves]:
+		if sc == null or not (sc is Control):
+			continue
+		var sr := (sc as Control).get_global_rect()
+		if sr.end.y > modal.end.y + 1.5:
+			_fail(
+				"pause: %s spills below MenuPanel frame scroll_end=%s modal_end=%s"
+				% [sc.name, sr.end, modal.end]
+			)
+			menu.queue_free()
+			return
+	_pass("pause GAME buttons have zero pairwise overlap; SETTINGS/SAVES stay inside MenuPanel")
 	if menu.has_method("_force_close"):
 		menu.call("_force_close")
 	else:
 		menu.queue_free()
+	await _flush()
+
+
+func _test_live_inspector_paths() -> void:
+	## Replays the live Search / show_info_panel / HudMount / 0.12s readability
+	## order that Play 1280×800 actually runs (not polish-once on a fixture).
+	var lm := root.get_node_or_null("LeaderManager")
+	if lm != null and lm.has_method("set_player_country_tag"):
+		lm.call("set_player_country_tag", "ITA")
+	var mr := _DummyMapRenderer.new()
+	mr.name = "MapRenderer"
+	mr.add_to_group("map_renderer")
+	root.add_child(mr)
+	var mount_script: GDScript = load("res://scripts/ui/ProvinceHudMount.gd") as GDScript
+	var mount: Node = mount_script.new()
+	mount.name = "ProvinceHudMount"
+	root.add_child(mount)
+	var panel := _make_live_inspector_fixture()
+	root.add_child(panel)
+	await _flush()
+
+	var roma := _dummy_land(710963, "Roma", "ITA", 5)
+	var sea := _dummy_sea(950010, "Tyrrhenian Sea")
+	var hildesheim := _dummy_land(710401, "Hildesheim", "GER", 3)
+	var siracusa := _dummy_land(710900, "Siracusa", "ITA", 2)
+	mr.provinces[roma.id] = roma
+	mr.provinces[sea.id] = sea
+	mr.provinces[hildesheim.id] = hildesheim
+	mr.provinces[siracusa.id] = siracusa
+
+	await _simulate_search_select(mr, mount, panel, roma, true)
+	var roma_blob := _visible_blob(panel)
+	if "exceeds development" not in roma_blob.to_lower():
+		_fail("live path: Roma did not keep Infrastructure exceeds development: %s" % roma_blob)
+		_free_live_inspector(mr, mount, panel)
+		return
+
+	await _simulate_search_select(mr, mount, panel, sea, false)
+	if not _assert_sea_clean(panel, "first Search-open"):
+		_free_live_inspector(mr, mount, panel)
+		return
+	_pass("live Search-open Tyrrhenian Sea is sea-only on first open")
+
+	await _simulate_search_select(mr, mount, panel, sea, false)
+	if not _assert_sea_clean(panel, "Search reopen"):
+		_free_live_inspector(mr, mount, panel)
+		return
+	_pass("live Search-reopen Tyrrhenian Sea does not leak Roma warning")
+
+	await _simulate_search_select(mr, mount, panel, hildesheim, false)
+	if not _assert_foreign_clean(panel, "first Search-open"):
+		_free_live_inspector(mr, mount, panel)
+		return
+	var agent := panel.find_child("BtnAssignAgent", true, false) as Button
+	if agent == null or not agent.visible:
+		_fail("live Hildesheim hid Assign Agent Here")
+		_free_live_inspector(mr, mount, panel)
+		return
+	_pass("live Search-open Hildesheim hides infra/Not-your-province/sabotage; Assign Agent stays")
+
+	await _simulate_search_select(mr, mount, panel, hildesheim, false)
+	if not _assert_foreign_clean(panel, "Search reopen"):
+		_free_live_inspector(mr, mount, panel)
+		return
+	_pass("live Hildesheim reopen does not leak Roma warning")
+
+	await _simulate_map_click(mr, mount, panel, sea)
+	if not _assert_sea_clean(panel, "map click"):
+		_free_live_inspector(mr, mount, panel)
+		return
+	_pass("live map-click Tyrrhenian Sea stays sea-only (no Special Sites / stale Roma)")
+
+	await _simulate_search_select(mr, mount, panel, siracusa, true)
+	var own_blob := _visible_blob(panel)
+	var own_low := own_blob.to_lower()
+	if "infrastructure" not in own_low:
+		_fail("live Siracusa did not restore Infrastructure: %s" % own_blob)
+		_free_live_inspector(mr, mount, panel)
+		return
+	if "sabotage" not in own_low:
+		_fail("live Siracusa did not restore Sabotage & repair: %s" % own_blob)
+		_free_live_inspector(mr, mount, panel)
+		return
+	var cons := panel.find_child("ProvinceConstruction", true, false) as Control
+	if cons == null or not cons.visible:
+		_fail("live Siracusa hid Available Constructions")
+		_free_live_inspector(mr, mount, panel)
+		return
+	_pass("live Siracusa own-land restores Infrastructure / constructions / sabotage")
+	_free_live_inspector(mr, mount, panel)
 	await _flush()
 
 
@@ -612,6 +744,18 @@ func _make_inspector_fixture(owned: bool) -> Control:
 	var content := VBoxContainer.new()
 	content.name = "InfoContent"
 	panel.add_child(content)
+	var dev := Label.new()
+	dev.name = "LabelDev"
+	dev.text = "Development: 4 · Infrastructure: 7"
+	content.add_child(dev)
+	var pop := Label.new()
+	pop.name = "LabelPopulation"
+	pop.text = "Population: 1200"
+	content.add_child(pop)
+	var combat := Label.new()
+	combat.name = "LabelCombat"
+	combat.text = "Combat: Width 65%"
+	content.add_child(combat)
 	var spec := Label.new()
 	spec.name = "LabelSpecial"
 	spec.text = "Airfield (Lv.2) · Airport (Lv.2)"
@@ -681,6 +825,10 @@ func _make_inspector_fixture(owned: bool) -> Control:
 	agent.name = "BtnAssignAgentHere"
 	agent.text = "Assign Agent Here"
 	content.add_child(agent)
+	var agent_live := Button.new()
+	agent_live.name = "BtnAssignAgent"
+	agent_live.text = "Assign Agent Here"
+	content.add_child(agent_live)
 	return panel
 
 
@@ -732,6 +880,258 @@ func _clipped_global_rect(c: Control) -> Rect2:
 	return r
 
 
+func _pause_game_buttons(menu: Node) -> Array[Control]:
+	var out: Array[Control] = []
+	var left := menu.find_child("GameActions", true, false)
+	if left == null:
+		return out
+	var settings_pin := menu.find_child("SettingsPin", true, false)
+	for b in left.find_children("*", "Button", true, false):
+		if not (b is Button):
+			continue
+		if settings_pin != null and settings_pin.is_ancestor_of(b):
+			continue
+		if not (b as CanvasItem).is_visible_in_tree():
+			continue
+		out.append(b as Control)
+	return out
+
+
+func _pause_btn_label(c: Control) -> String:
+	if c is Button:
+		return (c as Button).text
+	return str(c.name)
+
+
+func _make_live_inspector_fixture() -> Control:
+	var panel := _make_inspector_fixture(true)
+	panel.visible = true
+	return panel
+
+
+func _dummy_land(pid: int, pname: String, tag: String, factories: int) -> _DummyProvince:
+	var p := _DummyProvince.new()
+	p.id = pid
+	p.name = pname
+	p.owner_tag = tag
+	p.controller_tag = tag
+	p.is_sea = false
+	p.terrain = "plains"
+	p.factories = factories
+	p.development_level = 4 if tag == "ITA" else 2
+	p.infrastructure = 7 if tag == "ITA" else 4
+	p.population = 1000
+	return p
+
+
+func _dummy_sea(pid: int, pname: String) -> _DummyProvince:
+	var p := _DummyProvince.new()
+	p.id = pid
+	p.name = pname
+	p.owner_tag = ""
+	p.controller_tag = ""
+	p.is_sea = true
+	p.terrain = "sea"
+	p.factories = 0
+	p.development_level = 0
+	p.infrastructure = 1
+	p.population = 0
+	return p
+
+
+func _simulate_search_select(mr: _DummyMapRenderer, mount: Node, panel: Control, province: _DummyProvince, own_land: bool) -> void:
+	# Live MapRenderer.open_province_inspector_from_search: show_info_panel FIRST,
+	# then province_selected, then insight / LabelInvestStatus overwrite.
+	_fill_show_info_panel(panel, province, own_land)
+	mr.selected_province_id = province.id
+	mr.provinces[province.id] = province
+	ProvinceConstructionReadability.last_province_id = province.id
+	var mm := root.get_node_or_null("MapManager") if root != null else null
+	if mm != null and mm.has_signal("province_selected"):
+		mm.emit_signal("province_selected", province.id)
+	elif mount.has_method("_apply_province"):
+		mount.call("_apply_province", province.id)
+	_inject_post_show(panel, province, own_land)
+	if mount.has_method("_process"):
+		mount.call("_process", 0.0)
+	ProvinceConstructionReadability.polish_for_province(self, province.id)
+	ProvinceInspectorPolish.apply_from_tree(self)
+	await _flush()
+	if mount.has_method("_process"):
+		mount.call("_process", 0.0)
+	ProvinceInspectorPolish.apply_from_tree(self)
+
+
+func _simulate_map_click(mr: _DummyMapRenderer, mount: Node, panel: Control, province: _DummyProvince) -> void:
+	# Map click: same fill + emit, then SpecialSitesContainer injected after polish.
+	_fill_show_info_panel(panel, province, false)
+	mr.selected_province_id = province.id
+	mr.provinces[province.id] = province
+	ProvinceConstructionReadability.last_province_id = province.id
+	var mm := root.get_node_or_null("MapManager") if root != null else null
+	if mm != null and mm.has_signal("province_selected"):
+		mm.emit_signal("province_selected", province.id)
+	_inject_post_show(panel, province, false)
+	var sites := panel.find_child("SpecialSitesContainer", true, false) as Control
+	if sites != null:
+		sites.visible = true
+	var hdr := panel.find_child("LabelSpecialSitesHeader", true, false) as Label
+	if hdr != null:
+		hdr.text = "Special Sites (None)"
+		hdr.visible = true
+	if mount.has_method("_process"):
+		mount.call("_process", 0.0)
+	ProvinceConstructionReadability.polish_for_province(self, province.id)
+	ProvinceInspectorPolish.apply_from_tree(self)
+	await _flush()
+	if mount.has_method("_process"):
+		mount.call("_process", 0.0)
+	ProvinceInspectorPolish.apply_from_tree(self)
+
+
+func _fill_show_info_panel(panel: Control, province: _DummyProvince, own_land: bool) -> void:
+	_set_label(panel, "LabelDev", "Development: %d · Infrastructure: %d" % [province.development_level, province.infrastructure], true)
+	_set_label(panel, "LabelFactories", "Factories: %d" % province.factories, true)
+	_set_label(panel, "LabelPopulation", "Population: %d" % province.population, true)
+	_set_label(panel, "LabelCombat", "Combat: Width 65%", true)
+	_set_label(panel, "LabelSpecial", "Special: None" if province.is_sea else "Airfield (Lv.2) · Airport (Lv.2)", true)
+	var status := panel.find_child("LabelInvestStatus", true, false) as Label
+	var btn := panel.find_child("BtnInvestInfrastructure", true, false) as Button
+	if own_land:
+		if status != null:
+			status.text = "Infrastructure exceeds development (Infra: 7 · Dev: 4)"
+			status.visible = true
+		if btn != null:
+			btn.visible = true
+			btn.disabled = true
+			btn.tooltip_text = "Infrastructure exceeds development (Infra: 7 · Dev: 4)"
+		var cons := panel.find_child("ProvinceConstruction", true, false) as Control
+		if cons != null:
+			cons.visible = true
+		var sab := panel.find_child("SabotageInsight", true, false) as Control
+		if sab != null:
+			sab.visible = true
+	else:
+		if status != null:
+			status.text = ""
+			status.visible = false
+		if btn != null:
+			btn.visible = true
+			btn.disabled = true
+			btn.tooltip_text = "Infrastructure exceeds development (Infra: 7 · Dev: 4)"
+
+
+func _inject_post_show(panel: Control, _province: _DummyProvince, own_land: bool) -> void:
+	# MapRenderer / readability post-pass that used to win the race against polish.
+	var dev := panel.find_child("LabelDev", true, false) as Label
+	if dev != null:
+		dev.visible = true
+	var sites := panel.find_child("SpecialSitesContainer", true, false) as Control
+	if sites != null:
+		sites.visible = true
+	var hdr := panel.find_child("LabelSpecialSitesHeader", true, false) as Label
+	if hdr != null:
+		hdr.text = "Special Sites (None)"
+		hdr.visible = true
+	var sab := panel.find_child("SabotageInsight", true, false) as Control
+	if sab != null:
+		sab.visible = true
+	if not own_land:
+		var status := panel.find_child("LabelInvestStatus", true, false) as Label
+		if status != null:
+			status.text = "Infrastructure exceeds development (Infra: 7 · Dev: 4)"
+			status.visible = true
+		var why := panel.find_child("UnaffordableReason", true, false) as Label
+		if why == null:
+			var cons := panel.find_child("ProvinceConstruction", true, false)
+			if cons != null:
+				why = Label.new()
+				why.name = "UnaffordableReason"
+				why.text = "Not your province — Infra: 4 · Dev: 2 (Dev cap)"
+				cons.add_child(why)
+		else:
+			why.text = "Not your province — Infra: 4 · Dev: 2 (Dev cap)"
+			why.visible = true
+		var infra := panel.find_child("LabelInfraInvest", true, false) as Label
+		if infra != null:
+			infra.text = "Infrastructure · Lv.4"
+			infra.visible = true
+
+
+func _set_label(panel: Control, nm: String, text: String, vis: bool) -> void:
+	var n := panel.find_child(nm, true, false) as Label
+	if n == null:
+		return
+	n.text = text
+	n.visible = vis
+
+
+func _assert_sea_clean(panel: Control, when: String) -> bool:
+	var blob := _visible_blob(panel)
+	var low := blob.to_lower()
+	var bad: PackedStringArray = PackedStringArray([
+		"development:",
+		"factories:",
+		"population:",
+		"combat: width",
+		"special sites",
+		"sabotage",
+		"repair winning",
+		"engineers",
+		"exceeds development",
+		"infrastructure ·",
+		"not your province",
+	])
+	for needle in bad:
+		if needle in low:
+			_fail("live sea %s still shows '%s': %s" % [when, needle, blob])
+			return false
+	if _blob_has_mandate(blob):
+		_fail("live sea %s still shows Need Mandate: %s" % [when, blob])
+		return false
+	var sea_box := panel.find_child("SeaZoneInspector", true, false) as Control
+	if sea_box == null or not sea_box.visible:
+		_fail("live sea %s missing SeaZoneInspector" % when)
+		return false
+	return true
+
+
+func _assert_foreign_clean(panel: Control, when: String) -> bool:
+	var blob := _visible_blob(panel)
+	var low := blob.to_lower()
+	var bad: PackedStringArray = PackedStringArray([
+		"not your province",
+		"sabotage",
+		"exceeds development",
+		"infrastructure ·",
+		"repair winning",
+		"engineers",
+	])
+	for needle in bad:
+		if needle in low:
+			_fail("live foreign %s still shows '%s': %s" % [when, needle, blob])
+			return false
+	if _blob_has_mandate(blob):
+		_fail("live foreign %s still shows Need Mandate: %s" % [when, blob])
+		return false
+	return true
+
+
+func _free_live_inspector(mr: Node, mount: Node, panel: Node) -> void:
+	if mr != null:
+		mr.queue_free()
+	if mount != null:
+		mount.queue_free()
+	if panel != null:
+		panel.queue_free()
+
+
+class _DummyMapRenderer:
+	extends Node
+	var selected_province_id: int = -1
+	var provinces: Dictionary = {}
+
+
 class _DummyProvince:
 	extends RefCounted
 	var id: int = 0
@@ -741,6 +1141,9 @@ class _DummyProvince:
 	var is_sea: bool = false
 	var terrain: String = "plains"
 	var factories: int = 0
+	var development_level: int = 0
+	var infrastructure: int = 0
+	var population: int = 0
 	var special_features: Array = []
 	var tags: Array = []
 	var region: String = ""
