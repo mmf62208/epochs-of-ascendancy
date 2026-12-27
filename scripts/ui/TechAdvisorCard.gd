@@ -13,7 +13,10 @@ const CARD_WIDTH := 480.0
 const VIEW_W := 1280.0
 const VIEW_H := 800.0
 const TOP_BAR_CLEAR := 76.0
-const LEFT_INSPECTOR_CLEAR := 430.0
+## Live Roma inspector right edge is ~531px at 1280×800; floor 544 clears it + 12px.
+const LEFT_INSPECTOR_CLEAR := 544.0
+const INSPECTOR_GAP := 12.0
+const VIEW_RIGHT_MARGIN := 16.0
 const CHIP_GAP := 16.0
 const CARD_MIN_H := 180.0
 const CARD_MAX_H := 400.0
@@ -314,18 +317,19 @@ func _clamp_to_viewport() -> void:
 	_card.custom_minimum_size = Vector2(sz.x, sz.y)
 	_card.size = sz
 	var chip := _top_right_alert_union()
-	var min_x := LEFT_INSPECTOR_CLEAR
+	var min_x := _inspector_clearance_x(vp, sz.x)
+	var right_limit := maxf(vp.x - sz.x - VIEW_RIGHT_MARGIN, 8.0)
 	var pos := Vector2(min_x, TOP_BAR_CLEAR + 12.0)
 	if chip.size.x > 1.0 and chip.size.y > 1.0:
 		pos.y = maxf(pos.y, chip.position.y + chip.size.y + CHIP_GAP)
-	pos.x = clampf(pos.x, min_x, maxf(vp.x - sz.x - 8.0, min_x))
+	pos.x = clampf(pos.x, min_x, maxf(right_limit, min_x))
 	pos.y = clampf(pos.y, TOP_BAR_CLEAR, maxf(vp.y - sz.y - 8.0, TOP_BAR_CLEAR))
 	_card.position = pos
 	_card.size = sz
 	var card_r := _card.get_global_rect()
 	if chip.size.x > 1.0 and card_r.intersects(chip):
 		# Stay right of the province inspector; drop below the chip if needed.
-		pos.x = clampf(minf(pos.x, chip.position.x - sz.x - CHIP_GAP), min_x, maxf(vp.x - sz.x - 8.0, min_x))
+		pos.x = clampf(minf(pos.x, chip.position.x - sz.x - CHIP_GAP), min_x, maxf(right_limit, min_x))
 		_card.position = pos
 		card_r = _card.get_global_rect()
 		if card_r.intersects(chip):
@@ -333,6 +337,31 @@ func _clamp_to_viewport() -> void:
 			pos.y = clampf(pos.y, TOP_BAR_CLEAR, maxf(vp.y - sz.y - 8.0, TOP_BAR_CLEAR))
 			_card.position = pos
 	_card.size = sz
+
+
+func _inspector_clearance_x(vp: Vector2, card_w: float) -> float:
+	var floor_x := LEFT_INSPECTOR_CLEAR
+	var live := _live_inspector_right_edge()
+	if live > 1.0:
+		floor_x = maxf(floor_x, live + INSPECTOR_GAP)
+	# Narrower than 1280: keep the card on-screen with a 16px right margin.
+	if vp.x + 0.5 < VIEW_W:
+		var max_left := vp.x - card_w - VIEW_RIGHT_MARGIN
+		return clampf(floor_x, 8.0, maxf(max_left, 8.0))
+	return floor_x
+
+
+func _live_inspector_right_edge() -> float:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return 0.0
+	var panel := tree.root.find_child("InfoPanel", true, false) as Control
+	if panel == null or not is_instance_valid(panel) or not panel.visible:
+		return 0.0
+	var r := panel.get_global_rect()
+	if r.size.x <= 1.0:
+		return 0.0
+	return r.position.x + r.size.x
 
 
 func _top_right_alert_union() -> Rect2:

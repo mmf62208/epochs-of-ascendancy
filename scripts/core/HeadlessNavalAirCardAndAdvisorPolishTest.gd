@@ -636,8 +636,15 @@ func _test_advisor_compact_and_chip_clearance() -> void:
 		return
 	_pass("TechAdvisorCard compact height %.0f (min %.0f)" % [h, min_h])
 	var crect := card.get_global_rect()
-	if crect.position.x + 0.5 < 420.0:
-		_fail("TechAdvisorCard left edge %.1f grazes province inspector (want x>=430)" % crect.position.x)
+	if crect.position.x + 0.5 < 544.0:
+		_fail("TechAdvisorCard left edge %.1f overlaps Roma inspector (want x>=544)" % crect.position.x)
+		return
+	if crect.end.x > 1280.0 - 16.0 + 0.5:
+		_fail("TechAdvisorCard right edge %.1f exceeds 1280-16" % crect.end.x)
+		return
+	var inspector_zone := Rect2(0.0, 0.0, 532.0, 800.0)
+	if crect.intersects(inspector_zone):
+		_fail("TechAdvisorCard %s intersects inspector zone %s" % [str(crect), str(inspector_zone)])
 		return
 	if not VIEW.encloses(crect) and not VIEW.merge(crect).is_equal_approx(VIEW):
 		# Fully inside: every edge of crect is inside VIEW.
