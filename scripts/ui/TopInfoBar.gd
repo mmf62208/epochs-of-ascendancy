@@ -1609,7 +1609,7 @@ func _pause_tooltip() -> String:
 
 
 func _speed_tooltip() -> String:
-	return "Speed\n1x normal · 2x · 3x · 4x fast. Higher speed resolves more days per second.\n[1] [2] [3] [4]"
+	return "Speed [1] [2] [3] [4]"
 
 
 func _fit_date_label() -> void:

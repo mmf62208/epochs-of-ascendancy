@@ -14,8 +14,8 @@ extends SceneTree
 const PLAY_SIZE := Vector2i(1280, 800)
 const FLUSH_FRAMES := 6
 const TAG := "ITA"
-const TITLE_RADAR := "Completed Research: Early Radar"
-const TITLE_SHIP := "Ship Complete: nav_destroyer_1"
+const TITLE_RADAR := "✓ Early Radar"
+const TITLE_SHIP := "✓ Nav Destroyer 1"
 
 var _failures: int = 0
 var _tech_screen: Control = null

@@ -39,6 +39,9 @@ static func polish_in_tree(tree: SceneTree) -> void:
 	_polish_invest_unaffordable(tree.root)
 	_polish_disabled_action_buttons(tree.root)
 	_bind_info_scroll_hide(tree.root)
+	# Live 0.12s tick used to re-show Roma's "Infrastructure exceeds development"
+	# on Tyrrhenian Sea / Hildesheim. Inspector polish must win this race.
+	ProvinceInspectorPolish.apply_from_tree(tree)
 
 
 static func polish_for_province(tree: SceneTree, province_id: int) -> void:
@@ -72,6 +75,34 @@ static func _autoload_node(node_name: String) -> Node:
 	return loop.root.get_node_or_null(node_name)
 
 
+static func _invest_status_belongs_to_other_province(origin: Node) -> bool:
+	var tree: SceneTree = null
+	if origin != null:
+		tree = origin.get_tree()
+	if tree == null:
+		tree = Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return false
+	var pid := last_province_id
+	var province := ProvinceInspectorPolish.resolve_province(tree, pid)
+	if province == null:
+		var status: Label = null
+		if origin != null:
+			status = origin.find_child("LabelInvestStatus", true, false) as Label
+		if status != null:
+			var low := str(status.text).strip_edges().to_lower()
+			if "exceeds development" in low or "not your province" in low:
+				return true
+		return false
+	if ProvinceInspectorPolish.is_sea_province(province):
+		return true
+	var player := ""
+	var lm := _autoload_node("LeaderManager")
+	if lm != null and lm.has_method("get_player_country_tag"):
+		player = str(lm.call("get_player_country_tag"))
+	return not ProvinceInspectorPolish.is_player_owned(province, player)
+
+
 static func _domain_script() -> GDScript:
 	if _domain_cached == null:
 		_domain_cached = load("res://scripts/map/ProvinceConstructionDomain.gd") as GDScript
@@ -86,7 +117,8 @@ static func wrap_disabled_button(btn: Button, reason: String) -> Control:
 	host.name = DISABLED_HOST
 	# Catcher (not native tooltip_text) is the live hover target: Godot 4 disabled
 	# Buttons inside ScrollContainer never dispatch _gui_show_tooltip.
-	host.mouse_filter = Control.MOUSE_FILTER_STOP
+	# PASS so wheel reaches InfoScroll (STOP ate BUTTON_WHEEL_UP).
+	host.mouse_filter = Control.MOUSE_FILTER_PASS
 	host.tooltip_text = ""
 	host.focus_mode = Control.FOCUS_NONE
 	host.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -105,7 +137,7 @@ static func wrap_disabled_button(btn: Button, reason: String) -> Control:
 	var catcher := ColorRect.new()
 	catcher.name = DISABLED_CATCHER
 	catcher.color = Color(0.0, 0.0, 0.0, 0.0)
-	catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+	catcher.mouse_filter = Control.MOUSE_FILTER_PASS
 	catcher.custom_minimum_size = min_sz
 	catcher.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	catcher.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -284,7 +316,34 @@ static func _polish_invest_unaffordable(origin: Node) -> void:
 	var status := origin.find_child("LabelInvestStatus", true, false) as Label
 	if btn == null:
 		return
+	if _invest_status_belongs_to_other_province(origin):
+		if status != null:
+			status.text = ""
+			status.tooltip_text = ""
+			status.visible = false
+		return
 	var tip := str(btn.tooltip_text).strip_edges()
+	if tip.is_empty() and status != null:
+		tip = str(status.text).strip_edges()
+	if tip.is_empty():
+		tip = _kept_reason_meta(btn)
+	var player := ""
+	var lm := _autoload_node("LeaderManager")
+	if lm != null and lm.has_method("get_player_country_tag"):
+		player = str(lm.call("get_player_country_tag"))
+	if btn.disabled and InvestStabilityGate.is_false_stability_block(tip, player):
+		var pid := last_province_id
+		btn.disabled = false
+		btn.tooltip_text = ""
+		btn.mouse_filter = Control.MOUSE_FILTER_STOP
+		if not bool(btn.get_meta("eoa_stability_invest_wired", false)):
+			btn.set_meta("eoa_stability_invest_wired", true)
+			btn.pressed.connect(func() -> void:
+				InvestStabilityGate.try_start_infrastructure(pid, player)
+			)
+		if status != null:
+			status.visible = false
+		return
 	if not btn.disabled:
 		return
 	if _is_placeholder_reason(tip):
@@ -306,7 +365,7 @@ static func _polish_invest_unaffordable(origin: Node) -> void:
 		status.clip_text = false
 		status.add_theme_color_override("font_color", Color("#F26B6B"))
 		status.tooltip_text = tip
-		status.mouse_filter = Control.MOUSE_FILTER_STOP
+		status.mouse_filter = Control.MOUSE_FILTER_PASS
 	_ensure_disabled_wrap(btn, tip)
 
 
@@ -372,7 +431,7 @@ static func _ensure_disabled_wrap(btn: Button, reason: String) -> void:
 		if why.is_empty():
 			why = "Unavailable"
 		host.tooltip_text = ""
-		host.mouse_filter = Control.MOUSE_FILTER_STOP
+		host.mouse_filter = Control.MOUSE_FILTER_PASS
 		btn.tooltip_text = ""
 		btn.disabled = true
 		btn.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -381,7 +440,7 @@ static func _ensure_disabled_wrap(btn: Button, reason: String) -> void:
 		var catcher := host.get_node_or_null(DISABLED_CATCHER) as Control
 		if catcher != null:
 			catcher.tooltip_text = ""
-			catcher.mouse_filter = Control.MOUSE_FILTER_STOP
+			catcher.mouse_filter = Control.MOUSE_FILTER_PASS
 			_bind_disabled_hover(catcher, why)
 		return
 	var idx := btn.get_index()
@@ -441,6 +500,8 @@ static func _sync_available_constructions(container: Node) -> void:
 		return
 	var ids_v: Variant = domain.call("available_construction_ids", province)
 	var ids: Array = ids_v as Array if ids_v is Array else []
+	var player_gate := str(domain.call("player_tag"))
+	ids = SpecialSiteEraGate.filter_ids(ids, province, player_gate)
 	var pid := 0
 	if province != null:
 		pid = int(province.get("id"))
@@ -530,7 +591,7 @@ static func _make_available_row(province: Object, site_id: String, owned: bool, 
 			why.name = "UnaffordableReason"
 			why.text = reason
 			why.tooltip_text = reason
-			why.mouse_filter = Control.MOUSE_FILTER_STOP
+			why.mouse_filter = Control.MOUSE_FILTER_PASS
 			why.add_theme_color_override("font_color", Color("#F26B6B"))
 			why.add_theme_font_size_override("font_size", 13)
 			var wrap := VBoxContainer.new()

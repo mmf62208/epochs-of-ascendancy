@@ -305,9 +305,21 @@ func _build_ui() -> void:
 	margin.add_theme_constant_override("margin_bottom", 0)
 	panel.add_child(margin)
 
+	# Extra inner pad so subtitle / scale rows / LOAD GAME / status never sit
+	# on the neon 9-slice chrome (texture_margin 48, content_margin 40).
+	var inner := MarginContainer.new()
+	inner.name = "TitleInnerPad"
+	inner.add_theme_constant_override("margin_left", 16)
+	inner.add_theme_constant_override("margin_right", 12)
+	inner.add_theme_constant_override("margin_top", 4)
+	inner.add_theme_constant_override("margin_bottom", 10)
+	margin.add_child(inner)
+
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 8)
-	margin.add_child(col)
+	col.add_theme_constant_override("separation", 6)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	inner.add_child(col)
 
 	var title := Label.new()
 	title.text = "Epochs of Ascendancy"
@@ -322,7 +334,7 @@ func _build_ui() -> void:
 	else:
 		sub.text = "The world is live. Click a playable country on the map, pick a date, or load a save."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sub.custom_minimum_size = Vector2(400, 0)
+	sub.custom_minimum_size = Vector2(368, 0)
 	RetrowaveTheme.style_body_label(sub)
 	col.add_child(sub)
 
@@ -383,13 +395,24 @@ func _build_ui() -> void:
 
 	fill_system_toggles(col)
 	UiScaleSettings.attach_settings_row(col)
-	var size_row := UiTextScale.attach_text_size_row(col)
-	UiTextScale.attach_settings_row(col, size_row)
+	UiTextScale.attach_text_size_row(col)
 
 	var sav_h := Label.new()
 	sav_h.text = "LOAD GAME"
 	RetrowaveTheme.style_column_header(sav_h)
 	col.add_child(sav_h)
+	var save_scroll := ScrollContainer.new()
+	save_scroll.name = "SaveRowsScroll"
+	save_scroll.custom_minimum_size = Vector2(360, 56)
+	save_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	save_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	save_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	save_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	col.add_child(save_scroll)
+	PanelScroll.harden(save_scroll, 56.0)
+	save_scroll.custom_minimum_size = Vector2(360, 56)
+	save_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_fill_save_rows(col)
 
 	# Mouse-reachable Command Center while living title is up. Play 2a4ed6b:
@@ -399,7 +422,7 @@ func _build_ui() -> void:
 	_cc_btn.name = "LivingTitleCommandCenter"
 	_cc_btn.text = "Command Center · Esc"
 	_cc_btn.tooltip_text = "Opens Command Center (same as Esc). Click if Esc does not reach this window."
-	_cc_btn.custom_minimum_size = Vector2(0, 36)
+	_cc_btn.custom_minimum_size = Vector2(0, 32)
 	_cc_btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	_cc_btn.focus_mode = Control.FOCUS_ALL
 	_cc_btn.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -412,7 +435,7 @@ func _build_ui() -> void:
 
 	_begin_btn = Button.new()
 	_begin_btn.name = "LivingTitleBegin"
-	_begin_btn.custom_minimum_size = Vector2(0, 72)
+	_begin_btn.custom_minimum_size = Vector2(0, 52)
 	_begin_btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	_begin_btn.focus_mode = Control.FOCUS_ALL
 	_begin_btn.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -432,11 +455,14 @@ func _build_ui() -> void:
 
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.custom_minimum_size = Vector2(368, 0)
+	_status.clip_text = false
 	RetrowaveTheme.style_body_label(_status)
 	col.add_child(_status)
 
 	_build_esc_chip(root)
 	_refresh_choice_buttons()
+	call_deferred("_ensure_title_card_fits_viewport")
 
 
 func _build_esc_chip(root: Control) -> void:
@@ -464,6 +490,34 @@ func _build_esc_chip(root: Control) -> void:
 	_esc_chip.offset_top = 6.0
 	_esc_chip.offset_bottom = 54.0
 	root.add_child(_esc_chip)
+
+
+func _ensure_title_card_fits_viewport() -> void:
+	if _panel == null or not is_instance_valid(_panel):
+		return
+	var vp_h := 800.0
+	if get_viewport() != null:
+		var vis := get_viewport().get_visible_rect().size
+		if vis.y > 8.0:
+			vp_h = vis.y
+	var floor_y := vp_h - 10.0
+	var save_scroll := find_child("SaveRowsScroll", true, false) as ScrollContainer
+	var tries := 0
+	while tries < 4:
+		var edge := 0.0
+		if _begin_btn != null and is_instance_valid(_begin_btn):
+			edge = maxf(edge, _begin_btn.get_global_rect().end.y)
+		if _status != null and is_instance_valid(_status):
+			edge = maxf(edge, _status.get_global_rect().end.y)
+		if edge <= floor_y:
+			break
+		if save_scroll != null and save_scroll.custom_minimum_size.y > 40.0:
+			save_scroll.custom_minimum_size.y = 40.0
+		if _begin_btn != null and _begin_btn.custom_minimum_size.y > 44.0:
+			_begin_btn.custom_minimum_size.y = 44.0
+		if _cc_btn != null and _cc_btn.custom_minimum_size.y > 28.0:
+			_cc_btn.custom_minimum_size.y = 28.0
+		tries += 1
 
 
 ## One checkbox per registry row. A new JSON entry shows up here with no other UI edit.
@@ -534,18 +588,35 @@ func commit_setup_toggles() -> Dictionary:
 	return _SystemToggles.apply_setup(chosen)
 
 
-func _fill_save_rows(col: VBoxContainer) -> void:
+func _fill_save_rows(col: VBoxContainer = null) -> void:
 	var host := _save_rows_host
 	if host == null or not is_instance_valid(host):
-		host = col.get_node_or_null("SaveRowsHost") as VBoxContainer
-		if host == null and col != null:
+		host = find_child("SaveRowsHost", true, false) as VBoxContainer
+		if host == null:
 			host = VBoxContainer.new()
 			host.name = "SaveRowsHost"
 			host.add_theme_constant_override("separation", 4)
-			col.add_child(host)
+			host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			host.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			host.custom_minimum_size.x = 320
+			var scroll := find_child("SaveRowsScroll", true, false) as ScrollContainer
+			if scroll != null:
+				scroll.add_child(host)
+			elif col != null:
+				col.add_child(host)
 		_save_rows_host = host
 	if host == null:
 		return
+	host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	host.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	if host.custom_minimum_size.x < 320.0:
+		host.custom_minimum_size.x = 320.0
+	var save_scroll := find_child("SaveRowsScroll", true, false) as ScrollContainer
+	if save_scroll != null:
+		save_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		save_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if save_scroll.custom_minimum_size.x < 320.0:
+			save_scroll.custom_minimum_size.x = 320.0
 	while host.get_child_count() > 0:
 		var stale: Node = host.get_child(0)
 		host.remove_child(stale)
@@ -569,7 +640,8 @@ func _fill_save_rows(col: VBoxContainer) -> void:
 				continue
 			var btn := Button.new()
 			btn.text = "Load · %s" % str(row.get("label", slot))
-			btn.custom_minimum_size = Vector2(0, 30)
+			btn.custom_minimum_size = Vector2(280, 30)
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.mouse_filter = Control.MOUSE_FILTER_STOP
 			btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 			btn.set_meta("eoa_load_slot", slot)
@@ -579,15 +651,18 @@ func _fill_save_rows(col: VBoxContainer) -> void:
 			n += 1
 	if n == 0:
 		var empty := Label.new()
+		empty.name = "SaveRowsEmpty"
 		empty.text = "No saves yet — start a new campaign."
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		empty.custom_minimum_size = Vector2(320, 0)
+		empty.clip_text = false
 		RetrowaveTheme.style_body_label(empty)
 		host.add_child(empty)
 
 
 func _on_save_list_changed_fill() -> void:
-	if _save_rows_host != null and is_instance_valid(_save_rows_host):
-		_fill_save_rows(_save_rows_host.get_parent() as VBoxContainer)
+	_fill_save_rows()
 
 
 func select_from_province(province_id: int) -> Dictionary:

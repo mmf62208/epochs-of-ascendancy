@@ -26,7 +26,8 @@ static func harden(scroll: ScrollContainer, min_height: float = DEFAULT_MIN_HEIG
 	var bar := scroll.get_v_scroll_bar()
 	if bar != null:
 		bar.mouse_filter = Control.MOUSE_FILTER_STOP
-		bar.custom_minimum_size.x = maxf(bar.custom_minimum_size.x, 12.0)
+		bar.custom_minimum_size.x = maxf(bar.custom_minimum_size.x, 18.0)
+		bar.z_index = maxi(bar.z_index, 20)
 	for child in scroll.get_children():
 		if child is Control and not (child is ScrollBar):
 			var c := child as Control

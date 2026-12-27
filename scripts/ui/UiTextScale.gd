@@ -195,8 +195,7 @@ static func attach_to_command_center(menu: Node) -> void:
 	var parent: Node = hdr.get_parent() if hdr != null else menu.find_child("SettingsPin", true, false)
 	if parent == null:
 		parent = menu
-	var size_row := attach_text_size_row(parent, hdr as Node)
-	attach_settings_row(parent, size_row if size_row != null else hdr as Node)
+	attach_text_size_row(parent, hdr as Node)
 
 
 static func attach_from_tree(tree: SceneTree) -> void:
@@ -208,8 +207,7 @@ static func attach_from_tree(tree: SceneTree) -> void:
 		parent = tree.root.find_child("AudioSettings", true, false)
 	if parent == null:
 		return
-	var size_row := attach_text_size_row(parent)
-	attach_settings_row(parent, size_row)
+	attach_text_size_row(parent)
 
 
 static func _sync_value_label(lab: Label, value: float) -> void:

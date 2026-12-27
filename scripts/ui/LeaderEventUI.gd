@@ -25,7 +25,7 @@ const TOAST_PTR_PREV_FILTER_META := "eoa_toast_ptr_prev_filter"
 const MILESTONE_STRIP_OFFSET_TOP := 76.0
 const MILESTONE_STRIP_OFFSET_BOTTOM := 116.0
 const ALERT_CHIP_MIN_WIDTH := 180.0
-const ALERT_CHIP_MAX_WIDTH := 520.0
+const ALERT_CHIP_MAX_WIDTH := 640.0
 const ALERT_CHIP_TEXT_PAD := 22.0
 const TECH_ADVISOR_HOST := "TechAdvisorHost"
 
@@ -155,6 +155,7 @@ func post_persistent_alert(
 	var k := kind.strip_edges().to_lower()
 	if k.is_empty():
 		return ""
+	title = AlertChipCopy.format_title(k, title, payload)
 	var dedupe := _persistent_alert_dedupe_key(k, payload)
 	for row in persistent_alerts:
 		if bool(row.get("dismissed", false)):
@@ -449,7 +450,7 @@ func _ensure_alert_strip() -> void:
 	_alert_strip.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_alert_strip.offset_left = -720.0
 	_alert_strip.offset_top = MILESTONE_STRIP_OFFSET_TOP
-	_alert_strip.offset_right = -12.0
+	_alert_strip.offset_right = -16.0
 	_alert_strip.offset_bottom = MILESTONE_STRIP_OFFSET_BOTTOM
 	_alert_strip.alignment = BoxContainer.ALIGNMENT_END
 	_alert_strip.add_theme_constant_override("separation", 6)
@@ -540,7 +541,8 @@ func _open_persistent_alert_target(row: Dictionary) -> void:
 				target = kind
 	if kind == RESEARCH_COMPLETE_KIND and not pending_tech_advisor.is_empty():
 		present_tech_advisor(pending_tech_advisor)
-		return
+		# Still open Technology so the chip click lands on the advisor + tree.
+		target = "research"
 	var payload: Dictionary = row.get("payload", {}) as Dictionary
 	var focus := str(payload.get("tag", "")).strip_edges().to_upper()
 	var tree := get_tree()
@@ -599,9 +601,9 @@ func _ensure_toast_layer() -> void:
 	_toast_container.clip_contents = true
 	_toast_container.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_toast_container.offset_left = -420.0
-	_toast_container.offset_top = -220.0
+	_toast_container.offset_top = -280.0
 	_toast_container.offset_right = -16.0
-	_toast_container.offset_bottom = -16.0
+	_toast_container.offset_bottom = -72.0
 	_toast_container.add_theme_constant_override("separation", 8)
 	_toast_layer.add_child(_toast_container)
 
@@ -654,7 +656,7 @@ func show_toast(message: String, duration_sec: float = 6.0, is_error: bool = fal
 	_eoa_flush("EOA_SMOKE_SPINE_BISECT who=LeaderEventUI.show_toast.after_ensure")
 	var entry := {
 		"title": "Notice" if not is_error else "Error",
-		"body": message,
+		"body": _sanitize_notice_body(message),
 		"category": "error" if is_error else "system",
 	}
 	var panel := PanelContainer.new()
@@ -754,7 +756,7 @@ func show_toast(message: String, duration_sec: float = 6.0, is_error: bool = fal
 	vbox.add_child(title_row)
 
 	var body_label := Label.new()
-	body_label.text = str(entry.get("body", ""))
+	body_label.text = _sanitize_notice_body(str(entry.get("body", "")))
 	body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	RetrowaveTheme.style_body_label(body_label)
 	vbox.add_child(body_label)
@@ -1127,7 +1129,7 @@ func _show_toast(entry: Dictionary) -> void:
 	header.add_child(dismiss_button)
 
 	var body_label := Label.new()
-	body_label.text = str(entry.get("body", ""))
+	body_label.text = _sanitize_notice_body(str(entry.get("body", "")))
 	body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	RetrowaveTheme.style_body_label(body_label)
 	vbox.add_child(body_label)
@@ -1164,8 +1166,18 @@ func _append_news_history(entry: Dictionary) -> void:
 		news_history.pop_front()
 
 
+func _sanitize_notice_body(text: String) -> String:
+	var s := UiSafeGlyphs.sanitize(text)
+	s = s.replace(" · CRS 0", "").replace(" CRS 0", "").replace("CRS 0 · ", "").replace("CRS 0", "")
+	while "  " in s:
+		s = s.replace("  ", " ")
+	while " · ·" in s:
+		s = s.replace(" · ·", " ·")
+	return s.strip_edges().trim_suffix("·").strip_edges()
+
+
 func _record_simple_notice(message: String, is_error: bool) -> void:
-	var msg := message.strip_edges()
+	var msg := _sanitize_notice_body(message)
 	if msg.is_empty():
 		return
 	var year := 1936

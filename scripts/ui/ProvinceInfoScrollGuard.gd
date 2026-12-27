@@ -288,6 +288,9 @@ func _modal_blocks_inspector() -> bool:
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return false
+	if MapHoverModalGuard.any_modal_open(tree):
+		MapHoverModalGuard.hide_in_tree(tree)
+		return true
 	var mm := tree.root.find_child("MainMenu", true, false)
 	if mm is CanvasItem and (mm as CanvasItem).is_visible_in_tree():
 		return true

@@ -98,12 +98,41 @@ static func bbcode_for(formation: Object) -> String:
 	return "\n".join(lines_for(formation))
 
 
-## Land combat units keep Open fight. Fleet / air / space cards hide it.
+## Hide Open fight on every unit that is not in an active fight.
+## Land units in combat show it as "View Battle". Fleet / air / space stay hidden.
 static func should_show_open_fight(formation: Object) -> bool:
-	return _is_land_supply_formation(formation)
+	if not _is_land_supply_formation(formation):
+		return false
+	return _formation_in_combat(formation)
 
 
-## Hide BtnOpenFight on fleet / air / space UnitDetailPopup cards. Own land cards stay visible.
+static func open_fight_label(formation: Object) -> String:
+	if should_show_open_fight(formation):
+		return "View Battle"
+	return "Open fight"
+
+
+static func movement_hint_for(formation: Object) -> String:
+	if _is_naval_formation(formation):
+		return "Select a sea zone to sail / move the fleet."
+	if _is_air_formation(formation):
+		return "Rebase to a friendly airfield or Assign Air Mission."
+	if _is_space_formation(formation):
+		return "Assign an orbital mission."
+	return "Click own land to March (days on hover)."
+
+
+static func _formation_in_combat(formation: Object) -> bool:
+	if formation == null or not is_instance_valid(formation):
+		return false
+	if "is_in_combat" in formation:
+		return bool(formation.get("is_in_combat"))
+	if formation.has_method("get"):
+		return bool(formation.get("is_in_combat"))
+	return false
+
+
+## Hide BtnOpenFight unless the land unit is in an active fight (then "View Battle").
 ## Does not remove the button (FLEET-2 still find_childs it).
 ## MapRenderer splits the fold on " · TOE" and may inject "TOE —"; rewrite those
 ## labels so fleet / air / space cards show human composition with zero TOE jargon.
@@ -113,6 +142,8 @@ static func apply_open_fight_visibility(card: Node, formation: Object) -> void:
 	var btn := card.find_child("BtnOpenFight", true, false) as Button
 	if btn != null:
 		btn.visible = should_show_open_fight(formation)
+		if btn.visible:
+			btn.text = open_fight_label(formation)
 	for lab_n in ["ToeLabel"]:
 		var lab := card.find_child(lab_n, true, false) as Label
 		if lab == null:
@@ -160,8 +191,54 @@ static func _polish_open_detail_popup(formation: Object) -> void:
 	if pop == null:
 		return
 	apply_open_fight_visibility(pop, formation)
+	_polish_card_chrome(pop, formation)
 	# MapRenderer._apply_fill_toe_card_lines runs after lines_for returns.
 	apply_open_fight_visibility.call_deferred(pop, formation)
+	_polish_card_chrome.call_deferred(pop, formation)
+
+
+static func _polish_card_chrome(card: Node, formation: Object) -> void:
+	if card == null or not is_instance_valid(card):
+		return
+	if card is Control:
+		var c := card as Control
+		c.custom_minimum_size.y = maxf(c.custom_minimum_size.y, 280.0)
+		c.clip_contents = false
+	var body := card.find_child("BodyScroll", true, false) as ScrollContainer
+	if body == null:
+		for child in card.find_children("*", "ScrollContainer", true, false):
+			if child is ScrollContainer:
+				body = child as ScrollContainer
+				break
+	if body != null:
+		body.custom_minimum_size.y = maxf(body.custom_minimum_size.y, 96.0)
+		body.clip_contents = false
+		PanelScroll.harden(body, 96.0)
+	var hint := card.find_child("MarchHint", true, false) as Label
+	if hint != null:
+		hint.text = movement_hint_for(formation)
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint.clip_text = false
+	var none := card.find_child("BtnAssignLeader", true, false) as Button
+	if none != null and none.disabled and none.text.begins_with("No free"):
+		none.text = "No commander"
+		none.tooltip_text = "Open Leader Assignment to generate or assign a commander."
+		none.disabled = false
+		none.mouse_filter = Control.MOUSE_FILTER_STOP
+		if not bool(none.get_meta("eoa_leader_link", false)):
+			none.set_meta("eoa_leader_link", true)
+			none.pressed.connect(func() -> void:
+				var loop := Engine.get_main_loop()
+				if loop is SceneTree:
+					var bar := (loop as SceneTree).root.find_child("TopInfoBar", true, false)
+					if bar != null and bar.has_method("ensure_living_surface"):
+						bar.call("ensure_living_surface", "leaders", "")
+			)
+	for lab_n in ["NationLabel", "TypeLabel", "StrengthLabel", "LabelNation", "LabelType", "LabelStrength"]:
+		var lab := card.find_child(lab_n, true, false) as Label
+		if lab != null:
+			lab.clip_text = false
+			lab.autowrap_mode = TextServer.AUTOWRAP_OFF
 
 
 ## Card Fill line. Null or untracked fill stays "Fill —%". Strength is named

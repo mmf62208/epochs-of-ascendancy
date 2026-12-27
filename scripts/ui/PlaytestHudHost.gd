@@ -124,6 +124,9 @@ func _apply_layouts() -> void:
 	HudHintLayout.apply_from(self)
 	HudBottomLayout.apply_from(self)
 	ProvinceConstructionReadability.polish_from(self)
+	# Readability can copy a stale Roma invest tooltip onto LabelInvestStatus.
+	# Re-run inspector polish AFTER that so sea / foreign never keep it.
+	ProvinceInspectorPolish.apply_from_tree(get_tree())
 	_place_war_progress()
 
 

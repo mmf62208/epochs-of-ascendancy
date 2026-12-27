@@ -13,7 +13,7 @@ const WARNING := Color("#ff6666")
 const SUCCESS := Color("#55ff99")
 const TOOLTIP_MAX_WIDTH := 320
 const TOOLTIP_FONT_SIZE := 14
-const TOOLTIP_EDGE_MARGIN := 4.0
+const TOOLTIP_EDGE_MARGIN := 12.0
 
 
 static func style_top_info_bar(bar: Control) -> void:

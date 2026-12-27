@@ -1243,7 +1243,7 @@ func _on_research_completed_delayed_event(country_tag: String, tech_id: String) 
 	}
 	print("[RESEARCH DELAY] Scheduled ethics event for %s tech %s in ~6 months (public finds out, questions ethics/concerns)." % [tag, tech_id])
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("show_toast"):
-		LeaderEventUI.show_toast("%s research %s complete. Public awareness and ethical debate will build over coming months..." % [tag, tech_id], 4.0)
+		LeaderEventUI.show_toast(AlertChipCopy.format_toast_research(str(tag), tech_id) + " Public awareness and ethical debate will build over coming months...", 4.0)
 
 func process_pending_research_events(year: int, month: int) -> void:
 	_init_peace_state_if_needed()

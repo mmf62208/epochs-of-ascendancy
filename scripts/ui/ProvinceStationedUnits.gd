@@ -19,7 +19,7 @@ func _ready() -> void:
 	name = SECTION_NAME
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 4)
-	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_filter = Control.MOUSE_FILTER_PASS
 	_build_chrome()
 
 
