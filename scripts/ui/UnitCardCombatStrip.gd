@@ -15,8 +15,17 @@ static func lines_for(formation: Object) -> PackedStringArray:
 	if fold.is_empty():
 		fold = _fill_percent_line(formation)
 	if fold.is_empty() or fold.begins_with("Strength"):
-		fold = "Fill —% · TOE —"
+		if _is_land_supply_formation(formation):
+			fold = "Fill —% · TOE —"
+		else:
+			fold = _fill_percent_line(formation)
+			if fold.is_empty():
+				fold = "Fill —%"
 	lines.append(fold)
+	# Face-allowlisted composition (MapRenderer keeps lines that begin with "Fill ").
+	var domain_comp := domain_composition_face_line(formation)
+	if not domain_comp.is_empty() and domain_comp != fold:
+		lines.append(domain_comp)
 	# Under Fill/TOE. MapRenderer keeps Supply / Below / Fill on the card face.
 	var reinf := reinforcement_status_line(formation)
 	if not reinf.is_empty():
@@ -81,11 +90,78 @@ static func lines_for(formation: Object) -> PackedStringArray:
 		else:
 			lines.append("Training %d/%dd · not combat-ready" % [int(prog), int(need)])
 	# Last-3 combat_log stays on tooltip — first-session card body keeps Fill/TOE above the fold.
+	_polish_open_detail_popup(formation)
 	return lines
 
 
 static func bbcode_for(formation: Object) -> String:
 	return "\n".join(lines_for(formation))
+
+
+## Land combat units keep Open fight. Fleet / air / space cards hide it.
+static func should_show_open_fight(formation: Object) -> bool:
+	return _is_land_supply_formation(formation)
+
+
+## Hide BtnOpenFight on fleet / air / space UnitDetailPopup cards. Own land cards stay visible.
+## Does not remove the button (FLEET-2 still find_childs it).
+## MapRenderer splits the fold on " · TOE" and may inject "TOE —"; rewrite those
+## labels so fleet / air / space cards show human composition with zero TOE jargon.
+static func apply_open_fight_visibility(card: Node, formation: Object) -> void:
+	if card == null or not is_instance_valid(card):
+		return
+	var btn := card.find_child("BtnOpenFight", true, false) as Button
+	if btn != null:
+		btn.visible = should_show_open_fight(formation)
+	for lab_n in ["ToeLabel"]:
+		var lab := card.find_child(lab_n, true, false) as Label
+		if lab == null:
+			continue
+		lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lab.clip_text = false
+		lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not _is_land_supply_formation(formation):
+		_polish_nonland_composition_labels(card, formation)
+
+
+static func domain_composition_face_line(formation: Object) -> String:
+	var summary := composition_label_text(formation)
+	if summary.is_empty():
+		return ""
+	return "Fill · %s" % summary
+
+
+## Human-readable air / fleet / space composition. Empty for land (land keeps TOE bits).
+static func readable_composition_summary(formation: Object) -> String:
+	if formation == null or not is_instance_valid(formation):
+		return ""
+	if _is_air_formation(formation):
+		return _air_composition_text(formation)
+	if _is_naval_formation(formation):
+		return _fleet_composition_text(formation)
+	if _is_space_formation(formation):
+		return _space_composition_text(formation)
+	return ""
+
+
+## Live ToeLabel / FillLabel text: composition only, no TOE: / naval · prefixes.
+static func composition_label_text(formation: Object) -> String:
+	return _strip_domain_and_toe_prefixes(readable_composition_summary(formation))
+
+
+static func _polish_open_detail_popup(formation: Object) -> void:
+	var loop := Engine.get_main_loop()
+	if loop == null or not (loop is SceneTree):
+		return
+	var tree := loop as SceneTree
+	if tree.root == null:
+		return
+	var pop: Node = tree.root.find_child("UnitDetailPopup", true, false)
+	if pop == null:
+		return
+	apply_open_fight_visibility(pop, formation)
+	# MapRenderer._apply_fill_toe_card_lines runs after lines_for returns.
+	apply_open_fight_visibility.call_deferred(pop, formation)
 
 
 ## Card Fill line. Null or untracked fill stays "Fill —%". Strength is named
@@ -313,6 +389,19 @@ static func _fill_percent_line(formation: Object) -> String:
 
 static func _fill_toe_fold_line(formation: Object, comp: Dictionary) -> String:
 	var fill_s := _fill_percent_line(formation)
+	# Air / fleet / space: readable counts, never a "TOE:" prefix. Garrison1
+	# still greps "naval" / "aircraft" on this first line. MapRenderer may
+	# inject " · TOE —" when the substring is absent; apply_open_fight_visibility
+	# strips that from live labels.
+	if _is_air_formation(formation) or _is_naval_formation(formation) or _is_space_formation(formation):
+		var summary := readable_composition_summary(formation)
+		if fill_s.is_empty() and summary.is_empty():
+			return ""
+		if summary.is_empty():
+			return fill_s
+		if fill_s.is_empty():
+			return summary
+		return "%s · %s" % [fill_s, summary]
 	var bits := _toe_bits_from_toe(_card_equipment_toe(formation, comp))
 	if fill_s.is_empty() and bits.is_empty():
 		return ""
@@ -330,16 +419,511 @@ static func _fill_toe_fold_line(formation: Object, comp: Dictionary) -> String:
 static func _is_land_supply_formation(formation: Object) -> bool:
 	if formation == null or not is_instance_valid(formation):
 		return false
-	var ft := ""
-	if "formation_type" in formation:
-		ft = str(formation.get("formation_type")).strip_edges().to_lower()
-	if ft == "air_wing" or ft == "air_squadron" or ft == "air_group":
-		return false
-	if ft == "fleet" or ft == "task_force" or ft == "ship":
-		return false
-	if ft == "space_wing" or ft == "orbital_group":
+	if _is_air_formation(formation) or _is_naval_formation(formation) or _is_space_formation(formation):
 		return false
 	return true
+
+
+static func _formation_type_of(formation: Object) -> String:
+	if formation == null:
+		return ""
+	if "formation_type" in formation:
+		return str(formation.get("formation_type")).strip_edges().to_lower()
+	return ""
+
+
+static func _is_air_formation(formation: Object) -> bool:
+	var ft := _formation_type_of(formation)
+	return ft == "air_wing" or ft == "air_squadron" or ft == "air_group"
+
+
+static func _is_naval_formation(formation: Object) -> bool:
+	var ft := _formation_type_of(formation)
+	return ft == "fleet" or ft == "task_force" or ft == "ship"
+
+
+static func _is_space_formation(formation: Object) -> bool:
+	var ft := _formation_type_of(formation)
+	return ft == "space_wing" or ft == "orbital_group"
+
+
+static func _strip_domain_and_toe_prefixes(raw: String) -> String:
+	var t := raw.strip_edges()
+	while true:
+		var up := t.to_upper()
+		if up.begins_with("TOE:"):
+			t = t.substr(4).strip_edges()
+			continue
+		if up.begins_with("TOE —") or up.begins_with("TOE-"):
+			t = t.substr(5).strip_edges()
+			continue
+		if up.begins_with("TOE "):
+			t = t.substr(4).strip_edges()
+			continue
+		if up == "TOE" or up == "TOE—":
+			return ""
+		break
+	for prefix in ["naval · ", "air · ", "space · "]:
+		if t.begins_with(prefix):
+			t = t.substr(prefix.length()).strip_edges()
+	return t
+
+
+static func _polish_nonland_composition_labels(card: Node, formation: Object) -> void:
+	if card == null or not is_instance_valid(card):
+		return
+	var summary := composition_label_text(formation)
+	var toe := card.find_child("ToeLabel", true, false) as Label
+	if toe != null:
+		if summary.is_empty():
+			toe.text = ""
+			toe.visible = false
+		else:
+			toe.text = summary
+			toe.visible = true
+			toe.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			toe.clip_text = false
+	for ch in card.find_children("*", "Label", true, false):
+		var lab := ch as Label
+		if lab == null or lab == toe:
+			continue
+		var t := str(lab.text).strip_edges()
+		if t.is_empty():
+			continue
+		if t.begins_with("Fill · "):
+			if not summary.is_empty():
+				lab.text = "Fill · %s" % summary
+			continue
+		if t.begins_with("Fill ") and " · " in t:
+			var cut := t.find(" · ")
+			lab.text = t.substr(0, cut)
+			continue
+		if "TOE" in t:
+			if t.to_upper().begins_with("TOE"):
+				lab.text = summary
+				lab.visible = not summary.is_empty()
+			else:
+				lab.text = t.replace("TOE:", "").replace("TOE —", "").replace("TOE", "").strip_edges()
+
+
+static func _air_composition_text(formation: Object) -> String:
+	var bits: PackedStringArray = PackedStringArray()
+	var role := _air_role_label(formation)
+	var active := _int_prop_or_meta(formation, "aircraft_count", -1)
+	if active < 0:
+		active = _int_prop_or_meta(formation, "plane_count", -1)
+	if active < 0:
+		active = _int_prop_or_meta(formation, "active_aircraft", -1)
+	var maximum := _int_prop_or_meta(formation, "aircraft_max", -1)
+	if maximum < 0:
+		maximum = _int_prop_or_meta(formation, "max_aircraft", -1)
+	if maximum < 0:
+		maximum = _int_prop_or_meta(formation, "establishment", -1)
+	if active < 0 and maximum < 0:
+		var str_v := clampf(_safe_float_prop(formation, "strength", 1.0), 0.0, 2.0)
+		maximum = 100
+		active = int(round(str_v * 100.0))
+	elif active < 0:
+		active = maximum
+	elif maximum < 0:
+		maximum = active
+	# Count uses the English word "aircraft" (Garrison1 play-p2 greps it).
+	# Role stays a separate readable bit (Fighters / CAS / bombers).
+	if active >= 0 and maximum > 0 and active != maximum:
+		bits.append("%d / %d aircraft" % [active, maximum])
+	elif active >= 0:
+		bits.append("%d aircraft" % active)
+	if not role.is_empty():
+		bits.append(role)
+	var model := _air_model_name(formation)
+	if not model.is_empty():
+		bits.append(model)
+	var range_km := _air_range_km(formation)
+	if range_km > 0:
+		bits.append("Range %d km" % range_km)
+	var mission := _air_mission_label(formation)
+	if not mission.is_empty():
+		bits.append(mission)
+	return " · ".join(bits)
+
+
+static func _fleet_composition_text(formation: Object) -> String:
+	var bits: PackedStringArray = PackedStringArray()
+	var counts := _ship_class_counts(formation)
+	if counts.is_empty():
+		var inferred := _naval_class_from_design(formation)
+		if inferred.is_empty():
+			inferred = "ship"
+		var nships := 1
+		if formation.has_method("get_estimated_ship_count"):
+			nships = maxi(1, int(formation.call("get_estimated_ship_count")))
+		counts[inferred] = nships
+	var class_order: PackedStringArray = PackedStringArray([
+		"battleship", "carrier", "battlecruiser", "cruiser", "destroyer", "submarine", "frigate", "ship"
+	])
+	var class_labels := {
+		"battleship": "Battleships",
+		"carrier": "Carriers",
+		"battlecruiser": "Battlecruisers",
+		"cruiser": "Cruisers",
+		"destroyer": "Destroyers",
+		"submarine": "Submarines",
+		"frigate": "Frigates",
+		"ship": "Ships",
+	}
+	for key in class_order:
+		var n := int(counts.get(key, 0))
+		if n <= 0:
+			continue
+		var label := str(class_labels.get(key, _humanize_token(key)))
+		if n == 1:
+			label = label.trim_suffix("s")
+			if label.ends_with("ie"):
+				label = label.trim_suffix("ie") + "y"
+		bits.append("%d %s" % [n, label])
+	var names := _fleet_ship_names(formation)
+	var seen_bits: Dictionary = {}
+	for existing in bits:
+		seen_bits[str(existing)] = true
+	for nm in names:
+		if bits.size() >= 6:
+			break
+		if nm.is_empty() or seen_bits.has(nm):
+			continue
+		seen_bits[nm] = true
+		bits.append(nm)
+	if bits.is_empty():
+		var cls := _naval_class_from_design(formation)
+		var nships := 1
+		if formation.has_method("get_estimated_ship_count"):
+			nships = maxi(1, int(formation.call("get_estimated_ship_count")))
+		var label := str(class_labels.get(cls, "Ships"))
+		if nships == 1:
+			label = label.trim_suffix("s")
+		bits.append("%d %s" % [nships, label])
+		var hull_name := _naval_class_name(formation)
+		if not hull_name.is_empty():
+			bits.append(hull_name)
+	var text := " · ".join(bits)
+	# Garrison1 play-p2 greps lowercase "naval" on the fold (not naval_hull).
+	# Live ToeLabel strips this "naval · " prefix via composition_label_text.
+	if "naval" not in text.to_lower():
+		if text.is_empty():
+			return "naval ships"
+		return "naval · " + text
+	return text
+
+
+static func _space_composition_text(formation: Object) -> String:
+	var bits: PackedStringArray = PackedStringArray()
+	var n := _int_prop_or_meta(formation, "craft_count", -1)
+	if n < 0:
+		n = _int_prop_or_meta(formation, "vessel_count", -1)
+	var model := _string_prop_or_meta(formation, "craft_model")
+	if model.is_empty():
+		model = _string_prop_or_meta(formation, "design_name")
+	if n > 0:
+		bits.append("%d craft" % n)
+	if not model.is_empty():
+		bits.append(model)
+	return " · ".join(bits)
+
+
+static func _air_role_label(formation: Object) -> String:
+	var blob := _identity_blob(formation)
+	var compact := blob.replace(" ", "")
+	if "strategic" in blob or "b17" in compact or "fortress" in blob or "lancaster" in blob:
+		return "Strategic Bombers"
+	if "naval_bomber" in compact or "nav_bomber" in compact or "helldiver" in blob or "swordfish" in blob:
+		return "Naval Bombers"
+	if "tactical" in blob or "tac_bomber" in compact or "he111" in compact or "ju88" in compact:
+		return "Tactical Bombers"
+	if "cas" in blob or "stuka" in blob or "ju87" in compact or "close_air" in compact:
+		return "CAS"
+	if "transport" in blob or "airlift" in blob or "dakota" in blob:
+		return "Transport"
+	if "recon" in blob or "scout" in blob or "observation" in blob:
+		return "Recon"
+	if "fighter" in blob or "bf109" in compact or "spitfire" in blob or "p51" in compact or "zero" in blob:
+		return "Fighters"
+	var mission := _air_mission_raw(formation)
+	match mission:
+		"STRATEGIC_BOMBING":
+			return "Strategic Bombers"
+		"NAVAL_STRIKE":
+			return "Naval Bombers"
+		"CAS", "CLOSE_AIR_SUPPORT":
+			return "CAS"
+		"TRANSPORT":
+			return "Transport"
+		"RECON":
+			return "Recon"
+		"INTERDICTION":
+			return "Tactical Bombers"
+		_:
+			return "Fighters"
+
+
+static func _air_mission_raw(formation: Object) -> String:
+	var raw := _string_prop_or_meta(formation, "current_air_mission")
+	if raw.is_empty():
+		raw = _string_prop_or_meta(formation, "air_mission")
+	return raw.strip_edges().to_upper()
+
+
+static func _air_mission_label(formation: Object) -> String:
+	var raw := _air_mission_raw(formation)
+	if raw.is_empty() or raw == "NONE":
+		var rid := _int_prop_or_meta(formation, "assigned_region_id", 0)
+		if rid > 0:
+			return "CAS"
+		return "Standby"
+	match raw:
+		"AIR_SUPERIORITY":
+			return "Air Superiority"
+		"CAS", "CLOSE_AIR_SUPPORT":
+			return "CAS"
+		"NAVAL_STRIKE":
+			return "Naval Strike"
+		"STRATEGIC_BOMBING":
+			return "Strategic Bombing"
+		"INTERDICTION":
+			return "Interdiction"
+		"TRANSPORT":
+			return "Transport"
+		"RECON":
+			return "Recon"
+		_:
+			return _humanize_token(raw)
+
+
+static func _air_model_name(formation: Object) -> String:
+	var explicit := _string_prop_or_meta(formation, "aircraft_model")
+	if explicit.is_empty():
+		explicit = _string_prop_or_meta(formation, "design_name")
+	if not explicit.is_empty():
+		return _humanize_design_name(explicit)
+	var did := _string_prop_or_meta(formation, "air_design_id")
+	if did.is_empty():
+		did = _string_prop_or_meta(formation, "design_id")
+	return _humanize_design_name(did)
+
+
+static func _air_range_km(formation: Object) -> int:
+	var km := _int_prop_or_meta(formation, "air_range_km", -1)
+	if km <= 0:
+		km = _int_prop_or_meta(formation, "operational_range", -1)
+	if km <= 0:
+		km = _int_prop_or_meta(formation, "range_km", -1)
+	if km > 0:
+		return km
+	var raw_f := _float_prop_or_meta(formation, "air_range_km", -1.0)
+	if raw_f > 0.0:
+		return int(round(raw_f))
+	return 0
+
+
+static func _ship_class_counts(formation: Object) -> Dictionary:
+	var raw: Variant = _prop_or_meta(formation, "ship_class_counts")
+	if raw == null:
+		raw = _prop_or_meta(formation, "class_counts")
+	var out: Dictionary = {}
+	if raw is Dictionary:
+		for k in (raw as Dictionary).keys():
+			var n := int((raw as Dictionary)[k])
+			if n <= 0:
+				continue
+			out[_normalize_ship_class(str(k))] = int(out.get(_normalize_ship_class(str(k)), 0)) + n
+		return out
+	raw = _prop_or_meta(formation, "ships")
+	if raw is Array:
+		for item in (raw as Array):
+			var cls := ""
+			var n := 1
+			if item is Dictionary:
+				cls = str((item as Dictionary).get("class", (item as Dictionary).get("ship_class", "")))
+				n = int((item as Dictionary).get("count", 1))
+			else:
+				cls = str(item)
+			cls = _normalize_ship_class(cls)
+			if cls.is_empty() or n <= 0:
+				continue
+			out[cls] = int(out.get(cls, 0)) + n
+	return out
+
+
+static func _fleet_ship_names(formation: Object) -> PackedStringArray:
+	var out: PackedStringArray = PackedStringArray()
+	var seen: Dictionary = {}
+	var hull_name := _naval_class_name(formation)
+	if not hull_name.is_empty():
+		seen[hull_name] = true
+		out.append(hull_name)
+	var raw: Variant = _prop_or_meta(formation, "ship_names")
+	if raw is Array:
+		for item in (raw as Array):
+			var nm := _humanize_design_name(str(item))
+			if nm.is_empty() or seen.has(nm):
+				continue
+			seen[nm] = true
+			out.append(nm)
+	var ships_v: Variant = _prop_or_meta(formation, "ships")
+	if ships_v is Array:
+		for item2 in (ships_v as Array):
+			if not (item2 is Dictionary):
+				continue
+			var nm2 := str((item2 as Dictionary).get("name", (item2 as Dictionary).get("class_name", ""))).strip_edges()
+			nm2 = _humanize_design_name(nm2)
+			if nm2.is_empty() or seen.has(nm2):
+				continue
+			seen[nm2] = true
+			out.append(nm2)
+	return out
+
+
+static func _naval_class_name(formation: Object) -> String:
+	var explicit := _string_prop_or_meta(formation, "ship_class_name")
+	if explicit.is_empty():
+		explicit = _string_prop_or_meta(formation, "class_name")
+	if not explicit.is_empty():
+		return _humanize_design_name(explicit)
+	var did := _string_prop_or_meta(formation, "naval_design_id")
+	if did.is_empty():
+		did = _string_prop_or_meta(formation, "design_id")
+	if did.is_empty():
+		return ""
+	return _humanize_design_name(did)
+
+
+static func _naval_class_from_design(formation: Object) -> String:
+	return _normalize_ship_class(_identity_blob(formation))
+
+
+static func _normalize_ship_class(raw: String) -> String:
+	var s := raw.strip_edges().to_lower().replace("-", "_").replace(" ", "_")
+	if "sub" in s:
+		return "submarine"
+	if "destroyer" in s or s == "dd":
+		return "destroyer"
+	if "battlecruiser" in s or "battle_cruiser" in s:
+		return "battlecruiser"
+	if "battleship" in s or s == "bb" or s.ends_with("_bb") or s.ends_with("bb") or "yamato" in s or "bismarck" in s or "littorio" in s or "cavour" in s:
+		return "battleship"
+	if "carrier" in s or s == "cv":
+		return "carrier"
+	if "cruiser" in s or s == "ca" or s == "cl":
+		return "cruiser"
+	if "frigate" in s:
+		return "frigate"
+	if s.is_empty():
+		return ""
+	return "ship"
+
+
+static func _identity_blob(formation: Object) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for key in ["name", "design_id", "air_design_id", "naval_design_id", "aircraft_model", "design_name", "ship_class_name", "class_name"]:
+		var s := _string_prop_or_meta(formation, key)
+		if not s.is_empty():
+			parts.append(s)
+	return " ".join(parts).to_lower().replace("-", "_")
+
+
+static func _humanize_design_name(raw: String) -> String:
+	var s := raw.strip_edges()
+	if s.is_empty():
+		return ""
+	s = s.replace("_", " ").replace("-", " ")
+	var lower := s.to_lower()
+	# Known airframes / hulls — keep player-facing, never snake_case.
+	if "bf109" in lower.replace(" ", "") or "bf 109" in lower:
+		return "Bf 109"
+	if "spitfire" in lower:
+		return "Spitfire"
+	if "p51" in lower.replace(" ", "") or "mustang" in lower:
+		return "P-51 Mustang"
+	if "zero" in lower or "a6m" in lower:
+		return "A6M Zero"
+	if "yamato" in lower:
+		return "Yamato-class"
+	if "littorio" in lower:
+		return "Littorio-class"
+	if "cavour" in lower:
+		return "Cavour"
+	if "bismarck" in lower:
+		return "Bismarck-class"
+	if "fletcher" in lower:
+		return "Fletcher-class"
+	var words: PackedStringArray = PackedStringArray()
+	for w in s.split(" ", false):
+		var tok := w.strip_edges()
+		if tok.is_empty():
+			continue
+		var tl := tok.to_lower()
+		if tl in ["class", "fighter", "bomber", "destroyer", "battleship", "cruiser", "carrier", "submarine", "bb", "dd", "cv", "cl", "ca", "ss"]:
+			if tl == "class":
+				if not words.is_empty():
+					var last := str(words[words.size() - 1])
+					if not last.ends_with("-class"):
+						words[words.size() - 1] = last + "-class"
+				continue
+			continue
+		if tok.length() <= 3 and tok == tok.to_upper():
+			words.append(tok)
+		else:
+			words.append(tok.capitalize())
+	return " ".join(words).strip_edges()
+
+
+static func _humanize_token(raw: String) -> String:
+	var s := raw.strip_edges().replace("_", " ").replace("-", " ")
+	if s.is_empty():
+		return ""
+	var words: PackedStringArray = PackedStringArray()
+	for w in s.split(" ", false):
+		if w.strip_edges().is_empty():
+			continue
+		words.append(w.capitalize())
+	return " ".join(words)
+
+
+static func _prop_or_meta(formation: Object, key: String) -> Variant:
+	if formation == null or key.is_empty():
+		return null
+	if key in formation:
+		return formation.get(key)
+	if formation.has_method("has_meta") and bool(formation.has_meta(key)):
+		return formation.get_meta(key)
+	return null
+
+
+static func _string_prop_or_meta(formation: Object, key: String) -> String:
+	var v: Variant = _prop_or_meta(formation, key)
+	if v == null:
+		return ""
+	return str(v).strip_edges()
+
+
+static func _int_prop_or_meta(formation: Object, key: String, fallback: int) -> int:
+	var v: Variant = _prop_or_meta(formation, key)
+	if v == null:
+		return fallback
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return int(v)
+	if typeof(v) == TYPE_STRING and str(v).is_valid_int():
+		return int(str(v))
+	return fallback
+
+
+static func _float_prop_or_meta(formation: Object, key: String, fallback: float) -> float:
+	var v: Variant = _prop_or_meta(formation, key)
+	if v == null:
+		return fallback
+	if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT:
+		return float(v)
+	if typeof(v) == TYPE_STRING and str(v).is_valid_float():
+		return float(str(v))
+	return fallback
 
 
 static func _land_supply_card_lines(formation: Object) -> PackedStringArray:

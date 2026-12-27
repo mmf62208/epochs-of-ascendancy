@@ -5,6 +5,7 @@ class_name ProvinceHudMount
 extends Node
 
 const CONSTRUCTION_NAME := "ProvinceConstruction"
+const STATIONED_NAME := "ProvinceStationedUnits"
 const GUARD_NAME := "ProvinceInfoScrollGuardView"
 
 var _bound_pid: int = -999
@@ -68,18 +69,16 @@ func _mount_on_panel(panel: Control) -> void:
 	if content == null:
 		return
 	var existing := content.get_node_or_null(CONSTRUCTION_NAME)
-	if existing != null:
-		_reorder_content(content)
-		_bind_selected(existing)
-		return
-	var panel_script: GDScript = load("res://scripts/ui/ProvinceConstructionPanel.gd") as GDScript
-	if panel_script == null:
-		return
-	var cons: Node = panel_script.new()
-	cons.name = CONSTRUCTION_NAME
-	content.add_child(cons)
+	if existing == null:
+		var panel_script: GDScript = load("res://scripts/ui/ProvinceConstructionPanel.gd") as GDScript
+		if panel_script != null:
+			var cons: Node = panel_script.new()
+			cons.name = CONSTRUCTION_NAME
+			content.add_child(cons)
+			existing = cons
+	_ensure_stationed(content)
 	_reorder_content(content)
-	_bind_selected(cons)
+	_bind_selected(existing)
 	ProvinceConstructionReadability.polish_from(self)
 
 
@@ -139,6 +138,19 @@ func _live_selected_pid() -> int:
 	return -1
 
 
+func _ensure_stationed(content: VBoxContainer) -> void:
+	if content == null:
+		return
+	if content.get_node_or_null(STATIONED_NAME) != null:
+		return
+	var st_script: GDScript = load("res://scripts/ui/ProvinceStationedUnits.gd") as GDScript
+	if st_script == null:
+		return
+	var st: Node = st_script.new()
+	st.name = STATIONED_NAME
+	content.add_child(st)
+
+
 func _apply_province(pid: int) -> void:
 	_bound_pid = pid
 	var tree := get_tree()
@@ -147,6 +159,9 @@ func _apply_province(pid: int) -> void:
 		var cons := tree.root.find_child(CONSTRUCTION_NAME, true, false)
 		if cons != null and cons.has_method("bind_province"):
 			cons.call("bind_province", pid)
+		var st := tree.root.find_child(STATIONED_NAME, true, false)
+		if st != null and st.has_method("bind_province"):
+			st.call("bind_province", pid)
 		ProvinceConstructionReadability.polish_for_province(tree, pid)
 	reset_info_scroll()
 
@@ -173,5 +188,10 @@ func _bind_selected(cons: Node) -> void:
 	var pid := _live_selected_pid()
 	if cons != null and cons.has_method("bind_province"):
 		cons.call("bind_province", pid)
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		var st := tree.root.find_child(STATIONED_NAME, true, false)
+		if st != null and st.has_method("bind_province"):
+			st.call("bind_province", pid)
 	_bound_pid = pid
 	reset_info_scroll()

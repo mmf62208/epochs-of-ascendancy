@@ -9,10 +9,17 @@ signal choose_other
 signal dismissed
 
 const LAYER_OPEN := 92
-const CARD_WIDTH := 560.0
+const CARD_WIDTH := 480.0
 const VIEW_W := 1280.0
 const VIEW_H := 800.0
 const TOP_BAR_CLEAR := 76.0
+## Live Roma inspector right edge is ~531px at 1280×800; floor 544 clears it + 12px.
+const LEFT_INSPECTOR_CLEAR := 544.0
+const INSPECTOR_GAP := 12.0
+const VIEW_RIGHT_MARGIN := 16.0
+const CHIP_GAP := 16.0
+const CARD_MIN_H := 180.0
+const CARD_MAX_H := 400.0
 
 
 var _payload: Dictionary = {}
@@ -59,6 +66,12 @@ func present(data: Dictionary) -> void:
 		_host.visible = true
 	if _card != null:
 		_card.visible = true
+	# Second pass after one layout frame so wrap height is content-tight.
+	call_deferred("_clamp_to_viewport")
+
+
+func card_control() -> Control:
+	return _card
 
 
 func dismiss() -> void:
@@ -110,9 +123,19 @@ func _build() -> void:
 	_host.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_host.process_mode = Node.PROCESS_MODE_ALWAYS
+	_host.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	add_child(_host)
 	_card = PanelContainer.new()
 	_card.name = "TechAdvisorCard"
+	_card.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_card.anchor_right = 0.0
+	_card.anchor_bottom = 0.0
+	_card.offset_right = 0.0
+	_card.offset_bottom = 0.0
+	_card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0)
 	_card.mouse_filter = Control.MOUSE_FILTER_STOP
 	_card.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -126,11 +149,15 @@ func _build() -> void:
 	pad.add_theme_constant_override("margin_top", 14)
 	pad.add_theme_constant_override("margin_bottom", 14)
 	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_card.add_child(pad)
 	var box := VBoxContainer.new()
 	box.name = "AdvisorBody"
 	box.add_theme_constant_override("separation", 8)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pad.add_child(box)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 8)
@@ -162,9 +189,13 @@ func _build() -> void:
 	_body = _make_label("AdvisorBodyLabel", 15, RetrowaveTheme.TEXT_PRIMARY if typeof(RetrowaveTheme) != TYPE_NIL else Color("#eef2ff"))
 	_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_body.custom_minimum_size = Vector2(CARD_WIDTH - 48.0, 0)
+	_body.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_child(_body)
 	_banked = _make_label("AdvisorBanked", 13, RetrowaveTheme.SUCCESS if typeof(RetrowaveTheme) != TYPE_NIL else Color("#55ff99"))
 	_banked.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_banked.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_banked.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_child(_banked)
 	var actions := HBoxContainer.new()
 	actions.name = "AdvisorActions"
@@ -221,6 +252,33 @@ func _fill() -> void:
 		_recommend_btn.visible = true
 
 
+func _estimated_content_height() -> float:
+	# Autowrap Labels can report a viewport-tall minimum before width is applied.
+	# Sum visible rows so first-open height wraps the title, body, banked note, and buttons.
+	var y := 28.0 # panel margins
+	y += 8.0 # header/body/actions separations
+	if _title != null:
+		y += maxf(_title.get_combined_minimum_size().y, 22.0)
+	if _role != null:
+		y += maxf(_role.get_combined_minimum_size().y, 16.0)
+	y += 8.0
+	if _body != null:
+		var lc := 2
+		if _body.has_method("get_line_count"):
+			lc = maxi(1, int(_body.call("get_line_count")))
+		lc = clampi(lc, 1, 6)
+		y += float(lc) * 22.0
+	if _banked != null and _banked.visible and not str(_banked.text).is_empty():
+		var blc := 1
+		if _banked.has_method("get_line_count"):
+			blc = maxi(1, int(_banked.call("get_line_count")))
+		blc = clampi(blc, 1, 3)
+		y += float(blc) * 18.0
+		y += 8.0
+	y += 36.0 # action buttons
+	return y
+
+
 func _clamp_to_viewport() -> void:
 	if _card == null:
 		return
@@ -230,19 +288,112 @@ func _clamp_to_viewport() -> void:
 		var vis := tree.root.get_visible_rect().size
 		if vis.x >= 8.0 and vis.y >= 8.0:
 			vp = vis
+	_card.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_card.anchor_right = 0.0
+	_card.anchor_bottom = 0.0
+	_card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	# Never pin a tall custom min-height — that locks a first-layout explosion.
+	_card.custom_minimum_size = Vector2(CARD_WIDTH, 0)
+	if _body != null:
+		_body.custom_minimum_size = Vector2(CARD_WIDTH - 48.0, 0)
+		_body.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_body.reset_size()
+	if _banked != null:
+		_banked.custom_minimum_size = Vector2(CARD_WIDTH - 48.0, 0)
+		_banked.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_banked.reset_size()
 	_card.reset_size()
 	var sz := _card.get_combined_minimum_size()
 	sz.x = maxf(sz.x, CARD_WIDTH)
-	sz.y = maxf(sz.y, 160.0)
+	var estimated := _estimated_content_height()
+	if sz.y <= 1.0 or sz.y > estimated + 24.0:
+		sz.y = estimated
+	sz.y = maxf(sz.y, CARD_MIN_H)
 	var max_w := maxf(vp.x - 24.0, 320.0)
-	var max_h := maxf(vp.y - TOP_BAR_CLEAR - 16.0, 140.0)
 	sz.x = minf(sz.x, max_w)
-	sz.y = minf(sz.y, max_h)
+	# Content-tight: never stretch toward the bottom of the screen.
+	sz.y = minf(sz.y, CARD_MAX_H)
+	# Pin the compact height (not an exploded first-layout minimum).
+	_card.custom_minimum_size = Vector2(sz.x, sz.y)
 	_card.size = sz
-	var pos := Vector2((vp.x - sz.x) * 0.5, TOP_BAR_CLEAR + 12.0)
-	pos.x = clampf(pos.x, 8.0, maxf(vp.x - sz.x - 8.0, 8.0))
+	var chip := _top_right_alert_union()
+	var min_x := _inspector_clearance_x(vp, sz.x)
+	var right_limit := maxf(vp.x - sz.x - VIEW_RIGHT_MARGIN, 8.0)
+	var pos := Vector2(min_x, TOP_BAR_CLEAR + 12.0)
+	if chip.size.x > 1.0 and chip.size.y > 1.0:
+		pos.y = maxf(pos.y, chip.position.y + chip.size.y + CHIP_GAP)
+	pos.x = clampf(pos.x, min_x, maxf(right_limit, min_x))
 	pos.y = clampf(pos.y, TOP_BAR_CLEAR, maxf(vp.y - sz.y - 8.0, TOP_BAR_CLEAR))
 	_card.position = pos
+	_card.size = sz
+	var card_r := _card.get_global_rect()
+	if chip.size.x > 1.0 and card_r.intersects(chip):
+		# Stay right of the province inspector; drop below the chip if needed.
+		pos.x = clampf(minf(pos.x, chip.position.x - sz.x - CHIP_GAP), min_x, maxf(right_limit, min_x))
+		_card.position = pos
+		card_r = _card.get_global_rect()
+		if card_r.intersects(chip):
+			pos.y = maxf(pos.y, chip.position.y + chip.size.y + CHIP_GAP)
+			pos.y = clampf(pos.y, TOP_BAR_CLEAR, maxf(vp.y - sz.y - 8.0, TOP_BAR_CLEAR))
+			_card.position = pos
+	_card.size = sz
+
+
+func _inspector_clearance_x(vp: Vector2, card_w: float) -> float:
+	var floor_x := LEFT_INSPECTOR_CLEAR
+	var live := _live_inspector_right_edge()
+	if live > 1.0:
+		floor_x = maxf(floor_x, live + INSPECTOR_GAP)
+	# Narrower than 1280: keep the card on-screen with a 16px right margin.
+	if vp.x + 0.5 < VIEW_W:
+		var max_left := vp.x - card_w - VIEW_RIGHT_MARGIN
+		return clampf(floor_x, 8.0, maxf(max_left, 8.0))
+	return floor_x
+
+
+func _live_inspector_right_edge() -> float:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return 0.0
+	var panel := tree.root.find_child("InfoPanel", true, false) as Control
+	if panel == null or not is_instance_valid(panel) or not panel.visible:
+		return 0.0
+	var r := panel.get_global_rect()
+	if r.size.x <= 1.0:
+		return 0.0
+	return r.position.x + r.size.x
+
+
+func _top_right_alert_union() -> Rect2:
+	var empty := Rect2()
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return empty
+	var strip := tree.root.find_child("MilestoneAlertStrip", true, false) as Control
+	if strip == null or not is_instance_valid(strip) or not strip.visible:
+		return empty
+	var union := Rect2()
+	var any := false
+	for ch in strip.get_children():
+		if not (ch is Control):
+			continue
+		var c := ch as Control
+		if not c.visible:
+			continue
+		var r := c.get_global_rect()
+		if r.size.x < 1.0 or r.size.y < 1.0:
+			continue
+		if not any:
+			union = r
+			any = true
+		else:
+			union = union.merge(r)
+	if any:
+		return union
+	var sr := strip.get_global_rect()
+	if sr.size.x < 1.0 or sr.size.y < 1.0:
+		return empty
+	return sr
 
 
 func _make_label(node_name: String, px: int, color: Color) -> Label:

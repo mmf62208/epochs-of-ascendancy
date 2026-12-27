@@ -16,6 +16,7 @@ const TIER1_NAMES: PackedStringArray = [
 
 ## Direct player actions. Immediately under Tier 1; no scroll required to reach.
 const TIER2_NAMES: PackedStringArray = [
+	"ProvinceStationedUnits",
 	"ProvinceConstruction",
 	"LabelInvestStatus",
 	"ProgressInvest",
