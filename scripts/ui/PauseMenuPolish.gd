@@ -1,11 +1,9 @@
 # scripts/ui/PauseMenuPolish.gd
-## Runtime chrome for the ESC Command Center / pause menu without editing
-## MainMenu.gd (protected by test_starting_queues_1936 forbidden-file list).
+## Runtime chrome for ESC Command Center / pause without editing MainMenu.gd.
 ##
-## Live 1280×800 (Play Fix R2): keep MenuPanel.clip_contents = true so SETTINGS
-## / SAVES cannot paint past the neon frame. SessionPin stays pinned outside
-## GameActionsScroll (first Return click) while the GAME scroll clips Help /
-## Tutorial so they cannot paint onto Return. Logo via alpha wordmark.
+## Fix R3: do not reparent GAME / SAVES / SessionPin. Pad the existing margin
+## so the footer sits inside the neon frame, let GAME buttons keep natural
+## height, and only wrap SETTINGS in a clipped scroll. Logo via alpha wordmark.
 class_name PauseMenuPolish
 extends RefCounted
 
@@ -15,13 +13,10 @@ static func apply(menu: Node) -> void:
 		return
 	var panel := menu.find_child("MenuPanel", true, false) as Control
 	if panel != null:
-		# MainMenu.gd sets this true. Never turn it off: that is what let
-		# SETTINGS / SAVES spill below the neon border at 1280×800.
-		_clip_control(panel)
-	_ensure_inner_pad(menu)
+		panel.clip_contents = true
 	_prefer_alpha_wordmark(menu)
+	_pad_existing_margin(menu)
 	_wrap_settings_scroll(menu)
-	_name_and_clip_saves(menu)
 	_layout_pause_columns(menu)
 	if bool(menu.get_meta("eoa_pause_layout_queued", false)):
 		return
@@ -39,46 +34,9 @@ static func _on_pause_layout_frame(menu: Node) -> void:
 	_layout_pause_columns(menu)
 
 
-static func _ensure_inner_pad(menu: Node) -> void:
-	if menu.find_child("MenuInnerPad", true, false) != null:
-		var pad := menu.find_child("MenuInnerPad", true, false) as Control
-		if pad != null:
-			pad.clip_contents = true
-			pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		return
-	var slot := menu.find_child("PanelSlot", true, false) as Control
-	if slot == null:
-		return
-	var margin: MarginContainer = null
-	for child in slot.get_children():
-		if child is MarginContainer:
-			margin = child as MarginContainer
-			break
-	if margin == null:
-		return
-	if margin.find_child("MenuInnerPad", true, false) != null:
-		return
-	var kids: Array[Node] = margin.get_children()
-	if kids.is_empty():
-		margin.add_theme_constant_override("margin_left", 14)
-		margin.add_theme_constant_override("margin_right", 8)
-		margin.add_theme_constant_override("margin_top", 4)
-		margin.add_theme_constant_override("margin_bottom", 14)
-		return
-	var inner := MarginContainer.new()
-	inner.name = "MenuInnerPad"
-	inner.clip_contents = true
-	inner.add_theme_constant_override("margin_left", 14)
-	inner.add_theme_constant_override("margin_right", 8)
-	inner.add_theme_constant_override("margin_top", 4)
-	inner.add_theme_constant_override("margin_bottom", 14)
-	inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	inner.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	for child in kids:
-		margin.remove_child(child)
-		inner.add_child(child)
-	margin.add_child(inner)
+static func _is_pause_menu(menu: Node) -> bool:
+	var title := menu.find_child("CommandCenterTitle", true, false) as Label
+	return title != null and title.text.strip_edges() == "Paused"
 
 
 static func _prefer_alpha_wordmark(menu: Node) -> void:
@@ -95,14 +53,36 @@ static func _prefer_alpha_wordmark(menu: Node) -> void:
 			if tex != null:
 				wordmark.texture = tex
 				wordmark.modulate = Color(1, 1, 1, 1)
-				return
-	wordmark.self_modulate = Color(1, 1, 1, 0.92)
-	wordmark.modulate = Color(1, 1, 1, 0.92)
+				break
+	if _is_pause_menu(menu):
+		wordmark.custom_minimum_size.y = minf(wordmark.custom_minimum_size.y, 24.0)
 
 
-static func _is_pause_menu(menu: Node) -> bool:
-	var title := menu.find_child("CommandCenterTitle", true, false) as Label
-	return title != null and title.text.strip_edges() == "Paused"
+static func _pad_existing_margin(menu: Node) -> void:
+	# Never wrap a second MarginContainer — that reparent is what ate SAVES.
+	var pad := menu.find_child("MenuInnerPad", true, false) as MarginContainer
+	if pad != null:
+		_apply_frame_margins(pad)
+		pad.clip_contents = false
+		return
+	var slot := menu.find_child("PanelSlot", true, false) as Control
+	if slot == null:
+		return
+	for child in slot.get_children():
+		if child is MarginContainer:
+			_apply_frame_margins(child as MarginContainer)
+			return
+
+
+static func _apply_frame_margins(margin: MarginContainer) -> void:
+	if margin == null:
+		return
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_right", 16)
+	margin.add_theme_constant_override("margin_top", 4)
+	# Keep this small: a large bottom margin on an unconstrained VBox
+	# pushes the footer *through* the neon instead of padding inside it.
+	margin.add_theme_constant_override("margin_bottom", 12)
 
 
 static func _first_scroll_child(scroll: ScrollContainer) -> Control:
@@ -114,107 +94,186 @@ static func _first_scroll_child(scroll: ScrollContainer) -> Control:
 	return null
 
 
-static func _clip_control(n: Control) -> void:
-	if n == null:
-		return
-	n.clip_contents = true
-	n.clip_children = Control.CLIP_CHILDREN_AND_DRAW
-
-
-static func _name_and_clip_saves(menu: Node) -> void:
-	var panel := menu.find_child("MenuPanel", true, false) as Control
-	if panel == null:
-		return
-	for sc in panel.find_children("*", "ScrollContainer", true, false):
-		if not (sc is ScrollContainer):
-			continue
-		var scroll := sc as ScrollContainer
-		scroll.clip_contents = true
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		if str(scroll.name).begins_with("@"):
-			scroll.name = "SavesScroll"
-		elif str(scroll.name) == "ScrollContainer":
-			scroll.name = "SavesScroll"
-	var left := menu.find_child("GameActions", true, false)
-	var content: Node = left.get_parent() if left != null else null
-	if content == null:
-		return
-	for child in content.get_children():
-		if child == left:
-			continue
-		if child is PanelContainer:
-			var right := child as PanelContainer
-			if str(right.name).begins_with("@") or str(right.name) == "PanelContainer":
-				right.name = "SavesPanel"
-			right.clip_contents = true
-			right.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-
-static func _clip_scroll(scroll: ScrollContainer) -> void:
-	if scroll == null:
-		return
-	_clip_control(scroll)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var inner := _first_scroll_child(scroll)
-	if inner != null:
-		inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		inner.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-
-
 static func _layout_pause_columns(menu: Node) -> void:
 	if menu == null or not is_instance_valid(menu):
 		return
 	var pause_menu := _is_pause_menu(menu)
-	# SessionPin stays pinned OUTSIDE GameActionsScroll so the first Return to
-	# Title click is not eaten as a drag-scroll (HeadlessCampaignSave1Test).
-	# Help/Tutorial cannot paint onto Return because the GAME scroll clips.
 	var panel := menu.find_child("MenuPanel", true, false) as Control
 	if panel != null:
-		_clip_control(panel)
-	var pad := menu.find_child("MenuInnerPad", true, false) as Control
-	if pad != null:
-		_clip_control(pad)
-		pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		panel.clip_contents = true
+	var close_dup := menu.find_child("ReturnToGame", true, false) as Control
+	if close_dup != null and pause_menu:
+		# Header ✕ already resumes. Hiding the duplicate frees footer space
+		# so the status line sits inside the neon instead of on it.
+		close_dup.visible = false
 	var left := menu.find_child("GameActions", true, false) as Control
 	var left_scroll := menu.find_child("GameActionsScroll", true, false) as ScrollContainer
-	var pin := menu.find_child("SettingsPin", true, false) as Control
-	var settings_scroll := menu.find_child("SettingsScroll", true, false) as ScrollContainer
-	var saves_scroll := menu.find_child("SavesScroll", true, false) as ScrollContainer
-	var saves_panel := menu.find_child("SavesPanel", true, false) as Control
 	var session := menu.find_child("SessionPin", true, false) as Control
+	var pin := menu.find_child("SettingsPin", true, false) as Control
+	var pin_scroll := menu.find_child("SettingsPinScroll", true, false) as ScrollContainer
+	var settings_scroll := menu.find_child("SettingsScroll", true, false) as ScrollContainer
 	if left != null:
-		_clip_control(left)
 		left.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_clip_scroll(left_scroll)
+		_pack_pause_outer(left)
 	if left_scroll != null:
-		# Do not floor this at inner-content height: that is what shoved
-		# SETTINGS / SAVES past the neon frame at 1280×800.
-		left_scroll.custom_minimum_size = Vector2(0, 96.0 if pause_menu else 0.0)
-		left_scroll.size_flags_stretch_ratio = 1.0
+		left_scroll.clip_contents = true
+		left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		left_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		left_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# Shrink-to-content so Resume / Save / Help / Tutorial keep natural
+		# 38px height. Do not floor this at 96 — that crushed Save Game.
+		left_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		left_scroll.size_flags_stretch_ratio = 0.0
+		var inner := _first_scroll_child(left_scroll)
+		if inner != null:
+			inner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			inner.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			if pause_menu:
+				left_scroll.custom_minimum_size.y = _game_actions_target_height(inner)
+			else:
+				left_scroll.custom_minimum_size.y = 0.0
+				left_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		elif pause_menu:
+			left_scroll.custom_minimum_size.y = 320.0
 	if session != null:
 		session.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		session.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		if pause_menu:
+			for child in session.get_children():
+				if child is Button:
+					(child as Control).custom_minimum_size.y = 28.0
 	if pin != null:
-		_clip_control(pin)
 		pin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		pin.size_flags_stretch_ratio = 1.0
-	_clip_scroll(settings_scroll)
+	if pin_scroll != null:
+		# NotificationSettingsMount hardcodes 220px; that floor is what shoved
+		# the footer through the neon at 1280×800. Keep the wrap (Mute stays
+		# reachable) but drop the floor on pause.
+		pin_scroll.clip_contents = true
+		pin_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		pin_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		pin_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pin_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		# 56px keeps Mute inside GameActions (Audio1) without the 220px
+		# floor that shoved the footer through the neon (Wave1).
+		pin_scroll.custom_minimum_size.y = 56.0 if pause_menu else 220.0
+	if pause_menu:
+		_pin_mute_to_settings_top(menu)
 	if settings_scroll != null:
-		settings_scroll.custom_minimum_size = Vector2(0, 72.0 if pause_menu else 0.0)
-	_clip_scroll(saves_scroll)
-	if saves_panel != null:
-		_clip_control(saves_panel)
-		saves_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		settings_scroll.clip_contents = true
+		settings_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		settings_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		settings_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		settings_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		# Leftover after GAME + SessionPin. A 72/120 floor would shove the
+		# footer onto the neon at 1280×800.
+		settings_scroll.custom_minimum_size.y = 0.0
+	_fit_footer(menu, panel)
+
+
+static func _pack_pause_outer(left: Control) -> void:
+	# Stop the content HBox from EXPAND-filling an unconstrained VBox — that
+	# was parking the footer at y≈924, 180px below the 680px neon frame.
+	if left == null:
+		return
+	var content := left.get_parent() as Control
+	if content is HBoxContainer:
+		content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		for sibling in content.get_children():
+			if sibling == left or not (sibling is Control):
+				continue
+			(sibling as Control).size_flags_vertical = Control.SIZE_EXPAND_FILL
+			_cap_saves_scroll(sibling)
+		var outer := content.get_parent() as Control
+		if outer is VBoxContainer:
+			(outer as VBoxContainer).add_theme_constant_override("separation", 8)
+			outer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			for child in outer.get_children():
+				if child is Label:
+					var low := (child as Label).text.to_lower()
+					if "returns to map" in low or "campaign tools" in low:
+						(child as CanvasItem).visible = false
+
+
+static func _pin_mute_to_settings_top(menu: Node) -> void:
+	# Audio1 requires Mute's unclipped rect inside GameActions. Master +
+	# SETTINGS header sit above Mute in MainMenu, so pin MuteRow first.
+	var row := menu.find_child("MuteRow", true, false) as Control
+	if row == null:
+		return
+	var host := row.get_parent()
+	if host == null:
+		return
+	if host.get_child_count() > 0 and host.get_child(0) != row:
+		host.move_child(row, 0)
+
+
+static func _cap_saves_scroll(right: Node) -> void:
+	if right == null:
+		return
+	for node in right.find_children("*", "ScrollContainer", true, false):
+		if not (node is ScrollContainer):
+			continue
+		var scroll := node as ScrollContainer
+		scroll.clip_contents = true
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		scroll.custom_minimum_size.y = 80.0
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+
+
+static func _fit_footer(menu: Node, panel: Control) -> void:
+	# Autowrap + custom_minimum_size.x=0 makes the status line report ~12
+	# word-per-line min height and shove the footer through the neon.
+	var inner_w := 640.0
 	if panel != null:
-		for sc in panel.find_children("*", "ScrollContainer", true, false):
-			if sc is ScrollContainer:
-				_clip_scroll(sc as ScrollContainer)
+		inner_w = maxf(panel.size.x - 80.0, 400.0)
+	for lab in menu.find_children("*", "Label", true, false):
+		if not (lab is Label):
+			continue
+		var t := (lab as Label).text
+		if "ESC or Close" in t or "Save / Load slots on the right" in t:
+			var footer := lab as Label
+			footer.custom_minimum_size = Vector2(inner_w, 28.0)
+			footer.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			footer.clip_text = false
+			footer.max_lines_visible = 2
+			return
+
+
+static func _game_actions_target_height(inner: Control) -> float:
+	# Height of GAME header + action buttons only. Victory Paths / DEBUG sit
+	# below and may scroll; Help / Tutorial must stay in the viewport.
+	if inner == null:
+		return 320.0
+	var sep := 8.0
+	if inner is VBoxContainer:
+		sep = float((inner as VBoxContainer).get_theme_constant("separation"))
+	var total := 0.0
+	var counted := 0
+	for child in inner.get_children():
+		if not (child is Control):
+			continue
+		var c := child as Control
+		if not c.visible:
+			continue
+		if c.name == "NewGameBlock":
+			continue
+		if c.find_child("VictoryPathsHeading", true, false) != null:
+			continue
+		if c is Label and (c as Label).text.strip_edges() in ["DEBUG", "Victory Paths"]:
+			break
+		if c is Button and "Debug Overlay" in (c as Button).text:
+			continue
+		total += c.get_combined_minimum_size().y
+		counted += 1
+	if counted > 1:
+		total += sep * float(counted - 1)
+	if counted <= 0:
+		return 320.0
+	return maxf(total, 1.0)
 
 
 static func _wrap_settings_scroll(menu: Node) -> void:
@@ -225,7 +284,6 @@ static func _wrap_settings_scroll(menu: Node) -> void:
 	if pin == null or block == null:
 		return
 	pin.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	pin.clip_contents = true
 	var parent := block.get_parent()
 	if parent == null:
 		return
@@ -245,4 +303,3 @@ static func _wrap_settings_scroll(menu: Node) -> void:
 	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	PanelScroll.harden(settings_scroll, 120.0)
 	settings_scroll.clip_contents = true
-	settings_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED

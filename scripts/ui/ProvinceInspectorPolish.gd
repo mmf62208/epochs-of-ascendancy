@@ -191,6 +191,8 @@ static func _apply_foreign(panel: Control) -> void:
 	_remember_and_hide_named(panel, "SpecialSitesContainer")
 	_remember_and_hide_named(panel, "LabelSpecialSitesHeader")
 	_remember_and_hide_named(panel, "HudMountAvailableConstructions")
+	_remember_and_hide_named(panel, "BtnDevelop")
+	_remember_and_hide_named(panel, "BtnDevelopResource")
 	var cons := panel.find_child("ProvinceConstruction", true, false)
 	if cons != null:
 		_strip_not_your_province_spam(cons)
@@ -552,6 +554,8 @@ static func _is_foreign_invest_chrome(text: String) -> bool:
 	if "exceeds development" in low:
 		return true
 	if "open fight" in low:
+		return true
+	if t.begins_with("Develop ") or "develop coal" in low:
 		return true
 	return false
 
