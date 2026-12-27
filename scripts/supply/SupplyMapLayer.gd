@@ -100,6 +100,7 @@ var _cached_toast_container: VBoxContainer = null
 var _toast_dirty: bool = true
 var _last_news_history_size: int = -1
 var _last_news_history_tail_body: String = ""
+var _last_draw_zoom: float = -1.0
 var _last_toast_count: int = -1
 var _last_toast_tail_id: int = 0
 var _notice_sweep_runs: int = 0
@@ -396,6 +397,10 @@ func _ensure_convoy_tex() -> void:
 func _process(delta: float) -> void:
 	_hide_foreign_corridor_highlight()
 	_sweep_notice_stack()
+	var z_now := _supply_camera_zoom()
+	if absf(z_now - _last_draw_zoom) > 0.008:
+		_last_draw_zoom = z_now
+		queue_redraw()
 	if _highlight_ttl > 0.0:
 		_highlight_ttl = maxf(0.0, _highlight_ttl - delta)
 		if _highlight_ttl <= 0.0:
@@ -695,23 +700,25 @@ func _draw_trade_convoy_markers() -> void:
 		i += 1
 
 
-## Pass 12: pulsing strike rings + radial spokes on threatened convoy.
+## Pass 12: pulsing strike rings + radial spokes on threatened convoy (screen-space clamped).
 func _draw_interdiction_flash(pos: Vector2, inter: float, thr: float) -> void:
 	var risk := clampf((inter - thr) / maxf(0.01, 1.0 - thr), 0.0, 1.0)
 	var pulse := 0.55 + 0.45 * sin(_flash_phase + inter * 7.0)
-	var r_outer := 10.0 + risk * 10.0 * pulse
+	var r_outer := _supply_screen_capped_radius(10.0 + risk * 10.0 * pulse)
 	var col := Color(1.0, 0.25 + 0.2 * (1.0 - risk), 0.15, 0.35 + 0.45 * pulse * risk)
-	draw_arc(pos, r_outer, 0.0, TAU, 20, col, 1.6 + risk, true)
-	draw_arc(pos, r_outer * 0.55, 0.0, TAU, 16, Color(col.r, col.g, col.b, col.a * 0.7), 1.1, true)
+	var outer_w := _supply_screen_capped_width(1.6 + risk)
+	var inner_w := _supply_screen_capped_width(1.1)
+	draw_arc(pos, r_outer, 0.0, TAU, 20, col, outer_w, true)
+	draw_arc(pos, r_outer * 0.55, 0.0, TAU, 16, Color(col.r, col.g, col.b, col.a * 0.7), inner_w, true)
 	# Burst spokes (attack vectors)
 	var spokes := 4 + int(risk * 4.0)
 	for s in spokes:
 		var ang := TAU * float(s) / float(spokes) + _flash_phase * 0.35
 		var tip := pos + Vector2(cos(ang), sin(ang)) * (r_outer * 1.15)
-		draw_line(pos, tip, Color(1.0, 0.4, 0.2, 0.25 + 0.35 * pulse * risk), 1.2, true)
+		draw_line(pos, tip, Color(1.0, 0.4, 0.2, 0.25 + 0.35 * pulse * risk), inner_w, true)
 	# Hot core flash
 	if pulse > 0.85:
-		draw_circle(pos, 3.0 + risk * 2.0, Color(1.0, 0.85, 0.35, 0.55 * pulse))
+		draw_circle(pos, _supply_screen_capped_radius(3.0 + risk * 2.0), Color(1.0, 0.85, 0.35, 0.55 * pulse))
 
 
 func _path_points(plan: SupplyRoutePlan) -> PackedVector2Array:

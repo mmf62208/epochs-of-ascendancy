@@ -332,6 +332,16 @@ var _wheel_edge_dwell_start_msec: int = 0
 var _edge_rim_contact_sec: float = 0.0
 ## Test counter: frames where edge-dir actually moved the camera (not WASD).
 var _nav_edge_pan_frames: int = 0
+var _wasd_pan_vel: Vector2 = Vector2.ZERO
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		MapViewInput.note_nav_focus_lost()
+		_wasd_pan_vel = Vector2.ZERO
+		_is_middle_dragging = false
+		_left_pan_armed = false
+		_left_pan_active = false
 ## CLOSE-1b: true only when the Close *button* was in the 6px north strip.
 ## A unit-card Close at ~y=551 must not keep suppress after the cursor reaches
 ## y=0 (Play 008e5c30 SOFT_EDGEPAN_NO_CAM: edgepan≥2, dy=0, cam0==cam1).
@@ -3567,6 +3577,17 @@ func _input(event: InputEvent) -> void:
 		_handle_escape_key()
 		MapRenderer._mark_input_handled(vp)
 		return
+	# Continuous WASD/Arrow panning is polled in _process(delta): prevent non-text UI focus
+	# from stealing arrow keys and swallow OS key-repeat echo events so panning never stutters.
+	if event is InputEventKey and MapViewInput.is_pan_key_event(event):
+		if vp != null and not MapViewInput.modal_blocks_map_nav(vp) and not MapViewInput.gui_text_field_has_focus(vp):
+			var fo: Control = vp.gui_get_focus_owner()
+			if fo != null and is_instance_valid(fo):
+				fo.release_focus()
+				vp.gui_release_focus()
+			if event.echo or event.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT] or event.physical_keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
+				MapRenderer._mark_input_handled(vp)
+				return
 	# Esc / I / Home must beat GUI focus (search LineEdit) so a stuck inspector cannot eat keys.
 	if event is InputEventKey and event.pressed and not event.echo:
 		# Search / any LineEdit: do not steal letters (Play: typing "i" fired I-glyphs).
@@ -4693,7 +4714,8 @@ func _sync_paused_map_draw() -> void:
 		return
 	var z := _get_camera_zoom()
 	var pos := cam.global_position
-	var moved := pos.distance_squared_to(_last_viewport_cull_pos) > 64.0
+	var cull_step_world := maxf(8.0, 120.0 / maxf(z, 0.04))
+	var moved := pos.distance_squared_to(_last_viewport_cull_pos) > (cull_step_world * cull_step_world)
 	var zoomed := absf(z - _last_viewport_cull_zoom) > 0.008
 	if not moved and not zoomed:
 		return
@@ -4710,6 +4732,10 @@ func _sync_paused_map_draw() -> void:
 		if _land_battle_bubble_layer != null and is_instance_valid(_land_battle_bubble_layer):
 			if _land_battle_bubble_layer.has_method("sync_camera_zoom"):
 				_land_battle_bubble_layer.call("sync_camera_zoom", z)
+		for zoom_layer_name in ["FactoryStatus", "AgentPresence"]:
+			var zl := get_overlay_layer(zoom_layer_name)
+			if zl != null and is_instance_valid(zl) and zl.has_method("sync_camera_zoom"):
+				zl.call("sync_camera_zoom", z)
 	else:
 		_sync_unit_counter_visibility(z)
 
@@ -4771,6 +4797,7 @@ func _handle_camera_input(delta: float) -> void:
 	# Command Center / modal screens: freeze all map pan (WASD, edge, drag).
 	# Edge-only block was insufficient — WASD still moved the map under MainMenu.
 	if MapViewInput.modal_blocks_map_nav(get_viewport()):
+		_wasd_pan_vel = Vector2.ZERO
 		_is_middle_dragging = false
 		_left_pan_armed = false
 		_left_pan_active = false
@@ -4780,13 +4807,18 @@ func _handle_camera_input(delta: float) -> void:
 	var move_dir := Vector2.ZERO
 	var moved := false
 
-	# WASD / Arrow keys (simulation pause must not freeze map navigation)
-	var key_dir: Vector2 = Vector2.ZERO
-	if not _gui_text_field_has_focus():
-		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):    key_dir.y -= 1
-		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):  key_dir.y += 1
-		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):  key_dir.x -= 1
-		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): key_dir.x += 1
+	# WASD / Arrow keys: frame-polled in _process(delta) with smooth velocity ramp/decay.
+	var key_dir: Vector2 = MapViewInput.keyboard_pan_direction(get_viewport())
+	if key_dir != Vector2.ZERO:
+		var ramp_t := maxf(0.35, 1.0 - exp(-20.0 * nav_delta))
+		_wasd_pan_vel = _wasd_pan_vel.lerp(key_dir, ramp_t)
+	else:
+		if _wasd_pan_vel.length_squared() > 0.0025:
+			_wasd_pan_vel *= exp(-26.0 * nav_delta)
+			if _wasd_pan_vel.length_squared() <= 0.0025:
+				_wasd_pan_vel = Vector2.ZERO
+		else:
+			_wasd_pan_vel = Vector2.ZERO
 
 	# UI-1: true outer 6px of the *window* (screen pixels). The old 64px strip
 	# under the HUD (y≈200–264) and last-64px floor (y>676 @ 740) were wrong.
@@ -4805,7 +4837,10 @@ func _handle_camera_input(delta: float) -> void:
 		if not still_in_north_strip or not _close_click_was_north_strip:
 			_close_suppress_edge = false
 	if (
-		not _close_suppress_edge
+		MapViewInput.is_edge_pan_enabled()
+		and not _is_middle_dragging
+		and not _left_pan_active
+		and not _close_suppress_edge
 		and not MapViewInput.edge_pan_blocked_by_gui(get_viewport())
 		and not _startup_blank_swallow_pointer()
 	):
@@ -4814,7 +4849,12 @@ func _handle_camera_input(delta: float) -> void:
 	var feel_scale: float = _update_edge_rim_contact(screen_edge != Vector2.ZERO, nav_delta)
 	if edge_dir != Vector2.ZERO and key_dir == Vector2.ZERO and feel_scale <= 0.0:
 		edge_dir = Vector2.ZERO
-	move_dir = key_dir + edge_dir
+	var smooth_key_dir: Vector2 = _wasd_pan_vel if not (_is_middle_dragging or _left_pan_active) else Vector2.ZERO
+	if _is_middle_dragging or _left_pan_active:
+		_wasd_pan_vel = Vector2.ZERO
+	if key_dir != Vector2.ZERO:
+		edge_dir = Vector2.ZERO
+	move_dir = smooth_key_dir + edge_dir
 
 	# Left-drag pan after slop (click still picks). Middle / right drag too.
 	# Slop + physical left-down starts pan even if `_left_pan_armed` was cleared.
@@ -4864,15 +4904,16 @@ func _handle_camera_input(delta: float) -> void:
 			_unlock_close_camera()
 			_clear_camera_hold_timers_for_nav()
 		if move_dir != Vector2.ZERO:
-			move_dir = move_dir.normalized()
+			var move_mag: float = minf(move_dir.length(), 1.0)
+			var move_unit: Vector2 = move_dir.normalized()
 			# edge_scroll_speed for edge/WASD feel; pan_speed kept as alias baseline
-			var speed: float = maxf(pan_speed, edge_scroll_speed)
+			var speed: float = maxf(pan_speed, edge_scroll_speed) * move_mag
 			var zoom_div: float = maxf(cam.zoom.x, 0.0001)
-			if edge_dir != Vector2.ZERO and key_dir == Vector2.ZERO:
+			if edge_dir != Vector2.ZERO and smooth_key_dir == Vector2.ZERO:
 				_nav_edge_pan_frames += 1
-				speed *= feel_scale
+				speed = maxf(pan_speed, edge_scroll_speed) * feel_scale
 				zoom_div = MapViewInput.edge_pan_zoom_divisor(cam.zoom.x)
-			cam.global_position += move_dir * speed * nav_delta / zoom_div
+			cam.global_position += move_unit * speed * nav_delta / zoom_div
 			moved = true
 
 	# Flush debounced terrain zoom after wheel burst settles.
@@ -28448,9 +28489,18 @@ func add_overlay_layer(layer_name: String, layer_node: Node2D, z_index: int = 0)
 	layer_node.name = layer_name
 	layer_node.z_index = z_index   # Allows basic ordering (e.g. supply routes behind conflict lines)
 	var existing := container.get_node_or_null(layer_name)
-	if existing:
+	if existing == layer_node:
+		return
+	if existing != null:
+		container.remove_child(existing)
 		existing.queue_free()
-	container.add_child(layer_node)
+	var current_parent := layer_node.get_parent()
+	if current_parent != null:
+		if current_parent == container:
+			return
+		current_parent.remove_child(layer_node)
+	if not layer_node.is_inside_tree():
+		container.add_child(layer_node)
 
 func remove_overlay_layer(layer_name: String) -> void:
 	if container == null:

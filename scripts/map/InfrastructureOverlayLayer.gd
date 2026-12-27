@@ -46,6 +46,20 @@ var show_sites: bool = false  # Off by default on political; enable via Y / Infr
 ## Resource goods glyphs — F9 resources mapmode only. Political stays clean fills.
 var show_resource_icons: bool = false
 var _glyph_map_mode: String = "political"
+var _last_draw_zoom: float = -1.0
+
+
+## Screen-space-bounded world radius for city / rail / supply / site markers.
+## Prevents close-zoom world-space blowout into giant blurry rings.
+static func clamped_marker_world_radius(
+    base_world_r: float,
+    zoom: float,
+    max_screen_px: float = 12.0,
+    min_screen_px: float = 4.0
+) -> float:
+    var z := maxf(zoom, 0.04)
+    var screen_r := clampf(base_world_r * z, min_screen_px, max_screen_px)
+    return screen_r / z
 var proposed_children: Array = []
 var proposed_data_loaded: bool = false
 const PROPOSED_SPLIT_PATH := "res://tools/map_generation/output/phase1_europe/proposed_children_geometry.json"
@@ -310,6 +324,9 @@ func _update_sub_layer_visibilities() -> void:
             industry_layer.visible = z > 0.32
     elif industry_layer:
         industry_layer.visible = z > 0.32
+    if absf(z - _last_draw_zoom) > 0.008:
+        _last_draw_zoom = z
+        queue_redraw()
     _maybe_rebuild_for_era_change()
 
 
@@ -3047,11 +3064,13 @@ func _draw_chokepoint_for_pid(province_id: int, province: Province, center: Vect
 
 
 func _draw_infrastructure_marker(center: Vector2, level: int):
-    var pos = center - Vector2(0, infra_icon_size * 0.6)
-    draw_circle(pos, 6.5, Color(0.6, 0.6, 0.6, 0.85))
+    var z := maxf(_get_current_zoom(), 0.04)
+    var r := clamped_marker_world_radius(6.5, z, 9.0, 4.0)
+    var pos = center - Vector2(0, clamped_marker_world_radius(infra_icon_size * 0.6, z, 14.0, 6.0))
+    draw_circle(pos, r, Color(0.6, 0.6, 0.6, 0.85))
     
     var font = ThemeDB.fallback_font
-    draw_string(font, pos - Vector2(4, -4), str(level), HORIZONTAL_ALIGNMENT_CENTER, -1, 12, Color.WHITE)
+    draw_string(font, pos - Vector2(4.0 / z, -4.0 / z), str(level), HORIZONTAL_ALIGNMENT_CENTER, -1, 12, Color.WHITE)
 
 
 ## Draws pulsing build/construction marker + dashed progress ring for an active provincial investment project.
@@ -3062,16 +3081,18 @@ func _draw_active_project_marker(center: Vector2, progress: float, sabotaged: bo
     var icon := "⚒" if not sabotaged else "⚠"
     var font := ThemeDB.fallback_font
 
-    # Pulsing background circle (breathing construction feel)
+    var z := maxf(_get_current_zoom(), 0.04)
+    # Pulsing background circle (breathing construction feel), clamped in screen px.
     var pulse := 0.75 + sin(Time.get_ticks_msec() / 420.0) * 0.18
-    draw_circle(base_pos, 9.0 * pulse, Color(col, 0.12 * pulse))
+    var bg_r := clamped_marker_world_radius(9.0 * pulse, z, 11.0, 4.0)
+    draw_circle(base_pos, bg_r, Color(col, 0.12 * pulse))
 
     # Main icon
-    draw_string(font, base_pos - Vector2(5, 6), icon, HORIZONTAL_ALIGNMENT_CENTER, -1, 15, col)
+    draw_string(font, base_pos - Vector2(5.0 / z, 6.0 / z), icon, HORIZONTAL_ALIGNMENT_CENTER, -1, 15, col)
 
-    # Progress ring (dashed, partial by progress) using existing helper logic
-    var ring_r := 13.5
-    _draw_dashed_circle(base_pos, ring_r, col, 1.8, 10, clampf(progress, 0.0, 1.0))
+    # Progress ring (dashed, partial by progress), clamped in screen px.
+    var ring_r := clamped_marker_world_radius(13.5, z, 14.0, 6.0)
+    _draw_dashed_circle(base_pos, ring_r, col, 1.8 / z, 10, clampf(progress, 0.0, 1.0))
 
     # Small % label near
     var pct := int(round(clampf(progress, 0.0, 1.0) * 100.0))
@@ -3081,11 +3102,12 @@ func _draw_active_project_marker(center: Vector2, progress: float, sabotaged: bo
 func _draw_naval_chokepoint_marker(center: Vector2, col: Color = Color(0.35, 0.82, 1.0, 0.92)) -> void:
     ## Soft diamond + anchor glyph for data-driven naval straits (MapManager chokepoint IDs).
     ## Draw ON the sea centroid — no +Y offset (was sliding English Channel onto Pas-de-Calais).
+    var z := maxf(_get_current_zoom(), 0.04)
     var pos := center
     var pulse := 0.85 + sin(Time.get_ticks_msec() / 520.0) * 0.12
-    draw_circle(pos, 11.0 * pulse, Color(col.r, col.g, col.b, 0.12 * pulse))
-    # Diamond outline
-    var d := 9.0
+    draw_circle(pos, clamped_marker_world_radius(11.0 * pulse, z, 12.0, 4.5), Color(col.r, col.g, col.b, 0.12 * pulse))
+    # Diamond outline (screen-space bounded)
+    var d := clamped_marker_world_radius(9.0, z, 10.0, 4.0)
     var pts := PackedVector2Array([
         pos + Vector2(0, -d),
         pos + Vector2(d, 0),
@@ -3093,9 +3115,9 @@ func _draw_naval_chokepoint_marker(center: Vector2, col: Color = Color(0.35, 0.8
         pos + Vector2(-d, 0),
         pos + Vector2(0, -d),
     ])
-    draw_polyline(pts, col, 1.85, true)
+    draw_polyline(pts, col, 1.85 / z, true)
     # Inner fill hint (control readability at strategic zoom)
-    draw_circle(pos, 3.2, Color(col.r, col.g, col.b, 0.55))
+    draw_circle(pos, clamped_marker_world_radius(3.2, z, 4.0, 1.8), Color(col.r, col.g, col.b, 0.55))
     var font := ThemeDB.fallback_font
     draw_string(font, pos - Vector2(6, 6), "⚓", HORIZONTAL_ALIGNMENT_CENTER, -1, 13, col)
 
@@ -3109,8 +3131,9 @@ func _draw_damage_sabotage_marker(center: Vector2, dmg: Dictionary) -> void:
         col = Color(1.0, 0.55, 0.18, 0.95)
     elif key == "site_damage":
         col = Color(1.0, 0.48, 0.35, 0.95)
+    var z_dmg := maxf(_get_current_zoom(), 0.04)
     var pulse := 0.8 + sin(Time.get_ticks_msec() / 380.0) * 0.15
-    draw_circle(pos, 10.0 * pulse, Color(col.r, col.g, col.b, 0.14 * pulse))
+    draw_circle(pos, clamped_marker_world_radius(10.0 * pulse, z_dmg, 11.0, 4.0), Color(col.r, col.g, col.b, 0.14 * pulse))
     var font := ThemeDB.fallback_font
     var marker := str(dmg.get("marker", "⚠"))
     if marker.is_empty():
@@ -3124,8 +3147,9 @@ func _draw_hh_map_signal_marker(center: Vector2, sig: Dictionary) -> void:
     var col := Color(0.72, 0.42, 1.0, 0.95)
     if str(sig.get("tint_key", "")) == "infra_sabotage":
         col = Color(1.0, 0.4, 0.55, 0.95)
+    var z_hh := maxf(_get_current_zoom(), 0.04)
     var pulse := 0.82 + sin(Time.get_ticks_msec() / 450.0) * 0.14
-    draw_circle(pos, 11.0 * pulse, Color(col.r, col.g, col.b, 0.12 * pulse))
+    draw_circle(pos, clamped_marker_world_radius(11.0 * pulse, z_hh, 11.0, 4.0), Color(col.r, col.g, col.b, 0.12 * pulse))
     var font := ThemeDB.fallback_font
     var marker := str(sig.get("marker", "👁"))
     draw_string(font, pos - Vector2(6, 6), marker, HORIZONTAL_ALIGNMENT_CENTER, -1, 14, col)
@@ -3168,20 +3192,22 @@ func _draw_special_site(pos: Vector2, site: SpecialSite):
         site.is_damaged(),
         float(site.construction_progress),
     )
+    var z_site := maxf(_get_current_zoom(), 0.04)
+    var site_ring_r := clamped_marker_world_radius(construction_ring_radius, z_site, 14.0, 6.0)
     var tint_key := str(vis.get("tint_key", ""))
     if tint_key == "under_construction":
         color = Color(0.35, 0.75, 1.0, 0.95)
         if bool(vis.get("progress_ring", false)):
             var prog := clampf(float(vis.get("ring_progress", 0.05)), 0.05, 1.0)
-            _draw_dashed_circle(pos, construction_ring_radius, color, 2.2, 12, prog)
+            _draw_dashed_circle(pos, site_ring_r, color, 2.0 / z_site, 12, prog)
         if bool(vis.get("pulse", false)):
             var pulse_uc = sin(Time.get_ticks_msec() / 300.0) * 0.18 + 0.82
-            draw_circle(pos, construction_ring_radius * 0.5, Color(color, 0.12 * pulse_uc))
+            draw_circle(pos, site_ring_r * 0.5, Color(color, 0.12 * pulse_uc))
     elif tint_key == "damaged":
         color = Color(1.0, 0.45, 0.3, 0.95)
         # Soft damage halo (distinct from completion pulse)
         var pulse_dmg = sin(Time.get_ticks_msec() / 260.0) * 0.10 + 0.75
-        draw_circle(pos, construction_ring_radius * 0.55, Color(1.0, 0.28, 0.18, 0.14 * pulse_dmg))
+        draw_circle(pos, site_ring_r * 0.55, Color(1.0, 0.28, 0.18, 0.14 * pulse_dmg))
     elif tint_key == "complete":
         if site.tier >= 3:
             color = Color(1.0, 0.92, 0.5, 1.0)  # Gold for Tier 3
@@ -3192,7 +3218,7 @@ func _draw_special_site(pos: Vector2, site: SpecialSite):
         # Completion pulse — healthy complete sites breathe (sabotaged never reach here)
         if bool(vis.get("completion_pulse", false)):
             var pulse_done = sin(Time.get_ticks_msec() / 520.0) * 0.12 + 0.88
-            draw_circle(pos, construction_ring_radius * 0.42, Color(color, 0.10 * pulse_done))
+            draw_circle(pos, site_ring_r * 0.42, Color(color, 0.10 * pulse_done))
     elif site.tier >= 3:
         color = Color(1.0, 0.92, 0.5, 1.0)
     elif site.tier == 2:
@@ -3224,12 +3250,14 @@ func _draw_special_site(pos: Vector2, site: SpecialSite):
 
 
 func _draw_construction_ring(pos: Vector2, color: Color):
+    var z_cr := maxf(_get_current_zoom(), 0.04)
+    var ring_r := clamped_marker_world_radius(construction_ring_radius, z_cr, 14.0, 6.0)
     var progress = 0.65  # Can be made dynamic via infrastructure_manager later
-    _draw_dashed_circle(pos, construction_ring_radius, color, 2.2, 12, progress)
+    _draw_dashed_circle(pos, ring_r, color, 2.0 / z_cr, 12, progress)
     
     # Subtle breathing/pulse effect
     var pulse = sin(Time.get_ticks_msec() / 300.0) * 0.18 + 0.82
-    draw_circle(pos, construction_ring_radius * 0.5, Color(color, 0.1 * pulse))
+    draw_circle(pos, ring_r * 0.5, Color(color, 0.1 * pulse))
 
 
 func _draw_dashed_circle(center: Vector2, radius: float, color: Color, width: float, segments: int, progress: float):
