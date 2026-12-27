@@ -16,6 +16,9 @@ const TITLE_RADAR := "Completed Research: Early Radar"
 const RENDERER := "res://scripts/map/MapRenderer.gd"
 const STRIP := "res://scripts/ui/UnitCardCombatStrip.gd"
 const FORM := "res://scripts/formations/Formation.gd"
+const MOUNT := "res://scripts/ui/ProvinceHudMount.gd"
+const ROMA_PID := 710963
+const ITA_WING_ID := "ITA_formation_3"
 
 var _failures: int = 0
 var _mr: Node = null
@@ -81,8 +84,10 @@ func _run() -> void:
 	_test_source_needles()
 	_test_air_wing_card()
 	_test_fleet_card()
+	_test_fleet2_live_style()
 	_test_space_card()
 	_test_land_card()
+	await _test_roma_stationed_air_wing_select()
 	await _test_advisor_compact_and_chip_clearance()
 	_cleanup()
 
@@ -92,15 +97,27 @@ func _test_source_needles() -> void:
 		_fail("UnitCardCombatStrip.gd missing")
 		return
 	var src := FileAccess.get_file_as_string(STRIP)
-	if "TOE: " not in src or "readable_composition_summary" not in src:
+	if "readable_composition_summary" not in src or "composition_label_text" not in src:
 		_fail("air/fleet composition helpers missing")
 		return
 	if "should_show_open_fight" not in src or "apply_open_fight_visibility" not in src:
 		_fail("Open fight visibility helper missing")
 		return
-	if "naval_hull" in src and '{"naval_hull": 1}' not in src.replace(" ", ""):
-		pass
-	_pass("source needles: composition + Open fight polish")
+	if "%s · TOE: %s" in src or "return \"TOE: %s\"" in src:
+		_fail("fleet/air/space fold still emits TOE: prefix")
+		return
+	if not FileAccess.file_exists("res://scripts/ui/ProvinceStationedUnits.gd"):
+		_fail("ProvinceStationedUnits.gd missing")
+		return
+	var st_src := FileAccess.get_file_as_string("res://scripts/ui/ProvinceStationedUnits.gd")
+	if "StationedUnitChip_" not in st_src or "_show_unit_detail_popup" not in st_src:
+		_fail("ProvinceStationedUnits missing inspector chip path")
+		return
+	var mount_src := FileAccess.get_file_as_string(MOUNT)
+	if "ProvinceStationedUnits" not in mount_src:
+		_fail("ProvinceHudMount does not mount stationed units")
+		return
+	_pass("source needles: composition + Open fight polish + stationed chips")
 
 
 func _mount_renderer() -> bool:
@@ -115,6 +132,7 @@ func _mount_renderer() -> bool:
 	if _mr == null:
 		_fail("MapRenderer.new() returned null")
 		return false
+	_mr.name = "MapRenderer"
 	var ui := CanvasLayer.new()
 	ui.name = "UI"
 	_mr.add_child(ui)
@@ -200,6 +218,17 @@ func _assert_no_leaks(text: String, who: String, extra_forbid: Array) -> void:
 			return
 
 
+func _assert_zero_toe_on_labels(card: Node, who: String) -> void:
+	var face := _card_all_text(card)
+	if "TOE" in face:
+		_fail("%s composition labels still contain TOE: %s" % [who, face])
+		return
+	if "naval_hull" in face:
+		_fail("%s composition labels leaked naval_hull: %s" % [who, face])
+		return
+	_pass("%s composition labels have zero TOE jargon" % who)
+
+
 func _test_air_wing_card() -> void:
 	var air: Object = _make_formation("polish_air_1", "air_wing", "1a Stormo")
 	if air == null:
@@ -266,6 +295,7 @@ func _test_air_wing_card() -> void:
 	if btn.visible:
 		_fail("air card Open fight must be hidden")
 		return
+	_assert_zero_toe_on_labels(card, "air wing")
 	_pass("air wing card: composition + Open fight hidden")
 
 
@@ -330,6 +360,7 @@ func _test_fleet_card() -> void:
 	if btn.visible:
 		_fail("fleet card Open fight must be hidden")
 		return
+	_assert_zero_toe_on_labels(card, "fleet")
 	_pass("fleet card: ship class counts + Open fight hidden")
 
 
@@ -349,6 +380,7 @@ func _test_space_card() -> void:
 	if btn.visible:
 		_fail("space card Open fight must be hidden")
 		return
+	_assert_zero_toe_on_labels(card, "space")
 	_pass("space unit card: Open fight hidden")
 
 
@@ -370,6 +402,167 @@ func _test_land_card() -> void:
 		_fail("land card Open fight must stay visible")
 		return
 	_pass("land combat unit card: Open fight visible")
+
+
+func _test_fleet2_live_style() -> void:
+	var fleet: Object = _make_formation("ITA_fleet_2", "fleet", "Fleet 2")
+	if fleet == null:
+		_fail("Fleet 2 formation missing")
+		return
+	fleet.set("design_id", "")
+	fleet.set("naval_design_id", "")
+	if fleet.has_method("set_meta"):
+		fleet.set_meta("ship_class_counts", {"frigate": 8})
+		fleet.set_meta("ship_class_name", "Ita Frigate 1936")
+	var strip_text := ""
+	if _strip.has_method("lines_for"):
+		var raw: Variant = _strip.call("lines_for", fleet)
+		if raw is PackedStringArray:
+			strip_text = "\n".join(raw as PackedStringArray)
+	if "Frigate" not in strip_text:
+		_fail("Fleet 2 strip missing Frigates: %s" % strip_text)
+		return
+	var card := _open_card(fleet)
+	if card == null:
+		_fail("Fleet 2 UnitDetailPopup missing")
+		return
+	var face := _card_all_text(card)
+	_assert_zero_toe_on_labels(card, "Fleet 2")
+	if "TOE" in face:
+		return
+	if "Frigate" not in face:
+		_fail("Fleet 2 card missing Frigates: %s" % face)
+		return
+	if "Ita Frigate 1936" not in face and "Frigate 1936" not in face:
+		_fail("Fleet 2 card missing class name: %s" % face)
+		return
+	var btn := _open_fight_btn(card)
+	if btn != null and btn.visible:
+		_fail("Fleet 2 Open fight must be hidden")
+		return
+	_pass("Fleet 2 live-style card: 8 Frigates, zero TOE")
+
+
+func _ensure_info_panel() -> Control:
+	if _mr == null:
+		return null
+	var ui: Node = _mr.get_node_or_null("UI")
+	if ui == null:
+		return null
+	var existing: Node = ui.get_node_or_null("InfoPanel")
+	if existing is Control:
+		return existing as Control
+	var panel := PanelContainer.new()
+	panel.name = "InfoPanel"
+	panel.visible = true
+	var scroll := ScrollContainer.new()
+	scroll.name = "InfoScroll"
+	var margin := MarginContainer.new()
+	margin.name = "InfoContentMargin"
+	var content := VBoxContainer.new()
+	content.name = "InfoContent"
+	margin.add_child(content)
+	scroll.add_child(margin)
+	panel.add_child(scroll)
+	ui.add_child(panel)
+	return panel
+
+
+func _test_roma_stationed_air_wing_select() -> void:
+	if _mr == null:
+		_fail("MapRenderer missing for Roma inspector path")
+		return
+	var panel := _ensure_info_panel()
+	if panel == null:
+		_fail("InfoPanel skeleton missing")
+		return
+	var air: Object = _make_formation(ITA_WING_ID, "air_wing", "3a Stormo")
+	if air == null:
+		_fail("ITA_formation_3 missing")
+		return
+	air.set("country_tag", "ITA")
+	air.set("stationed_province_id", ROMA_PID)
+	if _lm != null and _lm.has_method("set_player_country_tag"):
+		_lm.call("set_player_country_tag", "ITA")
+	elif _lm != null and "player_country_tag" in _lm:
+		_lm.set("player_country_tag", "ITA")
+	air.set("current_air_mission", "AIR_SUPERIORITY")
+	air.set("design_id", "")
+	air.set("air_design_id", "")
+	if air.has_method("set_meta"):
+		air.set_meta("aircraft_count", 72)
+		air.set_meta("aircraft_max", 100)
+		air.set_meta("air_range_km", 650)
+		air.set_meta("aircraft_model", "CR.32")
+	if "selected_province_id" in _mr:
+		_mr.set("selected_province_id", ROMA_PID)
+	var mount_scr: GDScript = load(MOUNT) as GDScript
+	if mount_scr == null:
+		_fail("ProvinceHudMount failed to load")
+		return
+	var mount: Node = mount_scr.new()
+	mount.name = "ProvinceHudMount"
+	root.add_child(mount)
+	await _flush()
+	if mount.has_method("sync_to_selected_province"):
+		mount.call("sync_to_selected_province")
+	var stationed: Node = root.find_child("ProvinceStationedUnits", true, false)
+	if stationed == null:
+		stationed = panel.find_child("ProvinceStationedUnits", true, false)
+	if stationed == null:
+		_fail("Stationed Units section missing from Roma inspector")
+		return
+	if stationed.has_method("bind_province"):
+		stationed.call("bind_province", ROMA_PID)
+	await _flush()
+	var chip: Button = null
+	if stationed.has_method("find_chip"):
+		chip = stationed.call("find_chip", ITA_WING_ID) as Button
+	if chip == null:
+		chip = stationed.find_child("StationedUnitChip_%s" % ITA_WING_ID, true, false) as Button
+	if chip == null:
+		_fail("Roma inspector missing clickable chip for ITA_formation_3")
+		return
+	if "Air Wing" not in chip.text and "3a Stormo" not in chip.text:
+		_fail("stationed chip caption not Air Wing: %s" % chip.text)
+		return
+	chip.pressed.emit()
+	await _flush()
+	var ui: Node = _mr.get_node_or_null("UI")
+	var card: Node = null
+	if ui != null:
+		card = ui.get_node_or_null("UnitDetailPopup")
+	if card == null:
+		card = root.find_child("UnitDetailPopup", true, false)
+	if card == null:
+		_fail("clicking ITA_formation_3 did not open Air Wing unit card")
+		return
+	if _strip != null:
+		_strip.call("apply_open_fight_visibility", card, air)
+	var face := _card_all_text(card)
+	_assert_zero_toe_on_labels(card, "ITA_formation_3 inspector")
+	if "TOE" in face or "naval_hull" in face:
+		return
+	if "{" in face or "}" in face:
+		_fail("ITA_formation_3 card leaked JSON: %s" % face)
+		return
+	if "aircraft" not in face.to_lower() and "Fighter" not in face and "72" not in face:
+		_fail("ITA_formation_3 card missing aircraft composition: %s" % face)
+		return
+	var btn := _open_fight_btn(card)
+	if btn == null:
+		_fail("ITA_formation_3 card missing BtnOpenFight node")
+		return
+	if btn.visible:
+		_fail("ITA_formation_3 Open fight must be hidden")
+		return
+	_pass("Roma inspector stationed Air Wing chip opens ITA_formation_3 card")
+	if _lm != null and _lm.has_method("set_player_country_tag"):
+		_lm.call("set_player_country_tag", TAG)
+	elif _lm != null and "player_country_tag" in _lm:
+		_lm.set("player_country_tag", TAG)
+	if is_instance_valid(mount):
+		mount.queue_free()
 
 
 func _test_advisor_compact_and_chip_clearance() -> void:
@@ -443,6 +636,9 @@ func _test_advisor_compact_and_chip_clearance() -> void:
 		return
 	_pass("TechAdvisorCard compact height %.0f (min %.0f)" % [h, min_h])
 	var crect := card.get_global_rect()
+	if crect.position.x + 0.5 < 420.0:
+		_fail("TechAdvisorCard left edge %.1f grazes province inspector (want x>=430)" % crect.position.x)
+		return
 	if not VIEW.encloses(crect) and not VIEW.merge(crect).is_equal_approx(VIEW):
 		# Fully inside: every edge of crect is inside VIEW.
 		var inside := (

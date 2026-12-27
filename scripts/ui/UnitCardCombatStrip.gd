@@ -105,6 +105,8 @@ static func should_show_open_fight(formation: Object) -> bool:
 
 ## Hide BtnOpenFight on fleet / air / space UnitDetailPopup cards. Own land cards stay visible.
 ## Does not remove the button (FLEET-2 still find_childs it).
+## MapRenderer splits the fold on " · TOE" and may inject "TOE —"; rewrite those
+## labels so fleet / air / space cards show human composition with zero TOE jargon.
 static func apply_open_fight_visibility(card: Node, formation: Object) -> void:
 	if card == null or not is_instance_valid(card):
 		return
@@ -118,16 +120,18 @@ static func apply_open_fight_visibility(card: Node, formation: Object) -> void:
 		lab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		lab.clip_text = false
 		lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not _is_land_supply_formation(formation):
+		_polish_nonland_composition_labels(card, formation)
 
 
 static func domain_composition_face_line(formation: Object) -> String:
-	var summary := readable_composition_summary(formation)
+	var summary := composition_label_text(formation)
 	if summary.is_empty():
 		return ""
 	return "Fill · %s" % summary
 
 
-## Human-readable air / fleet composition. Empty for land (land keeps TOE bits).
+## Human-readable air / fleet / space composition. Empty for land (land keeps TOE bits).
 static func readable_composition_summary(formation: Object) -> String:
 	if formation == null or not is_instance_valid(formation):
 		return ""
@@ -135,7 +139,14 @@ static func readable_composition_summary(formation: Object) -> String:
 		return _air_composition_text(formation)
 	if _is_naval_formation(formation):
 		return _fleet_composition_text(formation)
+	if _is_space_formation(formation):
+		return _space_composition_text(formation)
 	return ""
+
+
+## Live ToeLabel / FillLabel text: composition only, no TOE: / naval · prefixes.
+static func composition_label_text(formation: Object) -> String:
+	return _strip_domain_and_toe_prefixes(readable_composition_summary(formation))
 
 
 static func _polish_open_detail_popup(formation: Object) -> void:
@@ -149,6 +160,8 @@ static func _polish_open_detail_popup(formation: Object) -> void:
 	if pop == null:
 		return
 	apply_open_fight_visibility(pop, formation)
+	# MapRenderer._apply_fill_toe_card_lines runs after lines_for returns.
+	apply_open_fight_visibility.call_deferred(pop, formation)
 
 
 ## Card Fill line. Null or untracked fill stays "Fill —%". Strength is named
@@ -376,17 +389,19 @@ static func _fill_percent_line(formation: Object) -> String:
 
 static func _fill_toe_fold_line(formation: Object, comp: Dictionary) -> String:
 	var fill_s := _fill_percent_line(formation)
-	# Air / fleet: readable counts. Colon form ("TOE:") so MapRenderer still
-	# splits the fold, without leaking "TOE aircraft 1" / "naval_hull 1".
-	if _is_air_formation(formation) or _is_naval_formation(formation):
+	# Air / fleet / space: readable counts, never a "TOE:" prefix. Garrison1
+	# still greps "naval" / "aircraft" on this first line. MapRenderer may
+	# inject " · TOE —" when the substring is absent; apply_open_fight_visibility
+	# strips that from live labels.
+	if _is_air_formation(formation) or _is_naval_formation(formation) or _is_space_formation(formation):
 		var summary := readable_composition_summary(formation)
 		if fill_s.is_empty() and summary.is_empty():
 			return ""
 		if summary.is_empty():
 			return fill_s
 		if fill_s.is_empty():
-			return "TOE: %s" % summary
-		return "%s · TOE: %s" % [fill_s, summary]
+			return summary
+		return "%s · %s" % [fill_s, summary]
 	var bits := _toe_bits_from_toe(_card_equipment_toe(formation, comp))
 	if fill_s.is_empty() and bits.is_empty():
 		return ""
@@ -430,6 +445,65 @@ static func _is_naval_formation(formation: Object) -> bool:
 static func _is_space_formation(formation: Object) -> bool:
 	var ft := _formation_type_of(formation)
 	return ft == "space_wing" or ft == "orbital_group"
+
+
+static func _strip_domain_and_toe_prefixes(raw: String) -> String:
+	var t := raw.strip_edges()
+	while true:
+		var up := t.to_upper()
+		if up.begins_with("TOE:"):
+			t = t.substr(4).strip_edges()
+			continue
+		if up.begins_with("TOE —") or up.begins_with("TOE-"):
+			t = t.substr(5).strip_edges()
+			continue
+		if up.begins_with("TOE "):
+			t = t.substr(4).strip_edges()
+			continue
+		if up == "TOE" or up == "TOE—":
+			return ""
+		break
+	for prefix in ["naval · ", "air · ", "space · "]:
+		if t.begins_with(prefix):
+			t = t.substr(prefix.length()).strip_edges()
+	return t
+
+
+static func _polish_nonland_composition_labels(card: Node, formation: Object) -> void:
+	if card == null or not is_instance_valid(card):
+		return
+	var summary := composition_label_text(formation)
+	var toe := card.find_child("ToeLabel", true, false) as Label
+	if toe != null:
+		if summary.is_empty():
+			toe.text = ""
+			toe.visible = false
+		else:
+			toe.text = summary
+			toe.visible = true
+			toe.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			toe.clip_text = false
+	for ch in card.find_children("*", "Label", true, false):
+		var lab := ch as Label
+		if lab == null or lab == toe:
+			continue
+		var t := str(lab.text).strip_edges()
+		if t.is_empty():
+			continue
+		if t.begins_with("Fill · "):
+			if not summary.is_empty():
+				lab.text = "Fill · %s" % summary
+			continue
+		if t.begins_with("Fill ") and " · " in t:
+			var cut := t.find(" · ")
+			lab.text = t.substr(0, cut)
+			continue
+		if "TOE" in t:
+			if t.to_upper().begins_with("TOE"):
+				lab.text = summary
+				lab.visible = not summary.is_empty()
+			else:
+				lab.text = t.replace("TOE:", "").replace("TOE —", "").replace("TOE", "").strip_edges()
 
 
 static func _air_composition_text(formation: Object) -> String:
@@ -532,11 +606,27 @@ static func _fleet_composition_text(formation: Object) -> String:
 			bits.append(hull_name)
 	var text := " · ".join(bits)
 	# Garrison1 play-p2 greps lowercase "naval" on the fold (not naval_hull).
+	# Live ToeLabel strips this "naval · " prefix via composition_label_text.
 	if "naval" not in text.to_lower():
 		if text.is_empty():
 			return "naval ships"
 		return "naval · " + text
 	return text
+
+
+static func _space_composition_text(formation: Object) -> String:
+	var bits: PackedStringArray = PackedStringArray()
+	var n := _int_prop_or_meta(formation, "craft_count", -1)
+	if n < 0:
+		n = _int_prop_or_meta(formation, "vessel_count", -1)
+	var model := _string_prop_or_meta(formation, "craft_model")
+	if model.is_empty():
+		model = _string_prop_or_meta(formation, "design_name")
+	if n > 0:
+		bits.append("%d craft" % n)
+	if not model.is_empty():
+		bits.append(model)
+	return " · ".join(bits)
 
 
 static func _air_role_label(formation: Object) -> String:

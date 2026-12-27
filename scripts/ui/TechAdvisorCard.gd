@@ -9,10 +9,11 @@ signal choose_other
 signal dismissed
 
 const LAYER_OPEN := 92
-const CARD_WIDTH := 520.0
+const CARD_WIDTH := 480.0
 const VIEW_W := 1280.0
 const VIEW_H := 800.0
 const TOP_BAR_CLEAR := 76.0
+const LEFT_INSPECTOR_CLEAR := 430.0
 const CHIP_GAP := 16.0
 const CARD_MIN_H := 180.0
 const CARD_MAX_H := 400.0
@@ -313,18 +314,18 @@ func _clamp_to_viewport() -> void:
 	_card.custom_minimum_size = Vector2(sz.x, sz.y)
 	_card.size = sz
 	var chip := _top_right_alert_union()
-	var pos := Vector2((vp.x - sz.x) * 0.5, TOP_BAR_CLEAR + 12.0)
+	var min_x := LEFT_INSPECTOR_CLEAR
+	var pos := Vector2(min_x, TOP_BAR_CLEAR + 12.0)
 	if chip.size.x > 1.0 and chip.size.y > 1.0:
 		pos.y = maxf(pos.y, chip.position.y + chip.size.y + CHIP_GAP)
-	pos.x = clampf(pos.x, 8.0, maxf(vp.x - sz.x - 8.0, 8.0))
+	pos.x = clampf(pos.x, min_x, maxf(vp.x - sz.x - 8.0, min_x))
 	pos.y = clampf(pos.y, TOP_BAR_CLEAR, maxf(vp.y - sz.y - 8.0, TOP_BAR_CLEAR))
 	_card.position = pos
 	_card.size = sz
 	var card_r := _card.get_global_rect()
 	if chip.size.x > 1.0 and card_r.intersects(chip):
-		# Shift left of the chip column, with breathing room.
-		pos.x = minf(pos.x, chip.position.x - sz.x - CHIP_GAP)
-		pos.x = clampf(pos.x, 8.0, maxf(vp.x - sz.x - 8.0, 8.0))
+		# Stay right of the province inspector; drop below the chip if needed.
+		pos.x = clampf(minf(pos.x, chip.position.x - sz.x - CHIP_GAP), min_x, maxf(vp.x - sz.x - 8.0, min_x))
 		_card.position = pos
 		card_r = _card.get_global_rect()
 		if card_r.intersects(chip):
