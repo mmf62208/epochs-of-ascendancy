@@ -6,6 +6,8 @@ class_name FactoryStatusLayer
 extends Node2D
 
 const HudIcons := preload("res://scripts/ui/HudIconLibrary.gd")
+const MIN_SCREEN_RADIUS_PX := 6.0
+const MAX_SCREEN_RADIUS_PX := 11.0
 
 @export var max_markers: int = 24
 @export var marker_radius: float = 11.0
@@ -14,6 +16,17 @@ var _centroids: Dictionary = {}
 var _markers: Array = []
 var _glyph_tex: Dictionary = {}
 var _player_tag: String = "GER"
+var _last_zoom: float = -1.0
+
+
+static func screen_radius_for_zoom(zoom: float) -> float:
+	var z := maxf(zoom, 0.04)
+	return clampf(6.0 + 1.5 * z, MIN_SCREEN_RADIUS_PX, MAX_SCREEN_RADIUS_PX)
+
+
+static func world_radius_for_zoom(zoom: float) -> float:
+	var z := maxf(zoom, 0.04)
+	return screen_radius_for_zoom(z) / z
 
 
 func _ready() -> void:
@@ -209,16 +222,33 @@ func _canvas_zoom() -> float:
 	return 1.0
 
 
+func _process(_delta: float) -> void:
+	if _markers.is_empty():
+		return
+	var z := _canvas_zoom()
+	if absf(z - _last_zoom) > 0.008:
+		_last_zoom = z
+		queue_redraw()
+
+
+func sync_camera_zoom(z: float) -> void:
+	if absf(z - _last_zoom) > 0.008:
+		_last_zoom = z
+		queue_redraw()
+
+
 func _draw() -> void:
 	if _markers.is_empty():
 		return
 	var zoom := _canvas_zoom()
+	_last_zoom = zoom
 	if zoom <= 0.6:
 		return
 	var z_safe := maxf(zoom, 0.04)
-	var screen_diam := clampf(12.0 + 4.8 * zoom, 14.0, 28.0)
-	var world_r := (screen_diam * 0.5) / z_safe
-	var ring_w := 1.5 / z_safe
+	var screen_r := screen_radius_for_zoom(z_safe)
+	var screen_diam := screen_r * 2.0
+	var world_r := screen_r / z_safe
+	var ring_w := 1.4 / z_safe
 	var disc_col := Color(0.118, 0.161, 0.231, 0.94)   # #1E293B
 	var dark_ring := Color(0.055, 0.078, 0.122, 0.98)  # #0E141F
 	var glyph_col := Color(0.910, 0.933, 0.969, 0.98)  # #E8EEF7

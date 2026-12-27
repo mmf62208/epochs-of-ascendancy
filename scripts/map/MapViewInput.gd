@@ -35,6 +35,59 @@ static var _left_rim_debug_msec: int = 0
 ## pan key is released so a leftover key-down cannot stick the camera.
 static var _wasd_needs_fresh_press: bool = false
 
+## Persisted camera settings (display/input preference in user://, never sim state).
+const CAMERA_SETTINGS_CFG_PATH := "user://camera_settings.cfg"
+const CAMERA_SETTINGS_SECTION := "camera"
+const EDGE_PAN_ENABLED_KEY := "edge_pan_enabled"
+const EDGE_PAN_DEFAULT_ENABLED := true
+
+static var _camera_settings_loaded: bool = false
+static var _edge_pan_enabled: bool = EDGE_PAN_DEFAULT_ENABLED
+
+
+static func _ensure_camera_settings_loaded() -> void:
+	if _camera_settings_loaded:
+		return
+	_camera_settings_loaded = true
+	var cfg := ConfigFile.new()
+	if cfg.load(CAMERA_SETTINGS_CFG_PATH) != OK:
+		_edge_pan_enabled = EDGE_PAN_DEFAULT_ENABLED
+		return
+	_edge_pan_enabled = bool(cfg.get_value(CAMERA_SETTINGS_SECTION, EDGE_PAN_ENABLED_KEY, EDGE_PAN_DEFAULT_ENABLED))
+
+
+static func is_edge_pan_enabled() -> bool:
+	_ensure_camera_settings_loaded()
+	return _edge_pan_enabled
+
+
+static func set_edge_pan_enabled(enabled: bool, persist: bool = true) -> void:
+	_camera_settings_loaded = true
+	_edge_pan_enabled = enabled
+	if not persist:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(CAMERA_SETTINGS_CFG_PATH)
+	cfg.set_value(CAMERA_SETTINGS_SECTION, EDGE_PAN_ENABLED_KEY, _edge_pan_enabled)
+	cfg.save(CAMERA_SETTINGS_CFG_PATH)
+
+
+static func reset_camera_settings_for_test() -> void:
+	_camera_settings_loaded = false
+	_edge_pan_enabled = EDGE_PAN_DEFAULT_ENABLED
+
+
+static func _effective_nav_size(viewport: Viewport) -> Vector2:
+	if viewport == null:
+		return Vector2.ZERO
+	var vis := viewport.get_visible_rect().size
+	if vis.x >= 2.0 and vis.y >= 2.0:
+		return vis
+	var win: Window = viewport.get_window()
+	if win != null:
+		return Vector2(win.size)
+	return Vector2.ZERO
+
 ## Known autoload singletons that appear as direct children of the viewport root.
 ## These are plain Nodes (with scripts like GameData.gd) and MUST NEVER have .visible (or other CanvasItem-only props) accessed.
 ## Pre-filtering by name here (name is always valid on Node) + explicit separate type/visible checks below completely prevents
@@ -183,11 +236,10 @@ static func window_allows_edge_pan(viewport: Viewport) -> bool:
 static func mouse_is_inside_window(viewport: Viewport) -> bool:
 	if viewport == null:
 		return false
-	var win: Window = viewport.get_window()
-	if win == null:
-		return true
-	var mouse: Vector2 = win.get_mouse_position()
-	var sz := Vector2(win.size)
+	var sz := _effective_nav_size(viewport)
+	if sz.x < 2.0 or sz.y < 2.0:
+		return false
+	var mouse: Vector2 = viewport.get_mouse_position()
 	return mouse.x >= 0.0 and mouse.y >= 0.0 and mouse.x <= sz.x and mouse.y <= sz.y
 
 
@@ -308,12 +360,12 @@ static func north_strip_top_bar_exempt(viewport: Viewport) -> bool:
 		return false
 	if not window_allows_edge_pan(viewport):
 		return false
-	var win: Window = viewport.get_window()
-	if win == null:
+	var sz := _effective_nav_size(viewport)
+	if sz.x < 2.0 or sz.y < 2.0:
 		return false
-	var mouse: Vector2 = win.get_mouse_position()
-	var origin: float = live_top_hud_bottom_window_px(viewport)
-	var strip: float = edge_pan_strip_px(Vector2(win.size))
+	var mouse: Vector2 = viewport.get_mouse_position()
+	var origin: float = live_top_hud_bottom_viewport_px(viewport)
+	var strip: float = edge_pan_strip_px(sz)
 	if mouse.y < origin or mouse.y > origin + strip:
 		return false
 	if not hovered_is_top_info_bar_only(viewport.gui_get_hovered_control()):
@@ -328,11 +380,11 @@ static func left_strip_hud_exempt(viewport: Viewport) -> bool:
 		return false
 	if not window_allows_edge_pan(viewport):
 		return false
-	var win: Window = viewport.get_window()
-	if win == null:
+	var sz := _effective_nav_size(viewport)
+	if sz.x < 2.0 or sz.y < 2.0:
 		return false
-	var mouse: Vector2 = win.get_mouse_position()
-	var strip: float = edge_pan_strip_px(Vector2(win.size))
+	var mouse: Vector2 = viewport.get_mouse_position()
+	var strip: float = edge_pan_strip_px(sz)
 	if mouse.x < 0.0 or mouse.x > strip:
 		return false
 	if not hovered_is_left_hud_only(viewport.gui_get_hovered_control()):
@@ -358,15 +410,16 @@ static func _left_strip_has_hard_overlay(viewport: Viewport) -> bool:
 	return true
 
 
-## Screen-pixel edge direction, or ZERO when blocked / not on the true rim.
+## Screen-pixel edge direction, or ZERO when blocked / disabled / not on the true rim.
+## Uses viewport coordinates (get_visible_rect().size + viewport.get_mouse_position()) so
+## 4K monitors with UiScaleSettings content_scale_factor > 1.0 match all four edges accurately.
 static func edge_pan_direction_screen(viewport: Viewport) -> Vector2:
-	if viewport == null:
+	if viewport == null or not is_edge_pan_enabled():
 		return Vector2.ZERO
-	var win: Window = viewport.get_window()
-	if win == null:
+	var sz := _effective_nav_size(viewport)
+	if sz.x < 2.0 or sz.y < 2.0:
 		return Vector2.ZERO
-	var mouse: Vector2 = win.get_mouse_position()
-	var sz := Vector2(win.size)
+	var mouse: Vector2 = viewport.get_mouse_position()
 	var inside: bool = mouse.x >= 0.0 and mouse.y >= 0.0 and mouse.x <= sz.x and mouse.y <= sz.y
 	var hovered: Control = viewport.gui_get_hovered_control()
 	var hovered_blocks: bool = hovered_ui_blocks_edge_pan(viewport)
@@ -386,7 +439,7 @@ static func edge_pan_direction_screen(viewport: Viewport) -> Vector2:
 		inside,
 		top_bar_only,
 		left_hud_only,
-		live_top_hud_bottom_window_px(viewport)
+		live_top_hud_bottom_viewport_px(viewport)
 	)
 
 
@@ -468,13 +521,21 @@ static func note_nav_focus_lost() -> void:
 static func _any_wasd_held() -> bool:
 	return (
 		Input.is_key_pressed(KEY_W)
+		or Input.is_physical_key_pressed(KEY_W)
 		or Input.is_key_pressed(KEY_A)
+		or Input.is_physical_key_pressed(KEY_A)
 		or Input.is_key_pressed(KEY_S)
+		or Input.is_physical_key_pressed(KEY_S)
 		or Input.is_key_pressed(KEY_D)
+		or Input.is_physical_key_pressed(KEY_D)
 		or Input.is_key_pressed(KEY_UP)
+		or Input.is_physical_key_pressed(KEY_UP)
 		or Input.is_key_pressed(KEY_DOWN)
+		or Input.is_physical_key_pressed(KEY_DOWN)
 		or Input.is_key_pressed(KEY_LEFT)
+		or Input.is_physical_key_pressed(KEY_LEFT)
 		or Input.is_key_pressed(KEY_RIGHT)
+		or Input.is_physical_key_pressed(KEY_RIGHT)
 		or Input.is_action_pressed("ui_left")
 		or Input.is_action_pressed("ui_right")
 		or Input.is_action_pressed("ui_up")
@@ -484,6 +545,83 @@ static func _any_wasd_held() -> bool:
 		or Input.is_action_pressed("move_up")
 		or Input.is_action_pressed("move_down")
 	)
+
+
+## True when event is a map pan key (WASD or Arrow keys) without Ctrl/Alt/Meta.
+## Shift+S is reserved for the snow overlay toggle so it is not treated as pan.
+static func is_pan_key_event(event: InputEvent) -> bool:
+	if not (event is InputEventKey):
+		return false
+	var kev := event as InputEventKey
+	if kev.ctrl_pressed or kev.alt_pressed or kev.meta_pressed:
+		return false
+	var kc := kev.keycode
+	var pkc := kev.physical_keycode
+	if (kc == KEY_S or pkc == KEY_S) and kev.shift_pressed:
+		return false
+	return (
+		kc == KEY_W or pkc == KEY_W
+		or kc == KEY_A or pkc == KEY_A
+		or kc == KEY_S or pkc == KEY_S
+		or kc == KEY_D or pkc == KEY_D
+		or kc == KEY_UP or pkc == KEY_UP
+		or kc == KEY_DOWN or pkc == KEY_DOWN
+		or kc == KEY_LEFT or pkc == KEY_LEFT
+		or kc == KEY_RIGHT or pkc == KEY_RIGHT
+	)
+
+
+## Continuous frame-polled WASD + Arrow pan vector in _process(delta).
+## Respects window focus, open modals, and text-field focus / post-focus-loss latch.
+static func keyboard_pan_direction(viewport: Viewport) -> Vector2:
+	if viewport == null:
+		return Vector2.ZERO
+	if not window_allows_edge_pan(viewport):
+		return Vector2.ZERO
+	if modal_blocks_map_nav(viewport):
+		return Vector2.ZERO
+	if wasd_blocked_by_text_focus(viewport):
+		return Vector2.ZERO
+	var dir := Vector2.ZERO
+	var up_held := (
+		Input.is_key_pressed(KEY_W)
+		or Input.is_physical_key_pressed(KEY_W)
+		or Input.is_key_pressed(KEY_UP)
+		or Input.is_physical_key_pressed(KEY_UP)
+		or Input.is_action_pressed("move_up")
+	)
+	var down_held := (
+		Input.is_key_pressed(KEY_S)
+		or Input.is_physical_key_pressed(KEY_S)
+		or Input.is_key_pressed(KEY_DOWN)
+		or Input.is_physical_key_pressed(KEY_DOWN)
+		or Input.is_action_pressed("move_down")
+	)
+	var left_held := (
+		Input.is_key_pressed(KEY_A)
+		or Input.is_physical_key_pressed(KEY_A)
+		or Input.is_key_pressed(KEY_LEFT)
+		or Input.is_physical_key_pressed(KEY_LEFT)
+		or Input.is_action_pressed("move_left")
+	)
+	var right_held := (
+		Input.is_key_pressed(KEY_D)
+		or Input.is_physical_key_pressed(KEY_D)
+		or Input.is_key_pressed(KEY_RIGHT)
+		or Input.is_physical_key_pressed(KEY_RIGHT)
+		or Input.is_action_pressed("move_right")
+	)
+	if up_held:
+		dir.y -= 1.0
+	if down_held:
+		dir.y += 1.0
+	if left_held:
+		dir.x -= 1.0
+	if right_held:
+		dir.x += 1.0
+	if dir != Vector2.ZERO:
+		dir = dir.normalized()
+	return dir
 
 
 ## WASD is blocked only for true text focus (never for buttons / panels).

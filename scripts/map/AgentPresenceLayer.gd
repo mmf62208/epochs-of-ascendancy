@@ -16,12 +16,26 @@ const _CAPITALS := {
 	"POL": 711112,
 }
 
+const MIN_SCREEN_RADIUS_PX := 5.0
+const MAX_SCREEN_RADIUS_PX := 8.5
+
 @export var max_tokens: int = MAX_TOKENS
 @export var token_radius: float = 8.0
 
 var _centroids: Dictionary = {}
 var _tokens: Array = []
 var _player_tag: String = "GER"
+var _last_zoom: float = -1.0
+
+
+static func screen_radius_for_zoom(zoom: float) -> float:
+	var z := maxf(zoom, 0.04)
+	return clampf(5.5 + 1.0 * z, MIN_SCREEN_RADIUS_PX, MAX_SCREEN_RADIUS_PX)
+
+
+static func world_radius_for_zoom(zoom: float) -> float:
+	var z := maxf(zoom, 0.04)
+	return screen_radius_for_zoom(z) / z
 
 
 func _ready() -> void:
@@ -108,9 +122,40 @@ func _living_player_tag() -> String:
 	return "GER"
 
 
+func _canvas_zoom() -> float:
+	var vp := get_viewport()
+	if vp != null:
+		var cam := vp.get_camera_2d()
+		if cam != null:
+			return maxf(absf(cam.zoom.x), absf(cam.zoom.y))
+	return 1.0
+
+
+func _process(_delta: float) -> void:
+	if _tokens.is_empty():
+		return
+	var z := _canvas_zoom()
+	if absf(z - _last_zoom) > 0.008:
+		_last_zoom = z
+		queue_redraw()
+
+
+func sync_camera_zoom(z: float) -> void:
+	if absf(z - _last_zoom) > 0.008:
+		_last_zoom = z
+		queue_redraw()
+
+
 func _draw() -> void:
 	if _tokens.is_empty():
 		return
+	var z_safe := maxf(_canvas_zoom(), 0.04)
+	_last_zoom = z_safe
+	var world_r := world_radius_for_zoom(z_safe)
+	var ring_w := 1.6 / z_safe
+	var inner_r := maxf(world_r - ring_w, 0.5)
+	var core_r := 2.2 / z_safe
+	var offset := Vector2(12.0, -12.0) / z_safe
 	for row_v in _tokens:
 		if typeof(row_v) != TYPE_DICTIONARY:
 			continue
@@ -118,8 +163,8 @@ func _draw() -> void:
 		var pid := int(row.get("pid", -1))
 		if pid <= 0 or not _centroids.has(pid):
 			continue
-		var c: Vector2 = _centroids[pid]
+		var c: Vector2 = _centroids[pid] + offset
 		var col := Color(0.62, 0.42, 0.95, 0.95)
-		draw_arc(c + Vector2(10, -10), token_radius, 0.0, TAU, 16, col, 2.0, true)
-		draw_circle(c + Vector2(10, -10), token_radius - 2.0, Color(0.12, 0.08, 0.18, 0.8))
-		draw_circle(c + Vector2(10, -10), 2.4, col)
+		draw_arc(c, world_r, 0.0, TAU, 16, col, ring_w, true)
+		draw_circle(c, inner_r, Color(0.12, 0.08, 0.18, 0.8))
+		draw_circle(c, core_r, col)
