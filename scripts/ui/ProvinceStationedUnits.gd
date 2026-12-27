@@ -13,6 +13,7 @@ var _pid: int = -1
 var _header: Label
 var _rows: VBoxContainer
 var _empty: Label
+var _last_sig: String = ""
 
 
 func _ready() -> void:
@@ -31,12 +32,23 @@ func bind_province(pid: int) -> void:
 func refresh() -> void:
 	if _rows == null:
 		return
-	for ch in _rows.get_children():
-		ch.queue_free()
 	if _pid < 0:
+		_last_sig = ""
+		for ch in _rows.get_children():
+			ch.queue_free()
 		visible = false
 		return
 	var forms: Array = _collect_stationed(_pid)
+	var ids: PackedStringArray = PackedStringArray()
+	for item in forms:
+		ids.append(_formation_id(item))
+	ids.sort()
+	var sig := "%d|%s" % [_pid, ",".join(ids)]
+	if sig == _last_sig:
+		return
+	_last_sig = sig
+	for ch in _rows.get_children():
+		ch.queue_free()
 	if forms.is_empty():
 		visible = false
 		if _empty != null:
@@ -116,6 +128,15 @@ func _collect_stationed(province_id: int) -> Array:
 			continue
 		if int(fo.stationed_province_id) != province_id:
 			continue
+		var fid := _formation_id(fo)
+		if typeof(FormationMovement) != TYPE_NIL and not fid.is_empty():
+			if FormationMovement.has_march(fid):
+				var order: Dictionary = FormationMovement.get_march(fid)
+				var dest := int(order.get("dest_id", -1))
+				var otype := str(order.get("order_type", "")).to_lower()
+				var rebasing := "rebase" in otype or "transfer" in otype
+				if dest > 0 and dest != province_id and rebasing:
+					continue
 		out.append(fo)
 	out.sort_custom(func(a: Variant, b: Variant) -> bool:
 		return _chip_sort_key(a) < _chip_sort_key(b)

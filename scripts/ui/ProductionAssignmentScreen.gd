@@ -93,6 +93,13 @@ func _ready() -> void:
 	if not ProductionManager.day_advanced.is_connected(_on_day_advanced):
 		ProductionManager.day_advanced.connect(_on_day_advanced)
 	_center_on_viewport()
+	if not has_meta("wave2_view"):
+		set_meta("wave2_view", "equipment")
+	if not has_meta("wave2_tab"):
+		set_meta("wave2_tab", "production")
+	if not has_meta("wave2_expanded"):
+		set_meta("wave2_expanded", {})
+	ProductionWave2Chrome.ensure(self)
 	if factory_list != null:
 		var fl := factory_list.get_parent() as ScrollContainer
 		if fl != null:
@@ -389,9 +396,15 @@ func _on_day_advanced(_report: Dictionary) -> void:
 
 func refresh_screen() -> void:
 	_clear_layer_buttons()
+	if not has_meta("wave2_view"):
+		set_meta("wave2_view", "equipment")
+	if not has_meta("wave2_tab"):
+		set_meta("wave2_tab", "production")
 	current_data = ProductionManager.get_production_screen_data(country_tag, false)
 	_update_summary_bar()
 	_update_idle_general_factory_ui()
+	ProductionWave2Chrome.ensure(self)
+	ProductionWave2Chrome.apply(self)
 	_apply_filters()
 	_refresh_selected_detail()
 
@@ -496,12 +509,22 @@ func _update_idle_general_factory_ui() -> void:
 
 ## Test/read-only view of the in-Production idle General Factory UI state.
 func get_idle_general_factory_ui_state() -> Dictionary:
+	var snap: Dictionary = {}
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("get_civil_works_snapshot"):
+		snap = ProductionManager.get_civil_works_snapshot(country_tag)
+	var idle_lab := find_child("IdleSurplusLabel", true, false) as Label
 	return {
-		"header_text": _idle_general_label.text if _idle_general_label != null else "",
-		"note_text": _idle_general_note.text if _idle_general_note != null else "",
-		"banner_visible": _idle_surplus_banner.visible if _idle_surplus_banner != null else false,
-		"banner_text": _idle_surplus_label.text if _idle_surplus_label != null else "",
+		"header_text": _idle_general_label.text if _idle_general_label != null else str(snap.get("construction_header", "")),
+		"note_text": _idle_general_note.text if _idle_general_note != null else str(snap.get("note", "")),
+		"banner_visible": _idle_surplus_banner.visible if _idle_surplus_banner != null else int(snap.get("surplus", 0)) > 0,
+		"banner_text": _idle_surplus_label.text if _idle_surplus_label != null else str(snap.get("idle_label", "")),
 		"dismissed": _idle_surplus_dismissed,
+		"construction": int(snap.get("construction", 0)),
+		"repair": int(snap.get("repair", 0)),
+		"surplus": int(snap.get("surplus", 0)),
+		"idle_label": idle_lab.text if idle_lab != null else str(snap.get("idle_label", "")),
+		"view": str(get_meta("wave2_view", "equipment")),
+		"tab": str(get_meta("wave2_tab", "production")),
 	}
 
 
@@ -519,7 +542,7 @@ func _update_summary_bar() -> void:
 	else:
 		retooling_label.modulate = RetrowaveTheme.MAGENTA
 
-	daily_output_label.text = "Daily out  %.1f" % current_data.estimated_daily_output
+	daily_output_label.text = "Industrial Output: %.0f PP/day" % current_data.estimated_daily_output
 
 
 func _apply_filters() -> void:
@@ -686,6 +709,15 @@ func _matches_search(factory: Dictionary, search_text: String) -> bool:
 
 
 func _populate_factory_list() -> void:
+	if factory_list == null:
+		return
+	var view := str(get_meta("wave2_view", "equipment"))
+	var tab := str(get_meta("wave2_tab", "production"))
+	if tab == "stockpile":
+		return
+	if view != "province":
+		ProductionWave2Chrome.populate_equipment_list(self, factory_list)
+		return
 	for child in factory_list.get_children():
 		child.queue_free()
 
@@ -871,7 +903,7 @@ func _format_design_label(design_id: String) -> String:
 	var availability: Dictionary = TechnologyManager.get_design_availability(country_tag, design_id)
 	if bool(availability.get("available", true)):
 		return display
-	return "%s [LOCK]" % display
+	return "%s (Locked)" % display
 
 
 func _efficiency_color(efficiency: float) -> Color:
@@ -926,7 +958,7 @@ func _refresh_detail_output(summary: Dictionary) -> void:
 				float(summary.get("retooling_eff_pct", 0.0)),
 			]
 	lines.append(
-		"Efficiency: %.1f%%   |   %s"
+		"Efficiency: %.1f%%   |   Retooling: %s"
 		% [float(summary.get("efficiency", 0.0)) * 100.0, retool_txt]
 	)
 	if str(summary.get("output_kind", "")) == "shipyard" and not idle:

@@ -123,9 +123,19 @@ func sync_to_selected_province() -> void:
 	if not _has_map_renderer():
 		return
 	var pid := _live_selected_pid()
-	if pid == _bound_pid:
+	if pid != _bound_pid:
+		_apply_province(pid)
 		return
-	_apply_province(pid)
+	_refresh_stationed(pid)
+
+
+func _refresh_stationed(pid: int) -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var st := tree.root.find_child(STATIONED_NAME, true, false)
+	if st != null and st.has_method("bind_province"):
+		st.call("bind_province", pid)
 
 
 func _has_map_renderer() -> bool:

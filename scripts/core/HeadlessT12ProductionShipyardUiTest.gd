@@ -313,10 +313,10 @@ func _test_output_views() -> void:
 		_fail("equipment line still unlabeled IC: %s" % equip_metrics)
 	elif units <= 0.0:
 		_fail("equipment units/day is %s in %s" % [str(units), equip_metrics])
-	elif "tanks/day" not in equip_metrics and noun != "tanks":
-		_fail("equipment line missing tanks/day: %s noun=%s" % [equip_metrics, noun])
+	elif "tankettes/day" not in equip_metrics and noun != "tankettes" and "tanks/day" not in equip_metrics:
+		_fail("equipment line missing tankettes/day: %s noun=%s" % [equip_metrics, noun])
 	else:
-		_pass("Equipment line shows %.1f tanks/day (not raw IC)" % units)
+		_pass("Equipment line shows %.1f %s/day (not raw IC)" % [units, noun if not noun.is_empty() else "tankettes"])
 
 	var rifle := _make_factory(EQUIP_PID + 3, "standard", "")
 	if rifle != null:
@@ -327,10 +327,10 @@ func _test_output_views() -> void:
 			rifle.current_production_design = RIFLE_DESIGN
 			var rsum: Dictionary = _pm.get_factory_summary(rifle.factory_id)
 			var rmetrics := str(rsum.get("roster_metrics", ""))
-			if "rifles/day" in rmetrics:
-				_pass("Rifle line shows rifles/day")
+			if "infantry kits/day" in rmetrics or "rifles/day" in rmetrics:
+				_pass("Rifle line shows infantry kits/day")
 			else:
-				_fail("rifle line missing rifles/day: %s" % rmetrics)
+				_fail("rifle line missing infantry kits/day: %s" % rmetrics)
 		else:
 			_fail("bootstrap carcano failed")
 
@@ -392,6 +392,8 @@ func _test_live_ui_and_picker() -> void:
 		_fail("ProductionAssignmentScreen instantiate failed")
 		return
 	screen.set("country_tag", TAG)
+	# Wave 2 defaults to By Equipment; T12 asserts province-row OutputMetrics / Hull %.
+	screen.set_meta("wave2_view", "province")
 	root.add_child(screen)
 	await _flush()
 	if screen.has_method("refresh_screen"):
@@ -719,11 +721,11 @@ func _assert_picker_bounds_unclipped(picker: Node) -> void:
 func _scan_label_flags(node: Node, flags: Dictionary) -> void:
 	if node is Label:
 		var t := (node as Label).text
-		if "out " in t.to_lower() and "/day" in t and "rifles/day" not in t and "tanks/day" not in t:
+		if "out " in t.to_lower() and "/day" in t and "kits/day" not in t and "tanks/day" not in t and "tankettes/day" not in t and "PP/day" not in t:
 			flags["out_ic"] = true
-		if "tanks/day" in t or "rifles/day" in t:
+		if "tanks/day" in t or "rifles/day" in t or "kits/day" in t or "tankettes/day" in t or "aircraft/day" in t or "trucks/day" in t:
 			flags["units"] = true
-		if "Hull 1" in t and "%" in t:
+		if "Hull 1" in t and ("% " in t or "%" in t or "hull per shipyard" in t):
 			flags["hull"] = true
 		if "Idle" in t and "out " not in t.to_lower():
 			flags["idle"] = true

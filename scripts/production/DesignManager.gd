@@ -1315,6 +1315,19 @@ func _classify_from_pack(design_id: String, pack: Dictionary) -> Dictionary:
 	if only_in_role or is_newest or in_use:
 		return {"status": DesignStatus.ACTIVE, "only_in_role": only_in_role}
 
+	# WWI / 1920s archive: hide unless "Show older designs" (or the line is in use).
+	var id_l := design_id.to_lower()
+	var is_archive_era := (
+		(unlock_year > 0 and unlock_year <= 1925)
+		or "1918" in id_l
+		or "ww1" in id_l
+		or "great_war" in id_l
+	)
+	if is_archive_era and not in_use:
+		if used:
+			return {"status": DesignStatus.PREVIOUSLY_USED, "only_in_role": only_in_role}
+		return {"status": DesignStatus.OBSOLETE, "only_in_role": only_in_role}
+
 	if not has_newer_peer:
 		return {"status": DesignStatus.ACTIVE, "only_in_role": false}
 
@@ -1878,6 +1891,8 @@ func _is_picker_era_visible(design_id: String) -> bool:
 
 
 func _is_tech_buildable(country_tag: String, design_id: String) -> bool:
+	if typeof(StartingQueues1936) != TYPE_NIL and StartingQueues1936.design_in_country_recipe(country_tag, design_id):
+		return true
 	if not _is_picker_era_visible(design_id):
 		return false
 	if GameData.design_data != null and typeof(TechnologyManager) != TYPE_NIL:

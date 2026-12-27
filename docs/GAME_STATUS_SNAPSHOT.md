@@ -1,6 +1,6 @@
 # EOA — Game Status Snapshot (full-test readiness)
 
-**Date:** 2026-12-27 (Forge Wave 1 4K UI HOLD + naval/air card polish HOLD · board ~3520 · M6 human-only open)  
+**Date:** 2026-12-27 (Forge Wave 2 Production UX HOLD + Wave 1 4K UI HOLD · board ~3520 · M6 human-only open)  
 **Residual board:** [`EOA_RESIDUAL_PRIORITY_BOARD.md`](EOA_RESIDUAL_PRIORITY_BOARD.md) · skeptic [`EOA_SKEPTIC_PASS_2026_08_03.md`](EOA_SKEPTIC_PASS_2026_08_03.md) · forward program [`FORWARD_PROGRAM_2026_08_12.md`](FORWARD_PROGRAM_2026_08_12.md)  
 **How to keep going:** 5-step protocol in §0. Next human: F5 §0b 3–15 + a 20d unpause (M6 notes). Next machine: only playtest-driven shipped-path fixes. Do **not** merge `origin/cursor/*` or `execute-plan/ceb60fdd-*`.
 
@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **Forge Wave 2 Production UX** | Draft HOLD. Grouped **By Equipment** default + Civil Works Construction/Repair 2-bucket (`+10%`/`+50%`) + Stockpile/Logistics tab + CR.32 unlock + Search unfocus + stationed rebase refresh. Guard `HeadlessWave2ProductionLogisticsTest`. This VM: `--quick` **ALL PASSED (quick)** · Wave2/Wave1 **RESULT=PASS** 0 SCRIPT ERROR · PERF4 3596 cold==warm `20fe9063de285f19d4f9b8a105abfd31`. 0 `scripts/map/` / `audio/` / `MainMenu.gd` / `FirstSessionGuide.gd`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **Forge Wave 1 4K UI chrome** | Draft HOLD **#291 Option A**. `PauseMenuPolish` reverted (3-round cap); Pause deferred to a dedicated `MainMenu.gd` follow-up. Sea/foreign/own-land/title/minimap/Coast/`InfoScroll`/hover/−150%/era sites stay. Guard `HeadlessWave1FourKUiPolishTest`. PERF4 3596 / `20fe9063de285f19d4f9b8a105abfd31` · GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **Naval & air composition UX + TechAdvisorCard polish** | Draft HOLD **#289 Fix R2**. Fleet/air/space cards have **zero `TOE`**. Roma inspector **Stationed Units** chips select `ITA_formation_3`. TechAdvisorCard 480px at **x≥544** clears live inspector (right ≈531) + chip. Guard `HeadlessNavalAirCardAndAdvisorPolishTest`. `MapRenderer.gd` / GER json / `FirstSessionGuide.gd` unedited. |
 | **Province Build / alerts / Opening Posture UX** | Draft HOLD **#285 Fix R3**. HoverTooltipPanel keeps real unaffordable reasons across re-polish (never `"Unavailable"`); 4b GER-guide-after-apply flake pinned (guide `_process` paused in the overlap loop). Guard `HeadlessProvinceBuildAlertsPostureUxTest`. `MapRenderer.gd` / GER json / `FirstSessionGuide.gd` unedited. |

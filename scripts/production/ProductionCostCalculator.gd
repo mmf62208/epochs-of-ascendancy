@@ -23,7 +23,10 @@ static func calculate_production_cost(template: Dictionary) -> float:
 	if template.is_empty():
 		return 100.0
 
-	if float(template.get("production_cost", 0)) > 0.0 and bool(template.get("_cost_locked", false)):
+	# JSON production_cost is the verified PP for this design. Use it whenever
+	# it is positive so every factory producing the same design shares one cost
+	# (never silent default: 100 when the template already named a cost).
+	if float(template.get("production_cost", 0)) > 0.0:
 		return float(template["production_cost"])
 
 	_load_rules()
@@ -33,6 +36,129 @@ static func calculate_production_cost(template: Dictionary) -> float:
 	var complexity := maxf(float(template.get("production_complexity", template.get("complexity", 1.0))), 0.1)
 
 	return _compute_total(category, era, module_ids, complexity, null)
+
+
+## Same PP cost for every factory on this design. JSON `production_cost` wins.
+static func verified_production_cost(
+	template: UnitTemplate,
+	design_data: DesignDataLoader = null,
+	loadout_override: Dictionary = {},
+) -> float:
+	if template == null:
+		return 0.0
+	if template.production_cost > 0.0:
+		return float(template.production_cost)
+	return resolve_cost(template, design_data, loadout_override)
+
+
+static func verified_production_cost_for_id(
+	design_id: String,
+	design_data: DesignDataLoader = null,
+) -> float:
+	var did := design_id.strip_edges()
+	if did.is_empty():
+		return 0.0
+	var loader: DesignDataLoader = design_data
+	if loader == null:
+		var loop := Engine.get_main_loop()
+		if loop is SceneTree:
+			var gd: Node = (loop as SceneTree).root.get_node_or_null("GameData")
+			if gd != null:
+				var data: Variant = gd.get("design_data")
+				if data is DesignDataLoader:
+					loader = data as DesignDataLoader
+	if loader != null:
+		var tpl: UnitTemplate = loader.get_template(did)
+		if tpl != null:
+			return verified_production_cost(tpl, loader, {})
+	_load_rules()
+	var cat := _infer_category_from_dict({"id": did, "name": did})
+	var base_costs: Dictionary = _rules.get("base_costs", {})
+	var base := float(base_costs.get(cat, 0.0))
+	return base if base > 0.0 else 0.0
+
+
+static func unit_noun_for_category(category: String, design_id: String = "") -> String:
+	var cat := category.strip_edges().to_lower()
+	var did := design_id.strip_edges().to_lower()
+	if cat == "infantry_equipment" or "infantry" in cat:
+		if "sustainment" in did or "sustainment" in cat:
+			return "sustainment kits"
+		return "infantry kits"
+	if "sustainment" in cat or "sustainment" in did:
+		return "sustainment kits"
+	if "truck" in cat or "truck" in did or "motorized" in cat:
+		return "trucks"
+	if "tankette" in did or "tankette" in cat or "cv33" in did or "l3/33" in did or "l3_33" in did:
+		return "tankettes"
+	if "light_tank" in cat:
+		return "light tanks"
+	if "heavy_tank" in cat:
+		return "heavy tanks"
+	if "tank" in cat or "armor" in cat:
+		return "tanks"
+	if "fighter" in cat or "bomber" in cat or "aircraft" in cat:
+		return "aircraft"
+	if "artillery" in cat or "howitzer" in cat:
+		return "guns"
+	if cat == "submarine":
+		return "hulls"
+	if cat in ["destroyer", "cruiser", "battleship", "carrier"]:
+		return "hulls"
+	if "rocket" in cat:
+		return "rockets"
+	return "units"
+
+
+static func role_label_for_category(category: String) -> String:
+	var cat := category.strip_edges().to_lower()
+	match cat:
+		"infantry_equipment":
+			return "Infantry Equipment"
+		"light_tank":
+			return "Light Tank"
+		"medium_tank":
+			return "Medium Tank"
+		"heavy_tank":
+			return "Heavy Tank"
+		"fighter":
+			return "Fighter"
+		"bomber":
+			return "Bomber"
+		"destroyer":
+			return "Destroyer"
+		"cruiser":
+			return "Cruiser"
+		"battleship":
+			return "Battleship"
+		"carrier":
+			return "Carrier"
+		"submarine":
+			return "Submarine"
+		"rocket":
+			return "Rocket"
+		"space":
+			return "Space"
+		"light_vehicle", "truck":
+			return "Truck"
+		_:
+			if cat.is_empty():
+				return "Equipment"
+			return cat.replace("_", " ").capitalize()
+
+
+static func era_omits_electronics(era: String) -> bool:
+	var e := era.strip_edges().to_lower()
+	return e == "ww1" or e == "interwar" or e == "great_war"
+
+
+static func era_gate_daily_resources(era: String, costs: Dictionary) -> Dictionary:
+	var out: Dictionary = costs.duplicate(true)
+	if not era_omits_electronics(era):
+		return out
+	out.erase("electronics")
+	out.erase("advanced_electronics")
+	return out
 
 
 static func resolve_cost(
@@ -137,6 +263,10 @@ static func _template_to_dict(template: UnitTemplate) -> Dictionary:
 		"production_era": template.production_era,
 		"module_loadout": template.module_loadout,
 		"base_stats": template.base_stats,
+		"production_cost": template.production_cost,
+		"daily_resource_cost": template.daily_resource_cost,
+		"infantry_equipment_type": template.infantry_equipment_type,
+		"unlock_year": template.unlock_year,
 	}
 
 
@@ -149,7 +279,22 @@ static func _infer_category_from_dict(template: Dictionary) -> String:
 	var arch := str(template.get("visual_archetype", "")).to_lower()
 	var size := str(template.get("size_category", "")).to_lower()
 	var bt := str(template.get("base_type", "")).to_lower()
-	var name_lower := str(template.get("name", "")).to_lower()
+	var name_lower := str(template.get("name", template.get("display_name", ""))).to_lower()
+	var eq := str(template.get("infantry_equipment_type", "")).to_lower()
+
+	if (
+		"carcano" in id_lower
+		or "infantry_" in id_lower
+		or eq == "rifle"
+		or "rifle" in eq
+		or "rifle" in id_lower
+		or "sustainment" in id_lower
+	):
+		return "infantry_equipment"
+	if "tankette" in id_lower or "tankette" in name_lower or "cv33" in id_lower:
+		return "light_tank"
+	if "truck" in id_lower or "truck" in name_lower:
+		return "light_tank"
 
 	if "icbm" in id_lower or "rocket" in id_lower or "missile" in id_lower or "ballistic" in id_lower:
 		return "rocket"
@@ -183,6 +328,10 @@ static func _infer_category_from_dict(template: Dictionary) -> String:
 		return "light_tank"
 	if "space" in bt or "orbital" in id_lower:
 		return "space"
+	if "infantry" in id_lower or "infantry" in name_lower:
+		return "infantry_equipment"
+	if "fighter" in id_lower or "fighter" in name_lower or "cr.32" in name_lower:
+		return "fighter"
 	return "medium_tank"
 
 
@@ -362,9 +511,10 @@ static func resolve_daily_resource_cost(template: UnitTemplate) -> Dictionary:
 static func resolve_daily_resource_cost_from_dict(template: Dictionary) -> Dictionary:
 	if template.is_empty():
 		return {}
+	var era := _infer_era_from_dict(template)
 	var embedded: Variant = template.get("daily_resource_cost", {})
 	if typeof(embedded) == TYPE_DICTIONARY and not (embedded as Dictionary).is_empty():
-		return (embedded as Dictionary).duplicate(true)
+		return era_gate_daily_resources(era, embedded as Dictionary)
 
 	_load_rules()
 	var category := _normalize_category(_infer_category_from_dict(template))
@@ -373,7 +523,6 @@ static func resolve_daily_resource_cost_from_dict(template: Dictionary) -> Dicti
 	if typeof(base) != TYPE_DICTIONARY:
 		return {}
 
-	var era := _infer_era_from_dict(template)
 	var era_mult := float(_rules.get("era_multipliers", {}).get(era, 1.0))
 	var module_ids := _extract_module_ids_from_dict(template)
 	var module_factor := 1.0 + maxf(float(module_ids.size() - 2), 0.0) * 0.05
@@ -383,7 +532,7 @@ static func resolve_daily_resource_cost_from_dict(template: Dictionary) -> Dicti
 	var out: Dictionary = {}
 	for resource in base:
 		out[resource] = snappedf(float(base[resource]) * scale, 0.01)
-	return out
+	return era_gate_daily_resources(era, out)
 
 
 ## Strategic shortage math (single source for ProductionManager + pure tests).

@@ -173,7 +173,10 @@ func advance_repair_for_province(province_id: int, days: float, supply_connected
 		if f == null:
 			continue
 		var was_damaged := f.current_damage > 0.0
-		f.advance_repair(days, supply_connected, rules)
+		var repair_days := days
+		if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("get_civil_works_repair_multiplier"):
+			repair_days = days * float(ProductionManager.get_civil_works_repair_multiplier(str(f.owner_tag)))
+		f.advance_repair(repair_days, supply_connected, rules)
 		if was_damaged and f.current_damage <= 0.0:
 			_invalidate_production_cache_for_owner(f.owner_tag)
 			factory_repaired.emit(fid)

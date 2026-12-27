@@ -195,8 +195,9 @@ func get_infantry_generation_multiplier() -> float:
 
 
 func get_daily_resource_cost_dict() -> Dictionary:
+	var era := production_era if not production_era.is_empty() else get_inferred_production_era()
 	if not daily_resource_cost.is_empty():
-		return daily_resource_cost.duplicate(true)
+		return ProductionCostCalculator.era_gate_daily_resources(era, daily_resource_cost)
 	return ProductionCostCalculator.resolve_daily_resource_cost(self)
 
 
