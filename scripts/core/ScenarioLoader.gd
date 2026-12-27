@@ -417,7 +417,51 @@ func load_province_geometry(data_dir: String = ""):
 		if world_native:
 			print("ScenarioLoader: geometry marked world-native (full equirectangular canvas)")
 
+	var wave3_applied := apply_wave3_geometry_overrides(province_geometry, data_dir)
+	if wave3_applied > 0:
+		print("✅ Wave 3 NE10m geometry overrides applied: ", wave3_applied, " (from ", data_dir, ")")
 	print("✅ Province geometry loaded: ", province_geometry.size(), " (from ", data_dir, ")")
+
+
+static func apply_wave3_geometry_overrides(geom_by_id: Dictionary, data_dir: String = "provinces_world_accurate") -> int:
+	var override_path := "res://data/" + data_dir + "/provinces_geometry_wave3_overrides.json"
+	if not FileAccess.file_exists(override_path):
+		return 0
+	var f := FileAccess.open(override_path, FileAccess.READ)
+	if f == null:
+		return 0
+	var json := JSON.new()
+	var err := json.parse(f.get_as_text())
+	f.close()
+	if err != OK or typeof(json.data) != TYPE_DICTIONARY:
+		return 0
+	var root: Dictionary = json.data
+	var entries: Variant = root.get("provinces", [])
+	if typeof(entries) != TYPE_ARRAY:
+		return 0
+	var applied := 0
+	for entry_v in entries as Array:
+		if typeof(entry_v) != TYPE_DICTIONARY:
+			continue
+		var ov: Dictionary = entry_v
+		var pid := int(ov.get("id", 0))
+		if pid <= 0 or not geom_by_id.has(pid):
+			continue
+		var dst_v: Variant = geom_by_id[pid]
+		if typeof(dst_v) != TYPE_DICTIONARY:
+			continue
+		var dst: Dictionary = dst_v
+		if ov.has("points"):
+			dst["points"] = ov["points"]
+		if ov.has("label_anchor"):
+			dst["label_anchor"] = ov["label_anchor"]
+		if ov.has("wave3_tag"):
+			var m: Dictionary = dst.get("meta", {}) if typeof(dst.get("meta", {})) == TYPE_DICTIONARY else {}
+			m["wave3_polish"] = str(ov["wave3_tag"])
+			dst["meta"] = m
+		geom_by_id[pid] = dst
+		applied += 1
+	return applied
 
 func load_province_layers(data_dir: String = ""):
 	if data_dir.is_empty():

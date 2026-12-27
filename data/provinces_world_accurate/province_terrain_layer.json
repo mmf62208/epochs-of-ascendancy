@@ -93,15 +93,15 @@
       "domain": "land"
     },
     "710023": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710024": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710025": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710026": {
@@ -109,11 +109,11 @@
       "domain": "land"
     },
     "710027": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710028": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710029": {
@@ -125,7 +125,7 @@
       "domain": "land"
     },
     "710031": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710032": {
@@ -145,27 +145,27 @@
       "domain": "land"
     },
     "710036": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710037": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710038": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710039": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710040": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710041": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710042": {
@@ -181,11 +181,11 @@
       "domain": "land"
     },
     "710045": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710046": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710047": {
@@ -489,7 +489,7 @@
       "domain": "land"
     },
     "710122": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710123": {
@@ -505,7 +505,7 @@
       "domain": "land"
     },
     "710126": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710127": {
@@ -525,7 +525,7 @@
       "domain": "land"
     },
     "710131": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710132": {
@@ -533,15 +533,15 @@
       "domain": "land"
     },
     "710133": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710134": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710135": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710136": {
@@ -557,19 +557,19 @@
       "domain": "land"
     },
     "710139": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710140": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710141": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710142": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710143": {
@@ -577,7 +577,7 @@
       "domain": "land"
     },
     "710144": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710145": {
@@ -833,11 +833,11 @@
       "domain": "land"
     },
     "710208": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710209": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710210": {
@@ -865,7 +865,7 @@
       "domain": "land"
     },
     "710216": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710217": {
@@ -873,7 +873,7 @@
       "domain": "land"
     },
     "710218": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710219": {
@@ -1197,7 +1197,7 @@
       "domain": "land"
     },
     "710299": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710300": {
@@ -2905,11 +2905,11 @@
       "domain": "land"
     },
     "710725": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710726": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710727": {
@@ -3197,7 +3197,7 @@
       "domain": "land"
     },
     "710790": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710791": {
@@ -3217,15 +3217,15 @@
       "domain": "land"
     },
     "710795": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710796": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710797": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710798": {
@@ -3485,7 +3485,7 @@
       "domain": "land"
     },
     "710862": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710863": {
@@ -3493,7 +3493,7 @@
       "domain": "land"
     },
     "710864": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710865": {
@@ -3505,15 +3505,15 @@
       "domain": "land"
     },
     "710867": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710868": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710869": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710870": {
@@ -3529,15 +3529,15 @@
       "domain": "land"
     },
     "710873": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710874": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710875": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710876": {
@@ -3545,7 +3545,7 @@
       "domain": "land"
     },
     "710877": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710878": {
@@ -3725,11 +3725,11 @@
       "domain": "land"
     },
     "710922": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710923": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710924": {
@@ -3741,7 +3741,7 @@
       "domain": "land"
     },
     "710926": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710927": {
@@ -3765,7 +3765,7 @@
       "domain": "land"
     },
     "710932": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "710933": {
@@ -3901,7 +3901,7 @@
       "domain": "land"
     },
     "710966": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "710967": {
@@ -4981,7 +4981,7 @@
       "domain": "land"
     },
     "711236": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "711237": {
@@ -5009,11 +5009,11 @@
       "domain": "land"
     },
     "711243": {
-      "terrain": "plains",
+      "terrain": "mountains",
       "domain": "land"
     },
     "711244": {
-      "terrain": "plains",
+      "terrain": "hills",
       "domain": "land"
     },
     "711245": {
