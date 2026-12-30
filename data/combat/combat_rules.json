@@ -1,0 +1,36 @@
+{
+  "slice": "COMBAT-RULES-1",
+  "planning_bonus_per_point": 0.25,
+  "entrenchment_bonus_per_point": 0.20,
+  "stance_hold_mult": 0.85,
+  "stance_press_mult": 1.25,
+  "hard_ground_press_mult": 0.92,
+  "hard_ground_extra_org": 0.03,
+  "rhine_unbridged_attack_malus": 0.30,
+  "rhine_bridged_attack_malus": 0.10,
+  "defense_bonus_ceiling": 0.60,
+  "fort_bonus": 0.0,
+  "hard_ground_terrains": ["urban", "mountain", "mountains", "fort"],
+  "terrain_defense_bonus": {
+    "plains": 0.0,
+    "desert": 0.0,
+    "hills": 0.0,
+    "forest": 0.0,
+    "jungle": 0.0,
+    "marsh": 0.0,
+    "urban": 0.0,
+    "mountain": 0.0,
+    "fort": 0.0
+  },
+  "terrain_stretch": {
+    "plains": 1.0,
+    "desert": 1.0,
+    "hills": 1.15,
+    "forest": 1.15,
+    "jungle": 1.25,
+    "marsh": 1.25,
+    "urban": 1.45,
+    "mountain": 1.50,
+    "fort": 1.55
+  }
+}
