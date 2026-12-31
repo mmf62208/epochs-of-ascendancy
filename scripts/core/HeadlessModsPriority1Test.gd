@@ -10,6 +10,7 @@ extends SceneTree
 ##     -s res://scripts/core/HeadlessModsPriority1Test.gd
 
 const RULES_PATH := "res://data/production/production_line_rules.json"
+const COMBAT_PATH := "res://data/combat/combat_rules.json"
 const NATIONS_PATH := "res://data/nations/nation_tags1.json"
 
 var _failures: int = 0
@@ -36,6 +37,9 @@ func _run() -> void:
 	_case_override_survives_reorder_restart()
 	_case_chosen_removed_falls_back()
 	_case_save_round_trip()
+	_case_combat_rules_same_field()
+	_case_combat_rules_field_merge()
+	_case_combat_rules_schema_fallback()
 	_case_fuzz_twenty()
 	_finish(t0)
 
@@ -98,6 +102,10 @@ func _tooling_float(loaded: Dictionary, field: String) -> float:
 	if typeof(tooling) == TYPE_DICTIONARY:
 		return float((tooling as Dictionary).get(field, 0.0))
 	return 0.0
+
+
+func _combat_float(loaded: Dictionary, field: String) -> float:
+	return float(loaded.get(field, 0.0))
 
 
 func _conflict_for_field(needle: String) -> Dictionary:
@@ -341,6 +349,98 @@ func _case_save_round_trip() -> void:
 			_fail("gathered save mods order %s" % str(gm))
 			return
 	_pass("conflict-choice save/load round-trip, changed warning, old-save no warning")
+
+
+func _case_combat_rules_same_field() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("crm_top", "Combat Top", "combat/combat_rules.json", {"defense_bonus_ceiling": 0.42})
+	_write_mod("crm_bot", "Combat Bot", "combat/combat_rules.json", {"defense_bonus_ceiling": 0.51})
+	_write_load_order([
+		{"id": "crm_top", "enabled": true},
+		{"id": "crm_bot", "enabled": true},
+	])
+	_reset()
+	var loaded := _load_dict(COMBAT_PATH)
+	if abs(_combat_float(loaded, "defense_bonus_ceiling") - 0.42) > 0.0001:
+		_fail("combat same-field top-wins expected 0.42 got %s" % str(loaded.get("defense_bonus_ceiling")))
+		return
+	var row := _conflict_for_field("defense_bonus_ceiling")
+	if row.is_empty():
+		_fail("combat same-field conflict not reported")
+		return
+	if str(row.get("winner", "")) != "crm_top":
+		_fail("combat same-field winner expected crm_top got %s" % str(row.get("winner", "")))
+		return
+	var ck := str(row.get("key", ""))
+	if ck.is_empty():
+		_fail("combat same-field missing conflict key")
+		return
+	ModManager.set_conflict_choice(ck, "crm_bot")
+	JsonDataLoader.reset_fast_path()
+	var after := _load_dict(COMBAT_PATH)
+	if abs(_combat_float(after, "defense_bonus_ceiling") - 0.51) > 0.0001:
+		_fail("combat override not honored expected 0.51 got %s" % str(after.get("defense_bonus_ceiling")))
+		return
+	if str(_conflict_for_field("defense_bonus_ceiling").get("winner", "")) != "crm_bot":
+		_fail("combat override winner not crm_bot")
+		return
+	_pass("combat_rules same field: top wins, conflict reported, override honored")
+
+
+func _case_combat_rules_field_merge() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("crm_ceil", "Ceil", "combat/combat_rules.json", {"defense_bonus_ceiling": 0.42})
+	_write_mod("crm_fort", "Fort", "combat/combat_rules.json", {"fort_bonus": 0.11})
+	_write_load_order([
+		{"id": "crm_ceil", "enabled": true},
+		{"id": "crm_fort", "enabled": true},
+	])
+	_reset()
+	var loaded := _load_dict(COMBAT_PATH)
+	if abs(_combat_float(loaded, "defense_bonus_ceiling") - 0.42) > 0.0001:
+		_fail("combat field-merge ceiling expected 0.42 got %s" % str(loaded.get("defense_bonus_ceiling")))
+		return
+	if abs(_combat_float(loaded, "fort_bonus") - 0.11) > 0.0001:
+		_fail("combat field-merge fort_bonus expected 0.11 got %s" % str(loaded.get("fort_bonus")))
+		return
+	if not ModManager.get_conflicts().is_empty():
+		_fail("combat field-merge should not report a same-field conflict: %s" % str(ModManager.get_conflicts()))
+		return
+	_pass("combat_rules distinct fields: both apply")
+
+
+func _case_combat_rules_schema_fallback() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("crm_bad", "Bad Combat", "combat/combat_rules.json", {"not_a_real_knob": 1})
+	_write_mod("crm_fort", "Fort", "combat/combat_rules.json", {"fort_bonus": 0.11})
+	_write_load_order([
+		{"id": "crm_bad", "enabled": true},
+		{"id": "crm_fort", "enabled": true},
+	])
+	_reset()
+	var loaded := _load_dict(COMBAT_PATH)
+	if abs(_combat_float(loaded, "defense_bonus_ceiling") - 0.60) > 0.0001:
+		_fail("combat schema-fail should keep base ceiling 0.60 got %s" % str(loaded.get("defense_bonus_ceiling")))
+		return
+	if abs(_combat_float(loaded, "fort_bonus") - 0.11) > 0.0001:
+		_fail("combat schema-fail should not drop sibling fort_bonus 0.11 got %s" % str(loaded.get("fort_bonus")))
+		return
+	var skipped: Dictionary = ModManager.skipped_mods()
+	var reason := str(skipped.get("crm_bad", ""))
+	if reason.is_empty():
+		_fail("combat schema-fail overlay not skipped")
+		return
+	var logged := false
+	for n in ModManager.notices():
+		if str(n).contains("crm_bad"):
+			logged = true
+	if not logged:
+		_fail("combat schema-fail not logged in notices: %s" % str(ModManager.notices()))
+		return
+	_pass("combat_rules strict schema fail: skipped, logged, sibling overlay applies, no crash")
 
 
 func _case_fuzz_twenty() -> void:
