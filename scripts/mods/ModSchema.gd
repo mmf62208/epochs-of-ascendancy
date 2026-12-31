@@ -44,6 +44,8 @@ static func schema_id_for_path(res_path: String) -> String:
 		return "technology_tree"
 	if p.begins_with("res://data/production/"):
 		return "production"
+	if p == "res://data/combat/combat_rules.json":
+		return "combat_rules"
 	if p.begins_with("res://data/scenarios/"):
 		if p.ends_with("campaign_rules_1936.json"):
 			return "campaign_rules"
@@ -73,10 +75,16 @@ static func check_overlay(_mod_id: String, res_path: String, overlay: Variant) -
 	if base == null:
 		return ""
 	ModMerge.clear_patch_warnings()
-	ModMerge.merge(base, overlay)
+	var merged: Variant = ModMerge.merge(base, overlay)
 	var warns := ModMerge.patch_warnings()
 	if not warns.is_empty():
 		return "mod '%s' file '%s': %s" % [_mod_id, res_path, warns[0]]
+	# COMBAT-RULES-MOD-1: an operator on a scalar (e.g. _append on a number) passes
+	# the overlay check but changes the merged type. Reject that for combat rules.
+	if sid == "combat_rules":
+		var merged_err := validate(merged, schema, "$", false, schema)
+		if not merged_err.is_empty():
+			return "mod %s file %s: %s" % [_mod_id, res_path, merged_err]
 	return ""
 
 
@@ -90,6 +98,7 @@ static func covered_roots() -> PackedStringArray:
 		"res://data/leaders",
 		"res://data/decisions",
 		"res://data/production",
+		"res://data/combat",
 		"res://data/agents",
 		"res://data/national",
 	])

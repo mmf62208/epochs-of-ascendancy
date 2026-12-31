@@ -5,6 +5,7 @@ extends SceneTree
 ## (a) no mods: CombatRules.rules() = defaults merged with the raw base file
 ## (b) one enabled mod overrides exactly one combat_rules value; the rest stay
 ## (c) mods folder removed again: back to the base value
+## (d) bad overlays: the mod is skipped and logged, rules equal base
 ## Must FAIL on 0eef94b5 (CombatRules reads the file directly) and PASS on the tip.
 ##
 ##   tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessCombatRulesMod1Test.gd
@@ -118,7 +119,82 @@ func _run() -> void:
 		_fail("case c: after removing the mod, CombatRules differs from the no-mods load")
 	else:
 		_pass("case c mods removed: CombatRules equals the no-mods base again")
+	_case_bad_overlays(base)
 	_finish()
+
+
+func _case_bad_overlays(base: Dictionary) -> void:
+	var cases: Array = [
+		["wrong_type", {"defense_bonus_ceiling": "hot"}, "$.defense_bonus_ceiling"],
+		["null_value", {"stance_press_mult": null}, "$.stance_press_mult"],
+		["unknown_key", {"defense_bonus_celing": 0.3}, "unexpected field"],
+		["append_object", {"terrain_stretch": {"_append": [2.0]}}, "operator _append is not allowed on object"],
+		["append_root", {"_append": [{"fort_bonus": 1.0}]}, "operator _append is not allowed on object"],
+		["append_number", {"fort_bonus": {"_append": [1.0]}}, "$.fort_bonus"],
+		["bad_terrain", {"terrain_defense_bonus": {"forest": "high"}}, "$.terrain_defense_bonus.forest"],
+		["bad_array", {"hard_ground_terrains": [3]}, "$.hard_ground_terrains"],
+		["root_array", [1, 2, 3], "expected"],
+		["invalid_json", "{ this is not json ", "invalid JSON"],
+	]
+	var before := _failures
+	for c_v in cases:
+		var c: Array = c_v
+		var label := str(c[0])
+		var mid := "crm_bad_%s" % label
+		_wipe_mods()
+		var root := "user://mods/%s" % mid
+		_write_json(root.path_join("mod.json"), {"id": mid, "name": mid, "version": "1.0.0"})
+		var op := root.path_join("data/combat/combat_rules.json")
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(op.get_base_dir()))
+		var f := FileAccess.open(op, FileAccess.WRITE)
+		if f == null:
+			_fail("case d %s: could not write overlay" % label)
+			continue
+		if label == "invalid_json":
+			f.store_string(str(c[1]))
+		else:
+			f.store_string(JSON.stringify(c[1]))
+		f.close()
+		_write_json("user://mods/load_order.json", {"mods": [{"id": mid, "enabled": true}]})
+		_reset()
+		var got := _loaded_rules()
+		var via := JsonDataLoader.load_dict(RULES_PATH, false)
+		var reason := str(ModManager.skipped_mods().get(mid, ""))
+		var ok := true
+		if reason.is_empty() or reason.find(str(c[2])) < 0:
+			_fail("case d %s: skip reason '%s' (want it to contain '%s')" % [label, reason, str(c[2])])
+			ok = false
+		var logged := false
+		for note in ModManager.notices():
+			if str(note).find(mid) >= 0 and str(note).find("skipped") >= 0:
+				logged = true
+		if not logged:
+			_fail("case d %s: no skip notice for %s" % [label, mid])
+			ok = false
+		if _canon(got) != _canon(base):
+			_fail("case d %s: CombatRules differs from base" % label)
+			ok = false
+		if _canon(via) != _canon(_raw_parse(RULES_PATH)):
+			_fail("case d %s: loader data differs from base" % label)
+			ok = false
+		if not ModManager.mods_that_touched(RULES_PATH).is_empty():
+			_fail("case d %s: skipped mod still touched the file" % label)
+			ok = false
+		if bool(_rules_scr.call("enabled")):
+			_rules_scr.call("evaluate", {
+				"attacker_power": 100.0, "defender_power": 100.0, "planning": 0.0,
+				"entrenchment": 1.0, "supply_attacker": 1.0, "supply_defender": 1.0,
+				"stance": "press", "day_index": 0, "terrain": "forest",
+				"ground_hard": true, "rhine_kind": "unbridged", "fort_level": 0.0,
+			})
+			_rules_scr.call("terrain_stretch", "forest")
+		if ok:
+			print("  [INFO] case d %s: skipped (%s), rules = base" % [label, reason])
+	_wipe_mods()
+	_reset()
+	_loaded_rules()
+	if _failures == before:
+		_pass("case d bad overlays: %d mods skipped and logged, rules equal base" % cases.size())
 
 
 func _loaded_rules() -> Dictionary:
