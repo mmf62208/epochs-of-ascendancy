@@ -163,6 +163,50 @@ static func make_division(fid: String, tag: String, station: int) -> void:
 	LeaderManager.formations[fid] = f
 
 
+## Opt-in starting equipment stockpiles for headless campaign boots.
+## Mirrors ScenarioLoader._apply_starting_equipment_stockpiles from world_accurate.json.
+## boot() does not call this so pinned switch-off tests keep their baseline hashes.
+static func boot_starting_equipment_stockpiles() -> Dictionary:
+	var applied := 0
+	var by_tag := {}
+	if typeof(ProductionManager) == TYPE_NIL:
+		return {"applied": 0, "by_tag": {}}
+	var doc := load_json(SCENARIO_PATH)
+	var block: Variant = doc.get("countries", [])
+	if typeof(block) != TYPE_ARRAY:
+		return {"applied": 0, "by_tag": {}}
+	for entry_v in block as Array:
+		if typeof(entry_v) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = entry_v
+		var tag := str(entry.get("tag", "")).strip_edges().to_upper()
+		if tag.is_empty():
+			continue
+		var stock_v: Variant = entry.get("starting_equipment_stockpile", entry.get("starting_stockpile", {}))
+		var equip: Dictionary = {}
+		if typeof(stock_v) == TYPE_DICTIONARY:
+			if (stock_v as Dictionary).has("equipment") and typeof((stock_v as Dictionary)["equipment"]) == TYPE_DICTIONARY:
+				equip = (stock_v as Dictionary)["equipment"]
+			else:
+				equip = stock_v as Dictionary
+		if equip.is_empty():
+			continue
+		ProductionManager.set_country_equipment_stockpile(tag, equip)
+		applied += 1
+		var total := 0
+		for k in equip.keys():
+			total += int(equip[k])
+		by_tag[tag] = {"keys": equip.size(), "total": total}
+	print("CampaignLoopTestBoot: starting stockpiles applied=%d by_tag=%s" % [applied, JSON.stringify(by_tag)])
+	return {"applied": applied, "by_tag": by_tag}
+
+
+## Opt-in real-game supply boot: starting scenario stockpiles + OOB/infantry AI production.
+static func boot_real_game_supply(skip_tag: String = "") -> Dictionary:
+	var stock := boot_starting_equipment_stockpiles()
+	var prod := boot_ai_production(skip_tag)
+	return {"stockpiles": stock, "production": prod}
+
 ## Opt-in OOB lines for headless campaign boots. boot() does not call this.
 ## Primary land design from world_accurate starting_oob; infantry from
 ## StartingQueues1936.infantry_design_for (never Kar98k outside GER, never Garand).
