@@ -2,7 +2,7 @@
 
 ### 0-mods-loader-1. user://mods JSON overlays, load order, last-wins
 
-`HeadlessModsLoader1Test` covers MODS-LOADER-1: (a) no mods = identical parse vs raw file for nations / scenarios / technology / units / leaders / decisions / production; (b) a temp `user://mods` overlay changes `production_line_rules.tooling.max_efficiency`; (c) two enabled mods last-wins; (d) `"enabled": false` does not apply. Isolated `XDG_*`. Does not edit `scripts/map/`, combat, `MainMenu.gd`, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json`. Guard on `--quick` as `headless_mods_loader1`.
+`HeadlessModsLoader1Test` covers MODS-LOADER-1: (a) no mods = identical parse vs raw file for nations / scenarios / technology / units / leaders / decisions / production; (b) a temp `user://mods` overlay changes `production_line_rules.tooling.max_efficiency`; (c) two enabled mods last-wins; (d) `"enabled": false` does not apply. Fix R1: `use_province_data_dir` and province layers (adjacency/states/regions/economy/hierarchy_scaffold) are rejected with a skip reason; duplicate mod ids and duplicate `load_order.json` entries skip; a symlink out of `user://mods` is refused; `_patch` without `_merge_by` is keyed upsert (no-key items ignored). Isolated `XDG_*`. Does not edit `scripts/map/`, combat, `MainMenu.gd`, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json`. Guard on `--quick` as `headless_mods_loader1`.
 
 ```bash
 XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \

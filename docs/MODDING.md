@@ -54,6 +54,8 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 - Folders not listed are disabled.
 - `"enabled": false` skips that mod.
 - Listed order is the apply order (last enabled mod wins). `load_after` / `dependencies` only reorder when both ids are enabled.
+- Duplicate `id` values across folders, or the same id listed twice in `load_order.json`, skip that id with a clear error.
+- Folder scan order is sorted. Symlinks under `user://mods/` that resolve outside that directory are refused.
 
 Startup prints `ModManager: no mods enabled (default)` or `ModManager: loaded N mod(s) in order: ...`.
 
@@ -74,7 +76,7 @@ Op-dicts (the overlay value is an object that contains one of these keys):
 | `_replace` | Use this value; ignore the base. |
 | `_remove` | From an array: drop matching scalars, or objects whose `id` / `tag` / `leader_id` / `template_id` (or `_merge_by` key) matches. |
 | `_append` | Append items. With `_merge_by`, upsert by that key (deep-merge existing objects). |
-| `_patch` | Same keyed upsert as `_append` (does not require the key to be new). |
+| `_patch` | Keyed upsert only. Uses `_merge_by` if set, otherwise `id` / `tag` / `leader_id` / `template_id` on each item. Existing objects are deep-merged; new keys are appended. Items with **no** key are ignored (never appended as duplicates). |
 | `_merge_by` | `"id"` / `"tag"` / `"leader_id"` / `"template_id"` — keyed list merge. |
 
 Example — rename Germany in a `countries` array and add Italy, without replacing the rest:
@@ -102,7 +104,7 @@ Routed through `JsonDataLoader` (the choke point):
 | Family | Paths / callers |
 |--------|-----------------|
 | Nations | `data/nations/` via any choke-point read (e.g. tests); nation catalog is small JSON |
-| Scenarios | `data/scenarios/*.json` (`ScenarioLoader.load_scenario`, `ScenarioFactorySpawner`, `WarStateDomain`, SaveLoad tag names); province **layers** loaded by `ScenarioLoader._load_json_dict` |
+| Scenarios | `data/scenarios/*.json` (`ScenarioLoader.load_scenario`, `ScenarioFactorySpawner`, `WarStateDomain`, SaveLoad tag names). **Not** province layers (blocked; see below). |
 | Technology | `data/technology/trees/`, `data/technology/starting/` (`TechnologyManager`) |
 | Units / equipment | `data/modules/`, `data/unit_templates/` (`DesignDataLoader`) |
 | Leaders | `data/leaders/` traits, doctrine paths, historical rosters (`LeaderManager`) |
@@ -115,7 +117,8 @@ Routed through `JsonDataLoader` (the choke point):
 - New files that only exist in a mod (directory scans still list `res://data/...` only). Overlay **existing** files.
 - `data/focus_trees/`, `data/campaign/`, `data/settings/`, `data/tutorial/`, `data/briefing/`, `data/map/`, peace `.dialogue` events
 - `SystemTogglesDomain`, `TutorialGuideDomain`, `HistoryBriefingDomain`, `CampaignInkEndDomain`, `VictoryPathsDomain`, `DadBuild`, `AudioManager` manifests
-- Province **geometry** is overlayable via `ScenarioLoader._load_json_dict` if you ship a full file, but that is huge; prefer attribute-only overlays
+- **Blocked (the mod is skipped, base value stays):** `use_province_data_dir` on scenario JSON — swapping it would load a different province set (`world_full` IDs). Province layers that carry province-ID keys, loaded through `ScenarioLoader._load_json_dict`: `province_adjacency.json`, `province_states.json`, `strategic_regions.json` / `strategic_regions_scaffold.json`, `province_economy_layer.json`, `hierarchy_scaffold.json`.
+- Province **geometry** (`provinces_geometry.json`) is **not** overlayable: `ScenarioLoader.load_province_geometry` reads the file directly (not `JsonDataLoader`).
 - `scripts/map/` loaders (`Factory.gd` rules duplicate, `MapTechnologyContext` gates) — left alone
 - PCK / script hooks / Workshop (deferred)
 

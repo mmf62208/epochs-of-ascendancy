@@ -116,14 +116,11 @@ static func _apply_upsert(base: Variant, spec: Variant, merge_by: String, append
 			created.append(_duplicate_value(item))
 		return created
 	var out: Array = (base as Array).duplicate()
-	if merge_by.is_empty():
-		if append_new:
-			for item in items:
-				out.append(_duplicate_value(item))
-		else:
-			# Patch without a key: replace matching objects by identity, else append.
-			for item in items:
-				out.append(_duplicate_value(item))
+	# _append without _merge_by: always append. _patch is keyed upsert only
+	# (_merge_by or default id/tag/leader_id/template_id); items with no key are ignored.
+	if merge_by.is_empty() and append_new:
+		for item in items:
+			out.append(_duplicate_value(item))
 		return out
 
 	var index_by_key: Dictionary = {}
