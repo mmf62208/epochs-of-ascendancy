@@ -19,7 +19,13 @@ const BLOCKED_LAYER_FILES: PackedStringArray = [
 	"strategic_regions_scaffold.json",
 	"province_economy_layer.json",
 	"hierarchy_scaffold.json",
+	"province_terrain_layer.json",
+	"province_city_layer.json",
+	"province_resources_layer.json",
+	"super_regions.json",
+	"project_sites.json",
 ]
+const JAIL_LINK_DEPTH := 8
 
 ## Optional gate: Callable(mod_id, res_path, overlay_value) -> String
 ## Empty = accept this overlay. Non-empty = skip overlay (and, if skip_mod_on_overlay_error,
@@ -50,6 +56,7 @@ static func reset_for_test() -> void:
 	_logged = false
 	overlay_check = Callable()
 	skip_mod_on_overlay_error = false
+	ModMerge.clear_patch_warnings()
 
 
 static func user_mods_dir() -> String:
@@ -131,9 +138,7 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 		var overlay_path := str(rec.get("file_path", ""))
 		var overlay: Variant = _parse_overlay_file(mod_id, overlay_path)
 		if overlay == null:
-			_skip_overlay(mod_id, key, "invalid JSON")
-			if skip_mod_on_overlay_error:
-				_skip_mod(mod_id, "invalid JSON in %s" % key)
+			_skip_mod(mod_id, "invalid JSON in %s" % key)
 			continue
 		var blocked := blocked_overlay_reason(key, overlay)
 		if not blocked.is_empty():
@@ -146,7 +151,12 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 				if skip_mod_on_overlay_error:
 					_skip_mod(mod_id, err)
 				continue
+		ModMerge.clear_patch_warnings()
 		merged = ModMerge.merge(merged, overlay)
+		for w in ModMerge.patch_warnings():
+			var warn_msg := "ModManager: mod '%s' file '%s': %s" % [mod_id, key, w]
+			_note(warn_msg)
+			push_warning(warn_msg)
 		applied.append(mod_id)
 	if not applied.is_empty():
 		_file_touches[key] = applied
@@ -314,6 +324,8 @@ static func blocked_overlay_reason(res_path: String, overlay: Variant) -> String
 		if fname == blocked:
 			return "blocked overlay of province layer %s (province IDs are not moddable)" % fname
 	if key.begins_with("res://data/scenarios/") and key.ends_with(".json"):
+		if typeof(overlay) == TYPE_DICTIONARY and (overlay as Dictionary).has(ModMerge.OP_REPLACE):
+			return "blocked root _replace on scenario file %s (would drop use_province_data_dir)" % key
 		if _overlay_sets_data_dir(overlay):
 			return "blocked change to use_province_data_dir in %s (would swap the province ID set)" % key
 	return ""
@@ -343,25 +355,100 @@ static func _sorted_child_names(dir: DirAccess) -> PackedStringArray:
 	return names
 
 
+## Public for tests. True when `user_path` (user:// or absolute) resolves, after
+## following DirAccess symlinks, to a location inside user://mods. No OS.execute.
+static func path_inside_user_mods(user_path: String) -> bool:
+	return _path_inside_jail(user_path)
+
+
 static func _path_inside_jail(user_path: String) -> bool:
-	var jail := _realpath(_abs_user_mods())
+	var jail := _follow_links(_to_abs(USER_MODS_DIR), 0)
+	if jail.is_empty():
+		jail = _normalize_abs(_to_abs(USER_MODS_DIR))
 	if jail.is_empty():
 		return false
-	var resolved := _realpath(ProjectSettings.globalize_path(user_path))
+	var resolved := _follow_links(_to_abs(user_path), 0)
 	if resolved.is_empty():
 		return false
-	if resolved == jail:
+	return _abs_under_jail(resolved, jail)
+
+
+static func _abs_under_jail(resolved: String, jail: String) -> bool:
+	var a := resolved
+	var b := jail
+	if OS.get_name() == "Windows":
+		a = a.to_lower()
+		b = b.to_lower()
+	if a == b:
 		return true
-	var prefix := jail if jail.ends_with("/") else jail + "/"
-	return resolved.begins_with(prefix)
+	var prefix := b if b.ends_with("/") else b + "/"
+	return a.begins_with(prefix)
 
 
-static func _realpath(abs_path: String) -> String:
-	var lines: Array = []
-	var code := OS.execute("realpath", PackedStringArray([abs_path]), lines, true)
-	if code != 0 or lines.is_empty():
+static func _to_abs(user_path: String) -> String:
+	var p := user_path.replace("\\", "/").strip_edges()
+	if p.begins_with("user://") or p.begins_with("res://"):
+		return ProjectSettings.globalize_path(p).replace("\\", "/")
+	return p
+
+
+static func _follow_links(abs_path: String, depth: int) -> String:
+	var normalized := _normalize_abs(abs_path)
+	if normalized.is_empty():
 		return ""
-	return str(lines[0]).strip_edges().replace("\\", "/")
+	if depth > JAIL_LINK_DEPTH:
+		return ""
+	var parent := normalized.get_base_dir()
+	var fname := normalized.get_file()
+	if fname.is_empty():
+		return normalized
+	var dir := DirAccess.open(parent)
+	if dir == null:
+		return ""
+	if not dir.is_link(fname):
+		return normalized
+	var target := str(dir.read_link(fname)).strip_edges().replace("\\", "/")
+	if target.is_empty():
+		return ""
+	var next_path := target
+	if not _is_absolute_fs_path(target):
+		next_path = parent.path_join(target)
+	return _follow_links(next_path, depth + 1)
+
+
+static func _is_absolute_fs_path(path: String) -> bool:
+	if path.begins_with("/"):
+		return true
+	if path.length() >= 2 and path.substr(1, 1) == ":":
+		return true
+	return false
+
+
+static func _normalize_abs(path: String) -> String:
+	var p := path.replace("\\", "/").strip_edges()
+	if p.is_empty():
+		return ""
+	var parts: PackedStringArray = p.split("/")
+	var out: PackedStringArray = PackedStringArray()
+	for part in parts:
+		if part == ".":
+			continue
+		if part == "":
+			if out.is_empty():
+				out.append("")
+			continue
+		if part == "..":
+			if out.size() > 1:
+				out.remove_at(out.size() - 1)
+			elif out.size() == 1 and out[0] != "":
+				out.remove_at(out.size() - 1)
+			continue
+		out.append(part)
+	if out.is_empty():
+		return ""
+	if out.size() == 1 and out[0] == "":
+		return "/"
+	return "/".join(out)
 
 
 static func _index_overlays(mod_id: String, root: String) -> void:
@@ -393,6 +480,9 @@ static func _walk_overlay_dir(mod_id: String, abs_dir: String, res_prefix: Strin
 			continue
 		var res_path := _normalize_res_path(res_prefix.path_join(name))
 		var overlay: Variant = _parse_json_file(child)
+		if overlay == null:
+			_skip_mod(mod_id, "invalid JSON in %s" % res_path)
+			return
 		var blocked := blocked_overlay_reason(res_path, overlay)
 		if not blocked.is_empty():
 			_skip_mod(mod_id, blocked)

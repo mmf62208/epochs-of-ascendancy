@@ -13,6 +13,25 @@ const OP_PATCH := "_patch"
 
 const KEY_CANDIDATES: PackedStringArray = ["id", "tag", "leader_id", "template_id"]
 
+## Filled during merge() for _patch items that were dropped (keyless, non-object,
+## or keys that match different existing rows). ModManager logs these with mod+file.
+static var _patch_warnings: Array = []
+
+
+static func clear_patch_warnings() -> void:
+	_patch_warnings = []
+
+
+static func patch_warnings() -> PackedStringArray:
+	var out := PackedStringArray()
+	for w in _patch_warnings:
+		out.append(str(w))
+	return out
+
+
+static func _note_patch(msg: String) -> void:
+	_patch_warnings.append(msg)
+
 
 static func is_op_dict(value: Variant) -> bool:
 	if typeof(value) != TYPE_DICTIONARY:
@@ -123,6 +142,11 @@ static func _apply_upsert(base: Variant, spec: Variant, merge_by: String, append
 			out.append(_duplicate_value(item))
 		return out
 
+	if not append_new:
+		for item in items:
+			_patch_one(out, item, merge_by)
+		return out
+
 	var index_by_key: Dictionary = {}
 	for i in range(out.size()):
 		var row: Variant = out[i]
@@ -133,15 +157,14 @@ static func _apply_upsert(base: Variant, spec: Variant, merge_by: String, append
 
 	for item in items:
 		if typeof(item) != TYPE_DICTIONARY:
-			if append_new:
-				out.append(_duplicate_value(item))
+			out.append(_duplicate_value(item))
 			continue
 		var d: Dictionary = item
 		var key := _item_key(d, merge_by)
 		if key.is_empty() or not index_by_key.has(key):
-			if append_new or not key.is_empty():
+			if not key.is_empty():
 				index_by_key[key] = out.size()
-				out.append(_duplicate_value(d))
+			out.append(_duplicate_value(d))
 			continue
 		var at: int = int(index_by_key[key])
 		var existing: Variant = out[at]
@@ -150,6 +173,61 @@ static func _apply_upsert(base: Variant, spec: Variant, merge_by: String, append
 		else:
 			out[at] = _duplicate_value(d)
 	return out
+
+
+static func _patch_one(out: Array, item: Variant, merge_by: String) -> void:
+	if typeof(item) != TYPE_DICTIONARY:
+		_note_patch("non-object _patch item dropped")
+		return
+	var d: Dictionary = item
+	var matches := _indices_matching_patch(out, d, merge_by)
+	if matches.size() > 1:
+		_note_patch("ambiguous _patch keys match different entries; set _merge_by")
+		return
+	if matches.size() == 1:
+		var at: int = matches[0]
+		var existing: Variant = out[at]
+		if typeof(existing) == TYPE_DICTIONARY:
+			out[at] = _deep_merge_dicts(existing as Dictionary, d)
+		else:
+			out[at] = _duplicate_value(d)
+		return
+	var key := _item_key(d, merge_by)
+	if key.is_empty():
+		_note_patch("keyless _patch item dropped")
+		return
+	out.append(_duplicate_value(d))
+
+
+static func _indices_matching_patch(arr: Array, item: Dictionary, merge_by: String) -> PackedInt32Array:
+	var found := PackedInt32Array()
+	var seen: Dictionary = {}
+	var keys: PackedStringArray = PackedStringArray()
+	if not merge_by.is_empty():
+		if item.has(merge_by):
+			keys.append(merge_by)
+	else:
+		for cand in KEY_CANDIDATES:
+			if item.has(cand):
+				keys.append(cand)
+	if keys.is_empty():
+		return found
+	for cand in keys:
+		var want := str(item[cand])
+		for i in range(arr.size()):
+			var row: Variant = arr[i]
+			if typeof(row) != TYPE_DICTIONARY:
+				continue
+			var d: Dictionary = row
+			if not d.has(cand):
+				continue
+			if str(d[cand]) != want:
+				continue
+			if seen.has(i):
+				continue
+			seen[i] = true
+			found.append(i)
+	return found
 
 
 static func _item_key(item: Dictionary, merge_by: String) -> String:
