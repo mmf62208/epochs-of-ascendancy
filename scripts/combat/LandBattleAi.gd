@@ -14,6 +14,9 @@ const MIN_AGGRESSION_VS_PLAYER := 0.40
 const SCAN_TAGS_PER_DAY := 2
 ## SIM-1104-B: AI opens a defended hex only at this attacker:defender power ratio.
 const MIN_ATTACK_STRENGTH_RATIO := 1.5
+## AI-STALL-1: light-sim rear marches. Off unless EOA_AI_STALL_FIX=1.
+const STALL_FIX_MAX_HOPS := 8
+const STALL_FIX_DAILY_CAP := 2
 
 const PERSONALITY_AGGRESSION := {
 	"GER": 0.88,
@@ -36,6 +39,10 @@ const PREFERRED_FOES := {
 	"ENG": ["GER"],
 	"POL": ["GER", "SOV"],
 }
+
+
+static func stall_fix_enabled() -> bool:
+	return OS.get_environment("EOA_AI_STALL_FIX").strip_edges() == "1"
 
 
 static func personality_aggression(tag: String) -> float:
@@ -159,6 +166,9 @@ static func plan_day(
 		}
 		if src.has("attacker_power"):
 			row["attacker_power"] = float(src.get("attacker_power", 0.0))
+		# Switch off: leave min_ratio unset so attack_ratio_ok stays at 1.5.
+		if stall_fix_enabled() and src.has("min_ratio"):
+			row["min_ratio"] = float(src.get("min_ratio", MIN_ATTACK_STRENGTH_RATIO))
 		row["score"] = score_opportunity(row, player)
 		var already := int(open_per_tag.get(tag, 0))
 		if not should_initiate(row, player, already):

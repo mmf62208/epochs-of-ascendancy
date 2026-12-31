@@ -1114,6 +1114,8 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 	var opportunities: Array = []
 	var under_ratio_opps: Array = []
 	var march_opps: Array = []
+	# AI-STALL-1: remaining multi-hop spares per tag. Read only when the switch is on.
+	var hop_left: Dictionary = {}
 	for i in range(scan_n):
 		var tag2 := str(candidates[i])
 		if not MapManager.has_method("collect_live_border_assault_targets"):
@@ -1181,7 +1183,7 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 					continue
 				# Defended but under ratio — stack an adjacent spare onto from_id.
 				_collect_adjacent_stack_march(
-					tag2, from_id, to_id, def_tag2, marching_fids, combat_fids, march_opps
+					tag2, from_id, to_id, def_tag2, marching_fids, combat_fids, march_opps, hop_left
 				)
 				continue
 			if fid.is_empty():
@@ -1201,6 +1203,7 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 			var cap_pid := _capital_pid_for_tag(tag2)
 			var best_spare: Dictionary = {}
 			var best_rank := -1.0
+			var best_multihop: bool = false
 			for f in LeaderManager.get_formations_for_country(tag2):
 				if f == null:
 					continue
@@ -1225,15 +1228,35 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 				if station <= 0 or station == from_id:
 					continue
 				var has_path := _provinces_adjacent(station, from_id)
+				var used_multihop: bool = false
+				var path_hops: int = 1
 				if not has_path and not _interactive_light_sim() and typeof(FormationMovement) != TYPE_NIL:
 					var path: Array = FormationMovement.find_own_land_path(station, from_id, tag2)
 					has_path = path.size() >= 2
+				# AI-STALL-1: light sim stays 1-hop unless EOA_AI_STALL_FIX=1, then depth 8, 2/tag/day.
+				if (
+					not has_path
+					and _interactive_light_sim()
+					and LandBattleAi.stall_fix_enabled()
+					and typeof(FormationMovement) != TYPE_NIL
+					and int(hop_left.get(tag2, LandBattleAi.STALL_FIX_DAILY_CAP)) > 0
+					and (best_rank < 1.0 or best_multihop)
+				):
+					var path_h: Array = FormationMovement.find_own_land_path(
+						station, from_id, tag2, LandBattleAi.STALL_FIX_MAX_HOPS
+					)
+					has_path = path_h.size() >= 2
+					used_multihop = has_path
+					path_hops = maxi(path_h.size() - 1, 1)
 				if not has_path:
 					continue
 				var at_cap := cap_pid > 0 and station == cap_pid
 				var rank := 2.0 if at_cap else 1.0
+				if used_multihop:
+					rank = 0.5 + (0.4 / float(path_hops))
 				if rank > best_rank:
 					best_rank = rank
+					best_multihop = used_multihop
 					best_spare = {
 						"tag": tag2,
 						"from_id": station,
@@ -1250,6 +1273,9 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 						"defender_power": float(t.get("defender_power", 80.0)),
 					}
 			if not best_spare.is_empty():
+				if best_multihop:
+					best_spare["stall_multihop"] = true
+					hop_left[tag2] = int(hop_left.get(tag2, LandBattleAi.STALL_FIX_DAILY_CAP)) - 1
 				march_opps.append(best_spare)
 	if scan_n > 0 and opportunities.is_empty() and under_ratio_opps.is_empty() and march_opps.is_empty():
 		_bump_attack_reject("scan_miss")
@@ -2662,6 +2688,7 @@ func _collect_adjacent_stack_march(
 	marching_fids: Array,
 	combat_fids: Array,
 	march_opps: Array,
+	hop_left: Dictionary,
 ) -> void:
 	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formations_for_country"):
 		return
@@ -2708,6 +2735,89 @@ func _collect_adjacent_stack_march(
 			"defender_power": 80.0,
 		})
 		return
+	if LandBattleAi.stall_fix_enabled() and _interactive_light_sim():
+		_stall_fix_collect_multihop_stack(
+			tag, from_id, to_id, def_tag, marching_fids, combat_fids, march_opps, hop_left
+		)
+
+
+## AI-STALL-1: one rear spare, own land, at most STALL_FIX_MAX_HOPS, toward a staging hex.
+## Called only when the switch is on and no adjacent spare was queued. Enqueue stays
+## FormationMovement.enqueue_own_land_march at the tick boundary.
+func _stall_fix_collect_multihop_stack(
+	tag: String,
+	from_id: int,
+	to_id: int,
+	def_tag: String,
+	marching_fids: Array,
+	combat_fids: Array,
+	march_opps: Array,
+	hop_left: Dictionary,
+) -> void:
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formations_for_country"):
+		return
+	if typeof(FormationMovement) == TYPE_NIL:
+		return
+	if int(hop_left.get(tag, LandBattleAi.STALL_FIX_DAILY_CAP)) <= 0:
+		return
+	var best_fid := ""
+	var best_station := -1
+	var best_hops := LandBattleAi.STALL_FIX_MAX_HOPS + 1
+	for f in LeaderManager.get_formations_for_country(tag):
+		if f == null:
+			continue
+		var ftype := str(f.formation_type) if "formation_type" in f else ""
+		if ftype != Formation.TYPE_DIVISION:
+			continue
+		var sfid := str(f.formation_id) if "formation_id" in f else ""
+		if sfid.is_empty():
+			continue
+		if marching_fids.has(sfid) or combat_fids.has(sfid):
+			continue
+		if "is_in_combat" in f and bool(f.is_in_combat):
+			continue
+		if str((_empty_hex_siege.get(tag, {}) as Dictionary).get("fid", "")) == sfid:
+			continue
+		if FormationMovement.has_march(sfid):
+			continue
+		var station := int(f.stationed_province_id) if "stationed_province_id" in f else -1
+		if station <= 0 or station == from_id:
+			continue
+		if _provinces_adjacent(station, from_id):
+			continue
+		if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+			var sp: Province = MapManager.get_province(station)
+			if sp == null or _province_controller_tag(sp) != tag:
+				continue
+		var path_h: Array = FormationMovement.find_own_land_path(
+			station, from_id, tag, LandBattleAi.STALL_FIX_MAX_HOPS
+		)
+		if path_h.size() < 2:
+			continue
+		var hops_n := path_h.size() - 1
+		if hops_n < best_hops:
+			best_hops = hops_n
+			best_fid = sfid
+			best_station = station
+	if best_fid.is_empty() or best_station <= 0:
+		return
+	hop_left[tag] = int(hop_left.get(tag, LandBattleAi.STALL_FIX_DAILY_CAP)) - 1
+	march_opps.append({
+		"tag": tag,
+		"from_id": best_station,
+		"dest_id": from_id,
+		"to_id": to_id,
+		"defender_tag": def_tag,
+		"formation_id": best_fid,
+		"has_own_path": true,
+		"at_rear": true,
+		"at_capital": false,
+		"dest_is_own_land": true,
+		"already_marching": false,
+		"in_combat": false,
+		"defender_power": 80.0,
+		"stall_multihop": true,
+	})
 
 
 func _capture_session_closed() -> bool:
