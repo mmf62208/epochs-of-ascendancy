@@ -2393,12 +2393,6 @@ func _ai_min_attack_ratio(tag: String = "") -> float:
 	if stalled < need:
 		return base
 	if stalled >= need + 30:
-		# AI-STALL-1 R2: EOA_AI_STALL_FLOOR replaces the 1.0 floor only while the stall fix is on.
-		# maxf(AI_EVEN_RATIO, 0.9) would stay 1.0, so a floor below 1.0 is returned itself.
-		if typeof(LandBattleAi) != TYPE_NIL and LandBattleAi.stall_fix_enabled():
-			var floor_v: float = LandBattleAi.stall_attack_floor()
-			if floor_v < AI_EVEN_RATIO:
-				return floor_v
 		return maxf(AI_EVEN_RATIO, 1.0)
 	return maxf(AI_RELAX_RATIO, 1.0)
 

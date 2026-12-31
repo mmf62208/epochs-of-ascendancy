@@ -68,18 +68,18 @@ func _run() -> void:
 		_fail("LandBattleAi missing EOA_AI_STALL_FIX switch")
 	else:
 		_pass("switch reader present")
-	if not ai_src.contains("func stall_attack_floor") or not ai_src.contains("EOA_AI_STALL_FLOOR"):
-		_fail("LandBattleAi missing EOA_AI_STALL_FLOOR reader")
+	if ai_src.contains("stall_attack_floor") or ai_src.contains("EOA_AI_STALL_FLOOR"):
+		_fail("LandBattleAi still has the EOA_AI_STALL_FLOOR variant")
 	else:
-		_pass("floor reader present")
+		_pass("floor variant removed; floor stays 1.0")
 	if not bm_src.contains("stall_fix_enabled") or not bm_src.contains("STALL_FIX_MAX_HOPS"):
 		_fail("BattleManager missing bounded multi-hop stall fix")
 	else:
 		_pass("multi-hop hook present")
-	if not bm_src.contains("stall_attack_floor"):
-		_fail("BattleManager long-stall floor does not read stall_attack_floor")
+	if bm_src.contains("stall_attack_floor") or bm_src.contains("EOA_AI_STALL_FLOOR"):
+		_fail("BattleManager still has the EOA_AI_STALL_FLOOR variant")
 	else:
-		_pass("BattleManager reads stall_attack_floor")
+		_pass("BattleManager long-stall floor stays 1.0")
 	OS.set_environment("EOA_AI_STALL_FLOOR", "")
 	OS.set_environment("EOA_AI_STALL_TEST", "")
 	OS.set_environment("EOA_AI_STALL_FIX", "")
@@ -119,26 +119,16 @@ func _run() -> void:
 	else:
 		_pass("switch on still floors min_ratio at 1.0")
 	OS.set_environment("EOA_AI_STALL_FLOOR", "0.9")
-	OS.set_environment("EOA_AI_STALL_FIX", "")
-	var floor_ignored: Dictionary = LandBattleAi.plan_day([_opp(110.0, 1.0)], "USA", 3, [], {}, 1)
-	if int(floor_ignored.get("started_n", -1)) != 0:
-		_fail("switch off honored EOA_AI_STALL_FLOOR=0.9")
-	else:
-		_pass("switch off ignores the floor env")
 	OS.set_environment("EOA_AI_STALL_FIX", "1")
-	OS.set_environment("EOA_AI_STALL_FLOOR", "0.9")
-	if absf(LandBattleAi.stall_attack_floor() - 0.9) > 0.0001:
-		_fail("stall_attack_floor=%s" % str(LandBattleAi.stall_attack_floor()))
-	else:
-		_pass("floor 0.9 only while the stall fix is on")
 	var on_band: Dictionary = LandBattleAi.plan_day([_opp(90.0, 0.85)], "USA", 3, [], {}, 1)
-	if int(on_band.get("started_n", -1)) != 1:
-		_fail("floor 0.9 rejected ratio 0.90 (started=%s)" % str(on_band.get("started_n")))
+	if int(on_band.get("started_n", -1)) != 0:
+		_fail("EOA_AI_STALL_FLOOR=0.9 still lowered the 1.0 floor (started=%s)" % str(on_band.get("started_n")))
 	else:
-		_pass("floor 0.9 accepts ratio 0.90")
+		_pass("EOA_AI_STALL_FLOOR=0.9 is ignored; ratio 0.90 stays rejected")
 	_test_long_stall_floor()
 	_test_supply_rules()
 	_test_real_game_supply_boot()
+	_test_r3_no_production_synthesis()
 	OS.set_environment("EOA_AI_STALL_FLOOR", "")
 	OS.set_environment("EOA_AI_STALL_TEST", "")
 	OS.set_environment("EOA_AI_STALL_FIX", "")
@@ -175,10 +165,10 @@ func _test_long_stall_floor() -> void:
 		_pass("switch on default long-stall floor stays 1.0")
 	OS.set_environment("EOA_AI_STALL_FLOOR", "0.9")
 	var on_low: float = float(_bm().call("_ai_min_attack_ratio", "GER"))
-	if absf(on_low - 0.9) > 0.0001:
-		_fail("switch on floor 0.9 long-stall ratio=%s" % str(on_low))
+	if absf(on_low - 1.0) > 0.0001:
+		_fail("switch on long-stall ratio with EOA_AI_STALL_FLOOR=0.9 is %s" % str(on_low))
 	else:
-		_pass("switch on floor 0.9 long-stall ratio is 0.9")
+		_pass("switch on long-stall floor stays 1.0 even with EOA_AI_STALL_FLOOR=0.9")
 
 
 func _make_unit(fid: String, tag: String) -> Object:
@@ -310,39 +300,7 @@ func _test_supply_rules() -> void:
 		_fail("connected strength payment did not draw stock")
 	else:
 		_pass("connected strength refill draws the stockpile")
-	OS.set_environment("EOA_AI_STALL_FIX", "")
-	var off_lines: int = _pm().stall_fix_ensure_tag_lines("GER", 880001)
-	if off_lines != 0:
-		_fail("switch off assigned %d production lines" % off_lines)
-	else:
-		_pass("switch off does not assign TOE lines")
-	var off_seed: Dictionary = _pm().ensure_demo_combat_stock("stall1_r2_off_seed", "FRA")
-	if int(off_seed.get("infantry_equipment", 0)) <= 0:
-		_fail("switch off ensure_demo did not seed")
-	else:
-		_pass("switch off still seeds demo combat stock")
-	OS.set_environment("EOA_AI_STALL_FIX", "1")
-	var made: int = _pm().stall_fix_ensure_tag_lines("GER", 880001)
-	if made < 7:
-		_fail("TOE assignment made %d lines" % made)
-	else:
-		var report: Dictionary = _pm().call("stall_fix_line_report", "stallfix_ger_")
-		if int(report.get("inf", 0)) < 1 or int(report.get("arm", 0)) < 1:
-			_fail("TOE lines inf=%s arm=%s" % [str(report.get("inf", 0)), str(report.get("arm", 0))])
-		else:
-			_pass("AI production assignment covers infantry_equipment and tanks")
-	var again: int = _pm().stall_fix_ensure_tag_lines("GER", 880001)
-	if again != 0:
-		_fail("TOE assignment was not idempotent (%d)" % again)
-	else:
-		_pass("TOE assignment is idempotent")
-	var before_prod: int = _stock_sum("GER")
-	_pm().advance_days(16.0)
-	var after_prod: int = _stock_sum("GER")
-	if after_prod <= before_prod:
-		_fail("assigned lines did not fill the stockpile %d -> %d" % [before_prod, after_prod])
-	else:
-		_pass("assigned lines credit the national stockpile (%d -> %d)" % [before_prod, after_prod])
+	_test_r3_rules()
 
 
 func _test_real_game_supply_boot() -> void:
@@ -361,3 +319,181 @@ func _test_real_game_supply_boot() -> void:
 		_fail("starting stockpile amounts low GER=%d FRA=%d" % [ger_rifles, fra_rifles])
 	else:
 		_pass("real-game starting stockpiles loaded (applied=%d GER=%d FRA=%d)" % [applied, ger_rifles, fra_rifles])
+
+
+
+func _unit_sum(fid: String) -> int:
+	var have: Dictionary = _pm().get_unit_equipment_stock(fid)
+	var total: int = 0
+	for k in have.keys():
+		total += int(have[k])
+	return total
+
+
+func _over_toe(fid: String) -> bool:
+	var toe: Dictionary = _pm().get_formation_toe(fid)
+	var have: Dictionary = _pm().get_unit_equipment_stock(fid)
+	for k in toe.keys():
+		if int(have.get(k, 0)) > int(toe[k]):
+			return true
+	return false
+
+
+func _test_r3_no_production_synthesis() -> void:
+	var pm_src := FileAccess.get_file_as_string("res://scripts/autoload/ProductionManager.gd")
+	if pm_src.contains("stall_fix_assign_toe_production") or pm_src.contains("stall_fix_ensure_tag_lines") or pm_src.contains("stallfix_"):
+		_fail("runtime stall-fix production synthesis is still present")
+	else:
+		_pass("runtime stall-fix production synthesis removed")
+
+
+func _test_r3_rules() -> void:
+	if _pm() == null or _lm() == null:
+		_fail("ProductionManager or LeaderManager missing for R3")
+		return
+	var pocket := {"encircled": true, "pocket": true, "kind": "pocket", "sea_port_ok": false}
+	OS.set_environment("EOA_AI_STALL_FIX", "1")
+	OS.set_environment("EOA_AI_STALL_TEST", "1")
+	_pm().add_to_country_equipment_stockpile("GER", "infantry_equipment", 400)
+	_pm().add_to_country_equipment_stockpile("GER", "tanks", 60)
+
+	# (1) full-strength unit in combat pays nothing.
+	var full: Object = _make_unit("stall1_r3_full", "GER")
+	full.set("is_in_combat", true)
+	full.set("strength", 1.0)
+	var inf0: int = _pm().get_country_equipment_amount("GER", "infantry_equipment")
+	var u0: int = _unit_sum("stall1_r3_full")
+	_pm().call("stall_fix_in_combat_tick", full)
+	var inf1: int = _pm().get_country_equipment_amount("GER", "infantry_equipment")
+	if inf1 != inf0 or _unit_sum("stall1_r3_full") != u0 or absf(float(full.get("strength")) - 1.0) > 0.0001:
+		_fail("full-strength in-combat unit paid: stock %d -> %d, unit %d -> %d" % [inf0, inf1, u0, _unit_sum("stall1_r3_full")])
+	else:
+		_pass("full-strength unit in combat gets 0 payment")
+	if bool(_pm().stall_fix_pay_strength("stall1_r3_full")):
+		_fail("stall_fix_pay_strength paid a full-strength unit")
+	else:
+		_pass("stall_fix_pay_strength refuses strength >= 0.999")
+
+	# (3) payment never pushes unit stock past TOE.
+	var dmg: Object = _make_unit("stall1_r3_dmg", "GER")
+	dmg.set("is_in_combat", true)
+	dmg.set("strength", 0.50)
+	var toe_d: Dictionary = _pm().get_formation_toe("stall1_r3_dmg")
+	_pm().set_unit_equipment_stock("stall1_r3_dmg", toe_d.duplicate())
+	var over := false
+	for i in range(6):
+		_pm().call("stall_fix_in_combat_tick", dmg)
+		if _over_toe("stall1_r3_dmg"):
+			over = true
+	if over:
+		_fail("in-combat payment pushed unit stock past TOE: %s vs %s" % [str(_pm().get_unit_equipment_stock("stall1_r3_dmg")), str(toe_d)])
+	else:
+		_pass("strength payment never pushes unit stock past TOE")
+
+	# (3) armor formation debits tanks, not infantry_equipment.
+	var arm: Object = _make_unit("stall1_r3_armor", "GER")
+	arm.set_meta("armor_element", "medium_tank")
+	arm.set("strength", 0.50)
+	var toe_a: Dictionary = _pm().get_formation_toe("stall1_r3_armor")
+	var inf_a0: int = _pm().get_country_equipment_amount("GER", "infantry_equipment")
+	var tank_a0: int = _pm().get_country_equipment_amount("GER", "tanks")
+	var paid_a: bool = bool(_pm().stall_fix_pay_strength("stall1_r3_armor"))
+	var inf_a1: int = _pm().get_country_equipment_amount("GER", "infantry_equipment")
+	var tank_a1: int = _pm().get_country_equipment_amount("GER", "tanks")
+	if not toe_a.has("tanks"):
+		_fail("armor test unit TOE has no tanks: %s" % str(toe_a))
+	elif not paid_a:
+		_fail("armor strength payment found no stock")
+	elif tank_a1 != tank_a0 - 1 or inf_a1 != inf_a0:
+		_fail("armor payment debited tanks %d -> %d, infantry %d -> %d" % [tank_a0, tank_a1, inf_a0, inf_a1])
+	elif _over_toe("stall1_r3_armor"):
+		_fail("armor payment pushed unit stock past TOE")
+	else:
+		_pass("armor strength payment debits tanks and stays within TOE")
+	var infu: Object = _make_unit("stall1_r3_inf", "GER")
+	infu.set("strength", 0.50)
+	var inf_i0: int = _pm().get_country_equipment_amount("GER", "infantry_equipment")
+	var tank_i0: int = _pm().get_country_equipment_amount("GER", "tanks")
+	var paid_i: bool = bool(_pm().stall_fix_pay_strength("stall1_r3_inf"))
+	if not paid_i or _pm().get_country_equipment_amount("GER", "infantry_equipment") != inf_i0 - 1 or _pm().get_country_equipment_amount("GER", "tanks") != tank_i0:
+		_fail("infantry strength payment did not debit infantry_equipment only")
+	else:
+		_pass("infantry strength payment debits infantry_equipment")
+
+	# Encircled units get 0 from every refill path.
+	var cut: Object = _make_unit("stall1_r3_cut", "GER")
+	cut.set_meta("stall_fix_supply_test", pocket)
+	cut.set("strength", 0.50)
+	var paths: Array = []
+	var bad: Array = []
+	var c0: int = _unit_sum("stall1_r3_cut")
+	var s0: float = float(cut.get("strength"))
+	paths.append("request_equipment_for_unit")
+	if int(_pm().request_equipment_for_unit("stall1_r3_cut", "infantry_equipment", 3)) != 0:
+		bad.append("request_equipment_for_unit")
+	paths.append("auto_reinforce_unit_from_stockpile")
+	var ar: Dictionary = _pm().auto_reinforce_unit_from_stockpile("stall1_r3_cut", {"infantry_equipment": 10})
+	if not ar.is_empty():
+		bad.append("auto_reinforce_unit_from_stockpile")
+	paths.append("reinforce_all_units")
+	_pm().reinforce_all_units({"stall1_r3_cut": {"infantry_equipment": 10}})
+	paths.append("reinforce_unit_toe_from_stockpile")
+	_pm().reinforce_unit_toe_from_stockpile("stall1_r3_cut")
+	paths.append("daily_formation_reinforce_from_stockpile")
+	_pm().daily_formation_reinforce_from_stockpile()
+	paths.append("create_equipment_flow(rail)")
+	var fl: Dictionary = _pm().create_equipment_flow("GER", "infantry_equipment", 2, 0, 0, "stall1_r3_cut", "rail", {})
+	if bool(fl.get("ok", false)):
+		bad.append("create_equipment_flow(rail)")
+	paths.append("daily_reinforcement_tick")
+	if _pm().has_method("daily_reinforcement_tick"):
+		_pm().daily_reinforcement_tick({"stall1_r3_cut": {"infantry_equipment": 10, "_country_tag": "GER"}})
+	paths.append("advance_equipment_flows")
+	_pm().advance_equipment_flows(30.0)
+	paths.append("stall_fix_pay_strength")
+	if bool(_pm().stall_fix_pay_strength("stall1_r3_cut")):
+		bad.append("stall_fix_pay_strength")
+	paths.append("stall_fix_in_combat_tick")
+	cut.set("is_in_combat", true)
+	_pm().call("stall_fix_in_combat_tick", cut)
+	cut.set("is_in_combat", false)
+	paths.append("stall_fix_cutoff_tick")
+	_pm().call("stall_fix_cutoff_tick", cut)
+	paths.append("ensure_demo_combat_stock")
+	_pm().ensure_demo_combat_stock("stall1_r3_cut", "GER")
+	var c1: int = _unit_sum("stall1_r3_cut")
+	if c1 > c0 or not bad.is_empty():
+		_fail("encircled unit gained equipment %d -> %d; leaking paths=%s" % [c0, c1, str(bad)])
+	elif float(cut.get("strength")) > s0 + 0.0001:
+		_fail("encircled unit gained strength %.3f -> %.3f" % [s0, float(cut.get("strength"))])
+	else:
+		_pass("encircled unit gets 0 from every refill path (%s)" % ", ".join(paths))
+
+	# (2) soft_stock_credit and demo stock inactive with the switch on.
+	var soft_tag := "ZZR3"
+	var sb: int = _pm().get_country_equipment_amount(soft_tag, "infantry_equipment")
+	var srep: Dictionary = _pm().advance_days_for_country(soft_tag, 1.0)
+	var sa: int = _pm().get_country_equipment_amount(soft_tag, "infantry_equipment")
+	if sa != sb or int(srep.get("soft_stock_credit", 0)) != 0:
+		_fail("switch on soft_stock_credit fired for %s: %d -> %d %s" % [soft_tag, sb, sa, str(srep.get("reason", ""))])
+	else:
+		_pass("switch on soft_stock_credit is inactive")
+	var demo_on: Dictionary = _pm().ensure_demo_combat_stock("stall1_r3_demo_on", "GER")
+	if not demo_on.is_empty():
+		_fail("switch on ensure_demo_combat_stock seeded %s" % str(demo_on))
+	else:
+		_pass("switch on ensure_demo_combat_stock is inactive")
+	OS.set_environment("EOA_AI_STALL_FIX", "")
+	var sb2: int = _pm().get_country_equipment_amount(soft_tag, "infantry_equipment")
+	_pm().advance_days_for_country(soft_tag, 1.0)
+	var sa2: int = _pm().get_country_equipment_amount(soft_tag, "infantry_equipment")
+	if sa2 != sb2 + 1:
+		_fail("switch off soft_stock_credit changed: %d -> %d" % [sb2, sa2])
+	else:
+		_pass("switch off soft_stock_credit still credits +1")
+	var off_seed: Dictionary = _pm().ensure_demo_combat_stock("stall1_r3_off_seed", "FRA")
+	if off_seed.is_empty():
+		_fail("switch off ensure_demo did not seed")
+	else:
+		_pass("switch off still seeds demo combat stock")
+	OS.set_environment("EOA_AI_STALL_TEST", "")

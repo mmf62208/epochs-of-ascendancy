@@ -86,11 +86,7 @@ var _equipment_flow_seq: int = 0
 var country_training_policy: Dictionary = {}
 
 ## AI-STALL-1 R2 runtime only. Written only when EOA_AI_STALL_FIX=1. Not a save key.
-const STALL_FIX_INF_LINES := 6
-const STALL_FIX_ARM_LINES := 1
 var _stall_fix_cutoff_days: Dictionary = {}
-var _stall_fix_toe_done: Dictionary = {}
-var _stall_fix_origin_pid: Dictionary = {}
 var _stall_fix_sea_air_units: Dictionary = {}
 var stall_fix_stats: Dictionary = {}
 
@@ -437,6 +433,10 @@ func advance_days_for_country(country_tag: String, days: float = 1.0) -> Diction
 		report["lines_touched"] = int(report["lines_touched"]) + 1
 		report["empty"] = false
 	# Soft stockpile credit when no lines exist yet (majors without seeded OOB still "act")
+	# AI-STALL-1 R3: switch on, no free stock credit (rule 3).
+	if bool(report["empty"]) and _stall_fix_on():
+		report["reason"] = "no_lines_no_soft_credit"
+		return report
 	if bool(report["empty"]):
 		add_to_country_equipment_stockpile(tag, "infantry_equipment", 1)
 		report["soft_stock_credit"] = 1
@@ -1032,6 +1032,8 @@ func stall_fix_cutoff_tick(f: Formation) -> bool:
 
 ## Rule 3: one stockpile item pays the strength step. Returns false when the switch is off
 ## so the caller keeps the historical free trickle.
+## R3: no payment at or above full strength (>= 0.999), none for a cut-off unit, the debit
+## uses the formation's own TOE equipment type, and unit stock never goes past TOE.
 func stall_fix_pay_strength(formation_id: String) -> bool:
 	if not _stall_fix_on():
 		return false
@@ -1041,13 +1043,27 @@ func stall_fix_pay_strength(formation_id: String) -> bool:
 	var tag: String = str(f.country_tag).strip_edges().to_upper() if "country_tag" in f else ""
 	if tag.is_empty():
 		return false
-	var paid: int = take_toe_equipment_from_country_stockpile(tag, "infantry_equipment", 1)
+	if "strength" in f and float(f.strength) >= 0.999:
+		_stall_fix_bump("refill_skipped_full_strength")
+		return false
+	if _stall_fix_unit_cutoff(formation_id):
+		_stall_fix_bump("refill_cutoff_blocked")
+		return false
+	var toe: Dictionary = get_formation_toe(formation_id)
+	var cur: Dictionary = get_unit_equipment_stock(formation_id)
+	var key: String = _stall_fix_pay_key(f, toe, cur)
+	var paid: int = take_toe_equipment_from_country_stockpile(tag, key, 1)
 	if paid <= 0:
 		_stall_fix_bump("refill_unpaid")
 		return false
-	var cur: Dictionary = get_unit_equipment_stock(formation_id)
-	cur["infantry_equipment"] = int(cur.get("infantry_equipment", 0)) + paid
-	set_unit_equipment_stock(formation_id, cur)
+	var cap: int = int(toe.get(key, 0))
+	var have: int = int(cur.get(key, 0))
+	if cap > 0 and have < cap:
+		cur[key] = mini(cap, have + paid)
+		set_unit_equipment_stock(formation_id, cur)
+	else:
+		# Already at TOE for this key (or no TOE): the paid item is consumed as the replacement.
+		_stall_fix_bump("refill_paid_at_toe")
 	_stall_fix_bump("refill_connected")
 	var by: Dictionary = {}
 	if stall_fix_stats.get("refill_by_tag") is Dictionary:
@@ -1055,6 +1071,41 @@ func stall_fix_pay_strength(formation_id: String) -> bool:
 	by[tag] = int(by.get(tag, 0)) + paid
 	stall_fix_stats["refill_by_tag"] = by
 	return true
+
+
+## R3: the TOE key a strength payment draws. Armor formations pay tanks when tanks are in
+## their TOE; otherwise the TOE key with the largest shortfall, then the largest requirement.
+func _stall_fix_pay_key(f: Formation, toe: Dictionary, have: Dictionary) -> String:
+	var keys: Array = []
+	for k in toe.keys():
+		if int(toe[k]) > 0:
+			keys.append(str(k))
+	if keys.is_empty():
+		return "infantry_equipment"
+	keys.sort()
+	if keys.has("tanks"):
+		var blob: String = ""
+		if "design_id" in f:
+			blob += str(f.design_id).to_lower()
+		if "name" in f:
+			blob += " " + str(f.name).to_lower()
+		if f.has_meta("armor_element") and not str(f.get_meta("armor_element")).is_empty():
+			blob += " tank"
+		if "armor_element" in f and not str(f.get("armor_element")).is_empty():
+			blob += " tank"
+		if "tank" in blob or "armor" in blob or "panzer" in blob:
+			return "tanks"
+	var best: String = keys[0]
+	var best_gap: int = -1
+	var best_need: int = -1
+	for k in keys:
+		var need: int = int(toe[k])
+		var gap: int = maxi(0, need - int(have.get(k, 0)))
+		if gap > best_gap or (gap == best_gap and need > best_need):
+			best = k
+			best_gap = gap
+			best_need = need
+	return best
 
 
 func stall_fix_in_combat_tick(f: Formation) -> void:
@@ -1068,6 +1119,9 @@ func stall_fix_in_combat_tick(f: Formation) -> void:
 			_stall_fix_sea_air_units.erase(fid)
 		return
 	_stall_fix_cutoff_days.erase(fid)
+	# R3: a unit at or above full strength pays nothing.
+	if "strength" in f and float(f.strength) >= 0.999:
+		return
 	if not stall_fix_pay_strength(fid):
 		return
 	# apply_manpower floors strength at 0.35, which would exceed the daily combat cap.
@@ -1079,126 +1133,6 @@ func stall_fix_in_combat_tick(f: Formation) -> void:
 			f.combat_experience = LandCombatPower.dilute_xp_replacements(
 				float(f.combat_experience), gain, float(f.strength), 22.0
 			)
-
-
-func _stall_fix_capital_pid(tag: String) -> int:
-	var pid: int = 0
-	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_country"):
-		var c: Variant = MapManager.get_country(tag)
-		if c is Object and "capital_province_id" in c:
-			pid = int(c.capital_province_id)
-		elif c is Dictionary:
-			pid = int((c as Dictionary).get("capital_province_id", 0))
-	if pid > 0:
-		return pid
-	# Campaign-loop boots store capital_province_id 0. Use the lowest owned land
-	# province, the same stand-in CampaignLoopTestBoot uses for AI factories.
-	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_provinces_by_owner"):
-		return 0
-	var owned: Variant = MapManager.get_provinces_by_owner(tag)
-	if typeof(owned) != TYPE_ARRAY:
-		return 0
-	var best: int = 0
-	for pid_v in owned as Array:
-		var cand: int = int(pid_v)
-		if cand <= 0:
-			continue
-		if MapManager.has_method("get_province"):
-			var prov: Province = MapManager.get_province(cand)
-			if prov != null and bool(prov.is_sea):
-				continue
-		if best == 0 or cand < best:
-			best = cand
-	return best
-
-
-func _stall_fix_boot_lines(tag: String, pid: int, design_id: String, kind: String, count: int, slot0: int) -> int:
-	var made: int = 0
-	if design_id.is_empty() or pid <= 0 or count <= 0:
-		return 0
-	for i in range(count):
-		var slot: int = slot0 + i
-		var fac_id: int = Factory.make_id(pid, slot)
-		if FactoryManager.get_factory(fac_id) == null:
-			var fac := Factory.new()
-			fac.factory_id = fac_id
-			fac.province_id = pid
-			fac.owner_tag = tag
-			fac.factory_type = "standard"
-			fac.max_production_lines = 1
-			FactoryManager.register_factory(fac)
-		var line_id: String = "stallfix_%s_%s_%d" % [tag.to_lower(), kind, fac_id]
-		var existing: ProductionLine = get_line(line_id)
-		if existing != null and str(existing.design_id) == design_id:
-			made += 1
-			continue
-		if bootstrap_line_on_factory(line_id, design_id, fac_id):
-			made += 1
-	return made
-
-
-## Rule 3: give the tag real infantry and armor lines so replacements have a stockpile.
-## Line ids do not use the oob_ prefix, so StartingQueues1936 stays on scenario queues only.
-func stall_fix_ensure_tag_lines(tag: String, province_id: int = -1) -> int:
-	if not _stall_fix_on():
-		return 0
-	var t: String = tag.strip_edges().to_upper()
-	if t.is_empty() or bool(_stall_fix_toe_done.get(t, false)):
-		return 0
-	if typeof(FactoryManager) == TYPE_NIL:
-		return 0
-	var pid: int = province_id
-	if pid <= 0:
-		pid = _stall_fix_capital_pid(t)
-	if pid <= 0:
-		return 0
-	var made: int = 0
-	made += _stall_fix_boot_lines(t, pid, StartingDesignPools.infantry(t), "inf", STALL_FIX_INF_LINES, 1)
-	made += _stall_fix_boot_lines(t, pid, StartingDesignPools.armor(t), "arm", STALL_FIX_ARM_LINES, 1 + STALL_FIX_INF_LINES)
-	if made > 0:
-		_stall_fix_toe_done[t] = true
-		_stall_fix_origin_pid[t] = pid
-		_stall_fix_bump("lines_assigned", made)
-	return made
-
-
-func stall_fix_line_report(prefix: String) -> Dictionary:
-	var inf_n: int = 0
-	var arm_n: int = 0
-	var n: int = 0
-	for lid_v in _lines.keys():
-		var lid: String = str(lid_v)
-		if not prefix.is_empty() and not lid.begins_with(prefix):
-			continue
-		var line: ProductionLine = get_line(lid)
-		if line == null:
-			continue
-		n += 1
-		var cat: String = toe_category_for_stockpile_key(str(line.design_id))
-		if cat == "infantry_equipment":
-			inf_n += 1
-		elif cat == "tanks":
-			arm_n += 1
-	return {"n": n, "inf": inf_n, "arm": arm_n}
-
-
-func stall_fix_assign_toe_production() -> int:
-	if not _stall_fix_on():
-		return 0
-	if typeof(LeaderManager) == TYPE_NIL or not ("formations" in LeaderManager):
-		return 0
-	var tags: Dictionary = {}
-	for fid_v in LeaderManager.formations.keys():
-		var f: Formation = LeaderManager.formations[fid_v] as Formation
-		if f == null:
-			continue
-		var tag: String = str(f.country_tag).strip_edges().to_upper() if "country_tag" in f else ""
-		if not tag.is_empty():
-			tags[tag] = true
-	var made: int = 0
-	for tag_v in tags.keys():
-		made += stall_fix_ensure_tag_lines(str(tag_v), -1)
-	return made
 
 
 ## Seed a small on-hand pack when the formation has no combat stock.
@@ -1567,6 +1501,10 @@ func take_toe_equipment_from_country_stockpile(country_tag: String, equipment_id
 
 
 func request_equipment_for_unit(unit_id: String, equipment_id: String, amount: int) -> int:
+	# AI-STALL-1 R3: rule 1. A cut-off unit gets nothing over land through this helper.
+	if _stall_fix_on() and _stall_fix_unit_cutoff(unit_id):
+		_stall_fix_bump("refill_cutoff_blocked")
+		return 0
 	var country := ""
 	if typeof(LeaderManager) != TYPE_NIL:
 		var f: Formation = LeaderManager.get_formation(unit_id)
@@ -1602,6 +1540,10 @@ func is_unit_priority_reinforced(unit_id: String) -> bool:
 
 
 func auto_reinforce_unit_from_stockpile(unit_id: String, required_equipment: Dictionary) -> Dictionary:
+	# AI-STALL-1 R3: rule 1. A cut-off unit gets nothing over land through this helper.
+	if _stall_fix_on() and _stall_fix_unit_cutoff(unit_id):
+		_stall_fix_bump("refill_cutoff_blocked")
+		return {}
 	var current_stock := get_unit_equipment_stock(unit_id)
 	var fulfilled: Dictionary = {}
 
@@ -2130,10 +2072,6 @@ func create_equipment_flow(
 			if not stall_fix_delivery_allowed(_stall_fix_supply_for_unit(dest), mode, sea_ok):
 				_stall_fix_bump("refill_cutoff_blocked")
 				return {"ok": false, "error": "cutoff_no_sea_air", "have": get_country_equipment_amount(tag, eid), "need": amt}
-		if from_province <= 0:
-			var origin: int = int(_stall_fix_origin_pid.get(tag, 0))
-			if origin > 0:
-				from_province = origin
 	# Pull from country stockpile (in-transit reservation)
 	var available := get_country_equipment_amount(tag, eid)
 	if available < amt and not bool(opts.get("allow_overdraw", false)):
@@ -5445,8 +5383,6 @@ func tick_live_calendar_production() -> void:
 
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
-	if _stall_fix_on():
-		stall_fix_assign_toe_production()
 	var light := (
 		typeof(TimeManager) != TYPE_NIL
 		and TimeManager.has_method("is_interactive_light_sim")
