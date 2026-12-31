@@ -7,6 +7,8 @@ extends SceneTree
 ## (d) a disabled mod does not apply
 ## Fix R1: blocked use_province_data_dir + province layers; duplicate ids;
 ## duplicate load-order; symlink jail; _patch keyed upsert (no-key items ignored).
+## Fix R2: DirAccess jail (no realpath); extra province layers; _patch warnings;
+## root _replace on scenarios blocked; invalid JSON skips the whole mod.
 ##
 ##   XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
 ##     tools/run_godot.sh --headless --path . \
@@ -60,6 +62,11 @@ func _run() -> void:
 	_case_duplicate_mod_id()
 	_case_duplicate_load_order()
 	_case_symlink_jail()
+	_case_symlink_diraccess_unit()
+	_case_patch_warnings()
+	_case_ambiguous_patch()
+	_case_root_replace_scenario()
+	_case_invalid_json_skips_mod()
 	_finish(t0)
 
 
@@ -325,6 +332,14 @@ func _case_merge_ops() -> void:
 	if pger != "German Reich" or pnameless:
 		_fail("case merge _patch ger=%s nameless=%s" % [pger, str(pnameless)])
 		return
+	var patch_warns := ModMerge.patch_warnings()
+	var saw_keyless := false
+	for w in patch_warns:
+		if str(w).contains("keyless"):
+			saw_keyless = true
+	if not saw_keyless:
+		_fail("case merge _patch keyless warning missing: %s" % str(patch_warns))
+		return
 	_pass("case merge deep-merge / keyed append / remove / replace / _patch upsert")
 
 
@@ -370,6 +385,11 @@ func _case_blocked_layers() -> void:
 		"strategic_regions.json",
 		"province_economy_layer.json",
 		"hierarchy_scaffold.json",
+		"province_terrain_layer.json",
+		"province_city_layer.json",
+		"province_resources_layer.json",
+		"super_regions.json",
+		"project_sites.json",
 	])
 	var ok := true
 	for fname in layers:
@@ -392,7 +412,7 @@ func _case_blocked_layers() -> void:
 			_fail("blocked layer %s skip reason missing: '%s'" % [fname, reason])
 			ok = false
 	if ok:
-		_pass("blocked province layers adjacency/states/regions/economy/hierarchy_scaffold")
+		_pass("blocked province layers including terrain/city/resources/super_regions/project_sites")
 
 
 func _case_duplicate_mod_id() -> void:
@@ -452,7 +472,7 @@ func _case_duplicate_load_order() -> void:
 func _case_symlink_jail() -> void:
 	_wipe_mods()
 	_reset()
-	var outside := "/tmp/eoa-mod-jail-outside"
+	var outside := OS.get_cache_dir().path_join("eoa-mod-jail-outside")
 	DirAccess.make_dir_recursive_absolute(outside.path_join("evil_mod/data/production"))
 	var man := FileAccess.open(outside.path_join("evil_mod/mod.json"), FileAccess.WRITE)
 	if man == null:
@@ -468,10 +488,15 @@ func _case_symlink_jail() -> void:
 	overlay.close()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://mods"))
 	var dest := ProjectSettings.globalize_path("user://mods/evil_link")
-	OS.execute("rm", PackedStringArray(["-rf", dest]), [], true)
-	var code := OS.execute("ln", PackedStringArray(["-s", outside.path_join("evil_mod"), dest]), [], true)
-	if code != 0:
-		_fail("symlink jail ln -s failed code=%d" % code)
+	if DirAccess.dir_exists_absolute(dest) or FileAccess.file_exists(dest):
+		DirAccess.remove_absolute(dest)
+	var mods_dir := DirAccess.open("user://mods")
+	if mods_dir == null:
+		_fail("symlink jail could not open user://mods")
+		return
+	var link_err := mods_dir.create_link(outside.path_join("evil_mod"), "evil_link")
+	if link_err != OK:
+		_fail("symlink jail DirAccess.create_link failed err=%s" % str(link_err))
 		return
 	_write_load_order([{"id": "evil_link", "enabled": true}])
 	_reset()
@@ -491,6 +516,184 @@ func _case_symlink_jail() -> void:
 		_fail("symlink jail skip missing skipped=%s notices=%s" % [str(skipped), str(notices)])
 		return
 	_pass("symlink pointing outside user://mods refused")
+
+
+func _case_symlink_diraccess_unit() -> void:
+	_wipe_mods()
+	_reset()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://mods"))
+	var jail := ProjectSettings.globalize_path("user://mods")
+	var inside := jail.path_join("ok.txt")
+	var inside_file := FileAccess.open(inside, FileAccess.WRITE)
+	if inside_file == null:
+		_fail("DirAccess jail unit: could not write inside file")
+		return
+	inside_file.store_string("ok")
+	inside_file.close()
+	if not ModManager.path_inside_user_mods("user://mods/ok.txt"):
+		_fail("DirAccess jail unit: inside file refused")
+		return
+	var outside := OS.get_cache_dir().path_join("eoa-mod-jail-outside-r2")
+	DirAccess.make_dir_recursive_absolute(outside)
+	var secret := outside.path_join("secret.json")
+	var secret_file := FileAccess.open(secret, FileAccess.WRITE)
+	if secret_file == null:
+		_fail("DirAccess jail unit: could not write outside file")
+		return
+	secret_file.store_string("{}")
+	secret_file.close()
+	var dir := DirAccess.open("user://mods")
+	if dir == null:
+		_fail("DirAccess jail unit: could not open user://mods")
+		return
+	var err := dir.create_link(secret, "evil.json")
+	if err != OK:
+		_fail("DirAccess jail unit: create_link failed err=%s" % str(err))
+		return
+	if not dir.is_link("evil.json"):
+		_fail("DirAccess jail unit: is_link false after create_link")
+		return
+	var target := str(dir.read_link("evil.json"))
+	if target.is_empty():
+		_fail("DirAccess jail unit: read_link empty")
+		return
+	if ModManager.path_inside_user_mods("user://mods/evil.json"):
+		_fail("DirAccess jail unit: outside link treated as inside (target=%s)" % target)
+		return
+	var err2 := dir.create_link(inside, "alias.txt")
+	if err2 != OK:
+		_fail("DirAccess jail unit: inside alias create_link failed err=%s" % str(err2))
+		return
+	if not ModManager.path_inside_user_mods("user://mods/alias.txt"):
+		_fail("DirAccess jail unit: inside alias refused")
+		return
+	_pass("DirAccess jail unit: is_link/read_link, outside refused, inside alias allowed")
+
+
+func _case_patch_warnings() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"warn_patch",
+		"Warn Patch",
+		"nations/nation_tags1.json",
+		{"tags": {"_patch": [{"name": "Nameless"}, "not-an-object"]}},
+	)
+	_write_load_order([{"id": "warn_patch", "enabled": true}])
+	_reset()
+	if not _assert_identity(NATIONS_PATH, "keyless _patch"):
+		return
+	var notices := ModManager.notices()
+	var saw_mod := false
+	var saw_file := false
+	var saw_keyless := false
+	var saw_non_object := false
+	for n in notices:
+		var s := str(n)
+		if s.contains("warn_patch"):
+			saw_mod = true
+		if s.contains("nation_tags1.json"):
+			saw_file = true
+		if s.contains("keyless"):
+			saw_keyless = true
+		if s.contains("non-object"):
+			saw_non_object = true
+	if not saw_mod or not saw_file or not saw_keyless or not saw_non_object:
+		_fail("keyless/non-object _patch warning missing notices=%s" % str(notices))
+		return
+	_pass("keyless/non-object _patch logs warning with mod and file")
+
+
+func _case_ambiguous_patch() -> void:
+	ModMerge.clear_patch_warnings()
+	var base := {
+		"tags": [
+			{"tag": "FRA", "id": 10, "name": "France"},
+			{"tag": "GER", "id": 1, "name": "Germany"},
+		],
+	}
+	var merged: Variant = ModMerge.merge(base, {
+		"tags": {"_patch": [{"tag": "FRA", "id": 1, "name": "Nope"}]},
+	})
+	if typeof(merged) != TYPE_DICTIONARY:
+		_fail("ambiguous _patch root not dict")
+		return
+	var tags: Variant = (merged as Dictionary).get("tags", [])
+	if typeof(tags) != TYPE_ARRAY or (tags as Array).size() != 2:
+		_fail("ambiguous _patch changed size %s" % str(tags))
+		return
+	var fra := ""
+	var ger := ""
+	for row in tags as Array:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if str(rec.get("tag", "")) == "FRA":
+			fra = str(rec.get("name", ""))
+		elif str(rec.get("tag", "")) == "GER":
+			ger = str(rec.get("name", ""))
+	if fra != "France" or ger != "Germany":
+		_fail("ambiguous _patch edited the wrong row fra=%s ger=%s" % [fra, ger])
+		return
+	var warns := ModMerge.patch_warnings()
+	var saw := false
+	for w in warns:
+		if str(w).contains("ambiguous"):
+			saw = true
+	if not saw:
+		_fail("ambiguous _patch warning missing: %s" % str(warns))
+		return
+	_pass("ambiguous _patch matching different rows is dropped")
+
+
+func _case_root_replace_scenario() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"root_replace",
+		"Root Replace",
+		"scenarios/world_accurate.json",
+		{"_replace": {"name": "hacked"}},
+	)
+	_write_load_order([{"id": "root_replace", "enabled": true}])
+	_reset()
+	if not _assert_identity("res://data/scenarios/world_accurate.json", "root _replace"):
+		return
+	var reason := _skipped_reason("root_replace")
+	if not reason.contains("_replace"):
+		_fail("root _replace skip reason missing: '%s'" % reason)
+		return
+	_pass("blocked root _replace on scenario file")
+
+
+func _case_invalid_json_skips_mod() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"bad_json",
+		"Bad JSON",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 13}},
+	)
+	var parent := "user://mods/bad_json/data/unit_templates"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(parent))
+	var raw := FileAccess.open(parent.path_join("ger_armor_1936.json"), FileAccess.WRITE)
+	if raw == null:
+		_fail("invalid JSON could not write overlay")
+		return
+	raw.store_string("{ this is not json")
+	raw.close()
+	_write_load_order([{"id": "bad_json", "enabled": true}])
+	_reset()
+	if not _assert_identity(RULES_PATH, "invalid JSON"):
+		return
+	if not _assert_identity(TEMPLATE_PATH, "invalid JSON template"):
+		return
+	var reason := _skipped_reason("bad_json")
+	if not reason.contains("invalid JSON"):
+		_fail("invalid JSON skip reason missing: '%s'" % reason)
+		return
+	_pass("invalid JSON skips whole mod")
 
 
 func _finish(t0: int) -> void:

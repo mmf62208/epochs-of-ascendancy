@@ -2,6 +2,8 @@
 
 > **2026-12-31 MODS-SCHEMA-1 (draft HOLD, stacked on MODS-LOADER-1):** JSON Schema subset in `data/schemas/` + `ModSchema.gd`. Broken mods skipped (JSON / type / unknown file / missing manifest / missing dep / cycle) with log + `LeaderEventUI` notice. Base data validates in `HeadlessModsSchema1Test`. Guard on `--quick`. No PCK / Workshop. Stay DRAFT / HOLD.
 
+> **2026-12-31 MODS-LOADER-1 Fix R2 (draft HOLD):** DirAccess symlink jail (no `realpath`); extra blocked province layers (terrain/city/resources/super_regions/project_sites); `_patch` keyless/ambiguous warnings; root `_replace` on scenarios blocked; invalid JSON skips the whole mod. Guard `HeadlessModsLoader1Test`. Stay DRAFT / HOLD.
+
 > **2026-12-31 MODS-LOADER-1 Fix R1 (draft HOLD):** Block `use_province_data_dir` and province ID layers (adjacency/states/regions/economy/hierarchy_scaffold); geometry is not overlayable. Sorted scan; duplicate mod ids and duplicate load-order entries skip; symlink jail; `_patch` is keyed upsert. Guard `HeadlessModsLoader1Test`. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-LOADER-1 (draft HOLD):** `user://mods/` + `load_order.json` + per-mod `mod.json`. `JsonDataLoader` choke point layers JSON over base data (deep-merge objects; arrays replace unless `_replace` / `_remove` / `_append` / `_merge_by`). Bundled `mods/` examples are not loaded. No mods (default) = identical data. Guard `HeadlessModsLoader1Test` on `--quick`. No PCK / script hooks / Workshop. 0 `scripts/map/` / `scripts/combat/` / `MainMenu.gd` / `FirstSessionGuide.gd`. GER json unedited. Stay DRAFT / HOLD.
