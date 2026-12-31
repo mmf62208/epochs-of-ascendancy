@@ -169,6 +169,8 @@ func _find_map_search() -> Node:
 
 
 func _process(delta: float) -> void:
+	if DisplayServer.get_name() != "headless":
+		UiScaleSettings.sync_window_to_display(get_tree().root as Window)
 	_hint_accum += delta
 	if _hint_accum < HINT_PERIOD_SEC:
 		return

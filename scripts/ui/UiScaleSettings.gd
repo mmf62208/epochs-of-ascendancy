@@ -144,6 +144,32 @@ static func apply_to_current_window() -> float:
 	return apply_to_window(win)
 
 
+## Follow the native window even if Godot missed the resize notification.
+## Applies to the title screen and gameplay alike. display_override lets
+## headless tests simulate a native size that differs from the root viewport.
+static func sync_window_to_display(win: Window, display_override: Vector2i = Vector2i.ZERO) -> bool:
+	if win == null or not is_instance_valid(win):
+		return false
+	var actual := display_override
+	var wid := DisplayServer.MAIN_WINDOW_ID
+	if actual == Vector2i.ZERO:
+		wid = win.get_window_id()
+		if wid == DisplayServer.INVALID_WINDOW_ID:
+			return false
+		actual = DisplayServer.window_get_size(wid)
+	if win.size == actual or actual.x < 8 or actual.y < 8:
+		return false
+	# Only a mismatch reaches these checks; matching sizes do nothing.
+	if display_override == Vector2i.ZERO:
+		if DisplayServer.window_get_mode(wid) == DisplayServer.WINDOW_MODE_MINIMIZED:
+			return false
+		if Engine.is_embedded_in_editor():
+			return false
+	win.size = actual
+	apply_to_window(win)
+	return true
+
+
 static func attach_settings_row(parent: Node, insert_after: Node = null) -> Control:
 	if parent == null or not is_instance_valid(parent):
 		return null
