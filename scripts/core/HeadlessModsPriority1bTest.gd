@@ -181,13 +181,34 @@ func _case_conflict_screen() -> void:
 	_pass("conflict screen builds with rows")
 
 
+func _push_space() -> void:
+	var space := InputEventKey.new()
+	space.keycode = KEY_SPACE
+	space.physical_keycode = KEY_SPACE
+	space.pressed = true
+	space.echo = false
+	var vp := root.get_viewport()
+	if vp != null:
+		vp.push_input(space, true)
+	else:
+		root.push_input(space)
+
+
 func _case_conflict_swallows_space() -> void:
 	var tm: Node = root.get_node_or_null("/root/TimeManager")
 	if tm == null:
 		_fail("TimeManager missing for input-swallow test")
 		return
+	var packed: PackedScene = load("res://scenes/ui/TopInfoBar.tscn") as PackedScene
+	if packed == null:
+		_fail("TopInfoBar.tscn missing for CLOCK-HOLD Space interaction")
+		return
+	var bar: Node = packed.instantiate()
+	bar.name = "TopInfoBar"
+	root.add_child(bar)
 	tm.call("set_paused", true)
 	tm.call("set_time_scale", 1.0)
+	bar.set("is_paused", true)
 	var paused_before: bool = bool(tm.call("is_paused"))
 	var scale_before: float = float(tm.get("time_scale"))
 	var probe := _GameplayProbe.new()
@@ -200,48 +221,61 @@ func _case_conflict_swallows_space() -> void:
 		screen.name = "ModConflictScreen"
 		root.add_child(screen)
 	await process_frame
-	var space := InputEventKey.new()
-	space.keycode = KEY_SPACE
-	space.physical_keycode = KEY_SPACE
-	space.pressed = true
-	space.echo = false
-	var vp := root.get_viewport()
-	if vp != null:
-		vp.push_input(space, true)
-	else:
-		screen.call("_input", space)
-		screen.call("_unhandled_input", space)
+	_push_space()
 	if probe.spaces > 0:
 		_fail("Space reached gameplay probe while conflict screen open")
 		return
 	if bool(tm.call("is_paused")) != paused_before:
 		_fail("Space toggled pause while conflict screen open")
 		return
+	if bool(bar.get("is_paused")) != true:
+		_fail("TopInfoBar Space unpaused while conflict screen open")
+		return
 	if abs(float(tm.get("time_scale")) - scale_before) > 0.001:
 		_fail("Space changed time scale while conflict screen open")
 		return
 	_pass("conflict screen swallows Space/hotkeys; pause and speed unchanged")
+	if screen.has_method("close_screen"):
+		screen.call("close_screen")
+	_push_space()
+	if bool(bar.get("is_paused")) == true and bool(tm.call("is_paused")) == paused_before:
+		_fail("TopInfoBar Space did not toggle pause after conflict screen closed")
+		return
+	_pass("TopInfoBar Space toggles pause after conflict screen closed")
+	bar.set("is_paused", true)
+	tm.call("set_paused", true)
 
 
 func _case_reopen_after_queue_free() -> void:
 	var screen_script: GDScript = load("res://scripts/ui/ModConflictScreen.gd") as GDScript
-	var old: Node = root.get_node_or_null("ModConflictScreen")
-	if old != null and old.has_method("close_screen"):
-		old.call("close_screen")
-	var found := root.get_node_or_null("ModConflictScreen")
+	var leftover: Node = root.get_node_or_null("ModConflictScreen")
+	if leftover != null and leftover.has_method("close_screen"):
+		leftover.call("close_screen")
+	var opened: CanvasLayer = screen_script.new() as CanvasLayer
+	opened.name = "ModConflictScreen"
+	root.add_child(opened)
+	if not is_instance_valid(opened) or opened.is_queued_for_deletion():
+		_fail("open produced a queued ModConflictScreen")
+		return
+	opened.close_screen()
+	var found: Node = root.get_node_or_null("ModConflictScreen")
 	if found != null and is_instance_valid(found) and not found.is_queued_for_deletion():
-		_fail("close_screen left a live ModConflictScreen")
+		_fail("opener lookup would reuse a dying ModConflictScreen")
 		return
 	var fresh: CanvasLayer = screen_script.new() as CanvasLayer
 	fresh.name = "ModConflictScreen"
 	root.add_child(fresh)
-	if not is_instance_valid(fresh) or fresh.is_queued_for_deletion():
+	var visible_screen: Node = root.get_node_or_null("ModConflictScreen")
+	if visible_screen != fresh:
+		_fail("visible ModConflictScreen is not the live reopen node")
+		return
+	if not is_instance_valid(fresh) or fresh.is_queued_for_deletion() or not fresh.visible:
 		_fail("reopen after queue_free vanished")
 		return
 	if fresh.find_child("ConflictList", true, false) == null:
 		_fail("reopened conflict screen missing list")
 		return
-	_pass("reopen while old screen is dying creates a fresh screen")
+	_pass("same-frame open/close/reopen yields a live non-queued screen")
 
 
 class _GameplayProbe extends Node:
@@ -309,30 +343,38 @@ func _case_toast_gone() -> void:
 
 
 func _case_notice_retry_flag() -> void:
-	var src := FileAccess.get_file_as_string("res://scripts/ui/PlaytestHudHost.gd")
-	var fn_start := src.find("func _try_mods_post_load_notice")
-	if fn_start < 0:
-		_fail("PlaytestHudHost missing _try_mods_post_load_notice")
+	var old_notice := root.get_node_or_null("ModsPostLoadNotice")
+	if old_notice != null:
+		var p := old_notice.get_parent()
+		if p != null:
+			p.remove_child(old_notice)
+		old_notice.queue_free()
+	var host_script: GDScript = load("res://scripts/ui/PlaytestHudHost.gd") as GDScript
+	if host_script == null:
+		_fail("PlaytestHudHost failed to load")
 		return
-	var fn_next := src.find("\nfunc ", fn_start + 1)
-	if fn_next < 0:
-		fn_next = src.length()
-	var body := src.substr(fn_start, fn_next - fn_start)
-	var load_at := body.find("ModsPostLoadNotice.gd")
-	var add_at := body.find("add_child(notice)")
-	var tried_at := body.find("_mods_notice_tried = true", add_at)
-	if load_at < 0 or add_at < 0 or tried_at < 0:
-		_fail("notice tried flag must be set only after the notice is created")
+	var host: Node = host_script.new()
+	host.name = "ModsPriority1bNoticeHost"
+	root.add_child(host)
+	host.set("_mods_notice_tried", false)
+	host.set_meta("eoa_test_notice_script_path", "res://scripts/ui/_missing_mods_notice.gd")
+	host.call("_try_mods_post_load_notice")
+	if bool(host.get("_mods_notice_tried")):
+		_fail("failed notice load set _mods_notice_tried")
 		return
-	var premature := body.find("_mods_notice_tried = true")
-	if premature >= 0 and premature < load_at:
-		# Early-outs (nothing to show / already present) may set the flag; the
-		# load-failure path must not.
-		var between := body.substr(load_at, add_at - load_at)
-		if between.find("_mods_notice_tried = true") >= 0:
-			_fail("notice tried flag set before notice create on the load path")
-			return
-	_pass("notice tried flag waits for successful create")
+	if root.get_node_or_null("ModsPostLoadNotice") != null:
+		_fail("failed notice load still spawned a notice")
+		return
+	host.remove_meta("eoa_test_notice_script_path")
+	host.call("_try_mods_post_load_notice")
+	if not bool(host.get("_mods_notice_tried")):
+		_fail("retry after failed load did not set _mods_notice_tried")
+		return
+	var notice := root.get_node_or_null("ModsPostLoadNotice")
+	if notice == null or not is_instance_valid(notice) or notice.is_queued_for_deletion():
+		_fail("retry after failed load did not create the notice")
+		return
+	_pass("failed notice load leaves tried unset; retry creates the notice")
 
 
 func _capture_and_finish() -> void:

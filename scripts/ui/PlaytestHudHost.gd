@@ -5,6 +5,7 @@ class_name PlaytestHudHost
 extends Node
 
 const HINT_PERIOD_SEC := 0.12
+const MODS_NOTICE_SCRIPT := "res://scripts/ui/ModsPostLoadNotice.gd"
 
 var log_panel: Node
 var _hint_accum: float = 0.0
@@ -197,7 +198,10 @@ func _try_mods_post_load_notice() -> void:
 	if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
 		_mods_notice_tried = true
 		return
-	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	var script_path := _mods_notice_script_path()
+	if script_path.is_empty() or not ResourceLoader.exists(script_path):
+		return
+	var notice_script: GDScript = load(script_path) as GDScript
 	if notice_script == null:
 		return
 	var notice: Node = notice_script.new()
@@ -205,7 +209,15 @@ func _try_mods_post_load_notice() -> void:
 		return
 	notice.name = "ModsPostLoadNotice"
 	tree.root.add_child(notice)
+	if not is_instance_valid(notice) or notice.is_queued_for_deletion():
+		return
 	_mods_notice_tried = true
+
+
+func _mods_notice_script_path() -> String:
+	if has_meta("eoa_test_notice_script_path"):
+		return str(get_meta("eoa_test_notice_script_path"))
+	return MODS_NOTICE_SCRIPT
 
 
 func _bind_mods_save_mismatch(tree: SceneTree) -> void:

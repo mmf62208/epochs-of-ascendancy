@@ -26,7 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
-| **MODS-PRIORITY-1b** | Draft HOLD **Fix R2**, stacked on 1a. Conflict screen swallows Space/hotkeys, deferred focus, reopen-after-free; notice retries on load fail. Guard `HeadlessModsPriority1bTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
+| **MODS-PRIORITY-1b** | Draft HOLD **Fix R2 + CLOCK-HOLD-1 sync**. Conflict screen holds TopInfoBar Space via `away_overlay`; same-frame reopen; notice failed-load retry. Guard `HeadlessModsPriority1bTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-PRIORITY-1a** | Draft HOLD **Fix R2**. Leaf-path conflict choices inside keyed `_patch`; strict mod ids; stale-choice prune; omit `mods` save key unless a mod is enabled. Guard `HeadlessModsPriority1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-SCHEMA-1** | Merged on main. Guard `HeadlessModsSchema1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-LOADER-1** | Merged on main. Guard `HeadlessModsLoader1Test`. Bundled `mods/` not loaded. No PCK / Workshop. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |

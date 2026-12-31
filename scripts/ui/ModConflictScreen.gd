@@ -13,6 +13,10 @@ func _ready() -> void:
 	set_process_input(true)
 	set_process_unhandled_input(true)
 	set_process_unhandled_key_input(true)
+	# TopInfoBar._input always sees Space (set_input_as_handled does not
+	# stop sibling _input). Join the overlay group it already respects so
+	# Space/speed keys hold the clock while this modal is open.
+	add_to_group("away_overlay")
 	_build()
 	refresh()
 	call_deferred("_take_focus")
@@ -27,6 +31,8 @@ func present() -> void:
 
 
 func _take_focus() -> void:
+	if not visible or is_queued_for_deletion() or not is_inside_tree():
+		return
 	var ctl := _first_focusable()
 	if ctl != null and is_instance_valid(ctl):
 		ctl.grab_focus()
@@ -249,8 +255,13 @@ func _row_for(rec: Dictionary) -> Control:
 
 
 func close_screen() -> void:
+	if is_queued_for_deletion():
+		return
 	name = "ModConflictScreen_dying"
 	visible = false
-	if get_parent() != null:
-		get_parent().remove_child(self)
+	if is_in_group("away_overlay"):
+		remove_from_group("away_overlay")
+	var parent := get_parent()
+	if parent != null:
+		parent.remove_child(self)
 	queue_free()

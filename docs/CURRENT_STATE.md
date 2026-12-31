@@ -1,3 +1,5 @@
+> **2026-12-31 MODS-PRIORITY-1b sync CLOCK-HOLD-1 (draft HOLD):** Merged 1a (main `#310`). Conflict screen joins `away_overlay` so TopInfoBar Space holds while open; close detaches/renames before `queue_free`; notice tried-flag waits for a successful create (failed load retries). Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
+
 > **2026-12-31 MODS-PRIORITY-1b Fix R2 (draft HOLD, stacked on 1a):** Conflict screen swallows gameplay input (Space/hotkeys) while open, defers focus until after layout, and reopens if the previous node is dying; post-load notice retries if script load fails. Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-PRIORITY-1b (draft HOLD, stacked on 1a):** SettingsPin mod list + conflict screen + post-load notice (after loading screen, with skip reason). Replaces the loading-screen broken-mod toast. Guard `HeadlessModsPriority1bTest`. Not MainMenu.gd / FirstSessionGuide.gd. Stay DRAFT / HOLD.
