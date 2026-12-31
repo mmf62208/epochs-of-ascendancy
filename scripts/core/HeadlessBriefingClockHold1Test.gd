@@ -10,6 +10,7 @@ var _failures: int = 0
 var _bar: Node
 var _guide: Node
 var _tm: Node
+var _system_input: bool = false
 
 ## Stands in for the title screen: the same Space press opens the briefing and
 ## then continues to TopInfoBar, as it did in the rc7 playtest.
@@ -65,7 +66,12 @@ func _key(code: int, pressed: bool, echo: bool = false) -> void:
 	ev.physical_keycode = code
 	ev.pressed = pressed
 	ev.echo = echo
-	root.push_input(ev)
+	if _system_input:
+		# Update the global Input state, as a physical key does.
+		Input.parse_input_event(ev)
+		Input.flush_buffered_events()
+	else:
+		root.push_input(ev)
 	await process_frame
 
 func _tap(code: int) -> void:
@@ -103,7 +109,10 @@ func _click(panel: Node, button_name: String, label: String) -> bool:
 
 func _wait_for_time(change: bool) -> void:
 	var start := _date_key()
-	var end_msec := Time.get_ticks_msec() + 1500
+	if change:
+		# Deterministic step: TimeManager advances only if it is not paused.
+		_tm.call("advance_hours", 1.0)
+	var end_msec := Time.get_ticks_msec() + (10000 if change else 1500)
 	var frames := 0
 	while Time.get_ticks_msec() < end_msec or frames < 30:
 		await process_frame
@@ -152,7 +161,10 @@ func _dismiss(panel: Node, mode: String, label: String) -> void:
 				_check(false, label + ": Next advances one beat from %d" % before)
 				return
 		if bool(panel.call("is_open")):
-			_check(int(panel.call("beat_index")) == count - 1, label + ": reached the last beat")
+			var at_last := count > 0 and int(panel.call("beat_index")) == count - 1
+			_check(at_last, label + ": expected final beat %d before dismissing, but at beat %d" % [count - 1, int(panel.call("beat_index"))])
+			if not at_last:
+				return
 			_check(bool(_guide.call("_briefing_is_holding_map")), label + ": still held on the last beat")
 			await _click(panel, "BtnBriefingNext", label)
 	await _frames(3)
@@ -178,6 +190,7 @@ func _check_after_close(label: String, speeds: bool) -> void:
 			await _wait_for_time(true)
 			_check(_date_key() != start, label + ": date advances while running %s -> %s" % [start, _date_key()])
 		else:
+			_tm.call("advance_hours", 1.0)
 			await _frames(10)
 			_check(_date_key() == start, label + ": date stays while paused")
 	if not speeds:
@@ -235,13 +248,15 @@ func _held_case(mode: String) -> void:
 	begin.guide = _guide
 	root.add_child(begin)
 	var start := _date_key()
+	_system_input = true
 	await _key(KEY_SPACE, true)
+	_check(Input.is_key_pressed(KEY_SPACE), label + ": Space is held as briefing opens")
 	_check(begin.fired, label + ": briefing opened by the held Space press")
 	root.remove_child(begin)
 	begin.queue_free()
 	var panel: Node = _opened(label)
 	if panel == null:
-		await _key(KEY_SPACE, false)
+		await _release_held()
 		return
 	await _echoes(label + " during briefing", panel)
 
@@ -253,23 +268,41 @@ func _held_case(mode: String) -> void:
 		while bool(panel.call("is_open")) and int(panel.call("beat_index")) < count - 1:
 			var before := int(panel.call("beat_index"))
 			if not await _click(panel, "BtnBriefingNext", label):
-				break
-			if int(panel.call("beat_index")) == before:
-				_check(false, label + ": Next advances")
-				break
+				_check(false, label + ": failed to click Next on beat %d; not dismissing" % before)
+				await _release_held()
+				return
+			if not bool(panel.call("is_open")) or int(panel.call("beat_index")) != before + 1:
+				_check(false, label + ": Next did not advance one beat from %d; not dismissing" % before)
+				await _release_held()
+				return
 		await _echoes(label + " on last beat", panel)
-		_check(bool(panel.call("is_open")) and int(panel.call("beat_index")) == count - 1, label + ": reached the last beat")
+		var at_last := bool(panel.call("is_open")) and count > 0 and int(panel.call("beat_index")) == count - 1
+		_check(at_last, label + ": expected open briefing on final beat %d before dismissing, but open=%s at beat %d" % [count - 1, str(panel.call("is_open")), int(panel.call("beat_index"))])
+		if not at_last:
+			await _release_held()
+			return
+		_check(Input.is_key_pressed(KEY_SPACE), label + ": Space still held before dismissing last beat")
 		await _dismiss(panel, mode, label)
 
+	_check(Input.is_key_pressed(KEY_SPACE), label + ": Space still held after briefing closes")
 	_check(_state_is(true), label + ": no stray toggle when briefing closes")
 	for i in 4:
 		await _key(KEY_SPACE, true, true)
 		_check(_state_is(true), "%s: echo %d after close does not toggle" % [label, i + 1])
-	await _key(KEY_SPACE, false)
+	var before_release := _tm_paused()
+	var date_before_release := _date_key()
+	await _release_held()
+	_check(not Input.is_key_pressed(KEY_SPACE) and not Input.is_physical_key_pressed(KEY_SPACE), label + ": Space release event clears the held key")
+	_check(_tm_paused() == before_release and _state_is(true), label + ": releasing Space does not toggle")
 	await _frames(5)
-	_check(_state_is(true), label + ": releasing Space does not toggle")
+	_check(_state_is(true), label + ": clock still paused after releasing Space")
+	_check(_date_key() == date_before_release, label + ": date unchanged across Space release %s -> %s" % [date_before_release, _date_key()])
 	_check(_date_key() == start, label + ": clock unchanged across held Space %s -> %s" % [start, _date_key()])
 	await _check_after_close(label, false)
+
+func _release_held() -> void:
+	await _key(KEY_SPACE, false)
+	_system_input = false
 
 func _run() -> void:
 	var elapsed := create_timer(110.0)
