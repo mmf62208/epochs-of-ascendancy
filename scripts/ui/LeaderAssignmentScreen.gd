@@ -32,7 +32,7 @@ const _CloseReleaseSwallow := preload("res://scripts/ui/CloseReleaseSwallow.gd")
 	$MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersList/AvailableLeadersContent
 )
 @onready var formations_content: VBoxContainer = (
-	$MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsList/FormationsContent
+	$MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader/FormationsList/FormationsContent
 )
 @onready var detail_panel: PanelContainer = $MarginContainer/VBoxContainer/MainArea/DetailPanel
 @onready var detail_label: Label = (
@@ -57,21 +57,22 @@ const NATIONAL_POSITIONS: Array[Dictionary] = [
 
 const HEADER_SPECS: Array[Dictionary] = [
 	{"text": "", "width": 28},  # portrait icon col
-	{"text": "Name", "width": 0, "expand": true},
-	{"text": "Status", "width": 80},
+	{"text": "Name", "width": 150},
+	{"text": "Status", "width": 64},
 	{"text": "Type", "width": 110},
-	{"text": "Skills", "width": 0, "expand": true},
-	{"text": "Traits", "width": 0, "expand": true},
-	{"text": "XP", "width": 40},
+	{"text": "Skills", "width": 110},
+	{"text": "Traits", "width": 140},
+	{"text": "XP", "width": 56},
 	{"text": "Assign", "width": 72},
-	{"text": "Details", "width": 72},
+	{"text": "Details", "width": 64},
 ]
-const NO_NAVAL_FLEETS_HINT := "(No naval fleets available)"
-const ROW_HEIGHT := 36
-const PANEL_DESIGN_SIZE := Vector2(1200, 660)
-const PANEL_ORIGIN := Vector2(40, 52)
+const NO_NAVAL_FLEETS_HINT := "No unassigned fleets/naval formations"
+const ROW_HEIGHT := 32
+const PANEL_DESIGN_SIZE := Vector2(1224, 680)
+const PANEL_ORIGIN := Vector2(40, 56)
 const VIEWPORT_MARGIN := 16.0
-const TOP_BAR_CLEARANCE := 52.0
+const TOP_BAR_CLEARANCE := 56.0
+const NOTICE_RESERVE := 24.0
 
 
 func _ready() -> void:
@@ -96,6 +97,7 @@ func _ready() -> void:
 	_setup_national_spirits_button()
 	_connect_leader_replacement_signals()
 	refresh_screen()
+	call_deferred("_fit_to_viewport")
 
 
 func _wire_close_button() -> void:
@@ -139,17 +141,17 @@ func _fit_to_viewport() -> void:
 		return
 	grow_horizontal = Control.GROW_DIRECTION_END
 	grow_vertical = Control.GROW_DIRECTION_END
-	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0 - 160.0, min_panel_size.x)
-	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - VIEWPORT_MARGIN - 140.0, min_panel_size.y)
+	var max_w: float = maxf(avail.x - VIEWPORT_MARGIN * 2.0 - 24.0, min_panel_size.x)
+	var max_h: float = maxf(avail.y - TOP_BAR_CLEARANCE - NOTICE_RESERVE, min_panel_size.y)
 	var w: float = minf(PANEL_DESIGN_SIZE.x, max_w)
 	var h: float = minf(PANEL_DESIGN_SIZE.y, max_h)
-	var left_x: float = PANEL_ORIGIN.x
+	var left_x: float = maxf(VIEWPORT_MARGIN, (avail.x - w) * 0.5)
 	if left_x + w > avail.x - VIEWPORT_MARGIN:
 		left_x = maxf(8.0, avail.x - w - VIEWPORT_MARGIN)
 		w = minf(w, avail.x - left_x - VIEWPORT_MARGIN)
-	var top_y: float = PANEL_ORIGIN.y
-	if top_y + h > avail.y - 8.0:
-		top_y = maxf(TOP_BAR_CLEARANCE, avail.y - h - 8.0)
+	var top_y: float = maxf(TOP_BAR_CLEARANCE, (avail.y - h) * 0.5)
+	if top_y + h > avail.y - NOTICE_RESERVE:
+		top_y = maxf(TOP_BAR_CLEARANCE, avail.y - h - NOTICE_RESERVE)
 		h = minf(h, avail.y - top_y - 8.0)
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
 	custom_minimum_size = min_panel_size
@@ -259,16 +261,18 @@ func _pin_inner_full_rect() -> void:
 	## offset or grow-both overflow that clips the first/last letters.
 	var margin := get_node_or_null("MarginContainer") as MarginContainer
 	if margin != null:
-		margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-		margin.offset_left = 0.0
-		margin.offset_top = 40.0
-		margin.offset_right = 0.0
-		margin.offset_bottom = 0.0
+		## CanvasLayer-hosted Controls with FULL_RECT children can stretch to
+		## the viewport (play: detail rect escaped the 1224×680 modal). Pin
+		## top-left + explicit size so inner chrome stays inside `size`.
+		margin.set_anchors_preset(Control.PRESET_TOP_LEFT, false)
 		margin.grow_horizontal = Control.GROW_DIRECTION_END
 		margin.grow_vertical = Control.GROW_DIRECTION_END
+		margin.position = Vector2(0.0, 40.0)
+		margin.size = Vector2(size.x, maxf(size.y - 40.0, 1.0))
+		margin.custom_minimum_size = Vector2.ZERO
 		margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		margin.clip_contents = false
+		margin.clip_contents = true
 	var bg := get_node_or_null("Background") as Control
 	if bg != null:
 		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -360,7 +364,7 @@ func _apply_content_margins() -> void:
 	margin.add_theme_constant_override("margin_right", 16)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_bottom", 14)
-	margin.clip_contents = false
+	margin.clip_contents = true
 	# Nudge Chief of Army/Navy/Air/Space + Officer Training block up ~1px.
 	var root_vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
 	if root_vbox != null:
@@ -372,6 +376,7 @@ func _apply_content_margins() -> void:
 	if nat_section != null:
 		nat_section.add_theme_constant_override("separation", 6)
 		nat_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nat_section.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_pin_inner_full_rect()
 	_layout_leader_columns()
 
@@ -407,45 +412,52 @@ func _layout_leader_columns() -> void:
 	if lists != null:
 		lists.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lists.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		lists.size_flags_stretch_ratio = 2.0
+		lists.size_flags_stretch_ratio = 1.8
 		lists.clip_contents = true
 	var leaders_col := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn"
 	) as Control
 	if leaders_col != null:
 		leaders_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		leaders_col.clip_contents = false
-	var formations := get_node_or_null(
-		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader"
-	) as Control
-	if formations != null:
-		formations.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		formations.clip_contents = false
+		leaders_col.size_flags_stretch_ratio = 4.0
+		leaders_col.clip_contents = true
 	var leaders_scroll := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersList"
 	) as ScrollContainer
 	if leaders_scroll != null:
-		PanelScroll.harden(leaders_scroll, 80.0)
-		leaders_scroll.custom_minimum_size = Vector2(0, 80)
+		PanelScroll.harden(leaders_scroll, 240.0)
+		leaders_scroll.custom_minimum_size = Vector2(0, 240)
 		leaders_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		leaders_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+		leaders_scroll.size_flags_stretch_ratio = 4.0
+		leaders_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		leaders_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var formations_col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader"
+	) as Control
+	if formations_col != null:
+		formations_col.size_flags_vertical = Control.SIZE_SHRINK_END
+		formations_col.size_flags_stretch_ratio = 0.0
 	var formations_scroll := get_node_or_null(
-		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsList"
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader/FormationsList"
 	) as ScrollContainer
 	if formations_scroll != null:
-		PanelScroll.harden(formations_scroll, 80.0)
-		formations_scroll.custom_minimum_size = Vector2(0, 80)
-		formations_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		formations_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+		PanelScroll.harden(formations_scroll, 36.0)
+		formations_scroll.custom_minimum_size = Vector2(0, 36)
+		## harden() sets EXPAND_FILL; that stole the leftover list height so
+		## only ~6 of 8 ITA rows showed with an empty gap under Formations.
+		formations_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		formations_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		formations_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	if formations_col != null:
+		formations_col.size_flags_vertical = Control.SIZE_SHRINK_END
+		formations_col.size_flags_stretch_ratio = 0.0
 	var detail_scroll := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll"
 	) as ScrollContainer
 	if detail_scroll != null:
 		PanelScroll.harden(detail_scroll, 80.0)
 	var formations_title := get_node_or_null(
-		"MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsTitle"
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader/FormationsTitle"
 	) as Label
 	if formations_title != null:
 		formations_title.clip_text = false
@@ -464,11 +476,14 @@ func _layout_leader_columns() -> void:
 		nat_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if national_positions_container != null:
 		national_positions_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		national_positions_container.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		national_positions_container.custom_minimum_size.y = 0.0
 		national_positions_container.clip_contents = true
 	if detail_panel != null:
-		detail_panel.custom_minimum_size = Vector2(220, 0)
+		detail_panel.custom_minimum_size = Vector2(280, 200)
 		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		detail_panel.size_flags_stretch_ratio = 1.0
+		detail_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		detail_panel.size_flags_stretch_ratio = 1.35
 		detail_panel.clip_contents = true
 	var detail_vbox := get_node_or_null(
 		"MarginContainer/VBoxContainer/MainArea/DetailPanel/DetailMargin/DetailScroll/DetailVBox"
@@ -485,7 +500,60 @@ func _layout_leader_columns() -> void:
 		detail_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		detail_label.custom_minimum_size.x = 1.0
 	_constrain_detail_wrap_width()
+	_fill_leader_list_height()
 	_clamp_panel_inside_viewport()
+	call_deferred("_fill_leader_list_height")
+
+
+func _fill_leader_list_height() -> void:
+	## VBox leftover was landing below Formations instead of in the list
+	## scroll, so only ~5 of 8 ITA rows were fully visible. Size the column
+	## from MainArea, then the scroll from the remaining pixels.
+	var main_area := get_node_or_null("MarginContainer/VBoxContainer/MainArea") as Control
+	var lists := get_node_or_null("MarginContainer/VBoxContainer/MainArea/ListsColumn") as Control
+	var col := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn"
+	) as Control
+	var scroll := get_node_or_null(
+		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersList"
+	) as ScrollContainer
+	if col == null or scroll == null:
+		return
+	var host_h := 0.0
+	if main_area != null:
+		host_h = main_area.size.y
+	if lists != null:
+		host_h = maxf(host_h, lists.size.y)
+	if host_h >= 8.0:
+		col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		col.custom_minimum_size.y = host_h
+		col.size.y = host_h
+	if col.size.y < 8.0:
+		return
+	var used := 0.0
+	var sep := 6.0
+	var parent_vbox := col as VBoxContainer
+	if parent_vbox != null:
+		sep = float(parent_vbox.get_theme_constant("separation"))
+	var other_n := 0
+	for child in col.get_children():
+		if child == scroll or not (child is Control):
+			continue
+		var c := child as Control
+		if not c.visible:
+			continue
+		used += c.size.y
+		other_n += 1
+	if other_n > 0:
+		used += sep * float(other_n)
+	var avail: float = col.size.y - used
+	var next_h: float = maxf(180.0, avail)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size.y = next_h
+	if col is VBoxContainer:
+		(col as VBoxContainer).queue_sort()
+	if lists != null and lists is VBoxContainer:
+		(lists as VBoxContainer).queue_sort()
 
 
 func _on_close_pressed() -> void:
@@ -506,12 +574,12 @@ func _apply_screen_theme() -> void:
 		$MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/AvailableLeadersTitle,
 	)
 	RetrowaveTheme.style_title(
-		$MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsTitle,
+		$MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader/FormationsTitle,
 	)
 	# Flat detail chrome; expand content margins ~2px so text fits cleanly inside the blue outline.
 	RetrowaveTheme.style_detail_panel_flat(detail_panel)
 	if detail_panel != null:
-		detail_panel.custom_minimum_size = Vector2(240, 0)
+		detail_panel.custom_minimum_size = Vector2(280, 200)
 		detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var flat := StyleBoxFlat.new()
 		flat.bg_color = RetrowaveTheme.BG_PANEL
@@ -571,8 +639,14 @@ func _setup_headers() -> void:
 			label.custom_minimum_size = Vector2(width, 0)
 		if bool(spec.get("expand", false)) or width <= 0:
 			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		else:
+			label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		RetrowaveTheme.style_column_header(label)
 		available_header_row.add_child(label)
+		if str(spec.get("text", "")) == "XP":
+			var header_spacer := Control.new()
+			header_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			available_header_row.add_child(header_spacer)
 
 
 func refresh_screen() -> void:
@@ -582,6 +656,7 @@ func refresh_screen() -> void:
 	_populate_national_positions()
 	_populate_available_leaders()
 	_populate_unassigned_formations()
+	_layout_leader_columns()
 
 
 func _setup_national_spirits_button() -> void:
@@ -771,13 +846,13 @@ func _create_officer_training_card() -> Control:
 
 	var panel := PanelContainer.new()
 	panel.name = "NationalPosition_%s" % LeaderManager.POSITION_OFFICER_TRAINING
-	panel.custom_minimum_size = Vector2(160, 155)
+	panel.custom_minimum_size = Vector2(160, 80)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_stretch_ratio = 1.35
 	RetrowaveTheme.style_detail_panel_flat(panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 4)
+	vbox.add_theme_constant_override("separation", 2)
 	panel.add_child(vbox)
 
 	var title := Label.new()
@@ -789,39 +864,23 @@ func _create_officer_training_card() -> Control:
 
 	var is_vacant := training_leader == null or (training_leader != null and not _leader_valid_for_officer_training(training_leader))
 	var leader_name := Label.new()
-	leader_name.text = "Vacant" if is_vacant else training_leader.name
-	leader_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var quality_txt := str(quality_info.get("text", "Poor (0%)"))
 	if is_vacant:
+		leader_name.text = "Vacant · %s" % quality_txt
 		leader_name.modulate = RetrowaveTheme.WARNING
-	leader_name.add_theme_font_size_override("font_size", 13)
+	else:
+		leader_name.text = "%s · %s" % [training_leader.name, quality_txt]
+	leader_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	leader_name.clip_text = true
+	leader_name.add_theme_font_size_override("font_size", 12)
 	RetrowaveTheme.style_row_label(leader_name)
 	vbox.add_child(leader_name)
 
-	var quality_label := Label.new()
-	quality_label.text = str(quality_info.get("text", "Poor (0%)"))
-	quality_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	quality_label.add_theme_font_size_override("font_size", 12)
-	quality_label.modulate = quality_info.get("color", Color.WHITE)
-	vbox.add_child(quality_label)
-
-	var status_label := Label.new()
-	status_label.text = LeaderManager.get_officer_training_status_text(country_tag)
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.add_theme_font_size_override("font_size", 10)
-
-	# Highlight status in warning color when recovering from mentor change
-	if debuff_months > 0:
-		status_label.modulate = RetrowaveTheme.WARNING
-	else:
-		status_label.modulate = Color(0.65, 0.65, 0.65)
-	vbox.add_child(status_label)
-
-	# Show temporary debuff / recovery state prominently
 	if debuff_months > 0:
 		var debuff_label := Label.new()
-		debuff_label.text = "Recovering from mentor change (%d mo)" % debuff_months
+		debuff_label.text = "Recovering (%d mo)" % debuff_months
 		debuff_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		debuff_label.clip_text = true
 		debuff_label.add_theme_font_size_override("font_size", 9)
 		debuff_label.modulate = RetrowaveTheme.WARNING
 		vbox.add_child(debuff_label)
@@ -843,18 +902,18 @@ func _create_officer_training_card() -> Control:
 	var generate_btn := Button.new()
 	generate_btn.name = "GenerateCadetButton"
 	# Own row so "Generate Cadet (-3 Prestige)" is unclipped at 1280×800.
-	generate_btn.text = "Generate Cadet (-%d Prestige)" % int(cadet_cost)
+	generate_btn.text = "Generate Cadet (-%d Ascendancy)" % int(cadet_cost)
 	generate_btn.clip_text = false
 	generate_btn.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	generate_btn.autowrap_mode = TextServer.AUTOWRAP_OFF
 	generate_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	generate_btn.custom_minimum_size = Vector2(220, 26)
+	generate_btn.custom_minimum_size = Vector2(0, 26)
 	generate_btn.tooltip_text = generate_btn.text
 	RetrowaveTheme.style_primary_button(generate_btn)
 	generate_btn.pressed.connect(_on_generate_cadet_pressed)
 	vbox.add_child(generate_btn)
-	panel.clip_contents = false
-	panel.custom_minimum_size = Vector2(maxi(int(panel.custom_minimum_size.x), 220), 185)
+	panel.clip_contents = true
+	panel.custom_minimum_size = Vector2(maxi(int(panel.custom_minimum_size.x), 340), 80)
 	_decorate_position_card(panel, LeaderManager.POSITION_OFFICER_TRAINING)
 
 	return panel
@@ -887,7 +946,7 @@ func _create_national_position_card(
 ) -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.name = "NationalPosition_%s" % position_key
-	panel.custom_minimum_size = Vector2(120, 96)
+	panel.custom_minimum_size = Vector2(120, 64)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	RetrowaveTheme.style_detail_panel_flat(panel)
 
@@ -1086,8 +1145,6 @@ func _role_line(label: String, value: float, current: float, occupant: Leader) -
 	if occupant != null and not is_equal_approx(value, current):
 		var delta := value - current
 		body += "  (%s vs %s)" % [_format_role_pct(delta), occupant.name]
-	elif occupant != null:
-		body += "  (same as %s)" % occupant.name
 	return body
 
 
@@ -1102,18 +1159,43 @@ func _show_role_preview(leader_id: String) -> void:
 	var role := _position_display_name(_selected_position_key)
 	var lines: PackedStringArray = [
 		"%s — %s" % [leader.name, role],
-		"Concrete role effects (not raw A/D/L/P):",
+		"%s Effects:" % role,
 	]
 	lines.append_array(_role_effect_lines(_selected_position_key, leader))
 	var check: Dictionary = LeaderManager.can_assign_national_position(
 		country_tag, _selected_position_key, _selected_leader_id
 	)
-	if not bool(check.get("can_assign", false)):
+	var already_holder := _leader_holds_selected_position(leader.leader_id)
+	if already_holder:
+		lines.append("")
+		lines.append("%s currently holds this post." % leader.name)
+	elif not bool(check.get("can_assign", false)):
 		lines.append("")
 		lines.append("Cannot assign: %s" % str(check.get("reason", "ineligible")))
 	detail_label.text = "\n".join(lines)
 	_fit_wrap_label(detail_label)
 	_populate_trait_detail(LeaderManager.get_leader_summary(_selected_leader_id))
+	if already_holder:
+		var holder_host := detail_label.get_parent() as VBoxContainer
+		if holder_host == null:
+			holder_host = _detail_traits_box
+		if holder_host != null:
+			_inline_assign_button = Button.new()
+			_inline_assign_button.name = "InlineAssignButton"
+			_inline_assign_button.text = "Currently Assigned"
+			_inline_assign_button.disabled = true
+			_inline_assign_button.tooltip_text = "%s already holds %s" % [leader.name, role]
+			_inline_assign_button.clip_text = false
+			_inline_assign_button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			_inline_assign_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_inline_assign_button.custom_minimum_size = Vector2(0, 28)
+			RetrowaveTheme.style_secondary_button(_inline_assign_button)
+			holder_host.add_child(_inline_assign_button)
+			if detail_label.get_parent() == holder_host:
+				holder_host.move_child(_inline_assign_button, detail_label.get_index() + 1)
+		_constrain_detail_wrap_width()
+		_clamp_panel_inside_viewport()
+		return
 	if not bool(check.get("can_assign", false)):
 		_constrain_detail_wrap_width()
 		_clamp_panel_inside_viewport()
@@ -1212,7 +1294,7 @@ func _populate_available_leaders() -> void:
 			continue
 		if not _selected_position_key.is_empty() and not _leader_summary_eligible_for_position(
 			leader_summary, _selected_position_key
-		):
+		) and not _leader_holds_selected_position(str(leader_summary.get("leader_id", ""))):
 			continue
 		available_leaders_list.add_child(_create_leader_row(leader_summary))
 		shown += 1
@@ -1237,6 +1319,14 @@ func _leader_summary_eligible_for_position(summary: Dictionary, position_key: St
 		country_tag, position_key, lid
 	)
 	return bool(check.get("can_assign", false))
+
+
+func _leader_holds_selected_position(leader_id: String) -> bool:
+	var lid := leader_id.strip_edges()
+	if lid.is_empty() or _selected_position_key.is_empty():
+		return false
+	var posted: Leader = LeaderManager.get_country_position_leader(country_tag, _selected_position_key)
+	return posted != null and posted.leader_id == lid
 
 
 func _populate_unassigned_formations() -> void:
@@ -1312,7 +1402,7 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	hbox.custom_minimum_size = Vector2(0, ROW_HEIGHT)
 	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.clip_contents = true
-	hbox.add_theme_constant_override("separation", 4)
+	hbox.add_theme_constant_override("separation", 6)
 	if str(summary.get("leader_id", "")) == _selected_leader_id and not _selected_leader_id.is_empty():
 		hbox.modulate = Color(0.85, 1.08, 1.16)
 
@@ -1341,15 +1431,16 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	name_btn.text = leader_name
 	name_btn.flat = true
 	name_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	name_btn.custom_minimum_size = Vector2(100, 0)
-	name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_btn.custom_minimum_size = Vector2(150, 0)
+	name_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	name_btn.clip_text = true
+	name_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_btn.tooltip_text = _leader_row_tooltip(summary)
 	_style_leader_name_button(name_btn)
 	name_btn.pressed.connect(_on_leader_name_pressed.bind(summary))
 	hbox.add_child(name_btn)
 
-	hbox.add_child(_row_label(_format_leader_status(summary), 80, false))
+	hbox.add_child(_row_label(_format_leader_status(summary), 64, false))
 
 	var type_name: String = str(summary.get("leader_type_name", summary.get("leader_type", "")))
 	hbox.add_child(_row_label(type_name.capitalize(), 110, false))
@@ -1361,19 +1452,25 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 				int(summary.get("logistics_skill", 0)),
 				int(summary.get("planning_skill", 0)),
 			],
-			96,
-			true,
+			110,
+			false,
 		)
 	)
-	hbox.add_child(_row_label(_format_traits_row(summary), 88, true))
+	var traits_lab := _row_label(_format_traits_row(summary), 140, false)
+	traits_lab.name = "TraitsLabel"
+	traits_lab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	hbox.add_child(_fixed_col(traits_lab, 140))
 
 	var xp_label := Label.new()
+	xp_label.name = "XpLabel"
 	xp_label.text = str(int(summary.get("experience", 0)))
-	xp_label.custom_minimum_size = Vector2(48, 0)
+	xp_label.custom_minimum_size = Vector2(56, 0)
+	xp_label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	xp_label.clip_text = true
+	xp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	xp_label.add_theme_color_override("font_color", RetrowaveTheme.SUCCESS)
 	RetrowaveTheme.style_row_label(xp_label)
-	hbox.add_child(xp_label)
+	hbox.add_child(_fixed_col(xp_label, 56))
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1396,13 +1493,22 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 		assign_btn.tooltip_text = "This leader already holds a national post and cannot be assigned to a formation."
 		assign_btn.disabled = true
 	elif slot_active:
-		assign_btn.text = "Assign Role"
-		assign_btn.custom_minimum_size = Vector2(96, 0)
-		assign_btn.tooltip_text = "Assign %s to %s" % [
-			str(summary.get("name", "leader")),
-			_position_display_name(_selected_position_key),
-		]
-		assign_btn.disabled = not _leader_summary_eligible_for_position(summary, _selected_position_key)
+		if _leader_holds_selected_position(str(summary.get("leader_id", ""))):
+			assign_btn.text = "Currently Assigned"
+			assign_btn.custom_minimum_size = Vector2(132, 0)
+			assign_btn.tooltip_text = "%s already holds %s" % [
+				str(summary.get("name", "leader")),
+				_position_display_name(_selected_position_key),
+			]
+			assign_btn.disabled = true
+		else:
+			assign_btn.text = "Assign Role"
+			assign_btn.custom_minimum_size = Vector2(96, 0)
+			assign_btn.tooltip_text = "Assign %s to %s" % [
+				str(summary.get("name", "leader")),
+				_position_display_name(_selected_position_key),
+			]
+			assign_btn.disabled = not _leader_summary_eligible_for_position(summary, _selected_position_key)
 	else:
 		assign_btn.disabled = is_assigned
 		if is_assigned:
@@ -1414,7 +1520,9 @@ func _create_leader_row(summary: Dictionary) -> HBoxContainer:
 	hbox.add_child(assign_btn)
 
 	var details_btn := Button.new()
+	details_btn.name = "RowDetailsButton"
 	details_btn.text = "Details"
+	details_btn.custom_minimum_size = Vector2(80, 0)
 	details_btn.clip_text = false
 	details_btn.custom_minimum_size = Vector2(64, 0)
 	RetrowaveTheme.style_secondary_button(details_btn)
@@ -1525,6 +1633,28 @@ func _open_leader_detail_screen(summary: Dictionary) -> void:
 		LeaderDetailScreen.open(self, leader_id)
 
 
+func _fixed_col(ctrl: Control, width: int) -> Control:
+	## Caps a row/header cell so long trait strings cannot paint into XP.
+	var wrap := Control.new()
+	wrap.custom_minimum_size = Vector2(float(width), float(ROW_HEIGHT))
+	wrap.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	wrap.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	wrap.clip_contents = true
+	ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ctrl.offset_left = 0.0
+	ctrl.offset_top = 0.0
+	ctrl.offset_right = 0.0
+	ctrl.offset_bottom = 0.0
+	ctrl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if ctrl is Label:
+		var lab := ctrl as Label
+		lab.clip_text = true
+		lab.autowrap_mode = TextServer.AUTOWRAP_OFF
+		lab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	wrap.add_child(ctrl)
+	return wrap
+
+
 func _row_label(text: String, min_width: int, expand: bool = false) -> Label:
 	var label := Label.new()
 	label.text = text
@@ -1532,10 +1662,15 @@ func _row_label(text: String, min_width: int, expand: bool = false) -> Label:
 	## clip_text keeps combined min at custom_minimum_size so the panel can
 	## fit 1280×800; expand-fill still shows the full string at 1200px width.
 	label.clip_text = true
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.tooltip_text = text
 	if expand:
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	else:
+		label.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	RetrowaveTheme.style_row_label(label)
+	label.clip_text = true
 	return label
 
 
@@ -1597,6 +1732,15 @@ func _populate_trait_detail(summary: Dictionary) -> void:
 		return
 	for child in _detail_traits_box.get_children():
 		child.queue_free()
+
+	var selected_name := str(summary.get("name", "")).strip_edges()
+	if not selected_name.is_empty():
+		var who := Label.new()
+		who.name = "SelectedLeaderName"
+		who.text = selected_name
+		RetrowaveTheme.style_title(who, RetrowaveTheme.CYAN)
+		_fit_wrap_label(who)
+		_detail_traits_box.add_child(who)
 
 	var display: Array = summary.get("trait_display", []) as Array
 	if display.is_empty():

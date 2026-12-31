@@ -37,14 +37,6 @@ horizontal_alignment = 1
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="PublicButton" type="Button" parent="Margin/MainVBox/ModeHBox"]
-layout_mode = 2
-text = "Public Market"
-
-[node name="BlackButton" type="Button" parent="Margin/MainVBox/ModeHBox"]
-layout_mode = 2
-text = "Black Market"
-
 [node name="HSeparator" type="HSeparator" parent="Margin/MainVBox"]
 layout_mode = 2
 

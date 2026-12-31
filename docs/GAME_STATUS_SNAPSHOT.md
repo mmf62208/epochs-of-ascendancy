@@ -1,6 +1,6 @@
 # EOA — Game Status Snapshot (full-test readiness)
 
-**Date:** 2026-12-27 (Forge Wave 2 Production UX HOLD + Wave 1 4K UI HOLD · board ~3520 · M6 human-only open)  
+**Date:** 2026-12-27 (Forge Wave 3 Final M1 HOLD + Wave 2 Production UX HOLD + Wave 1 4K UI HOLD · board ~3520 · M6 human-only open)  
 **Residual board:** [`EOA_RESIDUAL_PRIORITY_BOARD.md`](EOA_RESIDUAL_PRIORITY_BOARD.md) · skeptic [`EOA_SKEPTIC_PASS_2026_08_03.md`](EOA_SKEPTIC_PASS_2026_08_03.md) · forward program [`FORWARD_PROGRAM_2026_08_12.md`](FORWARD_PROGRAM_2026_08_12.md)  
 **How to keep going:** 5-step protocol in §0. Next human: F5 §0b 3–15 + a 20d unpause (M6 notes). Next machine: only playtest-driven shipped-path fixes. Do **not** merge `origin/cursor/*` or `execute-plan/ceb60fdd-*`.
 
@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **Forge Wave 3 Final M1** | Draft HOLD **#298 Fix R1**. Play FAIL on `8c142d01`: Create Offer SCRIPT ERROR, Leaders/Diplomacy top strips, portrait export gap, partial industrial 5%/4mo. R1: TradeVisibility helper, centered Leaders/Diplomacy modals via live TopInfoBar path, 72 committed `.import` + ResourceLoader, production floors 10%/6mo & 15%/9mo. Guard `HeadlessWave3LeadersTechAgentsDiplomacyTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **Pause (`ESC`) + edge-pan toggle** | Draft HOLD. Native `MainMenu.gd` Pause polish (SETTINGS height / 18px grabbers / footer inset) + SETTINGS **Edge-of-Screen Camera Pan** checkbox → `camera/edge_pan_enabled` (`MapViewInput`, no `scripts/map/` edits). Guard `HeadlessPauseMenuEdgePanTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **Forge Wave 2 Production UX** | Draft HOLD **#294 Fix R1**. Play MIXED on `3b457e05`: surplus KPI overflow, duplicate view-toggle hint, `+-0.0`, Civil Works labeled Idle. Fix R1 wraps surplus, drops hint, snaps near-zero, labels `Civil Works · Construction`/`Repair`. Guard `HeadlessWave2ProductionLogisticsTest`. This VM `--quick` ALL PASSED · Wave2/Wave1 PASS 0 SCRIPT ERROR · PERF4 3596 cold==warm `20fe9063de285f19d4f9b8a105abfd31`. 0 `scripts/map/` / `audio/` / `MainMenu.gd` / `FirstSessionGuide.gd`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **Forge Wave 1 4K UI chrome** | Draft HOLD **#291 Option A**. `PauseMenuPolish` reverted (3-round cap); Pause deferred to a dedicated `MainMenu.gd` follow-up. Sea/foreign/own-land/title/minimap/Coast/`InfoScroll`/hover/−150%/era sites stay. Guard `HeadlessWave1FourKUiPolishTest`. PERF4 3596 / `20fe9063de285f19d4f9b8a105abfd31` · GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |

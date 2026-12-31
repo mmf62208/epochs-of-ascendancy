@@ -1837,21 +1837,23 @@
       "name": "Thaon di Revel",
       "country_tag": "ITA",
       "leader_type": "admiral",
-      "attack_skill": 6,
-      "defense_skill": 6,
-      "organization_skill": 7,
-      "logistics_skill": 6,
-      "planning_skill": 7,
-      "initiative_skill": 5,
-      "experience": 500,
+      "attack_skill": 5,
+      "defense_skill": 7,
+      "organization_skill": 8,
+      "logistics_skill": 8,
+      "planning_skill": 8,
+      "initiative_skill": 4,
+      "experience": 820,
       "battles_fought": 20,
       "trait_levels": {
         "cautious": 2,
-        "blockade_runner": 1
+        "blockade_runner": 2,
+        "methodical": 1
       },
       "birth_year": 1855,
       "start_year": 1917,
-      "portrait": "res://assets/graphics/portraits/leaders/thaon_revel.png"
+      "portrait": "res://assets/graphics/portraits/leaders/thaon_revel.png",
+      "end_year": 1946
     },
     {
       "leader_id": "ita_arma_di_1918",
@@ -1872,7 +1874,8 @@
       },
       "birth_year": 1869,
       "start_year": 1918,
-      "portrait": "res://assets/graphics/portraits/leaders/arma_di.png"
+      "portrait": "res://assets/graphics/portraits/leaders/arma_di.png",
+      "end_year": 1930
     },
     {
       "leader_id": "jap_kato_kanji_1918",
