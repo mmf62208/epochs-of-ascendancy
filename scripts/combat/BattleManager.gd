@@ -1859,36 +1859,72 @@ func _tick_one_open_land_battle(battle: Dictionary) -> Dictionary:
 	var att_p := float(battle.get("att_power", 0.0)) + cas_att
 	var def_p := float(battle.get("def_power", 0.0)) + cas_def
 	var plan := _side_avg_stat(battle, "att_fids", "att_fid", "planning")
-	if first_day:
-		att_p *= (1.0 + 0.25 * plan)
-		_halve_side_planning(battle)
-		battle["planning_used"] = plan > 0.01
-	var trench := _side_avg_stat(battle, "def_fids", "def_fid", "entrenchment")
-	def_p *= (1.0 + 0.20 * trench)
-	var att_sup: Dictionary = _land_side_supply_state(str(battle.get("att_tag", "")), from_id)
-	var def_sup: Dictionary = _land_side_supply_state(str(battle.get("def_tag", "")), to_id)
-	battle["supply_att"] = float(att_sup.get("supply", 1.0))
-	battle["supply_def"] = float(def_sup.get("supply", 1.0))
-	battle["enc_att"] = bool(att_sup.get("encircled", false))
-	battle["enc_def"] = bool(def_sup.get("encircled", false))
-	battle["pocket_att"] = bool(att_sup.get("pocket", false))
-	battle["pocket_def"] = bool(def_sup.get("pocket", false))
-	att_p *= float(att_sup.get("supply", 1.0))
-	def_p *= float(def_sup.get("supply", 1.0))
-	_stamp_side_supply_plain(battle, "att_fids", "att_fid", att_sup)
-	_stamp_side_supply_plain(battle, "def_fids", "def_fid", def_sup)
-	var stance := str(battle.get("att_stance", "press")).to_lower()
-	var ground_hard := bool(battle.get("ground_hard", false))
-	if not battle.has("ground_hard"):
-		var tgt: Province = MapManager.get_province(to_id) if typeof(MapManager) != TYPE_NIL else null
-		ground_hard = _target_is_ground_hard(tgt, to_id)
-		battle["ground_hard"] = ground_hard
-	if stance == "hold":
-		att_p *= 0.85
+	var trench := 0.0
+	var att_sup: Dictionary = {}
+	var def_sup: Dictionary = {}
+	var stance := ""
+	var ground_hard := false
+	if CombatRules.enabled():
+		# Stored att/def power is land_combat_power (unit terrain already in).
+		# Rhine is not in that power. Apply the shared rules once, including Rhine.
+		trench = _side_avg_stat(battle, "def_fids", "def_fid", "entrenchment")
+		att_sup = _land_side_supply_state(str(battle.get("att_tag", "")), from_id)
+		def_sup = _land_side_supply_state(str(battle.get("def_tag", "")), to_id)
+		_write_land_supply_stamps(battle, att_sup, def_sup)
+		stance = str(battle.get("att_stance", "press")).to_lower()
+		ground_hard = _resolve_ground_hard(battle, to_id)
+		# COMBAT-RULES-1 Fix R1: fight with the strength still standing, summed the
+		# same way the AI front comparison and the preview sum it. No refill.
+		var standing: Dictionary = _rules_standing_powers(
+			str(battle.get("att_tag", "")), from_id, str(battle.get("def_tag", "")), to_id
+		)
+		if int(standing.get("att_n", 0)) > 0:
+			att_p = float(standing.get("attacker_power", att_p)) + cas_att
+		if int(standing.get("def_n", 0)) > 0:
+			def_p = float(standing.get("defender_power", def_p)) + cas_def
+		var adjusted: Dictionary = CombatRules.evaluate(_rules_tick_inputs(
+			battle, from_id, to_id, att_p, def_p, plan, trench, att_sup, def_sup, stance, ground_hard, first_day
+		))
+		att_p = float(adjusted.get("attacker_power", att_p))
+		def_p = float(adjusted.get("defender_power", def_p))
+		ev["rules_attacker_power"] = att_p
+		ev["rules_defender_power"] = def_p
+		ev["rules_main_reason"] = str(adjusted.get("main_reason", ""))
+		if first_day:
+			_halve_side_planning(battle)
+			battle["planning_used"] = plan > 0.01
 	else:
-		att_p *= 1.25
-		if ground_hard:
-			att_p *= 0.92
+		# Original order: spend planning, then entrenchment, then supply, then stance.
+		if first_day:
+			att_p *= (1.0 + 0.25 * plan)
+			_halve_side_planning(battle)
+			battle["planning_used"] = plan > 0.01
+		trench = _side_avg_stat(battle, "def_fids", "def_fid", "entrenchment")
+		def_p *= (1.0 + 0.20 * trench)
+		att_sup = _land_side_supply_state(str(battle.get("att_tag", "")), from_id)
+		def_sup = _land_side_supply_state(str(battle.get("def_tag", "")), to_id)
+		battle["supply_att"] = float(att_sup.get("supply", 1.0))
+		battle["supply_def"] = float(def_sup.get("supply", 1.0))
+		battle["enc_att"] = bool(att_sup.get("encircled", false))
+		battle["enc_def"] = bool(def_sup.get("encircled", false))
+		battle["pocket_att"] = bool(att_sup.get("pocket", false))
+		battle["pocket_def"] = bool(def_sup.get("pocket", false))
+		att_p *= float(att_sup.get("supply", 1.0))
+		def_p *= float(def_sup.get("supply", 1.0))
+		_stamp_side_supply_plain(battle, "att_fids", "att_fid", att_sup)
+		_stamp_side_supply_plain(battle, "def_fids", "def_fid", def_sup)
+		stance = str(battle.get("att_stance", "press")).to_lower()
+		ground_hard = bool(battle.get("ground_hard", false))
+		if not battle.has("ground_hard"):
+			var tgt: Province = MapManager.get_province(to_id) if typeof(MapManager) != TYPE_NIL else null
+			ground_hard = _target_is_ground_hard(tgt, to_id)
+			battle["ground_hard"] = ground_hard
+		if stance == "hold":
+			att_p *= 0.85
+		else:
+			att_p *= 1.25
+			if ground_hard:
+				att_p *= 0.92
 	var lean := _land_battle_lean(att_p, def_p)
 	battle["lean"] = lean
 
@@ -1901,7 +1937,10 @@ func _tick_one_open_land_battle(battle: Dictionary) -> Dictionary:
 	)
 	var stance_org := 0.04 if stance != "hold" else -0.02
 	if stance != "hold" and ground_hard:
-		stance_org += 0.03
+		if CombatRules.enabled():
+			stance_org += float(CombatRules.rules().get("hard_ground_extra_org", 0.03))
+		else:
+			stance_org += 0.03
 	battle["att_org"] = clampf(float(tick.get("att_org", 0.0)) - float(att_sup.get("org_drain", 0.0)) - stance_org, 0.0, 1.0)
 	battle["def_org"] = maxf(0.0, float(tick.get("def_org", 0.0)) - float(def_sup.get("org_drain", 0.0)))
 	battle["next_hook"] = land_battle_next_hook(battle)
@@ -2623,7 +2662,98 @@ func _bump_attack_reject(reason: String) -> void:
 		print("EOA_AI_REJECT attack %s n=%d" % [key, int(_attack_reject[key])])
 
 
-func _ai_front_powers(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
+func _write_land_supply_stamps(battle: Dictionary, att_sup: Dictionary, def_sup: Dictionary) -> void:
+	battle["supply_att"] = float(att_sup.get("supply", 1.0))
+	battle["supply_def"] = float(def_sup.get("supply", 1.0))
+	battle["enc_att"] = bool(att_sup.get("encircled", false))
+	battle["enc_def"] = bool(def_sup.get("encircled", false))
+	battle["pocket_att"] = bool(att_sup.get("pocket", false))
+	battle["pocket_def"] = bool(def_sup.get("pocket", false))
+	_stamp_side_supply_plain(battle, "att_fids", "att_fid", att_sup)
+	_stamp_side_supply_plain(battle, "def_fids", "def_fid", def_sup)
+
+
+func _resolve_ground_hard(battle: Dictionary, to_id: int) -> bool:
+	var ground_hard := bool(battle.get("ground_hard", false))
+	if not battle.has("ground_hard"):
+		var tgt: Province = MapManager.get_province(to_id) if typeof(MapManager) != TYPE_NIL else null
+		ground_hard = _target_is_ground_hard(tgt, to_id)
+		battle["ground_hard"] = ground_hard
+	return ground_hard
+
+
+func _rules_tick_inputs(
+	battle: Dictionary,
+	from_id: int,
+	to_id: int,
+	att_p: float,
+	def_p: float,
+	plan: float,
+	trench: float,
+	att_sup: Dictionary,
+	def_sup: Dictionary,
+	stance: String,
+	ground_hard: bool,
+	first_day: bool,
+) -> Dictionary:
+	var rhine_kind := ""
+	if typeof(Rx1RhineCrossing) != TYPE_NIL and Rx1RhineCrossing.is_crossing(from_id, to_id):
+		rhine_kind = "bridged" if Rx1RhineCrossing.is_bridged(from_id, to_id) else "unbridged"
+	return {
+		"attacker_power": att_p,
+		"defender_power": def_p,
+		"planning": plan,
+		"entrenchment": trench,
+		"supply_attacker": float(att_sup.get("supply", 1.0)),
+		"supply_defender": float(def_sup.get("supply", 1.0)),
+		"stance": stance,
+		"day_index": 0 if first_day else int(battle.get("days_elapsed", 0)),
+		"terrain": str(battle.get("terrain", "plains")),
+		"ground_hard": ground_hard,
+		"rhine_kind": rhine_kind,
+		"fort_level": 0.0,
+	}
+
+
+func _rules_situational(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
+	var terrain := "plains"
+	var target: Province = null
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+		target = MapManager.get_province(to_id)
+		if target != null and not str(target.terrain).is_empty():
+			terrain = str(target.terrain)
+	var rhine_kind := ""
+	if typeof(Rx1RhineCrossing) != TYPE_NIL and Rx1RhineCrossing.is_crossing(from_id, to_id):
+		rhine_kind = "bridged" if Rx1RhineCrossing.is_bridged(from_id, to_id) else "unbridged"
+	return {
+		"terrain": terrain,
+		"ground_hard": _target_is_ground_hard(target, to_id),
+		"planning": _avg_stationed_stat(from_id, att_tag, "planning"),
+		"entrenchment": _avg_stationed_stat(to_id, def_tag, "entrenchment"),
+		"supply_attacker": float(_land_side_supply_state(att_tag, from_id).get("supply", 1.0)),
+		"supply_defender": float(_land_side_supply_state(def_tag, to_id).get("supply", 1.0)),
+		"rhine_kind": rhine_kind,
+		"fort_level": 0.0,
+	}
+
+
+func _avg_stationed_stat(pid: int, tag: String, stat: String) -> float:
+	var total := 0.0
+	var n := 0
+	for row in get_divisions_at_province(pid, tag):
+		var f: Formation = _formation_from_id(str(row.get("formation_id", "")), tag)
+		if f == null or not (stat in f):
+			continue
+		total += float(f.get(stat))
+		n += 1
+	if n <= 0:
+		return 0.0
+	return total / float(n)
+
+
+## COMBAT-RULES-1 Fix R1. Raw land power of the divisions standing on each side,
+## summed exactly as _ai_front_powers sums it (before the shared rules).
+func _rules_standing_powers(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
 	var terrain := "plains"
 	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
 		var tp: Province = MapManager.get_province(to_id)
@@ -2648,10 +2778,91 @@ func _ai_front_powers(att_tag: String, from_id: int, def_tag: String, to_id: int
 	return {
 		"attacker_power": att_p,
 		"defender_power": def_p,
+		"att_n": att_divs.size(),
+		"def_n": def_divs.size(),
+	}
+
+
+## COMBAT-RULES-1 Fix R1. The open land battle on this attacker -> defender edge, or {}.
+func _rules_open_battle_for(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
+	var a := att_tag.strip_edges().to_upper()
+	var d := def_tag.strip_edges().to_upper()
+	for raw in _open_land_battles:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var battle: Dictionary = raw
+		if int(battle.get("to_id", -1)) != to_id:
+			continue
+		if int(battle.get("from_id", -1)) != from_id:
+			continue
+		if str(battle.get("att_tag", "")).strip_edges().to_upper() != a:
+			continue
+		if str(battle.get("def_tag", "")).strip_edges().to_upper() != d:
+			continue
+		return battle
+	return {}
+
+
+func _ai_front_powers(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
+	var terrain := "plains"
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+		var tp: Province = MapManager.get_province(to_id)
+		if tp != null and not str(tp.terrain).is_empty():
+			terrain = str(tp.terrain)
+	var att_divs: Array[Dictionary] = get_divisions_at_province(from_id, att_tag)
+	var def_divs: Array[Dictionary] = get_divisions_at_province(to_id, def_tag)
+	var att_p := 0.0
+	var def_p := 0.0
+	var opp_def: Object = null
+	if not def_divs.is_empty():
+		opp_def = _formation_from_id(str(def_divs[0].get("formation_id", "")), def_tag)
+	var opp_att: Object = null
+	if not att_divs.is_empty():
+		opp_att = _formation_from_id(str(att_divs[0].get("formation_id", "")), att_tag)
+	for row in att_divs:
+		var f: Formation = _formation_from_id(str(row.get("formation_id", "")), att_tag)
+		att_p += land_combat_power(f, terrain, "attack", opp_def)
+	for row2 in def_divs:
+		var df: Formation = _formation_from_id(str(row2.get("formation_id", "")), def_tag)
+		def_p += land_combat_power(df, terrain, "defend", opp_att)
+	var out := {
+		"attacker_power": att_p,
+		"defender_power": def_p,
 		"empty_hex": def_divs.is_empty(),
 		"att_n": att_divs.size(),
 		"def_n": def_divs.size(),
 	}
+	if not CombatRules.enabled():
+		return out
+	var sit := _rules_situational(att_tag, from_id, def_tag, to_id)
+	sit["attacker_power"] = att_p
+	sit["defender_power"] = def_p
+	sit["stance"] = "press"
+	sit["day_index"] = 0
+	# COMBAT-RULES-1 Fix R1: an open battle on this edge is read at its real
+	# elapsed day and stance, so planning counts only on its first day.
+	# Provinces with no open battle keep the fresh-attack view (day 0, press).
+	var open_battle: Dictionary = _rules_open_battle_for(att_tag, from_id, def_tag, to_id)
+	if not open_battle.is_empty():
+		var elapsed := int(open_battle.get("days_elapsed", 0))
+		sit["day_index"] = 0 if elapsed <= 0 else elapsed
+		sit["stance"] = str(open_battle.get("att_stance", "press")).to_lower()
+		# COMBAT-RULES-1 Fix R2: an open battle's averages come only from the units
+		# taking part in it, exactly as in the live tick. Other units standing in
+		# the same province (for example a garrison) do not change these modifiers.
+		sit["planning"] = _side_avg_stat(open_battle, "att_fids", "att_fid", "planning")
+		sit["entrenchment"] = _side_avg_stat(open_battle, "def_fids", "def_fid", "entrenchment")
+		if open_battle.has("terrain"):
+			sit["terrain"] = str(open_battle.get("terrain", "plains"))
+		if open_battle.has("ground_hard"):
+			sit["ground_hard"] = bool(open_battle.get("ground_hard", false))
+	sit["fort_level"] = 0.0
+	var adjusted: Dictionary = CombatRules.evaluate(sit)
+	out["attacker_power"] = float(adjusted.get("attacker_power", att_p))
+	out["defender_power"] = float(adjusted.get("defender_power", def_p))
+	out["rules_main_reason"] = str(adjusted.get("main_reason", ""))
+	out["rules_modifiers"] = adjusted.get("modifiers", [])
+	return out
 
 
 func _collect_adjacent_stack_march(
@@ -3396,6 +3607,8 @@ func _formation_is_armor(formation: Object) -> bool:
 
 
 func _land_terrain_key(terrain: String) -> String:
+	if CombatRules.enabled():
+		return LandCombatPower._norm_terrain(terrain)
 	var key := str(terrain).strip_edges().to_lower()
 	return key if not key.is_empty() else "plains"
 
@@ -3455,7 +3668,11 @@ func _land_daily_tick(
 			else:
 				win_empty = "draw"
 		return {"att_org": a_org, "def_org": d_org, "resolved": resolved_empty, "winner": win_empty}
-	var stretch := maxf(1.0, float(LAND_TERRAIN_STRETCH.get(_land_terrain_key(terrain), 1.0)))
+	var stretch := 1.0
+	if CombatRules.enabled():
+		stretch = CombatRules.terrain_stretch(_land_terrain_key(terrain))
+	else:
+		stretch = maxf(1.0, float(LAND_TERRAIN_STRETCH.get(_land_terrain_key(terrain), 1.0)))
 	var att_loss := (2.0 * LAND_EVEN_DRAIN) * (def_p / total) / stretch
 	var def_loss := (2.0 * LAND_EVEN_DRAIN) * (att_p / total) / stretch
 	a_org = maxf(0.0, a_org - att_loss)
