@@ -7,6 +7,7 @@ Pure data + wiring tests (no Godot). Headless live apply:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -191,6 +192,95 @@ class TestStartingQueues1936Data(unittest.TestCase):
         self.assertTrue(ok)
 
 
+# OP-approved RIVER-ICON-1 exception (Dec 31, 2026): MapRenderer.gd may differ
+# from the base only by this exact insertion. Matched by content, not line number.
+MAP_RENDERER_PATH = "scripts/map/MapRenderer.gd"
+APPROVED_MAP_RENDERER_LINES = (
+    '\t\t# RIVER-ICON-1 (approved exception): strait/chokepoint ◆ glyphs are replaced by one strait symbol.\n',
+    '\t\tif fk == "strait" or fk == "chokepoint":\n',
+    '\t\t\tcontinue\n',
+)
+
+
+def is_approved_map_renderer_diff(diff: str) -> bool:
+    """True only for one contiguous insertion of the three approved lines."""
+    if not diff.endswith("\n"):
+        return False
+    lines = diff.split("\n")[:-1]
+    if len(lines) < 5:
+        return False
+    if lines[0] != f"diff --git a/{MAP_RENDERER_PATH} b/{MAP_RENDERER_PATH}":
+        return False
+    if not re.fullmatch(r"index [0-9a-f]+\.\.[0-9a-f]+ 100644", lines[1]):
+        return False
+    if lines[2] != f"--- a/{MAP_RENDERER_PATH}" or lines[3] != f"+++ b/{MAP_RENDERER_PATH}":
+        return False
+    hunk = re.fullmatch(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: .*)?", lines[4])
+    if not hunk:
+        return False
+    added: list[str] = []
+    old_count = 0
+    new_count = 0
+    ended = False
+    for ln in lines[5:]:
+        if ln.startswith(" "):
+            old_count += 1
+            new_count += 1
+            if added:
+                ended = True
+        elif ln.startswith("+") and not ended:
+            added.append(ln[1:] + "\n")
+            new_count += 1
+        else:
+            # Deletions, further hunks, mode changes and other metadata fail.
+            return False
+    old_header = int(hunk.group(1)) if hunk.group(1) is not None else 1
+    new_header = int(hunk.group(2)) if hunk.group(2) is not None else 1
+    if old_count != old_header or new_count != new_header:
+        return False
+    return tuple(added) == APPROVED_MAP_RENDERER_LINES
+
+
+def map_renderer_change_allowed() -> bool:
+    """Check committed, staged and working-tree MapRenderer content against the base."""
+    def git(*args: str) -> bytes | None:
+        proc = subprocess.run(
+            ["git", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "--no-pager", *args],
+            cwd=str(ROOT),
+            check=False,
+            capture_output=True,
+        )
+        return proc.stdout if proc.returncode == 0 else None
+
+    base = git("merge-base", "origin/main", "HEAD")
+    if base is None or not base.strip():
+        return False
+    base_ref = base.decode("ascii").strip()
+    untracked = git("ls-files", "--others", "--exclude-standard", "--", MAP_RENDERER_PATH)
+    if untracked is None or untracked.strip():
+        return False
+    diff_args = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--binary", "--unified=0")
+    views = (
+        (base_ref, "HEAD"),
+        ("--cached", base_ref),
+        (base_ref,),
+    )
+    saw_approved = False
+    try:
+        for view in views:
+            out = git(*diff_args, *view, "--", MAP_RENDERER_PATH)
+            if out is None:
+                return False
+            if not out:
+                continue
+            if not is_approved_map_renderer_diff(out.decode("utf-8")):
+                return False
+            saw_approved = True
+    except UnicodeDecodeError:
+        return False
+    return saw_approved
+
+
 class TestStartingQueues1936Wiring(unittest.TestCase):
     def test_scenario_loader_uses_starting_queues(self) -> None:
         loader = (ROOT / "scripts" / "core" / "ScenarioLoader.gd").read_text(encoding="utf-8")
@@ -249,7 +339,59 @@ class TestStartingQueues1936Wiring(unittest.TestCase):
             for p in changed
             if any(p == suf or p.endswith("/" + suf) or p.endswith(suf) for suf in FORBIDDEN_SUFFIXES)
         ]
+        if MAP_RENDERER_PATH in hits and map_renderer_change_allowed():
+            hits.remove(MAP_RENDERER_PATH)
         self.assertEqual(hits, [], msg=f"forbidden files in git diff: {hits}")
+
+    @staticmethod
+    def _synthetic_map_renderer_diff(body: str, old: str = "10,0", new: str = "11,3") -> str:
+        return (
+            f"diff --git a/{MAP_RENDERER_PATH} b/{MAP_RENDERER_PATH}\n"
+            "index 11111111..22222222 100644\n"
+            f"--- a/{MAP_RENDERER_PATH}\n"
+            f"+++ b/{MAP_RENDERER_PATH}\n"
+            f"@@ -{old} +{new} @@ func example() -> void:\n"
+            + body
+        )
+
+    def test_map_renderer_fence_allows_only_approved_insertion(self) -> None:
+        approved = "".join("+" + ln for ln in APPROVED_MAP_RENDERER_LINES)
+        make = self._synthetic_map_renderer_diff
+        self.assertTrue(is_approved_map_renderer_diff(make(approved)))
+        self.assertTrue(is_approved_map_renderer_diff(make(approved, old="19729,0", new="19730,3")))
+        context = " \t\tvar fk := str(feature)\n"
+        self.assertTrue(is_approved_map_renderer_diff(make(context + approved, old="10,1", new="10,4")))
+
+    def test_map_renderer_fence_rejects_any_other_change(self) -> None:
+        approved = "".join("+" + ln for ln in APPROVED_MAP_RENDERER_LINES)
+        l1, l2, l3 = ["+" + ln for ln in APPROVED_MAP_RENDERER_LINES]
+        make = self._synthetic_map_renderer_diff
+        nl = chr(10)
+        cases = {
+            "different addition": make("+\tvar unrelated := 1\n", new="11,1"),
+            "extra added line": make(approved + "+\tpass\n", new="11,4"),
+            "removed line": make("-old line\n", old="10,1", new="9,0"),
+            "approved plus removed line": make("-old line\n" + approved, old="10,1", new="10,3"),
+            "modified existing line": make("-old line\n+new line\n", old="10,1", new="10,1"),
+            "changed approved comment": make(l1.replace("approved exception", "other exception") + l2 + l3),
+            "changed condition": make(l1 + l2.replace("chokepoint", "capital") + l3),
+            "changed indentation": make(l1 + l2 + "+\tcontinue\n"),
+            "trailing whitespace": make(l1 + l2 + l3.replace(nl, " " + nl)),
+            "missing line": make(l1 + l2, new="11,2"),
+            "duplicate insertion": make(approved + approved, new="11,6"),
+            "extra hunk": make(approved) + "@@ -50,0 +54,1 @@" + nl + "+pass" + nl,
+            "split hunks": make(l1, new="11,1") + "@@ -50,0 +51,2 @@" + nl + l2 + l3,
+            "mode change": make(approved).replace("index 11111111..22222222 100644", "old mode 100644" + nl + "new mode 100755" + nl + "index 11111111..22222222"),
+            "deleted file": make("-all\n", old="1,1", new="0,0").replace("index 11111111..22222222 100644", "deleted file mode 100644" + nl + "index 11111111..00000000"),
+            "other file": make(approved).replace(MAP_RENDERER_PATH, "scripts/ui/MainMenu.gd"),
+            "no newline marker": make(approved + chr(92) + " No newline at end of file" + nl),
+            "carriage return": make(approved.replace(nl, chr(13) + nl)),
+            "truncated": make(approved)[:-1],
+            "empty": "",
+        }
+        for name, diff in cases.items():
+            with self.subTest(name=name):
+                self.assertFalse(is_approved_map_renderer_diff(diff))
 
 
 if __name__ == "__main__":
