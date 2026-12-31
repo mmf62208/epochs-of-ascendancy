@@ -104,13 +104,15 @@ Example — rename Germany in a `countries` array and add Italy, without replaci
 
 ## Conflicts and player choice
 
-At load, `ModManager.get_conflicts()` lists every place two or more enabled mods write **different** values to the same file + record id (`_patch` / `_merge_by` keys) + field. Each row has `key`, a readable `label`, `mods` in priority order, per-mod value summaries, and the current `winner`.
+At load, `ModManager.get_conflicts()` lists every place two or more enabled mods write **different** values to the same file + record id (`_patch` / `_merge_by` keys) + **leaf** field (`file|record|a.b.c`, including nested fields inside keyed `_patch` items). Each row has `key`, a readable `label`, `mods` in priority order, per-mod value summaries, and the current `winner`. Applying a choice writes that leaf only; sibling fields from other mods stay.
 
 Default winner is the top-of-list valid value (else the base game). A conflicting, invalid, or missing reference falls back the same way and is logged (`push_warning` plus the mod notice list, naming mod / file / path). Load always finishes. Whole-mod skip for invalid JSON/schema is unchanged.
 
-`conflict_choices` in `load_order.json` maps a stable conflict key to a mod id. Choices survive restarts and reorders. If the chosen mod is gone or disabled, the default winner is used and the miss is logged.
+`conflict_choices` in `load_order.json` maps a stable conflict key to a mod id. Choices survive restarts, reorders, and enable toggles. If the chosen mod is **uninstalled** or the conflict no longer exists, the choice is pruned from `load_order.json` (one warning). Installed-but-disabled choices are kept silently, excluded from the effective winner and from the save payload.
 
-The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and these choices **only when at least one mod is enabled or a conflict choice is set**. With nothing active the `mods` key is omitted, so a no-mods save is byte-identical to main. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
+The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and effective choices **only when at least one mod is enabled**. Leftover choices with nothing enabled still omit the `mods` key, so a no-mods save is byte-identical to main. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). A malformed `mods` field is reported unreadable (one warning). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
+
+Mod ids (load_order rows, `mod.json` id, choice values, save rows, `set_mod_enabled`) must match `^[a-z0-9_\\-]{1,64}$`. `..`, `/`, `\\`, absolute paths, empty values, and non-strings are skipped before any path join. `enabled` must be a JSON boolean.
 
 ## In-game UI (MODS-PRIORITY-1b)
 

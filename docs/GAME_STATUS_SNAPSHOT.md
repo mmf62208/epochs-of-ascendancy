@@ -27,7 +27,7 @@ Every Cursor / Grok / human session on this tree:
 | Next | Action |
 |------|--------|
 | **MODS-PRIORITY-1b** | Draft HOLD, stacked on 1a. Conflict screen + post-load notice from SettingsPin (not MainMenu). Guard `HeadlessModsPriority1bTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
-| **MODS-PRIORITY-1a** | Draft HOLD. Top-of-list wins, field-level merge, conflict map, never-crash fallback, saves record mods. Guard `HeadlessModsPriority1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
+| **MODS-PRIORITY-1a** | Draft HOLD **Fix R2**. Leaf-path conflict choices inside keyed `_patch`; strict mod ids; stale-choice prune; omit `mods` save key unless a mod is enabled. Guard `HeadlessModsPriority1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-SCHEMA-1** | Merged on main. Guard `HeadlessModsSchema1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-LOADER-1** | Merged on main. Guard `HeadlessModsLoader1Test`. Bundled `mods/` not loaded. No PCK / Workshop. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **Forge Wave 3 Final M1** | Draft HOLD **#298 Fix R1**. Play FAIL on `8c142d01`: Create Offer SCRIPT ERROR, Leaders/Diplomacy top strips, portrait export gap, partial industrial 5%/4mo. R1: TradeVisibility helper, centered Leaders/Diplomacy modals via live TopInfoBar path, 72 committed `.import` + ResourceLoader, production floors 10%/6mo & 15%/9mo. Guard `HeadlessWave3LeadersTechAgentsDiplomacyTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
