@@ -22,6 +22,12 @@ static func enabled() -> bool:
 	return OS.get_environment(ENV_KEY).strip_edges() == "1"
 
 
+## Test hook: drop the cached rules so the next read loads them again.
+static func reset_cache_for_test() -> void:
+	_loaded = false
+	_rules = {}
+
+
 static func rules() -> Dictionary:
 	_ensure_loaded()
 	return _rules.duplicate(true)
@@ -167,13 +173,11 @@ static func _ensure_loaded() -> void:
 		return
 	_loaded = true
 	_rules = _defaults()
-	if not FileAccess.file_exists(RULES_PATH):
-		return
-	var f := FileAccess.open(RULES_PATH, FileAccess.READ)
-	if f == null:
-		return
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
+	# COMBAT-RULES-MOD-1: read through the mod choke point. JsonDataLoader scans
+	# user://mods on this call (or uses its no-mods fast path), so the cache below
+	# is filled only after the mod scan. With no enabled mods it is the same parse
+	# of the base file; a missing or invalid file still gives {} and keeps defaults.
+	var parsed: Variant = JsonDataLoader.load_dict(RULES_PATH, false)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var got: Dictionary = parsed

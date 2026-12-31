@@ -70,6 +70,8 @@ static func covered_family_for(path: String) -> String:
 		return "events_adjacent"
 	if p.begins_with("res://data/production/"):
 		return "production"
+	if p.begins_with("res://data/combat/"):
+		return "combat"
 	if p.begins_with("res://data/"):
 		return "data_other"
 	return ""
