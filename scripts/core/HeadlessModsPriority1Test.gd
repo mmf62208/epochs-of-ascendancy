@@ -38,6 +38,12 @@ func _run() -> void:
 	_case_chosen_removed_falls_back()
 	_case_save_round_trip()
 	_case_no_mods_save_omits_key()
+	_case_nested_patch_choice()
+	_case_malformed_mod_ids()
+	_case_canonical_choice_compare()
+	_case_conflicts_sorted()
+	_case_stale_choice_prune()
+	_case_malformed_mods_payload()
 	_case_combat_rules_same_field()
 	_case_combat_rules_field_merge()
 	_case_combat_rules_schema_fallback()
@@ -268,7 +274,7 @@ func _case_chosen_removed_falls_back() -> void:
 	var notices := ModManager.notices()
 	var saw_fallback := false
 	for n in notices:
-		if str(n).contains("gone or disabled") or str(n).contains("falling back"):
+		if str(n).contains("gone or disabled") or str(n).contains("falling back") or str(n).contains("pruned stale"):
 			saw_fallback = true
 	if not saw_fallback:
 		_fail("chosen-removed did not log fallback")
@@ -390,7 +396,365 @@ func _case_no_mods_save_omits_key() -> void:
 		_fail("no-mods save sections still include mods")
 		return
 	print("HeadlessModsPriority1Test: no-mods save hash=%s (equals hash without feature; empty mods key would be %s; sections=%d)" % [h_live, h_empty_key, section_keys.size()])
+	# Leftover choices with zero ENABLED mods must still omit the key (M4).
+	_write_mod("mod_first", "First", "production/production_line_rules.json", {"tooling": {"max_efficiency": 77}})
+	_write_load_order(
+		[{"id": "mod_first", "enabled": false}],
+		{"res://data/production/production_line_rules.json||tooling.max_efficiency": "mod_first"}
+	)
+	_reset()
+	var leftover_v: Variant = sl.call("_gather_save_data")
+	if typeof(leftover_v) != TYPE_DICTIONARY or (leftover_v as Dictionary).has("mods"):
+		_fail("no-enabled-mods save should omit mods key even with leftover choices, got %s" % str((leftover_v as Dictionary).get("mods") if typeof(leftover_v) == TYPE_DICTIONARY else leftover_v))
+		return
 	_pass("no-mods save omits mods key; hash equals hash without the feature")
+
+
+func _tag_record(loaded: Dictionary, tag: String) -> Dictionary:
+	var tags: Variant = loaded.get("tags", [])
+	if typeof(tags) != TYPE_ARRAY:
+		return {}
+	for row in tags as Array:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if str(rec.get("tag", "")) == tag:
+			return rec
+	return {}
+
+
+func _tag_stats(loaded: Dictionary, tag: String, field: String) -> Variant:
+	var rec := _tag_record(loaded, tag)
+	var stats: Variant = rec.get("stats", {})
+	if typeof(stats) != TYPE_DICTIONARY:
+		return null
+	return (stats as Dictionary).get(field, null)
+
+
+func _escape_canary_paths() -> PackedStringArray:
+	var userdata := ProjectSettings.globalize_path("user://").replace("\\", "/").rstrip("/")
+	var out := PackedStringArray()
+	out.append(userdata.path_join("pwned"))
+	out.append(userdata.path_join("eoa-r2-mod-id-escape-canary"))
+	var parent := userdata.get_base_dir()
+	if not parent.is_empty():
+		out.append(parent.path_join("eoa-r2-mod-id-escape-canary"))
+		out.append(parent.path_join("pwned"))
+	return out
+
+
+func _any_escape_touched() -> String:
+	for p in _escape_canary_paths():
+		if FileAccess.file_exists(p) or DirAccess.dir_exists_absolute(p):
+			return p
+	return ""
+
+
+func _assert_nested_choice(before: Dictionary, loaded: Dictionary, ck: String) -> String:
+	var alpha_v: Variant = _tag_stats(loaded, "UKR", "alpha")
+	var beta_v: Variant = _tag_stats(loaded, "UKR", "beta")
+	if typeof(alpha_v) != TYPE_INT and typeof(alpha_v) != TYPE_FLOAT:
+		return "alpha expected 20 got %s" % str(alpha_v)
+	if abs(float(alpha_v) - 20.0) > 0.0001:
+		return "alpha expected 20 got %s" % str(alpha_v)
+	if typeof(beta_v) != TYPE_INT and typeof(beta_v) != TYPE_FLOAT:
+		return "beta sibling expected 30 got %s" % str(beta_v)
+	if abs(float(beta_v) - 30.0) > 0.0001:
+		return "beta sibling expected 30 got %s" % str(beta_v)
+	var rec_after := _tag_record(loaded, "UKR")
+	var rec_before := _tag_record(before, "UKR")
+	if rec_after.get("name", "") != rec_before.get("name", "") or str(rec_after.get("name", "")) != "Ukraine":
+		return "UKR name should stay Ukraine got %s" % str(rec_after.get("name", ""))
+	if rec_after.get("color", "") != rec_before.get("color", ""):
+		return "UKR color changed from %s to %s" % [str(rec_before.get("color", "")), str(rec_after.get("color", ""))]
+	var row := _conflict_for_field("stats.alpha")
+	if row.is_empty():
+		return "nested leaf conflict not reported (key=%s conflicts=%s)" % [ck, str(ModManager.get_conflicts())]
+	if str(row.get("winner", "")) != "nest_b":
+		return "nested winner expected nest_b got %s" % str(row.get("winner", ""))
+	return ""
+
+
+func _case_nested_patch_choice() -> void:
+	_wipe_mods()
+	_reset()
+	var overlay_a := {"tags": {"_patch": [{"tag": "UKR", "stats": {"alpha": 10}}]}}
+	var overlay_b := {"tags": {"_patch": [{"tag": "UKR", "stats": {"alpha": 20}}]}}
+	var overlay_c := {"tags": {"_patch": [{"tag": "UKR", "stats": {"beta": 30}}]}}
+	var writes: Array = ModConflict.collect_writes(overlay_a)
+	var saw_leaf := false
+	for w in writes:
+		if typeof(w) != TYPE_DICTIONARY:
+			continue
+		var wr: Dictionary = w
+		if str(wr.get("record", "")) == "UKR" and str(wr.get("field", "")).ends_with("stats.alpha"):
+			saw_leaf = true
+	if not saw_leaf:
+		_fail("collect_writes must emit UKR|…|stats.alpha leaf, got %s" % str(writes))
+		return
+	_write_mod("nest_a", "Nest A", "nations/nation_tags1.json", overlay_a)
+	_write_mod("nest_b", "Nest B", "nations/nation_tags1.json", overlay_b)
+	_write_mod("nest_c", "Nest C", "nations/nation_tags1.json", overlay_c)
+	_write_load_order([
+		{"id": "nest_a", "enabled": true},
+		{"id": "nest_b", "enabled": true},
+		{"id": "nest_c", "enabled": true},
+	])
+	_reset()
+	var _loaded := _load_dict(NATIONS_PATH)
+	var row := _conflict_for_field("stats.alpha")
+	if row.is_empty():
+		_fail("nested _patch: expected conflict on stats.alpha, conflicts=%s" % str(ModManager.get_conflicts()))
+		return
+	var ck := str(row.get("key", ""))
+	if not ck.contains("UKR") or not ck.ends_with("stats.alpha"):
+		_fail("nested conflict key should be file|UKR|…stats.alpha, got %s" % ck)
+		return
+	var before := _load_dict(NATIONS_PATH)
+	ModManager.set_conflict_choice(ck, "nest_b")
+	JsonDataLoader.reset_fast_path()
+	var after := _load_dict(NATIONS_PATH)
+	var err := _assert_nested_choice(before, after, ck)
+	if not err.is_empty():
+		_fail("nested _patch choose B: %s" % err)
+		return
+	_write_load_order([
+		{"id": "nest_b", "enabled": true},
+		{"id": "nest_a", "enabled": true},
+		{"id": "nest_c", "enabled": true},
+	], {ck: "nest_b"})
+	_reset()
+	var again := _load_dict(NATIONS_PATH)
+	err = _assert_nested_choice(before, again, ck)
+	if not err.is_empty():
+		_fail("nested _patch after reorder: %s" % err)
+		return
+	_pass("nested keyed _patch: choose B leaf, C sibling kept, survives reorder")
+
+
+func _case_malformed_mod_ids() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("mod_ok", "Ok", "production/production_line_rules.json", {"tooling": {"max_efficiency": 71}})
+	var bad_ids: Array = ["..", "../escape", "foo/bar", "foo\\bar", "/tmp/eoa-r2-mod-id-escape-canary", "", "ModUpper", "has space"]
+	var rows: Array = [{"id": "mod_ok", "enabled": true}]
+	for bid in bad_ids:
+		rows.append({"id": bid, "enabled": true})
+	rows.append({"id": 123, "enabled": true})
+	rows.append({"id": null, "enabled": true})
+	rows.append({"id": "mod_nonbool", "enabled": 1})
+	rows.append({"id": "mod_strbool", "enabled": "true"})
+	_write_json("user://mods/mod_nonbool/mod.json", {"id": "mod_nonbool", "name": "NB", "version": "1.0.0"})
+	_write_json("user://mods/mod_strbool/mod.json", {"id": "mod_strbool", "name": "SB", "version": "1.0.0"})
+	_write_load_order(rows, {
+		"k1": "../escape",
+		"k2": "mod_ok",
+		123: "mod_ok",
+	})
+	_reset()
+	ModManager.ensure_scanned()
+	var enabled: PackedStringArray = ModManager.enabled_mod_ids()
+	if enabled.size() != 1 or enabled[0] != "mod_ok":
+		_fail("malformed ids: enabled should be only mod_ok, got %s" % str(enabled))
+		return
+	var touched := _any_escape_touched()
+	if not touched.is_empty():
+		_fail("malformed ids touched filesystem outside user://mods: %s" % touched)
+		return
+	var mods_abs := ProjectSettings.globalize_path("user://mods")
+	if DirAccess.dir_exists_absolute(mods_abs.path_join("..").path_join("pwned")):
+		_fail("malformed ids created pwned outside mods")
+		return
+	ModManager.set_mod_enabled("../escape", true)
+	ModManager.set_mod_enabled("/tmp/eoa-r2-mod-id-escape-canary", true)
+	ModManager.set_mod_enabled("..", true)
+	touched = _any_escape_touched()
+	if not touched.is_empty():
+		_fail("set_mod_enabled invalid id touched %s" % touched)
+		return
+	enabled = ModManager.enabled_mod_ids()
+	if enabled.size() != 1 or enabled[0] != "mod_ok":
+		_fail("set_mod_enabled invalid id changed enabled set: %s" % str(enabled))
+		return
+	var listed: Array = ModManager.listed_mods()
+	for row in listed:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if not ModManager.is_valid_mod_id(rec.get("id", null)):
+			_fail("listed_mods leaked invalid id %s" % str(rec.get("id")))
+			return
+		if rec.has("enabled") and typeof(rec.get("enabled")) != TYPE_BOOL:
+			_fail("listed_mods coerced non-bool enabled for %s" % str(rec.get("id")))
+			return
+	_write_json("user://mods/bad_manifest/mod.json", {"id": "../escape", "name": "Bad", "version": "1.0.0"})
+	_reset()
+	ModManager.ensure_scanned()
+	touched = _any_escape_touched()
+	if not touched.is_empty():
+		_fail("bad mod.json id touched %s" % touched)
+		return
+	if not ModManager.is_valid_mod_id("mod_ok"):
+		_fail("is_valid_mod_id rejected a legal id")
+		return
+	if ModManager.is_valid_mod_id("..") or ModManager.is_valid_mod_id("../x") or ModManager.is_valid_mod_id("a/b") or ModManager.is_valid_mod_id("a\\b") or ModManager.is_valid_mod_id("/tmp/x") or ModManager.is_valid_mod_id("") or ModManager.is_valid_mod_id(1) or ModManager.is_valid_mod_id(null):
+		_fail("is_valid_mod_id accepted a malformed value")
+		return
+	_pass("malformed load_order / manifest / choice ids skipped; no FS escape")
+
+
+func _case_canonical_choice_compare() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("mod_first", "First", "production/production_line_rules.json", {"tooling": {"max_efficiency": 77, "gain_per_unit": 0.1}})
+	_write_mod("mod_second", "Second", "production/production_line_rules.json", {"tooling": {"max_efficiency": 88, "gain_per_unit": 0.2}})
+	_write_load_order([
+		{"id": "mod_first", "enabled": true},
+		{"id": "mod_second", "enabled": true},
+	])
+	_reset()
+	var _loaded := _load_dict(RULES_PATH)
+	var ck_a := str(_conflict_for_field("max_efficiency").get("key", ""))
+	var ck_b := str(_conflict_for_field("gain_per_unit").get("key", ""))
+	if ck_a.is_empty() or ck_b.is_empty():
+		_fail("canonical compare: missing conflict keys")
+		return
+	ModManager.set_conflict_choice(ck_a, "mod_second")
+	ModManager.set_conflict_choice(ck_b, "mod_first")
+	var payload := ModManager.get_save_payload()
+	var flipped: Dictionary = {"mods": payload.get("mods", []), "conflict_choices": {}}
+	var choices_flip: Dictionary = {}
+	choices_flip[ck_b] = "mod_first"
+	choices_flip[ck_a] = "mod_second"
+	flipped["conflict_choices"] = choices_flip
+	if not ModManager.compare_save_mods(flipped).is_empty():
+		_fail("canonical compare: equivalent choices with different key order warned")
+		return
+	_pass("compare_save_mods canonicalizes choice dicts")
+
+
+func _case_conflicts_sorted() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("mod_first", "First", "production/production_line_rules.json", {"tooling": {"max_efficiency": 77, "gain_per_unit": 0.1}})
+	_write_mod("mod_second", "Second", "production/production_line_rules.json", {"tooling": {"max_efficiency": 88, "gain_per_unit": 0.2}})
+	_write_load_order([
+		{"id": "mod_first", "enabled": true},
+		{"id": "mod_second", "enabled": true},
+	])
+	_reset()
+	var _loaded := _load_dict(RULES_PATH)
+	var keys_a: PackedStringArray = PackedStringArray()
+	for row in ModManager.get_conflicts():
+		if typeof(row) == TYPE_DICTIONARY:
+			keys_a.append(str((row as Dictionary).get("key", "")))
+	ModManager.reset_for_test()
+	JsonDataLoader.reset_fast_path()
+	var _loaded2 := _load_dict(RULES_PATH)
+	var keys_b: PackedStringArray = PackedStringArray()
+	for row in ModManager.get_conflicts():
+		if typeof(row) == TYPE_DICTIONARY:
+			keys_b.append(str((row as Dictionary).get("key", "")))
+	if keys_a != keys_b:
+		_fail("get_conflicts not stable: %s vs %s" % [str(keys_a), str(keys_b)])
+		return
+	var sorted_copy: PackedStringArray = keys_a.duplicate()
+	sorted_copy.sort()
+	if keys_a != sorted_copy:
+		_fail("get_conflicts not sorted by key: %s" % str(keys_a))
+		return
+	_pass("get_conflicts sorted by resource path then key")
+
+
+func _case_stale_choice_prune() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("mod_first", "First", "production/production_line_rules.json", {"tooling": {"max_efficiency": 77}})
+	_write_mod("mod_second", "Second", "production/production_line_rules.json", {"tooling": {"max_efficiency": 88}})
+	_write_load_order([
+		{"id": "mod_first", "enabled": true},
+		{"id": "mod_second", "enabled": true},
+	])
+	_reset()
+	var _loaded := _load_dict(RULES_PATH)
+	var ck := str(_conflict_for_field("max_efficiency").get("key", ""))
+	ModManager.set_conflict_choice(ck, "mod_second")
+	# Disable chosen mod: choice stays in load_order, excluded from save payload, no prune warn.
+	_write_load_order([
+		{"id": "mod_first", "enabled": true},
+		{"id": "mod_second", "enabled": false},
+	], {ck: "mod_second"})
+	_reset()
+	var _loaded_dis := _load_dict(RULES_PATH)
+	var lo_dis: Variant = _parse_user_load_order()
+	if typeof(lo_dis) != TYPE_DICTIONARY:
+		_fail("stale prune: load_order missing after disable")
+		return
+	var ch_dis: Variant = (lo_dis as Dictionary).get("conflict_choices", {})
+	if typeof(ch_dis) != TYPE_DICTIONARY or str((ch_dis as Dictionary).get(ck, "")) != "mod_second":
+		_fail("disabled-mod choice should survive in load_order.json, got %s" % str(ch_dis))
+		return
+	var payload_dis := ModManager.get_save_payload()
+	var pchoices: Dictionary = payload_dis.get("conflict_choices", {})
+	if pchoices.has(ck):
+		_fail("disabled-mod choice leaked into save payload")
+		return
+	var saw_disable_warn := false
+	for n in ModManager.notices():
+		if str(n).contains("pruned stale"):
+			saw_disable_warn = true
+	if saw_disable_warn:
+		_fail("disabled-mod choice should not warn/prune")
+		return
+	# Uninstall chosen mod: prune once.
+	OS.execute("rm", PackedStringArray(["-rf", ProjectSettings.globalize_path("user://mods/mod_second")]), [], true)
+	_reset()
+	var _loaded_gone := _load_dict(RULES_PATH)
+	var lo_gone: Variant = _parse_user_load_order()
+	var ch_gone: Dictionary = {}
+	if typeof(lo_gone) == TYPE_DICTIONARY:
+		var cg: Variant = (lo_gone as Dictionary).get("conflict_choices", {})
+		if typeof(cg) == TYPE_DICTIONARY:
+			ch_gone = cg
+	if ch_gone.has(ck):
+		_fail("uninstalled-mod choice should be pruned from load_order.json, still %s" % str(ch_gone))
+		return
+	var saw_prune := false
+	for n in ModManager.notices():
+		if str(n).contains("pruned stale"):
+			saw_prune = true
+	if not saw_prune:
+		_fail("uninstall prune did not warn: %s" % str(ModManager.notices()))
+		return
+	_pass("stale choices pruned when uninstalled; disabled-but-installed kept silently")
+
+
+func _parse_user_load_order() -> Variant:
+	var path := "user://mods/load_order.json"
+	if not FileAccess.file_exists(path):
+		return null
+	var txt := FileAccess.get_file_as_string(path)
+	var json := JSON.new()
+	if json.parse(txt) != OK:
+		return null
+	return json.data
+
+
+func _case_malformed_mods_payload() -> void:
+	_wipe_mods()
+	_reset()
+	var warn := ModManager.compare_save_mods({"mods": "nope"})
+	if warn.is_empty() or warn.findn("cannot read") < 0:
+		_fail("malformed mods field should be unreadable, got '%s'" % warn)
+		return
+	var warn2 := ModManager.compare_save_mods({"mods": 1})
+	if warn2.is_empty():
+		_fail("numeric mods field should be unreadable")
+		return
+	if not ModManager.compare_save_mods(null).is_empty():
+		_fail("null mods (old save) should not warn")
+		return
+	_pass("malformed mods payload is unreadable (one warning)")
 
 
 func _case_combat_rules_same_field() -> void:

@@ -58,18 +58,24 @@ static func _walk(node: Variant, record_id: String, field: String, out: Array) -
 				continue
 			var child: Variant = d[k]
 			var next_field := ks if field.is_empty() else "%s.%s" % [field, ks]
-			if typeof(child) == TYPE_DICTIONARY and not ModMerge.is_op_dict(child):
-				_walk(child, record_id, next_field, out)
-			elif typeof(child) == TYPE_ARRAY:
-				_walk_array(child as Array, record_id, next_field, out)
-			else:
-				out.append({"record": record_id, "field": next_field, "value": child})
+			# Recurse into every dict, including op-dicts (`_patch` / `_merge_by`),
+			# so conflict keys are leaf paths (`file|record|a.b.c`) matching merge.
+			_walk_child(child, record_id, next_field, out)
 		return
 	if typeof(node) == TYPE_ARRAY:
 		_walk_array(node as Array, record_id, field, out)
 		return
 	if not field.is_empty() or not record_id.is_empty():
 		out.append({"record": record_id, "field": field, "value": node})
+
+
+static func _walk_child(child: Variant, record_id: String, next_field: String, out: Array) -> void:
+	if typeof(child) == TYPE_DICTIONARY:
+		_walk(child, record_id, next_field, out)
+	elif typeof(child) == TYPE_ARRAY:
+		_walk_array(child as Array, record_id, next_field, out)
+	else:
+		out.append({"record": record_id, "field": next_field, "value": child})
 
 
 static func _walk_array(arr: Array, record_id: String, field: String, out: Array) -> void:
@@ -114,10 +120,7 @@ static func _walk_patch_items(spec: Variant, merge_by: String, record_id: String
 				continue
 			var next_field := ks if field.is_empty() else "%s.%s" % [field, ks]
 			var child: Variant = d[k]
-			if typeof(child) == TYPE_DICTIONARY and not ModMerge.is_op_dict(child):
-				_walk(child, rec, next_field, out)
-			else:
-				out.append({"record": rec, "field": next_field, "value": child})
+			_walk_child(child, rec, next_field, out)
 
 
 static func _item_key(item: Dictionary, merge_by: String) -> String:
