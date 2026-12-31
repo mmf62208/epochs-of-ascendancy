@@ -301,7 +301,9 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 		return
 	var schema := ModSchema.load_schema("load_order")
 	if not schema.is_empty():
-		var schema_err := ModSchema.validate(parsed, schema, "$", false, schema)
+		# Drop non-bool `enabled` so one bad entry does not disable every mod.
+		# The row loop below skips those entries with a clear error.
+		var schema_err := ModSchema.validate(_load_order_schema_doc(parsed as Dictionary), schema, "$", false, schema)
 		if not schema_err.is_empty():
 			_note("load_order.json schema: %s — no mods enabled" % schema_err)
 			return
@@ -334,6 +336,20 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 		if enabled_flag and not _skipped.has(mod_id):
 			enabled_set[mod_id] = true
 	# Folders not listed stay disabled.
+
+
+static func _load_order_schema_doc(parsed: Dictionary) -> Dictionary:
+	var clone: Dictionary = parsed.duplicate(true)
+	var rows: Variant = clone.get("mods", [])
+	if typeof(rows) != TYPE_ARRAY:
+		return clone
+	for row in rows as Array:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if rec.has("enabled") and typeof(rec.get("enabled")) != TYPE_BOOL:
+			rec.erase("enabled")
+	return clone
 
 
 static func _order_enabled(

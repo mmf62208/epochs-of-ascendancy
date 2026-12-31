@@ -5,6 +5,7 @@ extends SceneTree
 ## base data validates against shipped schemas.
 ## Fix R2: _append on object is a type-change skip; _patch keyless/non-object/
 ## ambiguous is a validation error; schema["items"] is not read when missing.
+## Fix R3: load_order `"enabled"` that is not a boolean skips that entry only.
 ##
 ##   XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
 ##     tools/run_godot.sh --headless --path . \
@@ -45,6 +46,7 @@ func _run() -> void:
 	_case_append_on_object()
 	_case_patch_validation_error()
 	_case_ambiguous_patch_error()
+	_case_enabled_not_bool()
 	_finish(t0)
 
 
@@ -462,6 +464,46 @@ func _case_ambiguous_patch_error() -> void:
 		return
 	# check_overlay treats those merge warnings as a skip error (dry-run vs base).
 	_pass("ambiguous _patch is a validation error")
+
+
+func _case_enabled_not_bool() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"str_enabled",
+		"String Enabled",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 13}},
+	)
+	_write_mod(
+		"bool_enabled",
+		"Bool Enabled",
+		"nations/nation_tags1.json",
+		{"tags": {"_patch": [{"tag": "GER", "name": "Patched GER"}]}},
+	)
+	_write_load_order([
+		{"id": "str_enabled", "enabled": "yes"},
+		{"id": "bool_enabled", "enabled": true},
+	])
+	_reset()
+	var rules := JsonDataLoader.load_dict(RULES_PATH, false)
+	var raw_rules: Variant = _raw_parse(RULES_PATH)
+	if JSON.stringify(rules) != JSON.stringify(raw_rules):
+		_fail("string enabled still overlaid production rules")
+		return
+	var reason := _skip_reason("str_enabled")
+	if not reason.contains("enabled") or not reason.contains("boolean"):
+		_fail("enabled type skip reason missing: '%s' notices=%s" % [reason, _notices_blob()])
+		return
+	var nations := JsonDataLoader.load_dict(NATIONS_PATH, false)
+	var raw_nations: Variant = _raw_parse(NATIONS_PATH)
+	if JSON.stringify(nations) == JSON.stringify(raw_nations):
+		_fail("boolean-enabled sibling did not apply after skipping string enabled")
+		return
+	if _notices_blob().findn("load_order.json schema") >= 0:
+		_fail("enabled type-check aborted whole load_order: %s" % _notices_blob())
+		return
+	_pass("load_order enabled string skipped; boolean sibling still loads")
 
 
 func _finish(t0: int) -> void:
