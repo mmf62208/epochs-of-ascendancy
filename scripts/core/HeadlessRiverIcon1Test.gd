@@ -50,6 +50,7 @@ func _run() -> void:
 	_test_river_width()
 	_test_site_glyph()
 	await _test_straits()
+	await _test_strait_hover_cache()
 	_test_no_diamond_path()
 	var ok := _failures == 0
 	print("HeadlessRiverIcon1Test: ", "PASS" if ok else "FAIL", " (failures=", _failures, ")")
@@ -191,6 +192,67 @@ func _test_straits() -> void:
 		var stt: String = str(layer.call("strait_symbol_state", pid, null))
 		_check(stt in ["unowned", "controlled", "contested", "blocked"], "(d) zone %d state is one of the 4 (%s)" % [pid, stt])
 	layer.free()
+
+
+class FakeStraitMap extends Node:
+	var contest: Dictionary = {"unowned": true}
+
+	func get_chokepoint_contest_state(_pid: int) -> Dictionary:
+		return contest
+
+	func get_province(_pid: int) -> Province:
+		return null
+
+
+func _test_strait_hover_cache() -> void:
+	var script: Script = load("res://scripts/map/InfrastructureOverlayLayer.gd")
+	if script == null or not script.can_instantiate():
+		_check(false, "(f) overlay loads for hover test")
+		return
+	var layer: Node = script.new()
+	if not layer.has_method("_update_strait_hover_at"):
+		_check(false, "(f) cached strait hover update exists")
+		layer.free()
+		return
+	var fake := FakeStraitMap.new()
+	layer.set("map_manager", fake)
+	var drawn: Dictionary = layer.get("_strait_symbols_drawn")
+	drawn[950025] = Vector2(100, 100)
+	drawn[950019] = Vector2(500, 500)
+	layer.call("_update_strait_hover_at", Vector2(100, 100))
+	_check(int(layer.get("_strait_hover_pid")) == 950025, "(f) pointer hovers the first strait")
+	var initial := int(layer.get("_strait_hover_redraw_count"))
+	for _i in range(30):
+		layer.call("_update_strait_hover_at", Vector2(100, 100))
+		await process_frame
+	_check(int(layer.get("_strait_hover_redraw_count")) == initial, "(f) hover redraw count stays flat over 30 frames with a static pointer")
+	var z := float(layer.call("_screen_scale"))
+	for _i in range(10):
+		layer.call("_update_strait_hover_at", Vector2(100, 100) + Vector2(2.0 / z, 0))
+		layer.call("_update_strait_hover_at", Vector2(100, 100))
+	_check(int(layer.get("_strait_hover_redraw_count")) == initial, "(f) movement within the same strait does not redraw")
+	fake.contest = {"controller": "FRA", "contested": true}
+	layer.call("_update_strait_hover_at", Vector2(100, 100))
+	_check(int(layer.get("_strait_hover_redraw_count")) == initial + 1, "(f) hovered strait state change redraws once")
+	layer.call("_update_strait_hover_at", Vector2(500, 500))
+	_check(int(layer.get("_strait_hover_pid")) == 950019 and int(layer.get("_strait_hover_redraw_count")) == initial + 2, "(f) moving to another strait redraws once")
+	layer.call("_update_strait_hover_at", Vector2(300, 300))
+	_check(int(layer.get("_strait_hover_pid")) == -1 and int(layer.get("_strait_hover_redraw_count")) == initial + 3, "(f) leaving a strait redraws once")
+
+	layer.call("_site_glyph_clear_of_labels", Vector2(10, 10), 24.0, 1.0)
+	var scans := int(layer.get("_site_label_scan_count"))
+	# Keep the cache fresh so the assertion does not depend on machine speed.
+	layer.set("_site_label_cache_msec", Time.get_ticks_msec() + 10000)
+	for _i in range(5):
+		layer.call("_site_glyph_clear_of_labels", Vector2(10, 10), 24.0, 1.0)
+		layer.call("_site_glyph_clear_of_labels", Vector2(80, 80), 24.0, 1.0)
+	_check(scans == 1 and int(layer.get("_site_label_scan_count")) == scans, "(f) label rectangles are scanned once and reused")
+	_check((layer.get("_site_glyph_clear_cache") as Dictionary).size() == 2, "(f) label avoidance results are cached per glyph")
+	layer.set("_site_label_cache_msec", Time.get_ticks_msec() - 10000)
+	layer.call("_site_glyph_clear_of_labels", Vector2(10, 10), 24.0, 1.0)
+	_check(int(layer.get("_site_label_scan_count")) == scans + 1, "(f) expired label cache is refreshed")
+	layer.free()
+	fake.free()
 
 
 func _test_no_diamond_path() -> void:

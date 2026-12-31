@@ -2963,6 +2963,7 @@ func _draw():
 
     var drawn_chokes: Dictionary = {}
     _strait_symbols_drawn.clear()
+    _strait_hover_hit_dirty = true
     for province_id in draw_provs:
         var province: Province = draw_provs[province_id]
         if province == null:
@@ -3633,6 +3634,11 @@ const STRAIT_DISPLAY_NAMES := {
 var _strait_symbols_drawn: Dictionary = {}
 var _strait_hover_pid: int = -1
 var _strait_mouse_local: Vector2 = Vector2(INF, INF)
+var _strait_mouse_scale: float = -1.0
+var _strait_hover_hit_dirty: bool = true
+var _strait_hover_state: String = ""
+var _strait_hover_tooltip: String = ""
+var _strait_hover_redraw_count: int = 0
 
 
 ## Full canvas-to-screen scale (camera zoom × container/viewport scale).
@@ -3776,7 +3782,7 @@ func _draw_strait_symbol(province_id: int, center: Vector2, state: String) -> vo
             draw_string(font, lp + k_off, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, int(STRAIT_LABEL_SCREEN_PX), Color(0.02, 0.03, 0.05, 1.0))
         draw_string(font, lp, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, int(STRAIT_LABEL_SCREEN_PX), Color(0.97, 0.97, 0.94, 1.0))
     if province_id > 0 and province_id == _strait_hover_pid:
-        var txt := strait_symbol_hover_text(province_id)
+        var txt := _strait_hover_tooltip
         var rows := txt.split("\n")
         var w := 0.0
         for row in rows:
@@ -3791,22 +3797,36 @@ func _draw_strait_symbol(province_id: int, center: Vector2, state: String) -> vo
 
 
 func _update_strait_hover() -> void:
-    var m := get_local_mouse_position()
-    if m.distance_squared_to(_strait_mouse_local) < 0.25:
-        return
-    _strait_mouse_local = m
+    _update_strait_hover_at(get_local_mouse_position())
+
+
+func _update_strait_hover_at(m: Vector2) -> void:
     var z := _screen_scale()
-    var best := -1
-    var best_d := STRAIT_HOVER_RADIUS_PX / z
-    for pid_v in _strait_symbols_drawn.keys():
-        var d := m.distance_to(_strait_symbols_drawn[pid_v] as Vector2)
-        if d <= best_d:
-            best_d = d
-            best = int(pid_v)
-    if best != _strait_hover_pid:
+    var best := _strait_hover_pid
+    if _strait_hover_hit_dirty or m != _strait_mouse_local or z != _strait_mouse_scale:
+        _strait_hover_hit_dirty = false
+        _strait_mouse_local = m
+        _strait_mouse_scale = z
+        best = -1
+        var best_d := STRAIT_HOVER_RADIUS_PX / z
+        for pid_v in _strait_symbols_drawn.keys():
+            var d := m.distance_to(_strait_symbols_drawn[pid_v] as Vector2)
+            if d <= best_d:
+                best_d = d
+                best = int(pid_v)
+    var state := ""
+    var tooltip := ""
+    if best >= 0:
+        var p: Province = null
+        if map_manager and map_manager.has_method("get_province"):
+            p = map_manager.get_province(best)
+        state = strait_symbol_state(best, p)
+        tooltip = strait_symbol_hover_text(best)
+    if best != _strait_hover_pid or state != _strait_hover_state or tooltip != _strait_hover_tooltip:
         _strait_hover_pid = best
-        queue_redraw()
-    elif best >= 0:
+        _strait_hover_state = state
+        _strait_hover_tooltip = tooltip
+        _strait_hover_redraw_count += 1
         queue_redraw()
 
 
@@ -3873,8 +3893,42 @@ func _label_rect_local(l: Label, inv: Transform2D) -> Rect2:
 
 ## Keep the site glyph clear of labels: if its screen box overlaps a visible label,
 ## move it to the nearest free side (right, left, below, above).
+const SITE_LABEL_CACHE_MSEC := 250
+var _site_label_cache_valid := false
+var _site_label_cache_msec := 0
+var _site_label_cache_key: Array = []
+var _site_label_cache: Array = []
+var _site_glyph_clear_cache: Dictionary = {}
+var _site_label_scan_count := 0
+
+
+func _ensure_site_label_cache(z: float) -> void:
+    var now := Time.get_ticks_msec()
+    var vp := get_viewport()
+    var ct := vp.get_canvas_transform() if vp != null else Transform2D.IDENTITY
+    var key := [z, get_global_transform(), ct]
+    if _site_label_cache_valid and now - _site_label_cache_msec < SITE_LABEL_CACHE_MSEC and key == _site_label_cache_key:
+        return
+    _site_label_cache = _visible_label_rects_local()
+    _site_label_scan_count += 1
+    _site_glyph_clear_cache.clear()
+    _site_label_cache_key = key
+    _site_label_cache_msec = now
+    _site_label_cache_valid = true
+
+
 func _site_glyph_clear_of_labels(pos: Vector2, glyph_px: float, z: float) -> Vector2:
-    var rects := _visible_label_rects_local()
+    _ensure_site_label_cache(z)
+    var key := Vector4(pos.x, pos.y, glyph_px, z)
+    if _site_glyph_clear_cache.has(key):
+        return _site_glyph_clear_cache[key]
+    var result := _compute_site_glyph_clear_of_labels(pos, glyph_px, z)
+    _site_glyph_clear_cache[key] = result
+    return result
+
+
+func _compute_site_glyph_clear_of_labels(pos: Vector2, glyph_px: float, z: float) -> Vector2:
+    var rects := _site_label_cache
     if rects.is_empty():
         return pos
     var half := (glyph_px * 0.5 + 2.0) / z
