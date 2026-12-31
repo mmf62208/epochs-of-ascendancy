@@ -97,6 +97,7 @@ func _on_game_year_advanced(year: int) -> void:
 
 
 func _on_game_month_advanced(_year: int, _month: int) -> void:
+	_release_expired_compromised_agents()
 	# Re-apply after NMM monthly decay so 1-month presence effects do not vanish
 	# while agents remain on the roster.
 	call_deferred("apply_agent_national_impacts")
@@ -169,8 +170,13 @@ func recruit_agent(country_tag: String, ignore_cap: bool = false) -> Agent:
 	var used_names := PackedStringArray()
 	for existing in get_agents_for_country(tag):
 		used_names.append(existing.name)
+	var used_portraits := PackedStringArray()
+	for country_agents in agents.values():
+		for existing_agent in country_agents as Array[Agent]:
+			if existing_agent != null and not str(existing_agent.portrait_path).is_empty():
+				used_portraits.append(existing_agent.portrait_path)
 
-	var new_agent := AgentGenerator.generate_agent(tag, _current_year, used_names)
+	var new_agent := AgentGenerator.generate_agent(tag, _current_year, used_names, used_portraits)
 	new_agent.agent_id = alloc_agent_id(tag)
 
 	if not agents.has(tag):
@@ -593,7 +599,7 @@ func _apply_mission_outcome(agent: Agent, mission: Dictionary, outcome: String, 
 	# Intelligence missions populate intel cache
 	var intel_type := str(result.get("intel_type", ""))
 	if intel_type != "":
-		_record_intelligence(country, intel_type, outcome)
+		_record_intelligence(country, intel_type, outcome, agent.assigned_target_tag)
 
 	print("Mission '%s' for %s resolved as %s (detected: %s)" % [mission_name, agent.name, outcome, detected])
 
@@ -1560,6 +1566,8 @@ func _agent_to_summary(agent: Agent) -> Dictionary:
 		"missions_completed": agent.total_missions_completed,
 		"successful_missions": agent.successful_missions,
 		"compromised_until_year": agent.compromised_until_year,
+		"compromised_until_month": agent.compromised_until_month,
+		"compromised_months_left": _recovery_months_remaining(agent),
 		"portrait_path": agent.portrait_path,
 		"gender": agent.gender,
 		"mission_history": history_slice,
@@ -1634,7 +1642,7 @@ func _handle_post_mission_risk(agent: Agent, detected: bool, outcome: String) ->
 	if outcome == "success":
 		# Even on success, high detection can compromise the agent
 		if roll < 0.35:
-			_set_agent_compromised(agent, 2)  # compromised for ~2 years
+			_set_agent_compromised_months(agent, 3 + (randi() % 4))  # 3–6 months
 			print("  -> %s was compromised after a successful but detected mission." % agent.name)
 		return
 
@@ -1644,7 +1652,7 @@ func _handle_post_mission_risk(agent: Agent, detected: bool, outcome: String) ->
 		var defend := agent.get_mission_record_bonus() + agent.get_trait_bonus("stay_hidden") + agent.get_trait_bonus("counter_intelligence") * 0.5
 		if randf() < defend * 0.5:
 			print("  -> %s defended/stayed active despite detection (record + traits saved them)." % agent.name)
-			_set_agent_compromised(agent, 1)
+			_set_agent_compromised_months(agent, 3 + (randi() % 4))  # 3–6 months
 		else:
 			agent.status = "killed"
 			print("  -> %s was killed during the mission." % agent.name)
@@ -1654,13 +1662,35 @@ func _handle_post_mission_risk(agent: Agent, detected: bool, outcome: String) ->
 		print("  -> %s was captured." % agent.name)
 		agent_captured.emit(agent.agent_id, country)
 	else:
-		_set_agent_compromised(agent, 3)
+		_set_agent_compromised_months(agent, 12)  # severe failure, max 12 months
 		print("  -> %s returned compromised." % agent.name)
 
 
+func _calendar_month_index() -> int:
+	var y := _current_year
+	var m := 1
+	if typeof(TimeManager) != TYPE_NIL:
+		if TimeManager.has_method("get_current_year"):
+			y = int(TimeManager.get_current_year())
+		if TimeManager.has_method("get_current_month"):
+			m = clampi(int(TimeManager.get_current_month()), 1, 12)
+	return y * 12 + m
+
+
 func _set_agent_compromised(agent: Agent, years: int) -> void:
+	var months := 3 + (randi() % 4)
+	if years >= 3:
+		months = 12
+	elif years >= 2:
+		months = 6
+	_set_agent_compromised_months(agent, months)
+
+
+func _set_agent_compromised_months(agent: Agent, months: int) -> void:
+	var span := clampi(months, 3, 12)
 	agent.status = "compromised"
-	agent.compromised_until_year = _current_year + years
+	agent.compromised_until_month = _calendar_month_index() + span
+	agent.compromised_until_year = int(agent.compromised_until_month / 12)
 	agent.assigned_target_tag = ""
 	agent.current_mission_id = ""
 	agent.mission_progress = 0.0
@@ -1668,14 +1698,19 @@ func _set_agent_compromised(agent: Agent, years: int) -> void:
 
 
 func _release_expired_compromised_agents() -> void:
+	var now_month := _calendar_month_index()
 	for country_agents in agents.values():
 		for agent in country_agents as Array[Agent]:
 			if agent.status != "compromised":
 				continue
-			if _current_year < agent.compromised_until_year:
+			if agent.compromised_until_month > 0:
+				if now_month < agent.compromised_until_month:
+					continue
+			elif _current_year < agent.compromised_until_year:
 				continue
 			agent.status = "available"
 			agent.compromised_until_year = 0
+			agent.compromised_until_month = 0
 			invalidate_agent_cache(agent.country_tag)
 			print("AgentManager: %s recovered from compromise." % agent.name)
 
@@ -1754,9 +1789,9 @@ func apply_agent_national_impacts() -> void:
 				"effect_id": "%s_agent_industrial_support" % tag,
 				"source": "agent_industrial_support",
 				"source_detail": "Active agents' industrial traits/skills",
-				"modifiers": {"output_multiplier": prod_bonus * daily_scale},
-				"duration_months": 2,
-				"remaining_months": 2
+				"modifiers": {"output_multiplier": maxf(prod_bonus, 0.10)},
+				"duration_months": 9,
+				"remaining_months": 9
 			})
 		if res_bonus > 0.001:
 			NationalModifierManager.apply_national_effect(tag, {
@@ -1948,19 +1983,23 @@ func _status_badge_for(agent: Agent) -> String:
 
 
 func _recovery_years_remaining(agent: Agent) -> int:
+	return int(ceil(float(_recovery_months_remaining(agent)) / 12.0))
+
+
+func _recovery_months_remaining(agent: Agent) -> int:
 	if agent.status != "compromised":
 		return 0
-	return maxi(0, agent.compromised_until_year - _current_year)
+	if agent.compromised_until_month > 0:
+		return maxi(0, agent.compromised_until_month - _calendar_month_index())
+	return maxi(0, (agent.compromised_until_year - _current_year) * 12)
 
 
 func _format_agent_status_detail(agent: Agent) -> String:
 	match agent.status:
 		"compromised":
-			var years_left := _recovery_years_remaining(agent)
-			if agent.compromised_until_year > _current_year:
-				if years_left <= 1:
-					return "Lying low — recovery expected %d" % agent.compromised_until_year
-				return "Compromised — %d yrs until %d" % [years_left, agent.compromised_until_year]
+			var months_left := _recovery_months_remaining(agent)
+			if months_left > 0:
+				return "Compromised — %d mo until recovery" % months_left
 			return "Compromised (clearing cover)"
 		"on_mission":
 			if not agent.assigned_target_tag.is_empty():
@@ -1976,24 +2015,70 @@ func _format_agent_status_detail(agent: Agent) -> String:
 
 
 func get_intel_reports(country_tag: String) -> Array[Dictionary]:
-	var intel := get_intel_for_country(country_tag)
-	if intel.is_empty():
-		return []
-
+	var observer := country_tag.strip_edges().to_upper()
 	var rows: Array[Dictionary] = []
-	for intel_type in intel.keys():
-		var value := int(intel.get(intel_type, 0))
-		rows.append({
-			"intel_type": str(intel_type),
-			"label": str(intel_type).capitalize(),
-			"value": value,
-			"tier": _intel_tier_label(value),
-		})
+	var by_target: Dictionary = intel_by_target.get(observer, {}) as Dictionary
+	if by_target.is_empty():
+		var intel := get_intel_for_country(observer)
+		if intel.is_empty():
+			return []
+		for intel_type in intel.keys():
+			var value := int(intel.get(intel_type, 0))
+			rows.append(_intel_report_row(observer, "", str(intel_type), value))
+	else:
+		for target_v in by_target.keys():
+			var target := str(target_v).strip_edges().to_upper()
+			var types: Dictionary = by_target[target_v] as Dictionary
+			for intel_type in types.keys():
+				rows.append(_intel_report_row(observer, target, str(intel_type), int(types.get(intel_type, 0))))
 	rows.sort_custom(
 		func(a: Dictionary, b: Dictionary) -> bool:
 			return int(b.get("value", 0)) < int(a.get("value", 0))
 	)
 	return rows
+
+
+func _intel_report_row(observer: String, target: String, intel_type: String, value: int) -> Dictionary:
+	var nation := target if not target.is_empty() else observer
+	var estimates := _intel_estimates_for(nation, value)
+	return {
+		"intel_type": intel_type,
+		"label": str(intel_type).capitalize(),
+		"target_tag": nation,
+		"target_name": UiLabels.nation(nation) if typeof(UiLabels) != TYPE_NIL else nation,
+		"value": value,
+		"tier": _intel_tier_label(value),
+		"factory_count": int(estimates.get("factory_count", 0)),
+		"resource_output": float(estimates.get("resource_output", 0.0)),
+		"estimate_text": str(estimates.get("text", "")),
+	}
+
+
+func _intel_estimates_for(target_tag: String, strength: int) -> Dictionary:
+	var factories := 0
+	var resource_out := 0.0
+	if typeof(FactoryManager) != TYPE_NIL and "factories" in FactoryManager:
+		for raw in FactoryManager.factories.values():
+			if raw == null:
+				continue
+			var owner := ""
+			if raw is Object and "country_tag" in raw:
+				owner = str(raw.country_tag)
+			elif raw is Dictionary:
+				owner = str((raw as Dictionary).get("country_tag", (raw as Dictionary).get("owner_tag", "")))
+			if owner.strip_edges().to_upper() != target_tag:
+				continue
+			factories += 1
+			if raw is Object and "daily_output" in raw:
+				resource_out += float(raw.daily_output)
+	var fog := clampf(float(strength) / 20.0, 0.25, 1.0)
+	var est_fac := int(round(float(factories) * fog)) if factories > 0 else maxi(1, int(round(4.0 * fog)))
+	var est_res := resource_out * fog if resource_out > 0.01 else 12.0 * fog
+	return {
+		"factory_count": est_fac,
+		"resource_output": est_res,
+		"text": "~%d factories · ~%.0f resource output" % [est_fac, est_res],
+	}
 
 
 func _intel_tier_label(value: int) -> String:
@@ -2202,29 +2287,43 @@ func _apply_stability_damage(target_country: String, magnitude: float) -> void:
 		print("  [EFFECT] %s internal stability damaged by %.1f (Influence) — NationalModifierManager not available" % [target_country, magnitude])
 
 
-func _apply_production_boost(agent: Agent, mission: Dictionary, outcome: String, base_magnitude: float) -> void:
-	if typeof(NationalModifierManager) == TYPE_NIL:
-		print("    -> (No NationalModifierManager) Production boost would have applied")
-		return
-
+func production_boost_terms(outcome: String, base_magnitude: float, agent: Agent = null) -> Dictionary:
+	## Locked floors: partial >= 10% for 6 months; full success >= ~15% for 9 months.
+	## maxf/maxi keep any higher skill/trait result.
 	var magnitude: float = base_magnitude
 	if outcome == "success":
 		magnitude *= 1.0
 	elif outcome == "partial":
 		magnitude *= 0.6
 	else:
-		return
-
-	# Skill scaling: influence or tech for production focus
-	var skill: int = max(agent.get_skill("influence"), agent.get_skill("technology"))
-	var skill_factor: float = 0.8 + (float(skill) * 0.03)
-	magnitude *= skill_factor
-
-	# Trait bonus for production/resource agents
-	magnitude += (agent.get_trait_bonus("production") * 0.5 if agent.has_method("get_trait_bonus") else 0.0)
-
+		return {"bonus": 0.0, "duration_months": 0}
+	if agent != null:
+		var skill: int = maxi(agent.get_skill("influence"), agent.get_skill("technology"))
+		var skill_factor: float = 0.8 + (float(skill) * 0.03)
+		magnitude *= skill_factor
+		if agent.has_method("get_trait_bonus"):
+			magnitude += agent.get_trait_bonus("production") * 0.5
 	var bonus: float = clampf(magnitude, 0.05, 0.30)
 	var duration: int = 6 if outcome == "success" else 4
+	if outcome == "success":
+		bonus = maxf(bonus, 0.15)
+		duration = maxi(duration, 9)
+	else:
+		bonus = maxf(bonus, 0.10)
+		duration = maxi(duration, 6)
+	return {"bonus": bonus, "duration_months": duration}
+
+
+func _apply_production_boost(agent: Agent, mission: Dictionary, outcome: String, base_magnitude: float) -> void:
+	if typeof(NationalModifierManager) == TYPE_NIL:
+		print("    -> (No NationalModifierManager) Production boost would have applied")
+		return
+
+	var terms: Dictionary = production_boost_terms(outcome, base_magnitude, agent)
+	var bonus: float = float(terms.get("bonus", 0.0))
+	var duration: int = int(terms.get("duration_months", 0))
+	if bonus <= 0.0 or duration <= 0:
+		return
 
 	var effect := {
 		"source": "agent_production_boost",
@@ -2368,14 +2467,29 @@ func _apply_secret_space_funding(agent: Agent, mission: Dictionary, outcome: Str
 
 # Simple intelligence cache for future systems (Supply, Combat, Diplomacy)
 var intel_cache: Dictionary = {}  # country_tag -> { "economic": value, "military": value, ... }
+var intel_by_target: Dictionary = {}  # observer_tag -> target_tag -> { type: value }
 
-func _record_intelligence(country: String, intel_type: String, outcome: String) -> void:
+func _record_intelligence(
+	country: String,
+	intel_type: String,
+	outcome: String,
+	target_tag: String = "",
+) -> void:
 	if not intel_cache.has(country):
 		intel_cache[country] = {}
 
 	var cache: Dictionary = intel_cache[country]
 	var value := 10 if outcome == "success" else 4
 	cache[intel_type] = int(cache.get(intel_type, 0)) + value
+	var target := target_tag.strip_edges().to_upper()
+	if not target.is_empty() and target != country.strip_edges().to_upper():
+		if not intel_by_target.has(country):
+			intel_by_target[country] = {}
+		var by_t: Dictionary = intel_by_target[country]
+		if not by_t.has(target):
+			by_t[target] = {}
+		var tcache: Dictionary = by_t[target]
+		tcache[intel_type] = int(tcache.get(intel_type, 0)) + value
 
 	print("  [INTEL] %s gained %d %s intelligence (total: %d)" % [
 		country, value, intel_type, int(cache.get(intel_type, 0))

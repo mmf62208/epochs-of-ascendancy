@@ -10,8 +10,8 @@ offset_top = 52.0
 offset_right = 1240.0
 offset_bottom = 712.0
 clip_contents = true
-grow_horizontal = 1
-grow_vertical = 1
+grow_horizontal = 2
+grow_vertical = 2
 mouse_filter = 0
 script = ExtResource("1_screen")
 country_tag = "GER"
@@ -62,8 +62,8 @@ anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 offset_top = 40.0
-grow_horizontal = 1
-grow_vertical = 1
+grow_horizontal = 2
+grow_vertical = 2
 theme_override_constants/margin_left = 16
 theme_override_constants/margin_top = 10
 theme_override_constants/margin_right = 16
@@ -143,20 +143,20 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 4
 
-[node name="FormationsWithoutLeader" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn"]
+[node name="FormationsWithoutLeader" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn"]
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 0
 theme_override_constants/separation = 6
 
-[node name="FormationsTitle" type="Label" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader"]
+[node name="FormationsTitle" type="Label" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader"]
 layout_mode = 2
 text = "Formations Without Leader"
 
-[node name="FormationsList" type="ScrollContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader"]
+[node name="FormationsList" type="ScrollContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader"]
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 0
 
-[node name="FormationsContent" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/FormationsWithoutLeader/FormationsList"]
+[node name="FormationsContent" type="VBoxContainer" parent="MarginContainer/VBoxContainer/MainArea/ListsColumn/AvailableLeadersColumn/FormationsWithoutLeader/FormationsList"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 4
@@ -165,7 +165,7 @@ theme_override_constants/separation = 4
 layout_mode = 2
 size_flags_vertical = 3
 size_flags_horizontal = 3
-custom_minimum_size = Vector2(240, 0)
+custom_minimum_size = Vector2(280, 200)
 
 [node name="DetailMargin" type="MarginContainer" parent="MarginContainer/VBoxContainer/MainArea/DetailPanel"]
 layout_mode = 2

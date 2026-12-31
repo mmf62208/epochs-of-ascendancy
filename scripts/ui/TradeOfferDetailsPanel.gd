@@ -17,6 +17,13 @@ extends Window
 var _current_offer_id: String = ""
 var _player_country: String = "USA"
 
+
+func _visibility_is_black(vis: Variant) -> bool:
+	if typeof(vis) == TYPE_INT:
+		return int(vis) == int(TradeManager.TradeVisibility.BLACK)
+	var s := str(vis).strip_edges().to_upper()
+	return s == "BLACK" or s == "1"
+
 @onready var margin: MarginContainer = $Margin
 @onready var title_label: Label = $Margin/MainVBox/TitleLabel
 @onready var parties_label: Label = $Margin/MainVBox/PartiesLabel
@@ -82,7 +89,7 @@ func show_details(offer_id: String, for_country: String = "") -> void:
 	_populate_from_data(data)
 
 	# Visual distinction for Black Market in the details window
-	if data.get("visibility") == "BLACK":
+	if _visibility_is_black(data.get("visibility")):
 		if typeof(RetrowaveTheme) != TYPE_NIL:
 			var style := StyleBoxFlat.new()
 			style.bg_color = Color(0.18, 0.06, 0.09, 0.95)
@@ -110,7 +117,7 @@ func _populate_from_data(data: Dictionary) -> void:
 	]
 
 	# Risk (Black Market)
-	if data.get("visibility") == "BLACK":
+	if _visibility_is_black(data.get("visibility")):
 		var risk_cat: String = str(data.get("risk_category", "medium"))
 		risk_label.text = "Risk Level: %s (%.0f%%)" % [risk_cat.capitalize(), data.get("risk_level", 0) * 100]
 		if risk_cat == "extreme":

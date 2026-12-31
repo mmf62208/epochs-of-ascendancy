@@ -1,0 +1,446 @@
+[
+  {
+    "file": "agent_m_01.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_02.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_03.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_04.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_05.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_06.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_07.png",
+    "gender": "male",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_08.png",
+    "gender": "male",
+    "region": "africa",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_09.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_10.png",
+    "gender": "male",
+    "region": "latin_america",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_11.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_12.png",
+    "gender": "male",
+    "region": "mena",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_13.png",
+    "gender": "male",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_14.png",
+    "gender": "male",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_15.png",
+    "gender": "male",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_16.png",
+    "gender": "male",
+    "region": "south_se_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_17.png",
+    "gender": "male",
+    "region": "south_se_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_18.png",
+    "gender": "male",
+    "region": "south_se_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_19.png",
+    "gender": "male",
+    "region": "mena",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_20.png",
+    "gender": "male",
+    "region": "mena",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_21.png",
+    "gender": "male",
+    "region": "africa",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_22.png",
+    "gender": "male",
+    "region": "africa",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_23.png",
+    "gender": "male",
+    "region": "latin_america",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_24.png",
+    "gender": "male",
+    "region": "latin_america",
+    "style": "classic"
+  },
+  {
+    "file": "agent_m_25.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_m_26.png",
+    "gender": "male",
+    "region": "south_se_asia",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_m_27.png",
+    "gender": "male",
+    "region": "east_asia",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_m_28.png",
+    "gender": "male",
+    "region": "mena",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_m_29.png",
+    "gender": "male",
+    "region": "latin_america",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_m_30.png",
+    "gender": "male",
+    "region": "africa",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_m_31.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Richard Sorge"
+  },
+  {
+    "file": "agent_m_32.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Juan Pujol García (Garbo)"
+  },
+  {
+    "file": "agent_m_33.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Duško Popov"
+  },
+  {
+    "file": "agent_m_34.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Sidney Reilly"
+  },
+  {
+    "file": "agent_m_35.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "William Stephenson (Intrepid)"
+  },
+  {
+    "file": "agent_m_36.png",
+    "gender": "male",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Morris 'Moe' Berg"
+  },
+  {
+    "file": "agent_f_01.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_02.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_03.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_04.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_05.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_06.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_07.png",
+    "gender": "female",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_08.png",
+    "gender": "female",
+    "region": "africa",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_09.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_10.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_11.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_12.png",
+    "gender": "female",
+    "region": "south_se_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_13.png",
+    "gender": "female",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_14.png",
+    "gender": "female",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_15.png",
+    "gender": "female",
+    "region": "east_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_16.png",
+    "gender": "female",
+    "region": "south_se_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_17.png",
+    "gender": "female",
+    "region": "south_se_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_18.png",
+    "gender": "female",
+    "region": "south_se_asia",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_19.png",
+    "gender": "female",
+    "region": "mena",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_20.png",
+    "gender": "female",
+    "region": "mena",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_21.png",
+    "gender": "female",
+    "region": "africa",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_22.png",
+    "gender": "female",
+    "region": "africa",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_23.png",
+    "gender": "female",
+    "region": "latin_america",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_24.png",
+    "gender": "female",
+    "region": "latin_america",
+    "style": "classic"
+  },
+  {
+    "file": "agent_f_25.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_f_26.png",
+    "gender": "female",
+    "region": "east_asia",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_f_27.png",
+    "gender": "female",
+    "region": "south_se_asia",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_f_28.png",
+    "gender": "female",
+    "region": "mena",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_f_29.png",
+    "gender": "female",
+    "region": "africa",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_f_30.png",
+    "gender": "female",
+    "region": "latin_america",
+    "style": "everyday"
+  },
+  {
+    "file": "agent_f_31.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Virginia Hall"
+  },
+  {
+    "file": "agent_f_32.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Nancy Wake (The White Mouse)"
+  },
+  {
+    "file": "agent_f_33.png",
+    "gender": "female",
+    "region": "south_se_asia",
+    "style": "legend",
+    "archetype": "Noor Inayat Khan"
+  },
+  {
+    "file": "agent_f_34.png",
+    "gender": "female",
+    "region": "africa",
+    "style": "legend",
+    "archetype": "Josephine Baker"
+  },
+  {
+    "file": "agent_f_35.png",
+    "gender": "female",
+    "region": "europe",
+    "style": "legend",
+    "archetype": "Krystyna Skarbek (Christine Granville)"
+  },
+  {
+    "file": "agent_f_36.png",
+    "gender": "female",
+    "region": "east_asia",
+    "style": "legend",
+    "archetype": "Yoshiko Kawashima"
+  }
+]

@@ -1710,7 +1710,15 @@ func _prerequisite_lines_for(tag: String, node: Dictionary) -> PackedStringArray
 func _format_unlock_line(unlock: Dictionary) -> String:
 	match str(unlock.get("type", "")):
 		"modifier":
-			return "+%s %s" % [unlock.get("value", 0), unlock.get("stat", "")]
+			return "%s %s" % [
+				_format_percent_buff(float(unlock.get("value", 0.0))),
+				_humanize_stat_id(str(unlock.get("stat", ""))),
+			]
+		"resource":
+			return "%s %s" % [
+				_format_percent_buff(float(unlock.get("value", 0.0))),
+				_humanize_stat_id(str(unlock.get("resource", unlock.get("stat", "resource")))),
+			]
 		"doctrine_key":
 			return "Unlock doctrine study: %s" % unlock.get("key", "")
 		"division_capability":
@@ -1720,19 +1728,54 @@ func _format_unlock_line(unlock: Dictionary) -> String:
 		"unit_design":
 			var ids: PackedStringArray = []
 			for tid in _template_ids_from_unlock(unlock):
-				ids.append(tid)
+				ids.append(_humanize_stat_id(tid))
 			return "Unit design: %s" % ", ".join(ids)
 		"factory_type":
-			return "Factory type: %s" % unlock.get("factory_type", "")
+			return "Factory type: %s" % _humanize_stat_id(str(unlock.get("factory_type", "")))
 		"production_category":
 			return "Production: %s (%s)" % [
-				unlock.get("category", ""),
+				_humanize_stat_id(str(unlock.get("category", ""))),
 				unlock.get("min_factory_type", "any"),
 			]
 		"rule_flag":
-			return "Rule: %s" % unlock.get("flag", "")
+			return "Enables %s" % _humanize_stat_id(str(unlock.get("flag", "")))
 		_:
 			return str(unlock.get("type", "unlock"))
+
+
+func _format_percent_buff(value: float) -> String:
+	var pct := int(round(value * 100.0)) if absf(value) <= 2.0 else int(round(value))
+	if pct > 0:
+		return "+%d%%" % pct
+	if pct < 0:
+		return "%d%%" % pct
+	return "0%"
+
+
+func _humanize_stat_id(raw: String) -> String:
+	var s := raw.strip_edges()
+	if s.is_empty():
+		return ""
+	var acronyms := {
+		"usa": "USA", "uk": "UK", "eng": "ENG", "ger": "GER", "ita": "ITA",
+		"jap": "JAP", "sov": "SOV", "fra": "FRA",
+	}
+	var tokens := s.replace("-", "_").split("_", false)
+	var trailing_year := ""
+	if tokens.size() >= 2 and tokens[tokens.size() - 1].is_valid_int() and tokens[tokens.size() - 1].length() == 4:
+		trailing_year = tokens[tokens.size() - 1]
+		tokens = tokens.slice(0, tokens.size() - 1)
+	var words: PackedStringArray = []
+	for tok in tokens:
+		var low := str(tok).to_lower()
+		if acronyms.has(low):
+			words.append(str(acronyms[low]))
+		else:
+			words.append(low.capitalize())
+	var joined := " ".join(words)
+	if not trailing_year.is_empty():
+		return "%s (%s)" % [joined, trailing_year]
+	return joined
 
 
 func _node_matches_domain_filter(node: Dictionary, domain_filter: String) -> bool:

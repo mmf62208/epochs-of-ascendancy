@@ -778,7 +778,7 @@ func _test_r1_row_assign_and_clip() -> void:
 	_leaders.set("user_placed", true)
 	_leaders.global_position = Vector2(40, 52)
 	if _leaders.has_method("_apply_live_size"):
-		_leaders.call("_apply_live_size", Vector2(1080, 660))
+		_leaders.call("_apply_live_size", Vector2(1224, 680))
 	if _leaders.has_method("_layout_leader_columns"):
 		_leaders.call("_layout_leader_columns")
 	await _flush()
@@ -876,12 +876,12 @@ func _test_r1_row_assign_and_clip() -> void:
 		_fail("Generate Cadet missing after preview")
 	elif cadet.clip_text:
 		_fail("Generate Cadet clip_text is true")
-	elif "Prestige" not in cadet.text:
+	elif "Ascendancy" not in cadet.text:
 		_fail("Generate Cadet label truncated ('%s')" % cadet.text)
 	elif not _rect_inside_outer(cadet.get_global_rect(), panel_rect):
-		_fail("Generate Cadet (-3 Prestige) clipped outside panel")
+		_fail("Generate Cadet (-3 Ascendancy) clipped outside panel")
 	else:
-		_pass("Generate Cadet (-3 Prestige) stays inside panel at 1280×800")
+		_pass("Generate Cadet (-3 Ascendancy) stays inside panel at 1280×800")
 	var detail := _leaders.find_child("DetailLabel", true, false) as Label
 	if detail == null:
 		_fail("detail pane missing after row assign")

@@ -602,12 +602,12 @@ func _test_1280_layout_guards() -> void:
 	var drag_gd := _read("res://scripts/ui/DraggablePanel.gd")
 	if "_ensure_resize_grip" not in drag_gd or "_apply_live_size" not in drag_gd:
 		_fail("DraggablePanel missing live resize grip")
-	elif "PANEL_DESIGN_SIZE := Vector2(1200, 660)" not in lead_gd:
-		_fail("LeaderAssignmentScreen is not 1200x660")
+	elif "PANEL_DESIGN_SIZE := Vector2(1224, 680)" not in lead_gd:
+		_fail("LeaderAssignmentScreen is not 1224x680")
 	elif "_pin_inner_full_rect" not in lead_gd:
 		_fail("LeaderAssignmentScreen missing inner FULL_RECT pin")
 	else:
-		_pass("Leaders panel 1200x660 with inner FULL_RECT and live resize")
+		_pass("Leaders panel 1224x680 with inner FULL_RECT and live resize")
 
 
 func _test_1280_live_layout() -> void:

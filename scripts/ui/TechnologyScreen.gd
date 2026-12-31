@@ -470,8 +470,6 @@ func _apply_map_integration_hint() -> void:
 	var footer := "Map: tooltips show research, factory gates, and [RAD] Support/Radio on your provinces"
 	if MapTechnologyContext.has_support_radio_bonuses(country_tag):
 		footer += " (bonuses active)"
-	if not current_data.map_legend_bbcode.is_empty():
-		footer += " · " + _strip_bbcode_tags(current_data.map_legend_bbcode)
 	footer_label.text = footer
 	footer_label.tooltip_text = current_data.map_integration_note
 
@@ -618,6 +616,9 @@ func refresh_screen() -> void:
 				_filter_available_entries()
 	elif not current_data.research_entries.is_empty():
 		_selected_tech_id = str(current_data.research_entries[0].get("tech_id", ""))
+		current_data.selected_tech_id = _selected_tech_id
+		if typeof(TechnologyManager) != TYPE_NIL:
+			current_data.inspector = TechnologyManager.get_tech_inspector(country_tag, _selected_tech_id)
 
 	var domain_counts := _count_entries_by_domain_from_entries(current_data.research_entries)
 	_domain_counts_cache = domain_counts
@@ -1136,12 +1137,18 @@ static func _format_tech_label(raw: String) -> String:
 		for seg in segs:
 			out_segs.append(_format_tech_label(str(seg)))
 		return " · ".join(out_segs)
+	# Format comma-separated ids ("usa_fighter_1918, ger_fighter_1918")
+	if s.contains(","):
+		var parts: PackedStringArray = []
+		for chunk in s.split(",", false):
+			parts.append(_format_tech_label(str(chunk).strip_edges()))
+		return ", ".join(parts)
 	# Format colon-prefixed lines like "Unlocks design: usa_fighter_1918"
 	var colon_idx := s.find(":")
 	if colon_idx > 0 and colon_idx < s.length() - 1:
 		var lhs := s.substr(0, colon_idx).strip_edges()
 		var rhs := s.substr(colon_idx + 1).strip_edges()
-		if rhs.contains("_") and not rhs.contains(" "):
+		if rhs.contains("_"):
 			return "%s: %s" % [lhs, _format_tech_label(rhs)]
 	if not s.contains("_"):
 		return s

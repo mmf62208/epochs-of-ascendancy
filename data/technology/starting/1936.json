@@ -1,12 +1,25 @@
 {
   "scenario": "1936",
-  "description": "1936 starting pack restricted to technology tree node ids (TechnologyManager.technology_nodes) with resolvable prerequisite chains.",
+  "description": "1936 historical Pre-War / WWI / early-Interwar baseline. Defaults grant Done>0 on 1885–1918 industry, aviation, radio, and naval foundations so majors are not researching Electric Power Generation or locking 1914 Biplanes.",
   "defaults": {
     "completed": [
       "land_doctrine_i",
       "steam_propulsion_1880",
       "steam_turbine_naval_1906",
-      "synthetic_fuel_1917"
+      "synthetic_fuel_1917",
+      "electric_power_generation_1890",
+      "chemical_industry_1909",
+      "early_gas_engines_1905",
+      "smokeless_powder_1884",
+      "basic_machine_tools",
+      "assembly_line_production_1913",
+      "early_radio_telegraphy_1895",
+      "dreadnought_revolution_1906",
+      "military_aviation_industry_1911",
+      "tank_prototypes_1916",
+      "port_shipyard_i",
+      "airframe_1918",
+      "radio_i"
     ],
     "research_slots": 2
   },
