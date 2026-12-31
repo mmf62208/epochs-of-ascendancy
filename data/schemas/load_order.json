@@ -1,0 +1,20 @@
+{
+	"$id": "load_order",
+	"type": "object",
+	"required": ["mods"],
+	"additionalProperties": true,
+	"properties": {
+		"mods": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": ["id"],
+				"additionalProperties": true,
+				"properties": {
+					"id": { "type": "string" },
+					"enabled": { "type": "boolean" }
+				}
+			}
+		}
+	}
+}

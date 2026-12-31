@@ -1,0 +1,27 @@
+{
+	"$id": "technology_tree",
+	"type": "object",
+	"additionalProperties": { "$ref": "#/$defs/node" },
+	"$defs": {
+		"node": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"id": { "type": "string" },
+				"name": { "type": "string" },
+				"domain": { "type": "string" },
+				"tree_id": { "type": "string" },
+				"node_kind": { "type": "string" },
+				"column": { "type": "number" },
+				"row": { "type": "number" },
+				"tier": { "type": "number" },
+				"era_min": { "type": "number" },
+				"era_max": { "type": "number" },
+				"prerequisites": { "type": "array", "items": { "type": "string" } },
+				"research": { "type": "object", "additionalProperties": true },
+				"unlocks": { "type": "array" },
+				"ui": { "type": "object", "additionalProperties": true }
+			}
+		}
+	}
+}

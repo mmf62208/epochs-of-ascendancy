@@ -1,0 +1,19 @@
+{
+	"$id": "spirits",
+	"type": "object",
+	"additionalProperties": { "$ref": "#/$defs/spirit" },
+	"$defs": {
+		"spirit": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"id": { "type": "string" },
+				"name": { "type": "string" },
+				"description": { "type": "string" },
+				"category": { "type": "string" },
+				"countries": { "type": "array", "items": { "type": "string" } },
+				"modifiers": { "type": "object", "additionalProperties": true }
+			}
+		}
+	}
+}

@@ -1,0 +1,22 @@
+{
+	"$id": "leader_traits",
+	"type": "object",
+	"additionalProperties": { "$ref": "#/$defs/trait" },
+	"$defs": {
+		"trait": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"name": { "type": "string" },
+				"description": { "type": "string" },
+				"category": { "type": "string" },
+				"max_level": { "type": "number" },
+				"rarity": { "type": "string" },
+				"positive": { "type": "boolean" },
+				"acquisition": { "type": "array" },
+				"exclusive_with": { "type": "array" },
+				"effects_by_level": { "type": "object", "additionalProperties": true }
+			}
+		}
+	}
+}

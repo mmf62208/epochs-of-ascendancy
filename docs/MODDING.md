@@ -36,7 +36,7 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 ```
 
 - `id`, `name`, `version` are required fields (id is what load-order uses).
-- `dependencies` / `load_after` are optional string arrays of other mod ids. Load-after (and dependencies) pull a listed mod earlier in the resolved order when both are enabled. Missing dependencies are skipped in MODS-SCHEMA-1; this slice still loads the mod and logs a warning only when the folder/manifest itself is broken.
+- `dependencies` / `load_after` are optional string arrays of other mod ids. Load-after (and dependencies) pull a listed mod earlier in the resolved order when both are enabled. **MODS-SCHEMA-1** skips a mod with a missing dependency or a load-order cycle, and skips overlays that fail schema / JSON / unknown-target checks (see `docs/MODDING_SCHEMAS.md`).
 
 ## Load order
 

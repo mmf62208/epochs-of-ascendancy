@@ -1,0 +1,18 @@
+{
+	"$id": "doctrine_paths",
+	"type": "object",
+	"additionalProperties": { "$ref": "#/$defs/path" },
+	"$defs": {
+		"path": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"name": { "type": "string" },
+				"doctrine_requirement": { "type": "string" },
+				"max_level": { "type": "number" },
+				"description": { "type": "string" },
+				"effects_by_level": { "type": "object", "additionalProperties": true }
+			}
+		}
+	}
+}

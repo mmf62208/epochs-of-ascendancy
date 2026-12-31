@@ -1,0 +1,29 @@
+{
+	"$id": "scenario",
+	"type": "object",
+	"additionalProperties": true,
+	"properties": {
+		"name": { "type": "string" },
+		"description": { "type": "string" },
+		"start_date": { "type": "string" },
+		"use_province_data_dir": {
+			"type": "string",
+			"x-mod-forbidden": true
+		},
+		"countries": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"additionalProperties": true,
+				"properties": {
+					"tag": { "type": "string" },
+					"name": { "type": "string" },
+					"color": { "type": "string" },
+					"capital_province_id": { "type": "number" },
+					"major_power": { "type": "boolean" }
+				}
+			}
+		},
+		"provinces": { "type": ["array", "object"] }
+	}
+}

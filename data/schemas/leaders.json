@@ -1,0 +1,37 @@
+{
+	"$id": "leaders",
+	"type": "object",
+	"additionalProperties": true,
+	"properties": {
+		"scenario": { "type": "string" },
+		"description": { "type": "string" },
+		"leaders": {
+			"type": "array",
+			"items": { "$ref": "#/$defs/leader" }
+		}
+	},
+	"$defs": {
+		"leader": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"leader_id": { "type": "string" },
+				"name": { "type": "string" },
+				"country_tag": { "type": "string" },
+				"leader_type": { "type": "string" },
+				"attack_skill": { "type": "number" },
+				"defense_skill": { "type": "number" },
+				"organization_skill": { "type": "number" },
+				"logistics_skill": { "type": "number" },
+				"planning_skill": { "type": "number" },
+				"initiative_skill": { "type": "number" },
+				"experience": { "type": "number" },
+				"trait_levels": { "type": "object", "additionalProperties": true },
+				"birth_year": { "type": "number" },
+				"start_year": { "type": "number" },
+				"end_year": { "type": "number" },
+				"portrait": { "type": "string" }
+			}
+		}
+	}
+}

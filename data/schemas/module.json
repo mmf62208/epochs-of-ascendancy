@@ -1,0 +1,15 @@
+{
+	"$id": "module",
+	"type": "object",
+	"required": ["id", "name"],
+	"additionalProperties": true,
+	"properties": {
+		"id": { "type": "string" },
+		"name": { "type": "string" },
+		"category": { "type": "string" },
+		"tier": { "type": "number" },
+		"cost": { "type": ["object", "number"] },
+		"production_time": { "type": "number" },
+		"description": { "type": "string" }
+	}
+}
