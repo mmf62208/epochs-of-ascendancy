@@ -9,6 +9,8 @@
 !assets/graphics/icons/facilities/*.import
 # AUDIO-2: ogg import sidecars carry loop=true / loop=false.
 !audio/**/*.ogg.import
+# Wave 3 R1: 1930s agent portraits ship as imported textures in exported builds.
+!assets/graphics/portraits/agents/1930s/*.import
 # export_presets.cfg is tracked (Windows Desktop preset).
 *.uid                    # Godot UID cache files (causes merge conflicts)
 *.tmp

@@ -324,10 +324,18 @@ func _clear_list() -> void:
 	for child in list_vbox.get_children():
 		child.queue_free()
 
+func _visibility_is_black(vis: Variant) -> bool:
+	if typeof(vis) == TYPE_INT:
+		return int(vis) == int(TradeManager.TradeVisibility.BLACK)
+	var s := str(vis).strip_edges().to_upper()
+	return s == "BLACK" or s == "1"
+
+
 func _add_offer_row(offer_data: Dictionary) -> void:
-	var is_black = offer_data.get("visibility") == "BLACK"
+	var is_black := _visibility_is_black(offer_data.get("visibility"))
 
 	var row_panel := PanelContainer.new()
+	row_panel.name = "OfferRow"
 	row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row_panel.custom_minimum_size = Vector2(0, 58)
 
@@ -341,7 +349,7 @@ func _add_offer_row(offer_data: Dictionary) -> void:
 		row_panel.add_theme_stylebox_override("panel", style)
 	else:
 		if typeof(RetrowaveTheme) != TYPE_NIL:
-			RetrowaveTheme.style_detail_panel(row_panel)
+			RetrowaveTheme.style_detail_panel_flat(row_panel)
 
 	# Main content row
 	var content := HBoxContainer.new()

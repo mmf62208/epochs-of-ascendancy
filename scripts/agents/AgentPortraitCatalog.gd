@@ -154,14 +154,20 @@ static func load_texture(path: String) -> Texture2D:
 	var p := path.strip_edges()
 	if p.is_empty():
 		return null
-	if p.begins_with("user://") or p.begins_with("/") or p.begins_with("res://"):
-		var tex := _load_png_runtime(p)
-		if tex != null:
-			return tex
 	if ResourceLoader.exists(p):
-		var loaded: Variant = load(p)
+		var loaded: Variant = ResourceLoader.load(p)
 		if loaded is Texture2D:
-			return loaded as Texture2D
+			var tex := loaded as Texture2D
+			if tex.get_width() > 0 and tex.get_height() > 0:
+				return tex
+		loaded = load(p)
+		if loaded is Texture2D:
+			var tex2 := loaded as Texture2D
+			if tex2.get_width() > 0 and tex2.get_height() > 0:
+				return tex2
+	var runtime := _load_png_runtime(p)
+	if runtime != null:
+		return runtime
 	return null
 
 

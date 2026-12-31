@@ -2287,29 +2287,43 @@ func _apply_stability_damage(target_country: String, magnitude: float) -> void:
 		print("  [EFFECT] %s internal stability damaged by %.1f (Influence) — NationalModifierManager not available" % [target_country, magnitude])
 
 
-func _apply_production_boost(agent: Agent, mission: Dictionary, outcome: String, base_magnitude: float) -> void:
-	if typeof(NationalModifierManager) == TYPE_NIL:
-		print("    -> (No NationalModifierManager) Production boost would have applied")
-		return
-
+func production_boost_terms(outcome: String, base_magnitude: float, agent: Agent = null) -> Dictionary:
+	## Locked floors: partial >= 10% for 6 months; full success >= ~15% for 9 months.
+	## maxf/maxi keep any higher skill/trait result.
 	var magnitude: float = base_magnitude
 	if outcome == "success":
 		magnitude *= 1.0
 	elif outcome == "partial":
 		magnitude *= 0.6
 	else:
-		return
-
-	# Skill scaling: influence or tech for production focus
-	var skill: int = max(agent.get_skill("influence"), agent.get_skill("technology"))
-	var skill_factor: float = 0.8 + (float(skill) * 0.03)
-	magnitude *= skill_factor
-
-	# Trait bonus for production/resource agents
-	magnitude += (agent.get_trait_bonus("production") * 0.5 if agent.has_method("get_trait_bonus") else 0.0)
-
+		return {"bonus": 0.0, "duration_months": 0}
+	if agent != null:
+		var skill: int = maxi(agent.get_skill("influence"), agent.get_skill("technology"))
+		var skill_factor: float = 0.8 + (float(skill) * 0.03)
+		magnitude *= skill_factor
+		if agent.has_method("get_trait_bonus"):
+			magnitude += agent.get_trait_bonus("production") * 0.5
 	var bonus: float = clampf(magnitude, 0.05, 0.30)
 	var duration: int = 6 if outcome == "success" else 4
+	if outcome == "success":
+		bonus = maxf(bonus, 0.15)
+		duration = maxi(duration, 9)
+	else:
+		bonus = maxf(bonus, 0.10)
+		duration = maxi(duration, 6)
+	return {"bonus": bonus, "duration_months": duration}
+
+
+func _apply_production_boost(agent: Agent, mission: Dictionary, outcome: String, base_magnitude: float) -> void:
+	if typeof(NationalModifierManager) == TYPE_NIL:
+		print("    -> (No NationalModifierManager) Production boost would have applied")
+		return
+
+	var terms: Dictionary = production_boost_terms(outcome, base_magnitude, agent)
+	var bonus: float = float(terms.get("bonus", 0.0))
+	var duration: int = int(terms.get("duration_months", 0))
+	if bonus <= 0.0 or duration <= 0:
+		return
 
 	var effect := {
 		"source": "agent_production_boost",

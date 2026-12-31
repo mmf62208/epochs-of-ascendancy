@@ -154,6 +154,7 @@ func _ready() -> void:
 	_refresh_view()
 
 	open_below_top_bar()
+	call_deferred("open_below_top_bar")
 	if get_tree() != null and get_tree().root != null and not get_tree().root.size_changed.is_connected(_clamp_below_top_bar):
 		get_tree().root.size_changed.connect(_clamp_below_top_bar)
 
@@ -222,6 +223,42 @@ func _build_dynamic_ui() -> void:
 	# not inside LowerScroll (Play: the whole dip_actions row was unreachable).
 	_build_diplomatic_actions(main_vbox)
 
+	# Dossier sits on the main column so empty-deal collapse cannot hide it.
+	relations_panel = PanelContainer.new()
+	relations_panel.name = "RelationsOverview"
+	RetrowaveTheme.style_detail_panel_flat(relations_panel)
+	relations_panel.custom_minimum_size = Vector2(0, 110)
+	relations_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	main_vbox.add_child(relations_panel)
+
+	var rel_margin := MarginContainer.new()
+	rel_margin.add_theme_constant_override("margin_left", 12)
+	rel_margin.add_theme_constant_override("margin_right", 12)
+	rel_margin.add_theme_constant_override("margin_top", 10)
+	rel_margin.add_theme_constant_override("margin_bottom", 10)
+	relations_panel.add_child(rel_margin)
+
+	var rel_vbox := VBoxContainer.new()
+	rel_vbox.add_theme_constant_override("separation", 6)
+	rel_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rel_margin.add_child(rel_vbox)
+
+	var rel_header := Label.new()
+	rel_header.name = "RelationsHeader"
+	rel_header.text = "Relations Overview"
+	RetrowaveTheme.style_column_header(rel_header)
+	rel_vbox.add_child(rel_header)
+
+	relations_metrics = HBoxContainer.new()
+	relations_metrics.add_theme_constant_override("separation", 16)
+	rel_vbox.add_child(relations_metrics)
+
+	relations_lines = VBoxContainer.new()
+	relations_lines.name = "RelationsLines"
+	relations_lines.add_theme_constant_override("separation", 4)
+	rel_vbox.add_child(relations_lines)
+	_refresh_relations_overview()
+
 	# Bilateral section header
 	bilateral_title = Label.new()
 	bilateral_title.text = "Bilateral Trade Activity"
@@ -274,42 +311,6 @@ func _build_dynamic_ui() -> void:
 	offers_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	offers_vbox.add_theme_constant_override("separation", 4)
 	offers_scroll.add_child(offers_vbox)
-
-	# === Relations Overview (larger flat box for readable wrap) ===
-	relations_panel = PanelContainer.new()
-	relations_panel.name = "RelationsOverview"
-	RetrowaveTheme.style_detail_panel_flat(relations_panel)
-	relations_panel.custom_minimum_size = Vector2(0, 110)
-	relations_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lower_vbox.add_child(relations_panel)
-
-	var rel_margin := MarginContainer.new()
-	rel_margin.add_theme_constant_override("margin_left", 12)
-	rel_margin.add_theme_constant_override("margin_right", 12)
-	rel_margin.add_theme_constant_override("margin_top", 10)
-	rel_margin.add_theme_constant_override("margin_bottom", 10)
-	relations_panel.add_child(rel_margin)
-
-	var rel_vbox := VBoxContainer.new()
-	rel_vbox.add_theme_constant_override("separation", 6)
-	rel_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rel_margin.add_child(rel_vbox)
-
-	var rel_header := Label.new()
-	rel_header.text = "Relations Overview"
-	RetrowaveTheme.style_column_header(rel_header)
-	rel_vbox.add_child(rel_header)
-
-	# Metrics row (will be updated in _refresh_view)
-	relations_metrics = HBoxContainer.new()
-	relations_metrics.add_theme_constant_override("separation", 16)
-	rel_vbox.add_child(relations_metrics)
-
-	relations_lines = VBoxContainer.new()
-	relations_lines.name = "RelationsLines"
-	relations_lines.add_theme_constant_override("separation", 4)
-	rel_vbox.add_child(relations_lines)
-	_refresh_relations_overview()
 
 	if _diplomacy_scenario_year() == 1918:
 		_build_armistice_block(lower_vbox)
@@ -1204,8 +1205,12 @@ func _refresh_view() -> void:
 		if op:
 			_refresh_opinion_label(op)
 
+	var stale_offers: Array[Node] = []
 	for child in offers_vbox.get_children():
-		child.queue_free()
+		stale_offers.append(child)
+	for child in stale_offers:
+		offers_vbox.remove_child(child)
+		child.free()
 
 	var offers := []
 	if typeof(TradeManager) != TYPE_NIL:
@@ -1230,17 +1235,18 @@ func _refresh_view() -> void:
 		offers = filtered
 
 	if offers.is_empty():
-		offers_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		offers_scroll.custom_minimum_size.y = 0
+		if offers_scroll != null:
+			offers_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			offers_scroll.custom_minimum_size.y = 80
 		if lower_scroll != null:
-			lower_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-			lower_scroll.custom_minimum_size.y = 0
+			lower_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			lower_scroll.custom_minimum_size.y = 80
 		var empty := Label.new()
-		empty.name = "EmptyOffers"
 		empty.name = "EmptyTradeDeals"
 		empty.text = "No active trade deals with %s" % UiLabels.nation(_selected_country)
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		empty.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		empty.custom_minimum_size.y = 24
 		RetrowaveTheme.style_body_label(empty)
 		empty.add_theme_font_size_override("font_size", 14)
 		empty.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
@@ -1908,12 +1914,19 @@ func _build_armistice_block(host: VBoxContainer) -> void:
 	treaty_vbox.add_child(open_btn)
 
 func _notification(what: int) -> void:
+	super._notification(what)
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_close_diplomacy()
 	if what == NOTIFICATION_EXIT_TREE:
 		var vp := get_viewport()
 		if vp != null:
 			MapViewInput.release_gui_focus(vp)
+	if user_placed or _resizing:
+		return
+	if what == NOTIFICATION_WM_SIZE_CHANGED or what == NOTIFICATION_RESIZED:
+		call_deferred("open_below_top_bar")
+	if what == NOTIFICATION_VISIBILITY_CHANGED and visible:
+		call_deferred("open_below_top_bar")
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -1947,7 +1960,8 @@ func _build_future_relations_section(parent: VBoxContainer) -> void:
 #         _refresh_view()
 #     pass
 
-const TOP_BAR_CLEARANCE := 44
+## Live Map: Political chip is pinned near (18, 84); title must sit below that band.
+const TOP_BAR_CLEARANCE := 112
 
 func _ensure_drag_title_bar() -> void:
 	var bar := get_node_or_null("TitleBar") as Control
@@ -1956,9 +1970,9 @@ func _ensure_drag_title_bar() -> void:
 		hb.name = "TitleBar"
 		hb.mouse_filter = Control.MOUSE_FILTER_STOP
 		hb.set_anchors_preset(Control.PRESET_TOP_WIDE)
-		hb.offset_left = 0.0
+		hb.offset_left = 12.0
 		hb.offset_top = 0.0
-		hb.offset_right = 0.0
+		hb.offset_right = -12.0
 		hb.offset_bottom = 40.0
 		hb.z_index = 20
 		var lbl := Label.new()
@@ -1966,6 +1980,7 @@ func _ensure_drag_title_bar() -> void:
 		lbl.text = "Diplomacy"
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		hb.add_child(lbl)
 		add_child(hb)
 		bar = hb
@@ -1975,38 +1990,50 @@ func _ensure_drag_title_bar() -> void:
 
 
 func open_below_top_bar() -> void:
-	var rect := _compute_below_top_bar_rect()
+	if user_placed:
+		return
 	visible = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	var rect := _compute_below_top_bar_rect()
 	set_anchors_preset(Control.PRESET_TOP_LEFT, false)
-	position = Vector2(rect.position)
+	grow_horizontal = Control.GROW_DIRECTION_END
+	grow_vertical = Control.GROW_DIRECTION_END
+	custom_minimum_size = Vector2(640, 400)
 	size = Vector2(rect.size)
-	custom_minimum_size = Vector2(mini(640, rect.size.x), mini(400, rect.size.y))
+	position = Vector2(rect.position)
+	global_position = Vector2(rect.position)
 	_ensure_drag_title_bar()
+	var title_bar := get_node_or_null("TitleBar") as Control
+	if title_bar != null:
+		_pass_title_bar_chrome(title_bar)
 
 
 func _clamp_below_top_bar() -> void:
 	if not visible or is_queued_for_deletion() or user_placed:
 		return
-	var rect := _compute_below_top_bar_rect()
-	size = Vector2(rect.size)
-	position = Vector2(rect.position.x, maxf(float(rect.position.y), position.y))
+	open_below_top_bar()
 
 
 func _compute_below_top_bar_rect() -> Rect2i:
-	var host_size := Vector2i(1280, 720)
-	var tree := get_tree()
-	if tree != null and tree.root != null:
-		var vp_size := tree.root.size
-		if vp_size.x >= 320 and vp_size.y >= 240:
-			host_size = vp_size
-	var max_w := maxi(320, host_size.x - 176)
-	var notice_reserve := 240
-	var max_h := maxi(240, host_size.y - TOP_BAR_CLEARANCE - notice_reserve)
+	var host_size := Vector2i(1280, 800)
+	var vp := get_viewport()
+	if vp != null:
+		var vis := vp.get_visible_rect().size
+		if vis.x >= 320.0 and vis.y >= 240.0:
+			host_size = Vector2i(int(vis.x), int(vis.y))
+	else:
+		var tree := get_tree()
+		if tree != null and tree.root != null:
+			var vp_size := tree.root.size
+			if vp_size.x >= 320 and vp_size.y >= 240:
+				host_size = vp_size
+	var max_w := maxi(640, host_size.x - 32)
+	var max_h := maxi(400, host_size.y - TOP_BAR_CLEARANCE - 24)
 	var w := mini(1040, max_w)
 	var h := mini(640, max_h)
-	var x := maxi(8, int((host_size.x - w) / 2))
-	var y := maxi(TOP_BAR_CLEARANCE, int((host_size.y - h) / 2))
-	if y + h > host_size.y - notice_reserve:
-		y = maxi(TOP_BAR_CLEARANCE, host_size.y - h - notice_reserve)
+	var x := maxi(16, int((host_size.x - w) / 2))
+	var y := TOP_BAR_CLEARANCE
+	if y + h > host_size.y - 16:
+		y = maxi(TOP_BAR_CLEARANCE, host_size.y - h - 16)
+		h = mini(h, host_size.y - y - 16)
 	return Rect2i(Vector2i(x, y), Vector2i(w, h))
