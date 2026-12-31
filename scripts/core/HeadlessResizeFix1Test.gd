@@ -47,8 +47,86 @@ func _check(label: String, expected: Vector2i) -> void:
 	if host == null or host.get_global_rect().size.distance_to(vis) > 4.0:
 		_fail(label + ": briefing host does not fill the visible rect")
 
+var _scale: GDScript
+
+
+func _poll(st: Dictionary, actual: Vector2i, now_ms: int, mode: int = DisplayServer.WINDOW_MODE_WINDOWED) -> bool:
+	return bool(_scale.call("sync_window_to_display", root, actual, st, now_ms, mode))
+
+
+func _has(obj: Object, method: String) -> bool:
+	if obj is GDScript:
+		return (obj as GDScript).get_script_method_list().any(func(m: Dictionary) -> bool: return m.get("name", "") == method)
+	return obj.has_method(method)
+
+
+func _expect(ok: bool, label: String) -> void:
+	if ok:
+		print("  [PASS] HeadlessResizeFix1Test: ", label)
+	else:
+		_fail(label)
+
+
+func _check_debounce() -> void:
+	var small := Vector2i(700, 440)
+	var big := Vector2i(1024, 746)
+	root.size = small
+
+	var st := {}
+	_expect(not _poll(st, big, 0) and root.size == small, "first mismatched poll is not applied")
+	_expect(not _poll(st, small, 200) and root.size == small, "transient one-poll mismatch is not applied")
+	_expect(not _poll(st, big, 400) and root.size == small, "mismatch after a transient starts over")
+	_expect(_poll(st, big, 600) and root.size == big, "stable two-poll mismatch is applied")
+
+	root.size = small
+	st = {}
+	_poll(st, big, 0)
+	_poll(st, Vector2i(1200, 800), 200)
+	_expect(not _poll(st, big, 400) and root.size == small, "changing mismatched sizes are not applied")
+
+	for mode in [DisplayServer.WINDOW_MODE_MINIMIZED, DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_MAXIMIZED]:
+		st = {}
+		_poll(st, big, 0)
+		var changed := _poll(st, big, 200, mode)
+		_expect(not changed and root.size == small, "mode change to %d resets pending sync" % mode)
+		if mode == DisplayServer.WINDOW_MODE_MINIMIZED:
+			_expect(not _poll(st, big, 400, mode) and root.size == small, "minimized window is skipped")
+			_expect(not _poll(st, big, 600) and root.size == small, "restoring from minimized starts over")
+			_expect(_poll(st, big, 800) and root.size == big, "restored window syncs after settling")
+			root.size = small
+
+	st = {}
+	_poll(st, Vector2i(4, 4), 0)
+	_expect(not _poll(st, Vector2i(4, 4), 200) and root.size == small, "sizes under 8 px are skipped")
+
+	st = {}
+	var applied := 0
+	for i in range(6):
+		root.size = small
+		var now := i * 800
+		_poll(st, big, now)
+		if _poll(st, big, now + 200):
+			applied += 1
+		if i == 2:
+			_expect(applied == 3 and not bool(st.get("disabled", false)), "three corrections in 5 s keep sync enabled")
+		if i == 3:
+			_expect(applied == 4 and bool(st.get("disabled", false)), "oscillation latch trips after 4 corrections in 5 s")
+	_expect(applied == 4 and root.size == small, "latched sync stays disabled for the session")
+
+	st = {}
+	applied = 0
+	for i in range(6):
+		root.size = small
+		var now := i * 2000
+		_poll(st, big, now)
+		if _poll(st, big, now + 200):
+			applied += 1
+	_expect(applied == 6 and not bool(st.get("disabled", false)), "corrections spread out over time do not trip the latch")
+
+
 func _run() -> void:
-	var scale: GDScript = load("res://scripts/ui/UiScaleSettings.gd") as GDScript
+	_scale = load("res://scripts/ui/UiScaleSettings.gd") as GDScript
+	var scale := _scale
 	scale.call("reset_for_test")
 	var headless := DisplayServer.get_name() == "headless"
 	root.size = Vector2i(700, 440)
@@ -59,6 +137,7 @@ func _run() -> void:
 	root.add_child(hud)
 	await _frames()
 
+	var index := 0
 	for sz in [Vector2i(1024, 746), Vector2i(1600, 900), Vector2i(800, 600)]:
 		root.mode = Window.MODE_WINDOWED
 		root.size = Vector2i(700, 440)
@@ -67,36 +146,45 @@ func _run() -> void:
 		root.add_child(away)
 		await _frames()
 		if headless:
-			# Headless has no native window. A simulated display size goes through
-			# the same sync function; the automatic hook must stay out of headless tests.
-			if scale.get_script_method_list().any(func(m: Dictionary) -> bool: return m.get("name", "") == "sync_window_to_display"):
-				scale.call("sync_window_to_display", root, sz)
-				var again := bool(scale.call("sync_window_to_display", root, sz))
-				if again:
+			# Headless has no native window; feed simulated polls to the same sync function.
+			if _has(scale, "sync_window_to_display") and _has(scale, "step_window_sync"):
+				var st := {}
+				_poll(st, sz, 0)
+				_poll(st, sz, 200)
+				if _poll(st, sz, 400):
 					_fail("sync changed a window whose size already matched")
 			else:
-				_fail("no root viewport sync for display size %s" % str(sz))
+				_fail("no settled root viewport sync for display size %s" % str(sz))
 		else:
 			# X11: changes the native window without updating the root viewport.
 			# Only PlaytestHudHost may repair it here.
 			DisplayServer.window_set_size(sz)
+			await create_timer(0.8).timeout
 		await _frames()
 		_check("away_%dx%d" % [sz.x, sz.y], sz)
 		away.queue_free()
 		await _frames()
+		index += 1
 
 	if headless:
-		var before := root.size
-		await _frames()
-		if root.size != before:
-			_fail("headless root size changed without a test action")
+		if _has(scale, "step_window_sync"):
+			_check_debounce()
 		else:
-			print("  [PASS] HeadlessResizeFix1Test: headless viewport unchanged by automatic checks")
+			_fail("debounce and oscillation guard are missing")
+		if hud.has_method("advance_window_sync_timer"):
+			hud.set("_window_sync_last_ms", 1000)
+			_expect(not bool(hud.call("advance_window_sync_timer", 0.1, 1100)), "no poll before 0.2 s")
+			_expect(bool(hud.call("advance_window_sync_timer", 0.01, 1210)), "poll after 0.2 s even when frame delta is shorter")
+		else:
+			_fail("window sync poll is not throttled")
+		root.size = Vector2i(700, 440)
+		await _frames()
+		_expect(root.size == Vector2i(700, 440), "automatic checks leave the headless viewport unchanged")
 	else:
 		root.size = Vector2i(800, 600)
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
 		await _frames()
-		await create_timer(0.5).timeout
+		await create_timer(0.8).timeout
 		await _frames()
 		_check("maximized", DisplayServer.window_get_size())
 

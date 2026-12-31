@@ -145,28 +145,91 @@ static func apply_to_current_window() -> float:
 
 
 ## Follow the native window even if Godot missed the resize notification.
-## Applies to the title screen and gameplay alike. display_override lets
-## headless tests simulate a native size that differs from the root viewport.
-static func sync_window_to_display(win: Window, display_override: Vector2i = Vector2i.ZERO) -> bool:
+## Godot 4.7.1: Window._rect_changed_callback copies the same DisplayServer
+## window size returned by window_get_size (X11 pixels; Wayland scaled buffer
+## pixels). Only the visible canvas rect uses UI-scaled logical coordinates.
+## State lives here so the session-wide oscillation latch survives scene changes.
+static var _window_sync: Dictionary = {}
+const SYNC_SETTLE_MS := 200
+const SYNC_GUARD_WINDOW_MS := 5000
+const SYNC_MAX_CORRECTIONS := 3
+
+
+## One poll of the debounce state machine. Returns {"state": ..., "apply": bool}
+## without modifying the input state.
+static func step_window_sync(prev: Dictionary, root_size: Vector2i, actual: Vector2i, mode: int, now_ms: int) -> Dictionary:
+	var st: Dictionary = prev.duplicate(true)
+	if st.is_empty():
+		st = {"pending": false, "size": Vector2i.ZERO, "mode": -1, "since": 0, "corrections": [], "disabled": false}
+	var apply := false
+	if bool(st["disabled"]):
+		return {"state": st, "apply": false}
+	if int(st["mode"]) != mode:
+		st["pending"] = false
+		st["mode"] = mode
+	if mode == DisplayServer.WINDOW_MODE_MINIMIZED or actual.x < 8 or actual.y < 8 or root_size == actual:
+		st["pending"] = false
+	elif not bool(st["pending"]) or st["size"] != actual:
+		# First poll in a new mode starts a fresh observation; it never applies here.
+		st["pending"] = true
+		st["size"] = actual
+		st["since"] = now_ms
+	elif now_ms - int(st["since"]) >= SYNC_SETTLE_MS:
+		apply = true
+		st["pending"] = false
+		var recent: Array = []
+		for at in st["corrections"]:
+			if now_ms - int(at) <= SYNC_GUARD_WINDOW_MS:
+				recent.append(int(at))
+		recent.append(now_ms)
+		st["corrections"] = recent
+		if recent.size() > SYNC_MAX_CORRECTIONS:
+			st["disabled"] = true
+	return {"state": st, "apply": apply}
+
+
+## display_override and the optional test state let headless tests feed polls.
+static func sync_window_to_display(win: Window, display_override: Vector2i = Vector2i.ZERO, test_state: Dictionary = {}, test_now_ms: int = -1, test_mode: int = 0) -> bool:
 	if win == null or not is_instance_valid(win):
 		return false
+	var simulated := test_now_ms >= 0
+	var state: Dictionary = test_state if simulated else _window_sync
+	if bool(state.get("disabled", false)):
+		return false
 	var actual := display_override
-	var wid := DisplayServer.MAIN_WINDOW_ID
-	if actual == Vector2i.ZERO:
-		wid = win.get_window_id()
+	var mode := test_mode
+	if not simulated:
+		if DisplayServer.get_name() == "headless":
+			return false
+		var wid := win.get_window_id()
 		if wid == DisplayServer.INVALID_WINDOW_ID:
 			return false
+		mode = DisplayServer.window_get_mode(wid)
 		actual = DisplayServer.window_get_size(wid)
-	if win.size == actual or actual.x < 8 or actual.y < 8:
+		# Native Wayland converts a written pixel size to surface coordinates and
+		# back, rounding at fractional scales. Leave scaled native Wayland alone.
+		if not size_sync_allowed_for_driver(DisplayServer.get_name()) or Engine.is_embedded_in_editor():
+			_window_sync = step_window_sync(state, win.size, win.size, mode, Time.get_ticks_msec())["state"]
+			return false
+	var now_ms := test_now_ms if simulated else Time.get_ticks_msec()
+	var result := step_window_sync(state, win.size, actual, mode, now_ms)
+	if simulated:
+		test_state.clear()
+		test_state.merge(result["state"])
+	else:
+		_window_sync = result["state"]
+		if bool(_window_sync["disabled"]):
+			push_warning("UiScaleSettings: window size sync disabled for this session after repeated corrections.")
+	if not bool(result["apply"]):
 		return false
-	# Only a mismatch reaches these checks; matching sizes do nothing.
-	if display_override == Vector2i.ZERO:
-		if DisplayServer.window_get_mode(wid) == DisplayServer.WINDOW_MODE_MINIMIZED:
-			return false
-		if Engine.is_embedded_in_editor():
-			return false
 	win.size = actual
 	apply_to_window(win)
+	return true
+
+
+static func size_sync_allowed_for_driver(driver: String) -> bool:
+	if driver.to_lower() == "wayland":
+		return is_equal_approx(DisplayServer.screen_get_scale(), 1.0)
 	return true
 
 
