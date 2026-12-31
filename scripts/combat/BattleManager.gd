@@ -2847,6 +2847,15 @@ func _ai_front_powers(att_tag: String, from_id: int, def_tag: String, to_id: int
 		var elapsed := int(open_battle.get("days_elapsed", 0))
 		sit["day_index"] = 0 if elapsed <= 0 else elapsed
 		sit["stance"] = str(open_battle.get("att_stance", "press")).to_lower()
+		# COMBAT-RULES-1 Fix R2: an open battle's averages come only from the units
+		# taking part in it, exactly as in the live tick. Other units standing in
+		# the same province (for example a garrison) do not change these modifiers.
+		sit["planning"] = _side_avg_stat(open_battle, "att_fids", "att_fid", "planning")
+		sit["entrenchment"] = _side_avg_stat(open_battle, "def_fids", "def_fid", "entrenchment")
+		if open_battle.has("terrain"):
+			sit["terrain"] = str(open_battle.get("terrain", "plains"))
+		if open_battle.has("ground_hard"):
+			sit["ground_hard"] = bool(open_battle.get("ground_hard", false))
 	sit["fort_level"] = 0.0
 	var adjusted: Dictionary = CombatRules.evaluate(sit)
 	out["attacker_power"] = float(adjusted.get("attacker_power", att_p))

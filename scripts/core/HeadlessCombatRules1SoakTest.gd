@@ -156,6 +156,7 @@ func _run() -> void:
 	if _fight_days < 5:
 		print("  [NOTE] HeadlessCombatRules1SoakTest: only %d fight days collected" % _fight_days)
 
+	_focused_cases()
 	_check_switch_off()
 	_finish(wall0)
 
@@ -409,3 +410,204 @@ func _collect_rules_keys(v: Variant, path: String, bad: Array) -> void:
 		for item in v as Array:
 			_collect_rules_keys(item, path + "[%d]" % i, bad)
 			i += 1
+
+func _focus_unit(fid: String, tag: String, pid: int, kind: String, planning: float, trench: float) -> Object:
+	var scr: GDScript = load("res://scripts/formations/Formation.gd") as GDScript
+	var f: Object = scr.new()
+	f.set("formation_id", fid)
+	f.set("country_tag", tag)
+	f.set("formation_type", kind)
+	f.set("design_id", "infantry_1936")
+	f.set("stationed_province_id", pid)
+	f.set("strength", 1.0)
+	f.set("organization", 1.0)
+	f.set("readiness", 1.0)
+	f.set("planning", planning)
+	f.set("entrenchment", trench)
+	f.set("is_in_combat", false)
+	f.set("name", fid)
+	_lm.call("register_formation", f)
+	return f
+
+
+func _focus_edge() -> Dictionary:
+	var provs: Dictionary = _mm.call("get_all_provinces")
+	var fallback: Dictionary = {}
+	var ids: Array = provs.keys()
+	ids.sort()
+	for id_v in ids:
+		var to_id := int(id_v)
+		var tp: Object = provs[id_v]
+		if tp == null or bool(tp.get("is_sea")):
+			continue
+		var dt := str(tp.get("controller_tag")).strip_edges().to_upper()
+		if dt.is_empty():
+			continue
+		for n_v in _mm.call("get_adjacent_provinces", to_id, true) as Array:
+			var from_id := int(n_v)
+			var fp: Object = _mm.call("get_province", from_id)
+			if fp == null or bool(fp.get("is_sea")):
+				continue
+			var at := str(fp.get("controller_tag")).strip_edges().to_upper()
+			if at.is_empty() or at == dt:
+				continue
+			var edge := {"from_id": from_id, "to_id": to_id, "att_tag": at, "def_tag": dt}
+			if to_id == 710868 and dt == "ITA" and at == "FRA":
+				return edge
+			if fallback.is_empty():
+				fallback = edge
+	return fallback
+
+
+func _focused_cases() -> void:
+	var edge := _focus_edge()
+	if edge.is_empty():
+		_fail("focused cases: no border edge found")
+		return
+	var saved_open: Array = (_bm.get("_open_land_battles") as Array).duplicate()
+	var forms: Dictionary = _lm.get("formations")
+	var moved: Dictionary = {}
+	for fid in forms.keys():
+		var f: Object = forms[fid]
+		if f != null and "stationed_province_id" in f:
+			var sid := int(f.get("stationed_province_id"))
+			if sid == int(edge["from_id"]) or sid == int(edge["to_id"]):
+				moved[fid] = f
+				forms.erase(fid)
+	_focused_case("garrison", edge, false)
+	_focused_case("hold", edge, true)
+	for fid in forms.keys():
+		if str(fid).begins_with("cr1r2_"):
+			forms.erase(fid)
+	for fid in moved.keys():
+		forms[fid] = moved[fid]
+	_bm.set("_open_land_battles", saved_open)
+	_lm.call("invalidate_leader_cache", str(edge["att_tag"]))
+	_lm.call("invalidate_leader_cache", str(edge["def_tag"]))
+
+
+func _focused_case(label: String, edge: Dictionary, hold: bool) -> void:
+	var from_id := int(edge["from_id"])
+	var to_id := int(edge["to_id"])
+	var at := str(edge["att_tag"])
+	var dt := str(edge["def_tag"])
+	var forms: Dictionary = _lm.get("formations")
+	for fid in forms.keys():
+		if str(fid).begins_with("cr1r2_"):
+			forms.erase(fid)
+	_bm.set("_open_land_battles", [])
+	var att_id := "cr1r2_%s_att" % label
+	var def_id := "cr1r2_%s_def" % label
+	var gar_id := "cr1r2_%s_garrison" % label
+	_focus_unit(att_id, at, from_id, "division", 0.80, 0.0)
+	var defender := _focus_unit(def_id, dt, to_id, "division", 0.0, 0.06)
+	_focus_unit(gar_id, dt, to_id, "garrison", 0.0, 0.24)
+	if hold:
+		# An attacker standing in the source province but outside the battle.
+		_focus_unit("cr1r2_%s_reserve" % label, at, from_id, "division", 0.0, 0.0)
+	var fp: Object = _mm.call("get_province", from_id)
+	var tp: Object = _mm.call("get_province", to_id)
+	var before := _failures
+	var listed_ids: Array = []
+	for row in _bm.call("get_divisions_at_province", to_id, dt) as Array:
+		listed_ids.append(str((row as Dictionary).get("formation_id", "")))
+	if not listed_ids.has(def_id) or not listed_ids.has(gar_id):
+		_fail("%s: fixture units missing at province %d: %s" % [label, to_id, str(listed_ids)])
+		return
+
+	# No open battle: fresh-attack view (day 0, press), averaging the whole province.
+	var fresh_sit: Dictionary = _bm.call("_rules_situational", at, from_id, dt, to_id)
+	var fresh_ai: Dictionary = _bm.call("_ai_front_powers", at, from_id, dt, to_id)
+	var fresh_base: Dictionary = _bm.call("_rules_standing_powers", at, from_id, dt, to_id)
+	fresh_sit["attacker_power"] = fresh_base["attacker_power"]
+	fresh_sit["defender_power"] = fresh_base["defender_power"]
+	fresh_sit["stance"] = "press"
+	fresh_sit["day_index"] = 0
+	fresh_sit["entrenchment"] = 0.15
+	var fresh_expect: Dictionary = _rules.call("evaluate", fresh_sit)
+	if absf(float(fresh_ai.get("attacker_power", -1.0)) - float(fresh_expect["attacker_power"])) > TOL \
+			or absf(float(fresh_ai.get("defender_power", -1.0)) - float(fresh_expect["defender_power"])) > TOL:
+		_fail("%s: no-battle province lost the fresh-attack view" % label)
+
+	var terrain := str(tp.get("terrain"))
+	if terrain.is_empty():
+		terrain = "plains"
+	var battle := {
+		"id": "cr1r2_%s" % label,
+		"from_id": from_id,
+		"to_id": to_id,
+		"att_tag": at,
+		"def_tag": dt,
+		"att_fid": att_id,
+		"def_fid": def_id,
+		"att_fids": [att_id],
+		"def_fids": [def_id],
+		"att_org": 1.0,
+		"def_org": 1.0,
+		"att_power": 1.0,
+		"def_power": 1.0,
+		"combat_width": 80.0,
+		"terrain": terrain,
+		"days_elapsed": 0,
+		"att_stance": "press",
+		"ground_hard": bool(_bm.call("_target_is_ground_hard", tp, to_id)),
+	}
+	_bm.call("_rebuild_land_battle_powers", battle)
+	(_bm.get("_open_land_battles") as Array).append(battle)
+	var hold_days := 0
+	for day in range(3):
+		if hold:
+			var set_v: Variant = _bm.call("set_land_battle_stance", att_id, "hold")
+			if not (set_v is Dictionary) or str(battle.get("att_stance", "")) != "hold":
+				_fail("%s day %d: could not set hold stance: %s" % [label, day, str(set_v)])
+		var elapsed := int(battle.get("days_elapsed", 0))
+		var ai: Dictionary = _bm.call("_ai_front_powers", at, from_id, dt, to_id)
+		var pv: Dictionary = _insight.call("get_battle_preview", fp, tp)
+		var trench := float(defender.get("entrenchment"))
+		var ev: Dictionary = _bm.call("_tick_one_open_land_battle", battle)
+		var la := float(ev.get("rules_attacker_power", -1.0))
+		var ld := float(ev.get("rules_defender_power", -1.0))
+		var aa := float(ai.get("attacker_power", -2.0))
+		var ad := float(ai.get("defender_power", -2.0))
+		var pa := float(pv.get("attack_power", -3.0))
+		var pd := float(pv.get("defense_power", -3.0))
+		var dev := maxf(maxf(absf(la - aa), absf(ld - ad)), maxf(absf(la - pa), absf(ld - pd)))
+		var mods: Array = ai.get("rules_modifiers", [])
+		var ok := la >= 0.0 and ld >= 0.0 and dev <= TOL
+		ok = ok and str(ev.get("rules_main_reason", "")) == str(ai.get("rules_main_reason", "x"))
+		var ent_live := 1.0 + 0.20 * clampf(trench, 0.0, 1.0)
+		var saw_ent := false
+		var saw_hold := false
+		var saw_plan := false
+		for m in mods:
+			var row: Dictionary = m
+			if str(row.get("id", "")) == "entrenchment":
+				saw_ent = absf(float(row.get("multiplier", 0.0)) - ent_live) <= 0.0001
+			if str(row.get("id", "")) == "stance" and str(row.get("label", "")) == "Hold":
+				saw_hold = absf(float(row.get("multiplier", 0.0)) - 0.85) <= 0.0001
+			if str(row.get("id", "")) == "planning":
+				saw_plan = true
+		if not saw_ent:
+			ok = false
+		if hold:
+			if saw_hold:
+				hold_days += 1
+			else:
+				ok = false
+		if elapsed > 0 and saw_plan:
+			ok = false
+		print("FOCUS %s %s %d->%d %s elapsed=%d stance=%s defender_entrenchment=%.2f live=%.4f/%.4f ai=%.4f/%.4f preview=%.4f/%.4f dev=%.4f ai_mods=[%s]" % [
+			label, at, from_id, to_id, dt, elapsed, str(battle.get("att_stance", "")), trench,
+			la, ld, aa, ad, pa, pd, dev, _mods_key(mods),
+		])
+		if not ok:
+			_fail("%s day %d: live, AI and preview disagree" % [label, day])
+		if bool(ev.get("resolved", false)):
+			_fail("%s resolved before three daily checks" % label)
+			break
+	if hold and hold_days < 2:
+		_fail("hold: only %d days with the Hold modifier" % hold_days)
+	_bm.set("_open_land_battles", [])
+	if _failures == before:
+		_pass("focused %s: live = AI = preview over 3 days" % label)
+
