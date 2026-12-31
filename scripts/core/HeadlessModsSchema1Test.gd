@@ -36,6 +36,9 @@ func _run() -> void:
 	_case_missing_dep()
 	_case_cycle()
 	_case_base_validates()
+	_case_forbidden_data_dir()
+	_case_skipped_dep_transitive()
+	_case_load_order_schema()
 	_finish(t0)
 
 
@@ -267,6 +270,105 @@ func _case_base_validates() -> void:
 		_fail("base data schema mismatches (%d):%s" % [errors.size(), blob])
 		return
 	_pass("base data validates against shipped schemas")
+
+
+func _wipe_mods() -> void:
+	var abs_mods := ProjectSettings.globalize_path("user://mods")
+	if not abs_mods.is_empty():
+		OS.execute("rm", PackedStringArray(["-rf", abs_mods]), [], true)
+
+
+func _case_forbidden_data_dir() -> void:
+	_wipe_mods()
+	var schema_err := ModSchema.check_overlay(
+		"probe",
+		"res://data/scenarios/world_accurate.json",
+		{"use_province_data_dir": "provinces_world_full"},
+	)
+	if schema_err.findn("use_province_data_dir") < 0:
+		_fail("scenario schema should reject overlay use_province_data_dir, got '%s'" % schema_err)
+		return
+	_reset()
+	_write_mod(
+		"bad_data_dir",
+		"Bad Data Dir",
+		"scenarios/world_accurate.json",
+		{"use_province_data_dir": "provinces_world_full"},
+	)
+	_write_load_order([{"id": "bad_data_dir", "enabled": true}])
+	_reset()
+	var loaded: Variant = JsonDataLoader.load_variant("res://data/scenarios/world_accurate.json", false)
+	var raw: Variant = _raw_parse("res://data/scenarios/world_accurate.json")
+	if JSON.stringify(loaded) != JSON.stringify(raw):
+		_fail("use_province_data_dir overlay still changed base scenario")
+		return
+	var reason := _skip_reason("bad_data_dir")
+	if reason.findn("use_province_data_dir") < 0:
+		_fail("use_province_data_dir skip expected, got '%s'" % reason)
+		return
+	_pass("scenario schema rejects mod use_province_data_dir")
+
+
+func _case_skipped_dep_transitive() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"dep_broken",
+		"Broken Dep",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": "hot"}},
+	)
+	_write_mod(
+		"needs_broken",
+		"Needs Broken",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 44}},
+		{"dependencies": ["dep_broken"]},
+	)
+	_write_load_order([
+		{"id": "dep_broken", "enabled": true},
+		{"id": "needs_broken", "enabled": true},
+	])
+	_reset()
+	var loaded := JsonDataLoader.load_dict(RULES_PATH, false)
+	var raw: Variant = _raw_parse(RULES_PATH)
+	if JSON.stringify(loaded) != JSON.stringify(raw):
+		_fail("skipped-dep chain still changed production rules")
+		return
+	var dep_reason := _skip_reason("dep_broken")
+	if dep_reason.findn("max_efficiency") < 0:
+		_fail("dep_broken should skip for type error, got '%s'" % dep_reason)
+		return
+	var child_reason := _skip_reason("needs_broken")
+	if child_reason.findn("missing dependency") < 0 or child_reason.findn("dep_broken") < 0:
+		_fail("needs_broken should skip as missing dep, got '%s'" % child_reason)
+		return
+	_pass("skipped dependency counts as missing transitively")
+
+
+func _case_load_order_schema() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"schema_ok",
+		"Schema OK",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 77}},
+	)
+	_write_json("user://mods/load_order.json", {"mods": "not-an-array"})
+	_reset()
+	var loaded := JsonDataLoader.load_dict(RULES_PATH, false)
+	var raw: Variant = _raw_parse(RULES_PATH)
+	if JSON.stringify(loaded) != JSON.stringify(raw):
+		_fail("invalid load_order schema still applied overlays")
+		return
+	if ModManager.has_enabled_mods():
+		_fail("invalid load_order schema still enabled mods %s" % str(ModManager.enabled_mod_ids()))
+		return
+	if _notices_blob().findn("load_order.json schema") < 0:
+		_fail("load_order schema notice missing: %s" % _notices_blob())
+		return
+	_pass("load_order.json schema applied")
 
 
 func _finish(t0: int) -> void:

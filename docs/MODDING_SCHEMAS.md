@@ -18,9 +18,9 @@ Keys that start with `_` are treated as metadata (except as op-dict **values**).
 | Family | Schema id | Typical paths | Root | Notes |
 |--------|-----------|---------------|------|--------|
 | Manifest | `mod_manifest` | `mod.json` | object | required `id`, `name`, `version`; optional `dependencies`, `load_after` |
-| Load order | `load_order` | `user://mods/load_order.json` | object | `mods[]` with `id` + optional `enabled` |
+| Load order | `load_order` | `user://mods/load_order.json` | object | Applied at scan. `mods[]` with `id` + optional `enabled`. Invalid schema → no mods enabled. |
 | Nations | `nations` | `data/nations/*.json` | object | `tags[]` of `{tag, name, color, flag}` |
-| Scenarios | `scenario` | `data/scenarios/*.json` | object | `name`, `start_date`, `countries[]` |
+| Scenarios | `scenario` | `data/scenarios/*.json` | object | `name`, `start_date`, `countries[]`. `use_province_data_dir` is **forbidden on overlays** (`x-mod-forbidden`; swapping it would change the province ID set). Base files may still contain it. |
 | Campaign rules | `campaign_rules` | `data/scenarios/campaign_rules_1936.json` | object | war/peace knobs + `tag_names` |
 | Technology trees | `technology_tree` | `data/technology/trees/*.json` | object | keys are tech ids |
 | Starting tech | `technology_starting` | `data/technology/starting/*.json` | object | `defaults` + `countries` |
@@ -44,8 +44,10 @@ Not covered (same list as `docs/MODDING.md`): focus trees, campaign Ink, setting
 | Type mismatch | JSON path + `expected` type + `found` |
 | Unknown target path | `unknown target file` |
 | Missing `mod.json` id/name/version | `missing` / `name` / `version` |
-| Missing dependency | `missing dependency '<id>'` |
+| Missing dependency | `missing dependency '<id>'` (a skipped dependency counts as missing, transitively) |
 | Load-order cycle | `load-order cycle:` |
+| Invalid `load_order.json` schema | `load_order.json schema:` — no mods enabled |
+| Overlay `use_province_data_dir` | `use_province_data_dir` / `mods cannot change` |
 
 ## Example overlay (valid)
 

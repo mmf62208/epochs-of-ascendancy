@@ -194,7 +194,10 @@ static func _validate_object(
 		if json_path == "$":
 			child_path = "$." + k
 		if props.has(k) and typeof(props[k]) == TYPE_DICTIONARY:
-			var err := validate(obj[key], props[k] as Dictionary, child_path, overlay_mode, root)
+			var pschema: Dictionary = props[k]
+			if overlay_mode and bool(pschema.get("x-mod-forbidden", false)):
+				return "%s: mods cannot change %s (would swap the province ID set)" % [child_path, k]
+			var err := validate(obj[key], pschema, child_path, overlay_mode, root)
 			if not err.is_empty():
 				return err
 			continue

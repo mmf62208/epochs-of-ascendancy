@@ -5,6 +5,8 @@ extends SceneTree
 ## (b) one enabled test mod overrides a value
 ## (c) two mods in order: last wins
 ## (d) a disabled mod does not apply
+## Fix R1: blocked use_province_data_dir + province layers; duplicate ids;
+## duplicate load-order; symlink jail; _patch keyed upsert (no-key items ignored).
 ##
 ##   XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
 ##     tools/run_godot.sh --headless --path . \
@@ -53,12 +55,23 @@ func _run() -> void:
 	_case_c_last_wins()
 	_case_d_disabled()
 	_case_merge_ops()
+	_case_blocked_data_dir()
+	_case_blocked_layers()
+	_case_duplicate_mod_id()
+	_case_duplicate_load_order()
+	_case_symlink_jail()
 	_finish(t0)
 
 
 func _reset() -> void:
 	ModManager.reset_for_test()
 	JsonDataLoader.reset_fast_path()
+
+
+func _wipe_mods() -> void:
+	var abs_mods := ProjectSettings.globalize_path("user://mods")
+	if not abs_mods.is_empty():
+		OS.execute("rm", PackedStringArray(["-rf", abs_mods]), [], true)
 
 
 func _raw_parse(path: String) -> Variant:
@@ -110,6 +123,7 @@ func _touched(path: String) -> PackedStringArray:
 
 
 func _case_a_identity() -> void:
+	_wipe_mods()
 	_reset()
 	if ModManager.has_enabled_mods():
 		_fail("case a has_enabled_mods true with empty user://mods")
@@ -130,6 +144,7 @@ func _case_a_identity() -> void:
 
 
 func _case_b_override() -> void:
+	_wipe_mods()
 	_reset()
 	_write_mod(
 		"test_override",
@@ -167,6 +182,7 @@ func _case_b_override() -> void:
 
 
 func _case_c_last_wins() -> void:
+	_wipe_mods()
 	_reset()
 	_write_mod(
 		"mod_first",
@@ -201,6 +217,7 @@ func _case_c_last_wins() -> void:
 
 
 func _case_d_disabled() -> void:
+	_wipe_mods()
 	_reset()
 	_write_mod(
 		"mod_on",
@@ -285,7 +302,195 @@ func _case_merge_ops() -> void:
 	if typeof(replaced) != TYPE_DICTIONARY or not bool((replaced as Dictionary).get("ok", false)):
 		_fail("case merge _replace")
 		return
-	_pass("case merge deep-merge / keyed append / remove / replace")
+	var patched: Variant = ModMerge.merge(base, {
+		"tags": {"_patch": [{"tag": "GER", "name": "German Reich"}, {"name": "Nameless"}]},
+	})
+	if typeof(patched) != TYPE_DICTIONARY:
+		_fail("case merge _patch root")
+		return
+	var ptags: Variant = (patched as Dictionary).get("tags", [])
+	if typeof(ptags) != TYPE_ARRAY or (ptags as Array).size() != 2:
+		_fail("case merge _patch without _merge_by must keyed-upsert and ignore no-key items; size=%s" % str(ptags))
+		return
+	var pger := ""
+	var pnameless := false
+	for row in ptags as Array:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if str(rec.get("tag", "")) == "GER":
+			pger = str(rec.get("name", ""))
+		if str(rec.get("name", "")) == "Nameless":
+			pnameless = true
+	if pger != "German Reich" or pnameless:
+		_fail("case merge _patch ger=%s nameless=%s" % [pger, str(pnameless)])
+		return
+	_pass("case merge deep-merge / keyed append / remove / replace / _patch upsert")
+
+
+func _skipped_reason(mod_id: String) -> String:
+	var skipped: Dictionary = ModManager.skipped_mods()
+	return str(skipped.get(mod_id, ""))
+
+
+func _assert_identity(path: String, label: String) -> bool:
+	var via_loader: Variant = JsonDataLoader.load_variant(path, false)
+	var via_raw: Variant = _raw_parse(path)
+	if _stringify(via_loader) != _stringify(via_raw):
+		_fail("%s overlay applied; %s must stay base" % [label, path])
+		return false
+	return true
+
+
+func _case_blocked_data_dir() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"bad_data_dir",
+		"Bad Data Dir",
+		"scenarios/world_accurate.json",
+		{"use_province_data_dir": "provinces_world_full"},
+	)
+	_write_load_order([{"id": "bad_data_dir", "enabled": true}])
+	_reset()
+	if not _assert_identity("res://data/scenarios/world_accurate.json", "use_province_data_dir"):
+		return
+	var reason := _skipped_reason("bad_data_dir")
+	if not reason.contains("use_province_data_dir"):
+		_fail("use_province_data_dir skip reason missing: '%s'" % reason)
+		return
+	_pass("blocked use_province_data_dir")
+
+
+func _case_blocked_layers() -> void:
+	_wipe_mods()
+	var layers := PackedStringArray([
+		"province_adjacency.json",
+		"province_states.json",
+		"strategic_regions.json",
+		"province_economy_layer.json",
+		"hierarchy_scaffold.json",
+	])
+	var ok := true
+	for fname in layers:
+		_reset()
+		var mid := "bad_layer_%s" % fname.get_basename()
+		_write_mod(
+			mid,
+			"Bad Layer",
+			"provinces_world_accurate/%s" % fname,
+			{"1": {"hack": true}},
+		)
+		_write_load_order([{"id": mid, "enabled": true}])
+		_reset()
+		var path := "res://data/provinces_world_accurate/%s" % fname
+		if FileAccess.file_exists(path) and not _assert_identity(path, fname):
+			ok = false
+			continue
+		var reason := _skipped_reason(mid)
+		if not reason.contains(fname) or not reason.contains("province IDs are not moddable"):
+			_fail("blocked layer %s skip reason missing: '%s'" % [fname, reason])
+			ok = false
+	if ok:
+		_pass("blocked province layers adjacency/states/regions/economy/hierarchy_scaffold")
+
+
+func _case_duplicate_mod_id() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"dup_folder_a",
+		"Dup A",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 77}},
+		{"id": "dup_id"},
+	)
+	_write_mod(
+		"dup_folder_b",
+		"Dup B",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 88}},
+		{"id": "dup_id"},
+	)
+	_write_load_order([{"id": "dup_id", "enabled": true}])
+	_reset()
+	if not _assert_identity(RULES_PATH, "duplicate mod id"):
+		return
+	var reason := _skipped_reason("dup_id")
+	if not reason.contains("duplicate mod id"):
+		_fail("duplicate mod id skip reason missing: '%s'" % reason)
+		return
+	if ModManager.enabled_mod_ids().size() != 0:
+		_fail("duplicate mod id still enabled %s" % str(ModManager.enabled_mod_ids()))
+		return
+	_pass("duplicate mod id rejected")
+
+
+func _case_duplicate_load_order() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"once",
+		"Once",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 77}},
+	)
+	_write_load_order([
+		{"id": "once", "enabled": true},
+		{"id": "once", "enabled": true},
+	])
+	_reset()
+	if not _assert_identity(RULES_PATH, "duplicate load-order"):
+		return
+	var reason := _skipped_reason("once")
+	if not reason.contains("duplicate load-order"):
+		_fail("duplicate load-order skip reason missing: '%s'" % reason)
+		return
+	_pass("duplicate load-order entry rejected")
+
+
+func _case_symlink_jail() -> void:
+	_wipe_mods()
+	_reset()
+	var outside := "/tmp/eoa-mod-jail-outside"
+	DirAccess.make_dir_recursive_absolute(outside.path_join("evil_mod/data/production"))
+	var man := FileAccess.open(outside.path_join("evil_mod/mod.json"), FileAccess.WRITE)
+	if man == null:
+		_fail("symlink jail could not write outside mod.json")
+		return
+	man.store_string(JSON.stringify({"id": "evil_link", "name": "Evil", "version": "1.0.0"}, "\t"))
+	man.close()
+	var overlay := FileAccess.open(outside.path_join("evil_mod/data/production/production_line_rules.json"), FileAccess.WRITE)
+	if overlay == null:
+		_fail("symlink jail could not write outside overlay")
+		return
+	overlay.store_string(JSON.stringify({"tooling": {"max_efficiency": 13}}, "\t"))
+	overlay.close()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://mods"))
+	var dest := ProjectSettings.globalize_path("user://mods/evil_link")
+	OS.execute("rm", PackedStringArray(["-rf", dest]), [], true)
+	var code := OS.execute("ln", PackedStringArray(["-s", outside.path_join("evil_mod"), dest]), [], true)
+	if code != 0:
+		_fail("symlink jail ln -s failed code=%d" % code)
+		return
+	_write_load_order([{"id": "evil_link", "enabled": true}])
+	_reset()
+	if not _assert_identity(RULES_PATH, "symlink jail"):
+		return
+	var skipped: Dictionary = ModManager.skipped_mods()
+	var notices := ModManager.notices()
+	var found := false
+	for k in skipped.keys():
+		if str(skipped[k]).contains("symlink") and str(skipped[k]).contains("outside"):
+			found = true
+	if not found:
+		for n in notices:
+			if str(n).contains("symlink") and str(n).contains("outside"):
+				found = true
+	if not found:
+		_fail("symlink jail skip missing skipped=%s notices=%s" % [str(skipped), str(notices)])
+		return
+	_pass("symlink pointing outside user://mods refused")
 
 
 func _finish(t0: int) -> void:
