@@ -1,0 +1,21 @@
+{
+	"$id": "production",
+	"type": "object",
+	"additionalProperties": true,
+	"properties": {
+		"id": { "type": "string" },
+		"version": { "type": "number" },
+		"year": { "type": "number" },
+		"description": { "type": "string" },
+		"tooling": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"max_efficiency": { "type": "number" },
+				"gain_per_unit": { "type": "number" }
+			}
+		},
+		"countries": { "type": "object", "additionalProperties": true },
+		"banned_designs": { "type": "array", "items": { "type": "string" } }
+	}
+}

@@ -1,0 +1,21 @@
+{
+	"$id": "missions",
+	"type": "object",
+	"additionalProperties": { "$ref": "#/$defs/mission" },
+	"$defs": {
+		"mission": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"id": { "type": "string" },
+				"name": { "type": "string" },
+				"category": { "type": "string" },
+				"description": { "type": "string" },
+				"base_success_chance": { "type": "number" },
+				"duration_months": { "type": "number" },
+				"detection_risk": { "type": "number" },
+				"outcomes": { "type": "object", "additionalProperties": true }
+			}
+		}
+	}
+}

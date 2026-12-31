@@ -1,0 +1,19 @@
+{
+	"$id": "mod_manifest",
+	"type": "object",
+	"required": ["id", "name", "version"],
+	"additionalProperties": true,
+	"properties": {
+		"id": { "type": "string" },
+		"name": { "type": "string" },
+		"version": { "type": "string" },
+		"dependencies": {
+			"type": "array",
+			"items": { "type": "string" }
+		},
+		"load_after": {
+			"type": "array",
+			"items": { "type": "string" }
+		}
+	}
+}

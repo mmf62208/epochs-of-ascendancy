@@ -1,0 +1,15 @@
+{
+	"$id": "campaign_rules",
+	"type": "object",
+	"additionalProperties": true,
+	"properties": {
+		"scenario_year": { "type": "number" },
+		"start_wars": { "type": "array" },
+		"early_wars": { "type": "array" },
+		"player_justify_days": { "type": "number" },
+		"truce_days": { "type": "number" },
+		"tag_names": { "type": "object", "additionalProperties": { "type": "string" } },
+		"scenario_countries": { "type": "array", "items": { "type": "string" } },
+		"scenario_majors": { "type": "array", "items": { "type": "string" } }
+	}
+}
