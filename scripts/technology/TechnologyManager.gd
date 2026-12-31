@@ -160,9 +160,7 @@ func _load_all_trees() -> void:
 func _merge_tree_file(path: String) -> void:
 	if not FileAccess.file_exists(path):
 		return
-	var file := FileAccess.open(path, FileAccess.READ)
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
+	var parsed: Variant = JsonDataLoader.load_variant(path, false)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		push_warning("TechnologyManager: Invalid tree JSON at %s" % path)
 		return
@@ -2220,11 +2218,7 @@ func _load_starting_pack(scenario_name: String) -> Dictionary:
 	var path := STARTING_DIR + sn + ".json"
 	if not FileAccess.file_exists(path):
 		return {}
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return {}
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
+	var parsed: Variant = JsonDataLoader.load_variant(path, false)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		push_warning("TechnologyManager: Invalid starting tech JSON at %s" % path)
 		return {}

@@ -1,0 +1,652 @@
+class_name ModManager
+extends RefCounted
+
+## Discovers mods under user://mods/, reads load_order.json, and layers
+## JSON overlays onto base data. Bundled res://mods/ is never loaded.
+## Fast path: missing user://mods or no enabled entries → has_enabled_mods() is false.
+
+const USER_MODS_DIR := "user://mods/"
+const LOAD_ORDER_NAME := "load_order.json"
+const MANIFEST_NAME := "mod.json"
+const DATA_PREFIX := "res://data/"
+const DATA_DIR_FIELD := "use_province_data_dir"
+## Province ID layers loaded through ScenarioLoader._load_json_dict. Overlaying
+## them can add or remap IDs; geometry itself is not routed through JsonDataLoader.
+const BLOCKED_LAYER_FILES: PackedStringArray = [
+	"province_adjacency.json",
+	"province_states.json",
+	"strategic_regions.json",
+	"strategic_regions_scaffold.json",
+	"province_economy_layer.json",
+	"hierarchy_scaffold.json",
+	"province_terrain_layer.json",
+	"province_city_layer.json",
+	"province_resources_layer.json",
+	"super_regions.json",
+	"project_sites.json",
+]
+const JAIL_LINK_DEPTH := 8
+
+## Optional gate: Callable(mod_id, res_path, overlay_value) -> String
+## Empty = accept this overlay. Non-empty = skip overlay (and, if skip_mod_on_overlay_error,
+## disable the rest of that mod). Used by MODS-SCHEMA-1.
+static var overlay_check: Callable = Callable()
+static var skip_mod_on_overlay_error: bool = false
+
+static var _scanned: bool = false
+static var _enabled_ids: PackedStringArray = PackedStringArray()
+static var _manifests: Dictionary = {} # id -> Dictionary
+static var _mod_roots: Dictionary = {} # id -> user:// path
+static var _overlays: Dictionary = {} # res://data/... path -> Array[{mod_id, file_path}]
+static var _file_touches: Dictionary = {} # res:// path -> PackedStringArray of mod ids
+static var _skipped: Dictionary = {} # mod_id -> reason
+static var _notices: PackedStringArray = PackedStringArray()
+static var _logged: bool = false
+
+
+static func reset_for_test() -> void:
+	_scanned = false
+	_enabled_ids = PackedStringArray()
+	_manifests = {}
+	_mod_roots = {}
+	_overlays = {}
+	_file_touches = {}
+	_skipped = {}
+	_notices = PackedStringArray()
+	_logged = false
+	overlay_check = Callable()
+	skip_mod_on_overlay_error = false
+	ModMerge.clear_patch_warnings()
+
+
+static func user_mods_dir() -> String:
+	return USER_MODS_DIR
+
+
+static func ensure_scanned() -> void:
+	if _scanned:
+		return
+	_scanned = true
+	_enabled_ids = PackedStringArray()
+	_manifests = {}
+	_mod_roots = {}
+	_overlays = {}
+	_file_touches = {}
+	_skipped = {}
+	_notices = PackedStringArray()
+	if not DirAccess.dir_exists_absolute(_abs_user_mods()):
+		_log_startup()
+		return
+	_scan_and_resolve()
+	_log_startup()
+
+
+static func has_enabled_mods() -> bool:
+	ensure_scanned()
+	return not _enabled_ids.is_empty()
+
+
+static func enabled_mod_ids() -> PackedStringArray:
+	ensure_scanned()
+	return _enabled_ids.duplicate()
+
+
+static func skipped_mods() -> Dictionary:
+	ensure_scanned()
+	return _skipped.duplicate()
+
+
+static func notices() -> PackedStringArray:
+	ensure_scanned()
+	return _notices.duplicate()
+
+
+static func file_touches() -> Dictionary:
+	ensure_scanned()
+	return _file_touches.duplicate()
+
+
+static func mods_that_touched(res_path: String) -> PackedStringArray:
+	ensure_scanned()
+	var key := _normalize_res_path(res_path)
+	if _file_touches.has(key):
+		return (_file_touches[key] as PackedStringArray).duplicate()
+	return PackedStringArray()
+
+
+static func apply_to_path(res_path: String, base: Variant) -> Variant:
+	ensure_scanned()
+	if _enabled_ids.is_empty():
+		return base
+	var key := _normalize_res_path(res_path)
+	if not _overlays.has(key):
+		return base
+	var merged: Variant = base
+	if typeof(merged) == TYPE_DICTIONARY:
+		merged = (merged as Dictionary).duplicate(true)
+	elif typeof(merged) == TYPE_ARRAY:
+		merged = (merged as Array).duplicate(true)
+	var layers: Array = _overlays[key]
+	var applied: PackedStringArray = PackedStringArray()
+	for layer in layers:
+		if typeof(layer) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = layer
+		var mod_id := str(rec.get("mod_id", ""))
+		if mod_id.is_empty() or _skipped.has(mod_id):
+			continue
+		var overlay_path := str(rec.get("file_path", ""))
+		var overlay: Variant = _parse_overlay_file(mod_id, overlay_path)
+		if overlay == null:
+			_skip_mod(mod_id, "invalid JSON in %s" % key)
+			continue
+		var blocked := blocked_overlay_reason(key, overlay)
+		if not blocked.is_empty():
+			_skip_mod(mod_id, blocked)
+			continue
+		if overlay_check.is_valid():
+			var err := str(overlay_check.call(mod_id, key, overlay))
+			if not err.is_empty():
+				_skip_overlay(mod_id, key, err)
+				if skip_mod_on_overlay_error:
+					_skip_mod(mod_id, err)
+				continue
+		ModMerge.clear_patch_warnings()
+		merged = ModMerge.merge(merged, overlay)
+		for w in ModMerge.patch_warnings():
+			var warn_msg := "ModManager: mod '%s' file '%s': %s" % [mod_id, key, w]
+			_note(warn_msg)
+			push_warning(warn_msg)
+		applied.append(mod_id)
+	if not applied.is_empty():
+		_file_touches[key] = applied
+	return merged
+
+
+static func _scan_and_resolve() -> void:
+	var discovered: Dictionary = {}
+	_discover_mod_folders(discovered)
+	var order_ids: PackedStringArray = PackedStringArray()
+	var enabled_set: Dictionary = {}
+	_read_load_order(order_ids, enabled_set, discovered)
+	var resolved: PackedStringArray = _order_enabled(order_ids, enabled_set, discovered)
+	for mod_id in resolved:
+		if _skipped.has(mod_id):
+			continue
+		if not discovered.has(mod_id):
+			_skip_mod(mod_id, "listed in load_order.json but folder is missing")
+			continue
+		var rec: Dictionary = discovered[mod_id]
+		var manifest: Dictionary = rec.get("manifest", {})
+		_manifests[mod_id] = manifest
+		_mod_roots[mod_id] = str(rec.get("root", ""))
+		_enabled_ids.append(mod_id)
+		_index_overlays(mod_id, str(rec.get("root", "")))
+
+
+static func _discover_mod_folders(discovered: Dictionary) -> void:
+	var dir := DirAccess.open(USER_MODS_DIR)
+	if dir == null:
+		return
+	var names := _sorted_child_names(dir)
+	var by_id_folders: Dictionary = {} # id -> Array of folder names
+	var pending: Dictionary = {} # id -> rec
+	for name in names:
+		var root := USER_MODS_DIR.path_join(name)
+		if dir.is_link(name):
+			var link_reason := _jail_skip_reason(root)
+			if link_reason.is_empty():
+				link_reason = "symlinked mod folder"
+			_skip_mod(name, link_reason)
+			continue
+		var abs_root := ProjectSettings.globalize_path(root)
+		if not DirAccess.dir_exists_absolute(abs_root):
+			continue
+		var root_reason := _jail_skip_reason(root)
+		if not root_reason.is_empty():
+			_skip_mod(name, root_reason)
+			continue
+		var manifest_path := root.path_join(MANIFEST_NAME)
+		if not FileAccess.file_exists(manifest_path):
+			_note("Mod folder '%s' has no mod.json — ignored" % name)
+			continue
+		var man_reason := _jail_skip_reason(manifest_path)
+		if not man_reason.is_empty():
+			_skip_mod(name, man_reason)
+			continue
+		var manifest: Variant = _parse_json_file(manifest_path)
+		if typeof(manifest) != TYPE_DICTIONARY:
+			_skip_mod(name, "mod.json is not a JSON object")
+			continue
+		var man: Dictionary = manifest
+		var mod_id := str(man.get("id", "")).strip_edges()
+		if mod_id.is_empty():
+			_skip_mod(name, "mod.json missing id")
+			continue
+		if str(man.get("name", "")).strip_edges().is_empty() or str(man.get("version", "")).strip_edges().is_empty():
+			# PR1 warns; PR2 skips. Keep the mod loadable if id is present.
+			_note("Mod '%s' manifest is missing name or version" % mod_id)
+		if not by_id_folders.has(mod_id):
+			by_id_folders[mod_id] = []
+		(by_id_folders[mod_id] as Array).append(name)
+		pending[name] = {"root": root, "manifest": man, "folder": name, "id": mod_id}
+	var dup_ids: Dictionary = {}
+	for mod_id in by_id_folders.keys():
+		var folders: Array = by_id_folders[mod_id]
+		if folders.size() > 1:
+			dup_ids[mod_id] = true
+			var folder_list := PackedStringArray()
+			for folder_name in folders:
+				folder_list.append(str(folder_name))
+			_skip_mod(str(mod_id), "duplicate mod id '%s' in folders %s" % [str(mod_id), ", ".join(folder_list)])
+	for name in pending.keys():
+		var rec: Dictionary = pending[name]
+		var mod_id := str(rec.get("id", ""))
+		if dup_ids.has(mod_id) or _skipped.has(mod_id):
+			continue
+		discovered[mod_id] = rec
+
+
+static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictionary, discovered: Dictionary) -> void:
+	var path := USER_MODS_DIR.path_join(LOAD_ORDER_NAME)
+	if not FileAccess.file_exists(path):
+		# Default: nothing enabled even if folders exist.
+		return
+	var order_reason := _jail_skip_reason(path)
+	if not order_reason.is_empty():
+		_note("load_order.json %s — no mods enabled" % order_reason)
+		return
+	var parsed: Variant = _parse_json_file(path)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_note("load_order.json is not a JSON object — no mods enabled")
+		return
+	var doc: Dictionary = parsed
+	var rows: Variant = doc.get("mods", [])
+	if typeof(rows) != TYPE_ARRAY:
+		_note("load_order.json 'mods' is not an array — no mods enabled")
+		return
+	var seen: Dictionary = {}
+	for row in rows as Array:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		var mod_id := str(rec.get("id", "")).strip_edges()
+		if mod_id.is_empty():
+			continue
+		if seen.has(mod_id):
+			_skip_mod(mod_id, "duplicate load-order entry for '%s'" % mod_id)
+			enabled_set.erase(mod_id)
+			continue
+		seen[mod_id] = true
+		order_ids.append(mod_id)
+		var enabled_flag := true
+		if rec.has("enabled"):
+			var enabled_v: Variant = rec.get("enabled")
+			if typeof(enabled_v) != TYPE_BOOL:
+				_skip_mod(mod_id, "load_order 'enabled' must be a boolean")
+				continue
+			enabled_flag = bool(enabled_v)
+		if enabled_flag and not _skipped.has(mod_id):
+			enabled_set[mod_id] = true
+	# Folders not listed stay disabled.
+
+
+static func _order_enabled(
+	order_ids: PackedStringArray,
+	enabled_set: Dictionary,
+	discovered: Dictionary,
+) -> PackedStringArray:
+	var wanted: PackedStringArray = PackedStringArray()
+	for mod_id in order_ids:
+		if enabled_set.has(mod_id):
+			wanted.append(mod_id)
+	# load_after: stable insertion so listed A then B stays unless load_after requires B first.
+	var by_id: Dictionary = {}
+	for mod_id in wanted:
+		if discovered.has(mod_id):
+			by_id[mod_id] = discovered[mod_id]
+	var sorted_ids: PackedStringArray = wanted.duplicate()
+	var changed := true
+	var guard := 0
+	while changed and guard < 64:
+		changed = false
+		guard += 1
+		for i in range(sorted_ids.size()):
+			var mid := sorted_ids[i]
+			if not by_id.has(mid):
+				continue
+			var man: Dictionary = (by_id[mid] as Dictionary).get("manifest", {})
+			var afters: Array = _string_list(man.get("load_after", []))
+			afters.append_array(_string_list(man.get("dependencies", [])))
+			for dep in afters:
+				var dep_id := str(dep)
+				var dep_at := _index_of(sorted_ids, dep_id)
+				if dep_at < 0:
+					continue
+				if dep_at > i:
+					sorted_ids.remove_at(i)
+					sorted_ids.insert(dep_at, mid)
+					changed = true
+					break
+			if changed:
+				break
+	return sorted_ids
+
+
+static func blocked_overlay_reason(res_path: String, overlay: Variant) -> String:
+	var key := _normalize_res_path(res_path)
+	var fname := key.get_file()
+	for blocked in BLOCKED_LAYER_FILES:
+		if fname == blocked:
+			return "blocked overlay of province layer %s (province IDs are not moddable)" % fname
+	if key.begins_with("res://data/scenarios/") and key.ends_with(".json"):
+		if typeof(overlay) == TYPE_DICTIONARY and (overlay as Dictionary).has(ModMerge.OP_REPLACE):
+			return "blocked root _replace on scenario file %s (would drop use_province_data_dir)" % key
+		if _overlay_sets_data_dir(overlay):
+			return "blocked change to use_province_data_dir in %s (would swap the province ID set)" % key
+	return ""
+
+
+static func _overlay_sets_data_dir(overlay: Variant) -> bool:
+	if typeof(overlay) != TYPE_DICTIONARY:
+		return false
+	var d: Dictionary = overlay
+	if d.has(DATA_DIR_FIELD):
+		return true
+	if d.has(ModMerge.OP_REPLACE) and typeof(d[ModMerge.OP_REPLACE]) == TYPE_DICTIONARY:
+		return (d[ModMerge.OP_REPLACE] as Dictionary).has(DATA_DIR_FIELD)
+	return false
+
+
+static func _sorted_child_names(dir: DirAccess) -> PackedStringArray:
+	var names := PackedStringArray()
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while name != "":
+		if not name.begins_with("."):
+			names.append(name)
+		name = dir.get_next()
+	dir.list_dir_end()
+	names.sort()
+	return names
+
+
+## Public for tests. True when `user_path` (user:// or absolute) resolves, after
+## following DirAccess symlinks, to a location inside user://mods. No OS.execute.
+static func path_inside_user_mods(user_path: String) -> bool:
+	return _path_inside_jail(user_path)
+
+
+static func _path_inside_jail(user_path: String) -> bool:
+	return _jail_skip_reason(user_path).is_empty()
+
+
+## Empty = inside the jail. Otherwise a skip reason (broken vs outside).
+static func _jail_skip_reason(user_path: String) -> String:
+	var jail_res: Dictionary = _resolve_path(_to_abs(USER_MODS_DIR), 0)
+	var jail := str(jail_res.get("resolved", ""))
+	if jail.is_empty():
+		jail = _normalize_abs(_to_abs(USER_MODS_DIR))
+	if jail.is_empty():
+		return "symlink points outside user://mods"
+	var res: Dictionary = _resolve_path(_to_abs(user_path), 0)
+	if bool(res.get("broken", false)):
+		return "broken symlink"
+	var resolved := str(res.get("resolved", ""))
+	if resolved.is_empty():
+		return "symlink points outside user://mods"
+	if _abs_under_jail(resolved, jail):
+		return ""
+	return "symlink points outside user://mods"
+
+
+static func _abs_under_jail(resolved: String, jail: String) -> bool:
+	var a := resolved
+	var b := jail
+	if OS.get_name() == "Windows":
+		a = a.to_lower()
+		b = b.to_lower()
+	if a == b:
+		return true
+	var prefix := b if b.ends_with("/") else b + "/"
+	return a.begins_with(prefix)
+
+
+static func _to_abs(user_path: String) -> String:
+	var p := user_path.replace("\\", "/").strip_edges()
+	if p.begins_with("user://") or p.begins_with("res://"):
+		return ProjectSettings.globalize_path(p).replace("\\", "/")
+	return p
+
+
+## Follow every path component. `depth` counts symlink hops only (not parents).
+## `{ "resolved": String, "broken": bool }` — broken when a link target is missing.
+static func _resolve_path(abs_path: String, depth: int) -> Dictionary:
+	var empty := {"resolved": "", "broken": false}
+	var normalized := _normalize_abs(abs_path)
+	if normalized.is_empty():
+		return empty
+	var parent := normalized.get_base_dir()
+	var fname := normalized.get_file()
+	if fname.is_empty():
+		return {"resolved": normalized, "broken": false}
+	var parent_res: Dictionary = _resolve_path(parent, depth)
+	if bool(parent_res.get("broken", false)):
+		return parent_res
+	var resolved_parent := str(parent_res.get("resolved", ""))
+	if resolved_parent.is_empty():
+		return empty
+	var dir := DirAccess.open(resolved_parent)
+	if dir == null:
+		return empty
+	if not dir.is_link(fname):
+		var joined := resolved_parent.path_join(fname)
+		return {"resolved": _normalize_abs(joined), "broken": false}
+	if depth > JAIL_LINK_DEPTH:
+		return empty
+	var target := str(dir.read_link(fname)).strip_edges().replace("\\", "/")
+	if target.is_empty():
+		return {"resolved": "", "broken": true}
+	var next_path := target
+	if not _is_absolute_fs_path(target):
+		next_path = resolved_parent.path_join(target)
+	var next_norm := _normalize_abs(next_path)
+	if next_norm.is_empty():
+		return {"resolved": "", "broken": true}
+	if _link_target_missing(next_norm):
+		return {"resolved": "", "broken": true}
+	return _resolve_path(next_norm, depth + 1)
+
+
+static func _link_target_missing(abs_path: String) -> bool:
+	var parent := abs_path.get_base_dir()
+	var fname := abs_path.get_file()
+	var dir := DirAccess.open(parent)
+	if dir == null:
+		return true
+	if dir.is_link(fname):
+		return false
+	if FileAccess.file_exists(abs_path):
+		return false
+	if DirAccess.dir_exists_absolute(abs_path):
+		return false
+	return true
+
+
+static func _is_absolute_fs_path(path: String) -> bool:
+	if path.begins_with("/"):
+		return true
+	if path.length() >= 2 and path.substr(1, 1) == ":":
+		return true
+	return false
+
+
+static func _normalize_abs(path: String) -> String:
+	var p := path.replace("\\", "/").strip_edges()
+	if p.is_empty():
+		return ""
+	var parts: PackedStringArray = p.split("/")
+	var out: PackedStringArray = PackedStringArray()
+	for part in parts:
+		if part == ".":
+			continue
+		if part == "":
+			if out.is_empty():
+				out.append("")
+			continue
+		if part == "..":
+			if out.size() > 1:
+				out.remove_at(out.size() - 1)
+			elif out.size() == 1 and out[0] != "":
+				out.remove_at(out.size() - 1)
+			continue
+		out.append(part)
+	if out.is_empty():
+		return ""
+	if out.size() == 1 and out[0] == "":
+		return "/"
+	return "/".join(out)
+
+
+static func _index_overlays(mod_id: String, root: String) -> void:
+	var root_reason := _jail_skip_reason(root)
+	if not root_reason.is_empty():
+		_skip_mod(mod_id, root_reason)
+		return
+	var data_root := root.path_join("data")
+	var root_dir := DirAccess.open(root)
+	var data_is_link := root_dir != null and root_dir.is_link("data")
+	var data_abs := ProjectSettings.globalize_path(data_root)
+	if data_is_link or DirAccess.dir_exists_absolute(data_abs):
+		var data_reason := _jail_skip_reason(data_root)
+		if not data_reason.is_empty():
+			_skip_mod(mod_id, data_reason)
+			return
+	if DirAccess.open(data_root) == null:
+		return
+	_walk_overlay_dir(mod_id, data_root, DATA_PREFIX)
+
+
+static func _walk_overlay_dir(mod_id: String, abs_dir: String, res_prefix: String) -> void:
+	if _skipped.has(mod_id):
+		return
+	var dir := DirAccess.open(abs_dir)
+	if dir == null:
+		return
+	var names := _sorted_child_names(dir)
+	for name in names:
+		if _skipped.has(mod_id):
+			return
+		var child := abs_dir.path_join(name)
+		var child_reason := _jail_skip_reason(child)
+		if not child_reason.is_empty():
+			_skip_mod(mod_id, child_reason)
+			return
+		var abs_child := ProjectSettings.globalize_path(child)
+		if DirAccess.dir_exists_absolute(abs_child):
+			_walk_overlay_dir(mod_id, child, res_prefix.path_join(name))
+			continue
+		if not name.ends_with(".json"):
+			continue
+		var res_path := _normalize_res_path(res_prefix.path_join(name))
+		var overlay: Variant = _parse_json_file(child)
+		if overlay == null:
+			_skip_mod(mod_id, "invalid JSON in %s" % res_path)
+			return
+		var blocked := blocked_overlay_reason(res_path, overlay)
+		if not blocked.is_empty():
+			_skip_mod(mod_id, blocked)
+			return
+		if not _overlays.has(res_path):
+			_overlays[res_path] = []
+		(_overlays[res_path] as Array).append({
+			"mod_id": mod_id,
+			"file_path": child,
+		})
+
+
+static func _parse_overlay_file(mod_id: String, path: String) -> Variant:
+	var parsed: Variant = _parse_json_file(path)
+	if parsed == null:
+		return null
+	return parsed
+
+
+static func _parse_json_file(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var text := f.get_as_text()
+	f.close()
+	if text.strip_edges().is_empty():
+		return null
+	var json := JSON.new()
+	if json.parse(text) != OK:
+		return null
+	return json.data
+
+
+static func _skip_mod(mod_id: String, reason: String) -> void:
+	_skipped[mod_id] = reason
+	var msg := "ModManager: skipped mod '%s': %s" % [mod_id, reason]
+	_note(msg)
+	push_error(msg)
+
+
+static func _skip_overlay(mod_id: String, res_path: String, reason: String) -> void:
+	var msg := "ModManager: skipped overlay mod='%s' file='%s': %s" % [mod_id, res_path, reason]
+	_note(msg)
+	push_error(msg)
+
+
+static func _note(msg: String) -> void:
+	_notices.append(msg)
+	print(msg)
+
+
+static func _log_startup() -> void:
+	if _logged:
+		return
+	_logged = true
+	if _enabled_ids.is_empty():
+		print("ModManager: no mods enabled (default)")
+		return
+	var parts: PackedStringArray = PackedStringArray()
+	for mod_id in _enabled_ids:
+		var man: Dictionary = _manifests.get(mod_id, {})
+		var ver := str(man.get("version", "?"))
+		var nm := str(man.get("name", mod_id))
+		parts.append("%s %s (%s)" % [mod_id, ver, nm])
+	print("ModManager: loaded %d mod(s) in order: %s" % [_enabled_ids.size(), ", ".join(parts)])
+	for mod_id in _skipped.keys():
+		print("ModManager: skipped %s — %s" % [str(mod_id), str(_skipped[mod_id])])
+	var files := _overlays.size()
+	print("ModManager: %d overlay file(s) indexed" % files)
+
+
+static func _abs_user_mods() -> String:
+	return ProjectSettings.globalize_path(USER_MODS_DIR)
+
+
+static func _normalize_res_path(path: String) -> String:
+	return path.replace("\\", "/").strip_edges()
+
+
+static func _string_list(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for item in raw as Array:
+		var s := str(item).strip_edges()
+		if not s.is_empty():
+			out.append(s)
+	return out
+
+
+static func _index_of(ids: PackedStringArray, needle: String) -> int:
+	for i in range(ids.size()):
+		if ids[i] == needle:
+			return i
+	return -1

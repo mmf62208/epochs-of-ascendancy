@@ -104,16 +104,9 @@ func get_sustainment_equipment(template_id: String) -> Dictionary:
 	if sustainment_templates.has(template_id):
 		return (sustainment_templates[template_id] as Dictionary).duplicate(true)
 	var path := "%s%s.json" % [SUSTAINMENT_DIR, template_id]
-	if not ResourceLoader.exists(path):
+	if not ResourceLoader.exists(path) and not FileAccess.file_exists(path):
 		return {}
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return {}
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return {}
-	return parsed as Dictionary
+	return JsonDataLoader.load_dict(path, false)
 
 
 func get_refinement_project_defs() -> Array:
@@ -171,17 +164,4 @@ func _load_json_objects_from_dir_recursive(
 
 
 func _load_json_dict(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		push_warning("Missing JSON file: " + path)
-		return {}
-	var file := FileAccess.open(path, FileAccess.READ)
-	if not file:
-		push_warning("Could not open JSON file: " + path)
-		return {}
-	var json := JSON.new()
-	var parse_result := json.parse(file.get_as_text())
-	file.close()
-	if parse_result != OK or typeof(json.data) != TYPE_DICTIONARY:
-		push_warning("Failed to parse JSON: " + path)
-		return {}
-	return json.data
+	return JsonDataLoader.load_dict(path)

@@ -486,21 +486,7 @@ func _missing_layer_is_warning(data_dir: String, file_name: String) -> bool:
 
 
 func _load_json_dict(path: String, warn_missing: bool = true) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		if warn_missing:
-			push_warning("Missing layer file: " + path)
-		return {}
-	var file = FileAccess.open(path, FileAccess.READ)
-	if not file:
-		push_warning("Could not open layer file: " + path)
-		return {}
-	var json = JSON.new()
-	var parse_result = json.parse(file.get_as_text())
-	file.close()
-	if parse_result != OK or typeof(json.data) != TYPE_DICTIONARY:
-		push_warning("Failed to parse layer file: " + path)
-		return {}
-	return json.data
+	return JsonDataLoader.load_dict(path, warn_missing)
 
 func _load_adjacency_layer(data_dir: String = ""):
 	if data_dir.is_empty():
@@ -938,21 +924,18 @@ func load_scenario(scenario_name: String) -> bool:
 	await _report_load_progress(0.125, "Entering scenario load for " + scenario_name + "...")
 
 	var file_path = "res://data/scenarios/" + scenario_name + ".json"
-	var file = FileAccess.open(file_path, FileAccess.READ)
-	if not file:
+	if not FileAccess.file_exists(file_path):
 		push_warning("Could not open scenario file: " + file_path)
 		return false
 
 	await _report_load_progress(0.13, "Parsing scenario JSON + loading province data dir...")
 
 	current_scenario_name = scenario_name
-	var json = JSON.new()
-	var parse_result = json.parse(file.get_as_text())
-	file.close()
-	if parse_result != OK or typeof(json.data) != TYPE_DICTIONARY:
+	var parsed: Variant = JsonDataLoader.load_variant(file_path, false)
+	if typeof(parsed) != TYPE_DICTIONARY:
 		push_warning("Failed to parse scenario JSON: " + file_path)
 		return false
-	var data = json.data
+	var data = parsed
 
 	await _report_load_progress(0.135, "Parsed scenario JSON, preparing province data...")
 

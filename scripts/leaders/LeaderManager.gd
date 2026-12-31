@@ -3715,19 +3715,7 @@ func _load_training_paths() -> Dictionary:
 		push_error("Doctrine training paths file not found: " + json_path)
 		return {}
 
-	var file := FileAccess.open(json_path, FileAccess.READ)
-	if file == null:
-		push_error("Could not open doctrine training paths file: " + json_path)
-		return {}
-
-	var json := JSON.new()
-	var error := json.parse(file.get_as_text())
-	file.close()
-	if error != OK:
-		push_error("Failed to parse doctrine_training_paths.json: " + json.get_error_message())
-		return {}
-
-	var data: Variant = json.get_data()
+	var data: Variant = JsonDataLoader.load_variant(json_path, false)
 	if typeof(data) != TYPE_DICTIONARY:
 		push_error("doctrine_training_paths.json root must be a dictionary")
 		return {}
@@ -5271,16 +5259,9 @@ func _load_trait_definitions() -> void:
 
 
 func _read_trait_json_file(path: String) -> Dictionary:
-	if not ResourceLoader.exists(path):
+	if not ResourceLoader.exists(path) and not FileAccess.file_exists(path):
 		return {}
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return {}
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return {}
-	return parsed as Dictionary
+	return JsonDataLoader.load_dict(path, false)
 
 
 func get_leader_roster_paths_for_scenario(scenario_name: String) -> Array[String]:
@@ -5421,19 +5402,9 @@ func _leader_entry_valid_for_modern_roster(entry: Dictionary) -> bool:
 func _load_leader_entries_from_path(path: String) -> Array:
 	if not FileAccess.file_exists(path):
 		return []
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return []
-	var json_text := file.get_as_text()
-	file.close()
-	var json := JSON.new()
-	if json.parse(json_text) != OK:
-		push_warning(
-			"Failed to parse leader roster JSON %s: %s" % [path, json.get_error_message()]
-		)
-		return []
-	var data: Variant = json.get_data()
+	var data: Variant = JsonDataLoader.load_variant(path, false)
 	if typeof(data) != TYPE_DICTIONARY:
+		push_warning("Failed to parse leader roster JSON %s" % path)
 		return []
 	return _historical_leader_entries_from_data(data as Dictionary)
 

@@ -639,9 +639,6 @@ static func _load_rules() -> void:
 	if not FileAccess.file_exists(RULES_PATH):
 		push_warning("ProductionCostCalculator: missing ", RULES_PATH)
 		return
-	var file := FileAccess.open(RULES_PATH, FileAccess.READ)
-	if file == null:
-		return
-	var parser := JSON.new()
-	if parser.parse(file.get_as_text()) == OK and typeof(parser.data) == TYPE_DICTIONARY:
-		_rules = parser.data
+	var parsed: Variant = JsonDataLoader.load_variant(RULES_PATH, false)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		_rules = parsed

@@ -37,15 +37,12 @@ func province_has_port(province_id: int) -> bool:
 
 func _load_rules() -> void:
 	rules = {}
-	if not ResourceLoader.exists(factory_rules_path):
+	if not ResourceLoader.exists(factory_rules_path) and not FileAccess.file_exists(factory_rules_path):
 		push_warning("FactoryManager: rules file missing: ", factory_rules_path)
 		return
-	var file := FileAccess.open(factory_rules_path, FileAccess.READ)
-	if file == null:
-		return
-	var parser := JSON.new()
-	if parser.parse(file.get_as_text()) == OK and typeof(parser.data) == TYPE_DICTIONARY:
-		rules = parser.data
+	var parsed: Variant = JsonDataLoader.load_variant(factory_rules_path, false)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		rules = parsed
 	else:
 		push_warning("FactoryManager: invalid JSON at ", factory_rules_path)
 

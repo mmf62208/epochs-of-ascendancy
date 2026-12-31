@@ -31,9 +31,7 @@ func _load_spirit_definitions() -> void:
 	if not FileAccess.file_exists(SPIRITS_PATH):
 		push_error("NationalSpiritManager: Missing %s" % SPIRITS_PATH)
 		return
-	var file := FileAccess.open(SPIRITS_PATH, FileAccess.READ)
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
+	var parsed: Variant = JsonDataLoader.load_variant(SPIRITS_PATH, false)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		spirit_definitions = parsed
 	else:

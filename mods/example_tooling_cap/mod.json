@@ -1,0 +1,7 @@
+{
+	"id": "example_tooling_cap",
+	"name": "Example: tooling cap",
+	"version": "1.0.0",
+	"dependencies": [],
+	"load_after": []
+}

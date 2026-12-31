@@ -1274,11 +1274,7 @@ func _ensure_tag_names() -> void:
 	var path := "res://data/scenarios/campaign_rules_1936.json"
 	if not FileAccess.file_exists(path):
 		return
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
+	var parsed: Variant = JsonDataLoader.load_variant(path, false)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var names: Variant = (parsed as Dictionary).get("tag_names", {})

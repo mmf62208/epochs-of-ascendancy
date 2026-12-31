@@ -42,11 +42,7 @@ static func load_catalog() -> Dictionary:
 		return _cache
 	if not FileAccess.file_exists(DATA_PATH):
 		return {}
-	var f := FileAccess.open(DATA_PATH, FileAccess.READ)
-	if f == null:
-		return {}
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
+	var parsed: Variant = JsonDataLoader.load_variant(DATA_PATH, false)
 	if parsed is Dictionary:
 		_cache = parsed
 		_cache_loaded = true
