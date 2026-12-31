@@ -2,7 +2,7 @@
 
 ### 0-mods-priority-1a. top-of-list wins, field merge, conflicts, save mods
 
-`HeadlessModsPriority1Test` covers MODS-PRIORITY-1a: top of the load-order list wins overlapping fields; two mods on different fields of one record both apply; same-field clash is reported with the correct winner; a player override survives reorder + restart; a chosen mod that is removed falls back to the default and is logged; save payload round-trips (mod-list-changed warning; old save with no `mods` key does not warn); fuzz of 20 overlapping/broken mods (bad JSON, schema errors, missing refs, dangling `_patch`, duplicate ids, dep cycles, symlinks) completes with 0 crash. Isolated `XDG_*`. Guard on `--quick` as `headless_mods_priority1`. Stacked after MODS-SCHEMA-1.
+`HeadlessModsPriority1Test` covers MODS-PRIORITY-1a: top of the load-order list wins overlapping fields; two mods on different fields of one record both apply; same-field clash is reported with the correct winner; a player override survives reorder + restart; a chosen mod that is removed falls back to the default and is logged; save payload round-trips (mod-list-changed warning; old save with no `mods` key does not warn); combat_rules follows the same resolution (same-field top-wins + conflict + override; distinct fields both apply; strict-schema fail skips, logs, keeps base / sibling overlay, no crash); fuzz of 20 overlapping/broken mods (bad JSON, schema errors, missing refs, dangling `_patch`, duplicate ids, dep cycles, symlinks) completes with 0 crash. Isolated `XDG_*`. Guard on `--quick` as `headless_mods_priority1`. Stacked after MODS-SCHEMA-1. After COMBAT-RULES-MOD-1 (#305).
 
 ```bash
 TMPDIR=/workspace/tmp-eoa \
