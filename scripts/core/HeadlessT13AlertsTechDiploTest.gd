@@ -188,7 +188,7 @@ func _test_source_needles() -> void:
 		_fail("Diplomacy country view missing War Goal Ready expiry line")
 	else:
 		_pass("Diplomacy shows War Goal Ready expiry")
-	if "Alliance:" not in dip or "Guarantee:" not in dip or "Relations:" not in dip:
+	if "Alliance:" not in dip or "Guarantee:" not in dip or ("Relations:" not in dip and "Relations score:" not in dip):
 		_fail("Diplomacy relations overview missing Alliance/Guarantee/Relations")
 	else:
 		_pass("Diplomacy relations overview lists Alliance, Guarantee, Relations")
@@ -469,7 +469,7 @@ func _test_diplomacy_1936() -> void:
 		_fail("Diplomacy country view missing Alliance line")
 	elif "Guarantee:" not in blob:
 		_fail("Diplomacy country view missing Guarantee line")
-	elif "Relations:" not in blob:
+	elif "Relations:" not in blob and "Relations score:" not in blob:
 		_fail("Diplomacy country view missing Relations line")
 	else:
 		_pass("Diplomacy country view shows Alliance, Guarantee, Relations")

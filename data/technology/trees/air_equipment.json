@@ -434,7 +434,7 @@
       {
         "type": "modifier",
         "stat": "air_speed",
-        "value": 0.08
+        "value": 0.1
       },
       {
         "type": "modifier",

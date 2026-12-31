@@ -19,13 +19,26 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "coal_plant" },
-      { "type": "factory_type", "factory_type": "hydro_plant" },
-      { "type": "modifier", "stat": "power_plant_output", "value": 0.05 },
-      { "type": "rule_flag", "flag": "electric_grid" }
+      {
+        "type": "factory_type",
+        "factory_type": "coal_plant"
+      },
+      {
+        "type": "factory_type",
+        "factory_type": "hydro_plant"
+      },
+      {
+        "type": "modifier",
+        "stat": "power_plant_output",
+        "value": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "electric_grid"
+      }
     ],
     "ui": {
-      "short_effect": "Unlocks coal & hydro energy plants; +5% plant output",
+      "short_effect": "Unlocks coal & hydro energy plants; +10% plant output",
       "flavor": "Central stations turn coal and falling water into national Energy."
     }
   },
@@ -41,7 +54,9 @@
     "era_min": 1905,
     "era_max": 1945,
     "epoch": "pre_war",
-    "prerequisites": ["electric_power_generation_1890"],
+    "prerequisites": [
+      "electric_power_generation_1890"
+    ],
     "research": {
       "base_cost_days": 80,
       "category": "industry",
@@ -49,13 +64,26 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "refinery" },
-      { "type": "factory_type", "factory_type": "rubber_works" },
-      { "type": "modifier", "stat": "resource_output", "value": 0.05 },
-      { "type": "rule_flag", "flag": "chemical_industry" }
+      {
+        "type": "factory_type",
+        "factory_type": "refinery"
+      },
+      {
+        "type": "factory_type",
+        "factory_type": "rubber_works"
+      },
+      {
+        "type": "modifier",
+        "stat": "resource_output",
+        "value": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "chemical_industry"
+      }
     ],
     "ui": {
-      "short_effect": "Unlocks refineries & rubber works; +5% resource harvest",
+      "short_effect": "Unlocks refineries & rubber works; +10% resource harvest",
       "flavor": "Dyes, explosives, and process chemistry feed industrial majors."
     }
   },
@@ -71,7 +99,9 @@
     "era_min": 1915,
     "era_max": 1955,
     "epoch": "industrial_war",
-    "prerequisites": ["chemical_industry_1909"],
+    "prerequisites": [
+      "chemical_industry_1909"
+    ],
     "research": {
       "base_cost_days": 95,
       "category": "industry",
@@ -79,10 +109,24 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "rule_flag", "flag": "plastics_industry" },
-      { "type": "modifier", "stat": "rubber_efficiency", "value": 0.15 },
-      { "type": "modifier", "stat": "electronics_efficiency", "value": 0.1 },
-      { "type": "factory_type", "factory_type": "electronics_fab" }
+      {
+        "type": "rule_flag",
+        "flag": "plastics_industry"
+      },
+      {
+        "type": "modifier",
+        "stat": "rubber_efficiency",
+        "value": 0.15
+      },
+      {
+        "type": "modifier",
+        "stat": "electronics_efficiency",
+        "value": 0.1
+      },
+      {
+        "type": "factory_type",
+        "factory_type": "electronics_fab"
+      }
     ],
     "ui": {
       "short_effect": "Plastics: +15% rubber & +10% electronics harvest efficiency",
@@ -109,9 +153,19 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "steel_mill" },
-      { "type": "modifier", "stat": "resource_output_steel", "value": 0.1 },
-      { "type": "rule_flag", "flag": "steel_industry" }
+      {
+        "type": "factory_type",
+        "factory_type": "steel_mill"
+      },
+      {
+        "type": "modifier",
+        "stat": "resource_output_steel",
+        "value": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "steel_industry"
+      }
     ],
     "ui": {
       "short_effect": "Unlocks steel mills; better iron→steel harvest",
@@ -130,7 +184,10 @@
     "era_min": 1915,
     "era_max": 1960,
     "epoch": "industrial_war",
-    "prerequisites": ["electric_power_generation_1890", "steel_industry_1895"],
+    "prerequisites": [
+      "electric_power_generation_1890",
+      "steel_industry_1895"
+    ],
     "research": {
       "base_cost_days": 85,
       "category": "industry",
@@ -138,9 +195,19 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "aluminum_smelter" },
-      { "type": "modifier", "stat": "resource_output", "value": 0.04 },
-      { "type": "rule_flag", "flag": "aluminum_industry" }
+      {
+        "type": "factory_type",
+        "factory_type": "aluminum_smelter"
+      },
+      {
+        "type": "modifier",
+        "stat": "resource_output",
+        "value": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "aluminum_industry"
+      }
     ],
     "ui": {
       "short_effect": "Unlocks aluminum smelters (power-hungry airframe metal)",
@@ -159,7 +226,9 @@
     "era_min": 1910,
     "era_max": 1965,
     "epoch": "industrial_war",
-    "prerequisites": ["electric_power_generation_1890"],
+    "prerequisites": [
+      "electric_power_generation_1890"
+    ],
     "research": {
       "base_cost_days": 75,
       "category": "industry",
@@ -167,11 +236,27 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "oil_power_plant" },
-      { "type": "factory_type", "factory_type": "gas_plant" },
-      { "type": "factory_type", "factory_type": "biomass_plant" },
-      { "type": "modifier", "stat": "power_plant_output", "value": 0.08 },
-      { "type": "rule_flag", "flag": "thermal_oil_gas" }
+      {
+        "type": "factory_type",
+        "factory_type": "oil_power_plant"
+      },
+      {
+        "type": "factory_type",
+        "factory_type": "gas_plant"
+      },
+      {
+        "type": "factory_type",
+        "factory_type": "biomass_plant"
+      },
+      {
+        "type": "modifier",
+        "stat": "power_plant_output",
+        "value": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "thermal_oil_gas"
+      }
     ],
     "ui": {
       "short_effect": "Oil/gas/biomass plants; oil plants also drip Fuel",
@@ -190,7 +275,10 @@
     "era_min": 1925,
     "era_max": 1970,
     "epoch": "industrial_war",
-    "prerequisites": ["chemical_industry_1909", "steel_industry_1895"],
+    "prerequisites": [
+      "chemical_industry_1909",
+      "steel_industry_1895"
+    ],
     "research": {
       "base_cost_days": 90,
       "category": "industry",
@@ -198,9 +286,19 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "specials_refinery" },
-      { "type": "modifier", "stat": "resource_output", "value": 0.05 },
-      { "type": "rule_flag", "flag": "specials_refining" }
+      {
+        "type": "factory_type",
+        "factory_type": "specials_refinery"
+      },
+      {
+        "type": "modifier",
+        "stat": "resource_output",
+        "value": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "specials_refining"
+      }
     ],
     "ui": {
       "short_effect": "Unlocks specials refineries (chromium, tungsten, rare earths)",
@@ -219,7 +317,9 @@
     "era_min": 1940,
     "era_max": 1985,
     "epoch": "cold_war",
-    "prerequisites": ["synthetic_materials_1917"],
+    "prerequisites": [
+      "synthetic_materials_1917"
+    ],
     "research": {
       "base_cost_days": 100,
       "category": "industry",
@@ -227,10 +327,25 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "rule_flag", "flag": "plastics_industry" },
-      { "type": "modifier", "stat": "rubber_efficiency", "value": 0.1 },
-      { "type": "modifier", "stat": "electronics_efficiency", "value": 0.08 },
-      { "type": "modifier", "stat": "resource_output", "value": 0.05 }
+      {
+        "type": "rule_flag",
+        "flag": "plastics_industry"
+      },
+      {
+        "type": "modifier",
+        "stat": "rubber_efficiency",
+        "value": 0.1
+      },
+      {
+        "type": "modifier",
+        "stat": "electronics_efficiency",
+        "value": 0.1
+      },
+      {
+        "type": "modifier",
+        "stat": "resource_output",
+        "value": 0.1
+      }
     ],
     "ui": {
       "short_effect": "Plastics scale: stronger rubber/electronics shortage resilience",
@@ -249,7 +364,10 @@
     "era_min": 1940,
     "era_max": 1980,
     "epoch": "cold_war",
-    "prerequisites": ["synthetic_fuel_1917", "chemical_industry_1909"],
+    "prerequisites": [
+      "synthetic_fuel_1917",
+      "chemical_industry_1909"
+    ],
     "research": {
       "base_cost_days": 130,
       "category": "strategic",
@@ -257,11 +375,28 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "enrichment_plant" },
-      { "type": "factory_type", "factory_type": "nuclear_plant" },
-      { "type": "resource", "resource": "uranium", "bonus": 0.15 },
-      { "type": "resource", "resource": "fissiles", "bonus": 0.1 },
-      { "type": "rule_flag", "flag": "nuclear_fuel" }
+      {
+        "type": "factory_type",
+        "factory_type": "enrichment_plant"
+      },
+      {
+        "type": "factory_type",
+        "factory_type": "nuclear_plant"
+      },
+      {
+        "type": "resource",
+        "resource": "uranium",
+        "bonus": 0.15
+      },
+      {
+        "type": "resource",
+        "resource": "fissiles",
+        "bonus": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "nuclear_fuel"
+      }
     ],
     "ui": {
       "short_effect": "Unlocks Fissiles major + nuclear plants + enrichment",
@@ -280,7 +415,9 @@
     "era_min": 2035,
     "era_max": 2100,
     "epoch": "far_future",
-    "prerequisites": ["enrichment_infrastructure_1943"],
+    "prerequisites": [
+      "enrichment_infrastructure_1943"
+    ],
     "research": {
       "base_cost_days": 280,
       "category": "strategic",
@@ -288,9 +425,19 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "factory_type", "factory_type": "fusion_plant" },
-      { "type": "rule_flag", "flag": "fusion_power_industry" },
-      { "type": "modifier", "stat": "power_plant_output", "value": 0.25 }
+      {
+        "type": "factory_type",
+        "factory_type": "fusion_plant"
+      },
+      {
+        "type": "rule_flag",
+        "flag": "fusion_power_industry"
+      },
+      {
+        "type": "modifier",
+        "stat": "power_plant_output",
+        "value": 0.25
+      }
     ],
     "ui": {
       "short_effect": "Unlocks fusion plants; He-3 sources feed Energy when visible",

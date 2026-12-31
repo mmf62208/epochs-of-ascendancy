@@ -5,8 +5,11 @@
 [node name="DiplomacyView" type="Control"]
 visible = true
 mouse_filter = 0
+anchors_preset = 0
 offset_right = 1040.0
 offset_bottom = 620.0
+grow_horizontal = 2
+grow_vertical = 2
 script = ExtResource("1_diplo")
 
 [node name="Background" type="ColorRect" parent="."]

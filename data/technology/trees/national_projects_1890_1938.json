@@ -12,8 +12,13 @@
     "era_min": 1932,
     "era_max": 1950,
     "epoch": "interwar",
-    "prerequisites": ["synthetic_materials_1917", "chemical_industry_1909"],
-    "mutually_exclusive_with": ["import_oil_security"],
+    "prerequisites": [
+      "synthetic_materials_1917",
+      "chemical_industry_1909"
+    ],
+    "mutually_exclusive_with": [
+      "import_oil_security"
+    ],
     "research": {
       "base_cost_days": 280,
       "category": "industry",
@@ -21,10 +26,24 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "modifier", "stat": "supply_efficiency", "value": 0.12 },
-      { "type": "equipment_module", "module_id": "synthetic_tires" },
-      { "type": "production_category", "category": "synthetic_fuel", "min_factory_type": "refinery" },
-      { "type": "rule_flag", "flag": "synthetic_autarky" }
+      {
+        "type": "modifier",
+        "stat": "supply_efficiency",
+        "value": 0.12
+      },
+      {
+        "type": "equipment_module",
+        "module_id": "synthetic_tires"
+      },
+      {
+        "type": "production_category",
+        "category": "synthetic_fuel",
+        "min_factory_type": "refinery"
+      },
+      {
+        "type": "rule_flag",
+        "flag": "synthetic_autarky"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -36,7 +55,13 @@
     "ui": {
       "short_effect": "Major long-term supply independence + synthetic modules (high agent detection risk)",
       "flavor": "German-style autarky program (Fischer-Tropsch etc.). Massive investment. If enemy agents steal progress or compromise the plants, they gain your fuel tech AND you suffer production halts + intel leaks about your logistics. Friendly resource_explorer or industrial agents can boost via exploration / production missions for extra edge.",
-      "tooltip_stats": ["+12% supply_efficiency (permanent)", "Unlocks advanced synthetic tire & fuel modules", "High theft/sabotage target for agents", "Tradeoff: Creates 'synthetic plant' targets for enemy bombing & espionage", "Agent prod/resource boosts (new missions) mitigate costs / add output"]
+      "tooltip_stats": [
+        "+12% supply_efficiency (permanent)",
+        "Unlocks advanced synthetic tire & fuel modules",
+        "High theft/sabotage target for agents",
+        "Tradeoff: Creates 'synthetic plant' targets for enemy bombing & espionage",
+        "Agent prod/resource boosts (new missions) mitigate costs / add output"
+      ]
     },
     "tradeoffs": {
       "benefits": "Oil blockade immunity, cheap long-war sustainment, unique engine modules",
@@ -56,8 +81,13 @@
     "era_min": 1928,
     "era_max": 1945,
     "epoch": "interwar",
-    "prerequisites": ["carrier_experiments_1918", "military_aviation_industry_1911"],
-    "mutually_exclusive_with": ["battleship_supremacy_doctrine"],
+    "prerequisites": [
+      "carrier_experiments_1918",
+      "military_aviation_industry_1911"
+    ],
+    "mutually_exclusive_with": [
+      "battleship_supremacy_doctrine"
+    ],
     "research": {
       "base_cost_days": 220,
       "category": "naval",
@@ -65,10 +95,24 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "unit_design", "template_ids": ["akagi_carrier_1936"] },
-      { "type": "equipment_module", "module_id": "ap50_bomb_load" },
-      { "type": "doctrine_key", "key": "carrier_task_force" },
-      { "type": "division_capability", "capability": "carrier_operations" }
+      {
+        "type": "unit_design",
+        "template_ids": [
+          "akagi_carrier_1936"
+        ]
+      },
+      {
+        "type": "equipment_module",
+        "module_id": "ap50_bomb_load"
+      },
+      {
+        "type": "doctrine_key",
+        "key": "carrier_task_force"
+      },
+      {
+        "type": "division_capability",
+        "capability": "carrier_operations"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -79,7 +123,11 @@
     "ui": {
       "short_effect": "Full carrier task force capability + naval air modules (alt to battleship focus)",
       "flavor": "Dedicated program to convert and build proper flat-tops with air groups. Requires vision (and risk). Enemy agents can steal your carrier blueprints or sabotage the flight deck experiments.",
-      "tooltip_stats": ["Unlocks proper CV designs and carrier fighter/bomber modules", "Carrier doctrine key for navy chiefs", "Tradeoff vs BB supremacy path"]
+      "tooltip_stats": [
+        "Unlocks proper CV designs and carrier fighter/bomber modules",
+        "Carrier doctrine key for navy chiefs",
+        "Tradeoff vs BB supremacy path"
+      ]
     },
     "tradeoffs": {
       "benefits": "Sea control via airpower, long-range strike, flexible power projection",
@@ -99,7 +147,10 @@
     "era_min": 1935,
     "era_max": 1955,
     "epoch": "industrial_war",
-    "prerequisites": ["radar_prototype_1935", "radio_ii"],
+    "prerequisites": [
+      "radar_prototype_1935",
+      "radio_ii"
+    ],
     "research": {
       "base_cost_days": 180,
       "category": "electronics",
@@ -107,9 +158,19 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "modifier", "stat": "air_detection", "value": 0.25 },
-      { "type": "doctrine_key", "key": "air_defense" },
-      { "type": "building", "building_id": "radar_station_i" }
+      {
+        "type": "modifier",
+        "stat": "air_detection",
+        "value": 0.25
+      },
+      {
+        "type": "doctrine_key",
+        "key": "air_defense"
+      },
+      {
+        "type": "building",
+        "building_id": "radar_station_i"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -119,7 +180,11 @@
     "ui": {
       "short_effect": "Major air defense edge + radar stations (UK-style Chain Home alt)",
       "flavor": "National project to blanket coast with RDF stations + command centers. Huge defensive multiplier. Very tempting theft target for enemy agents (gives them your detection tech).",
-      "tooltip_stats": ["+25% air detection (huge for intercept)", "Unlocks air_defense doctrine key and radar buildings", "High espionage value"]
+      "tooltip_stats": [
+        "+25% air detection (huge for intercept)",
+        "Unlocks air_defense doctrine key and radar buildings",
+        "High espionage value"
+      ]
     },
     "tradeoffs": {
       "benefits": "Survive strategic bombing campaigns, enable night fighting and fighter direction",
@@ -139,8 +204,13 @@
     "era_min": 1935,
     "era_max": 1950,
     "epoch": "industrial_war",
-    "prerequisites": ["infantry_support_tank_doctrine", "tank_plant_i"],
-    "mutually_exclusive_with": ["interwar_light_tank_1932"],
+    "prerequisites": [
+      "infantry_support_tank_doctrine",
+      "tank_plant_i"
+    ],
+    "mutually_exclusive_with": [
+      "interwar_light_tank_1932"
+    ],
     "research": {
       "base_cost_days": 240,
       "category": "armor",
@@ -148,9 +218,21 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "unit_design", "template_ids": ["tiger_i_heavy_tank"] },
-      { "type": "modifier", "stat": "hard_attack", "value": 0.15 },
-      { "type": "equipment_module", "module_id": "bofors_37mm_at" }
+      {
+        "type": "unit_design",
+        "template_ids": [
+          "tiger_i_heavy_tank"
+        ]
+      },
+      {
+        "type": "modifier",
+        "stat": "hard_attack",
+        "value": 0.15
+      },
+      {
+        "type": "equipment_module",
+        "module_id": "bofors_37mm_at"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -159,7 +241,11 @@
     "ui": {
       "short_effect": "Heavy breakthrough armor (Tiger lineage) + hard attack (costly alt path)",
       "flavor": "Dedicated heavy program for smashing fortified lines or enemy armor. Slow and expensive to produce and field. Attractive for enemy agents to steal (or sabotage to keep you from deploying them).",
-      "tooltip_stats": ["Unlocks heavy tank designs", "+15% hard attack", "Pairs best with methodical or attrition doctrines"]
+      "tooltip_stats": [
+        "Unlocks heavy tank designs",
+        "+15% hard attack",
+        "Pairs best with methodical or attrition doctrines"
+      ]
     },
     "tradeoffs": {
       "benefits": "Can crack tough defenses and out-gun mediums in direct fights",
@@ -179,7 +265,10 @@
     "era_min": 1934,
     "era_max": 1950,
     "epoch": "industrial_war",
-    "prerequisites": ["radio_ii", "mobile_warfare_study"],
+    "prerequisites": [
+      "radio_ii",
+      "mobile_warfare_study"
+    ],
     "research": {
       "base_cost_days": 150,
       "category": "land_doctrine",
@@ -187,8 +276,14 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "doctrine_key", "key": "combined_arms_school" },
-      { "type": "doctrine_key", "key": "joint_fire_coordination" }
+      {
+        "type": "doctrine_key",
+        "key": "combined_arms_school"
+      },
+      {
+        "type": "doctrine_key",
+        "key": "joint_fire_coordination"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -197,7 +292,10 @@
     "ui": {
       "short_effect": "Evolves service doctrine options toward true combined arms (infantry + armor + air + artillery)",
       "flavor": "Major inter-service reform project. Chiefs + agents drive it. Success unlocks powerful training paths. Failure or theft can expose doctrinal weaknesses (enemy gets intel on your coordination gaps).",
-      "tooltip_stats": ["Unlocks combined_arms and joint_fire doctrine keys for leader training", "Strong synergy with voice radio and CAS tech"]
+      "tooltip_stats": [
+        "Unlocks combined_arms and joint_fire doctrine keys for leader training",
+        "Strong synergy with voice radio and CAS tech"
+      ]
     },
     "tradeoffs": {
       "benefits": "Best-in-class coordination bonuses, more flexible leaders, counters pure mass or pure mobile enemies",
@@ -217,7 +315,9 @@
     "era_min": 1918,
     "era_max": 1950,
     "epoch": "interwar",
-    "prerequisites": ["land_doctrine_i"],
+    "prerequisites": [
+      "land_doctrine_i"
+    ],
     "research": {
       "base_cost_days": 200,
       "category": "strategic",
@@ -225,8 +325,15 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "modifier", "stat": "prestige", "value": 0.10 },
-      { "type": "rule_flag", "flag": "cultural_revival" }
+      {
+        "type": "modifier",
+        "stat": "prestige",
+        "value": 0.1
+      },
+      {
+        "type": "rule_flag",
+        "flag": "cultural_revival"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -236,7 +343,11 @@
     "ui": {
       "short_effect": "Big Ascendancy / pillar momentum boost + cultural soft power (agent influence specialists excel)",
       "flavor": "Post-war revival project tying into Ascendancy Initiatives tree. Boosts national will/prestige pillar. Influence/diplomat agents sponsor for faster success or alt-history cultural branches. Risk: enemy can steal 'narrative' and undermine your cohesion.",
-      "tooltip_stats": ["+10% prestige / Ascendancy momentum", "Unlocks cultural revival options in Ascendancy tree", "High value for influence-specialist agents"]
+      "tooltip_stats": [
+        "+10% prestige / Ascendancy momentum",
+        "Unlocks cultural revival options in Ascendancy tree",
+        "High value for influence-specialist agents"
+      ]
     },
     "tradeoffs": {
       "benefits": "Accelerates Ascendancy gain, unlocks Golden Age adjacent specials, improves Mandate from soft power, great for underdogs or alt-history reconciliation paths",
@@ -256,7 +367,10 @@
     "era_min": 1925,
     "era_max": 1940,
     "epoch": "interwar",
-    "prerequisites": ["tank_prototypes_1916", "mobile_warfare_study"],
+    "prerequisites": [
+      "tank_prototypes_1916",
+      "mobile_warfare_study"
+    ],
     "research": {
       "base_cost_days": 160,
       "category": "armor",
@@ -264,9 +378,21 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "doctrine_key", "key": "mobile_warfare" },
-      { "type": "unit_design", "template_ids": ["ger_armor_1936"] },
-      { "type": "production_category", "category": "medium_tank", "min_factory_type": "tank_plant" }
+      {
+        "type": "doctrine_key",
+        "key": "mobile_warfare"
+      },
+      {
+        "type": "unit_design",
+        "template_ids": [
+          "ger_armor_1936"
+        ]
+      },
+      {
+        "type": "production_category",
+        "category": "medium_tank",
+        "min_factory_type": "tank_plant"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -275,7 +401,10 @@
     "ui": {
       "short_effect": "Accelerates mobile armor doctrine + medium tank designs (agent 'saboteur_expert' or military trait leaders excel)",
       "flavor": "1920s-30s German interwar tank experiments led by visionary officers. Agent with strong military/breakthrough traits as 'lead' gives bonus progress and unlocks faster combined arms synergy. Timeline flavor: post-Versailles covert development.",
-      "tooltip_stats": ["Unlocks blitz/mobile warfare keys + Pz series designs", "Agent leadership (traits like breakthrough_visionary) speeds by 20%+"]
+      "tooltip_stats": [
+        "Unlocks blitz/mobile warfare keys + Pz series designs",
+        "Agent leadership (traits like breakthrough_visionary) speeds by 20%+"
+      ]
     },
     "tradeoffs": {
       "benefits": "Early mobile doctrine edge, cheaper mediums, strong synergy with CAS projects",
@@ -295,7 +424,10 @@
     "era_min": 1928,
     "era_max": 1945,
     "epoch": "interwar",
-    "prerequisites": ["land_doctrine_i", "mobile_warfare_study"],
+    "prerequisites": [
+      "land_doctrine_i",
+      "mobile_warfare_study"
+    ],
     "research": {
       "base_cost_days": 180,
       "category": "land_doctrine",
@@ -303,8 +435,14 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "doctrine_key", "key": "deep_battle" },
-      { "type": "division_capability", "capability": "motorized_division" }
+      {
+        "type": "doctrine_key",
+        "key": "deep_battle"
+      },
+      {
+        "type": "division_capability",
+        "capability": "motorized_division"
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -313,7 +451,10 @@
     "ui": {
       "short_effect": "Deep echeloned operations doctrine + motorized capability (high 'military' or 'intelligence' attribute agents lead best)",
       "flavor": "Soviet 1920s-30s operational art development. Agent attributes (esp. high sabotage/intel for 'deep strike' thinking) provide major progress bonus and tie success to national military prestige/Ascendancy. Historical purge risk flavor in alt paths.",
-      "tooltip_stats": ["Deep battle key, echelon bonuses, motorized unlock", "Agent skill/trait leadership reduces cost 15-25%"]
+      "tooltip_stats": [
+        "Deep battle key, echelon bonuses, motorized unlock",
+        "Agent skill/trait leadership reduces cost 15-25%"
+      ]
     },
     "tradeoffs": {
       "benefits": "Mass + coordination edge for large fronts, unlocks airborne/motorized synergies",
@@ -333,8 +474,12 @@
     "era_min": 1945,
     "era_max": 1960,
     "epoch": "industrial_war",
-    "prerequisites": ["rocketry_foundations"],
-    "mutually_exclusive_with": ["public_space_program"],
+    "prerequisites": [
+      "rocketry_foundations"
+    ],
+    "mutually_exclusive_with": [
+      "public_space_program"
+    ],
     "research": {
       "base_cost_days": 210,
       "category": "strategic",
@@ -342,9 +487,19 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "rule_flag", "flag": "secret_funding" },
-      { "type": "rule_flag", "flag": "allow_early_recon_sat" },
-      { "type": "modifier", "stat": "reconnaissance", "value": 0.09 }
+      {
+        "type": "rule_flag",
+        "flag": "secret_funding"
+      },
+      {
+        "type": "rule_flag",
+        "flag": "allow_early_recon_sat"
+      },
+      {
+        "type": "modifier",
+        "stat": "reconnaissance",
+        "value": 0.1
+      }
     ],
     "agent": {
       "theft_target": true,
@@ -356,7 +511,11 @@
       "icon": "res://assets/graphics/icons/space_race/secret_space.png",
       "short_effect": "Early secret sats and rocket recon (ties to black budget agents)",
       "flavor": "1945 alt-history secret space program using captured V2 tech. Funded via agents black market ops or hidden industrial siphons. Public alternative is open prestige race.",
-      "tooltip_stats": ["+9% recon from covert ISR", "secret_funding rule for clandestine units", "High value for tech theft agents"]
+      "tooltip_stats": [
+        "+10% recon from covert ISR",
+        "secret_funding rule for clandestine units",
+        "High value for tech theft agents"
+      ]
     },
     "tradeoffs": {
       "benefits": "Surprise recon edge, early satellite_network path, synergizes with AgentManager secret funding missions",

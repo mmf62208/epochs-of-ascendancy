@@ -19,6 +19,7 @@ extends Resource
 @export var status: String = "available"   # available, on_mission, compromised, captured, killed, retired
 
 var compromised_until_year: int = 0  # Used when status == "compromised"
+var compromised_until_month: int = 0  # Absolute calendar month index (year*12+month)
 var assigned_province_id: int = 0    # Used when the agent is running a province network
 @export var assigned_target_tag: String = ""
 @export var assigned_target_tech_id: String = ""
@@ -158,7 +159,11 @@ func is_on_mission() -> bool:
 
 
 func is_compromised(year: int) -> bool:
-	return status == "compromised" and year < compromised_until_year
+	if status != "compromised":
+		return false
+	if compromised_until_month > 0:
+		return true
+	return year < compromised_until_year
 
 
 func add_experience(amount: int) -> void:

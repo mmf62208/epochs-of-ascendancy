@@ -21,7 +21,7 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "modifier", "stat": "reconnaissance", "value": 0.05 },
+      { "type": "modifier", "stat": "reconnaissance", "value": 0.10 },
       { "type": "doctrine_key", "key": "combined_arms" }
     ],
     "agent": { "theft_target": true, "intel_domain": "technology" },
@@ -50,7 +50,7 @@
       "repeatable": false
     },
     "unlocks": [
-      { "type": "modifier", "stat": "planning_speed", "value": 0.08 },
+      { "type": "modifier", "stat": "planning_speed", "value": 0.10 },
       { "type": "division_capability", "capability": "motorized_logistics" }
     ],
     "agent": { "theft_target": true, "intel_domain": "technology" },

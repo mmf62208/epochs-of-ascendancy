@@ -27,7 +27,7 @@ static func describe_outcome_result(result: Dictionary) -> String:
 	var effect := str(result.get("effect", "")).strip_edges()
 	var magnitude := float(result.get("magnitude", 0.0))
 	if not effect.is_empty():
-		parts.append(_format_effect_label(effect, magnitude))
+		parts.append(_format_effect_label(effect, magnitude, outcome_key))
 
 	if parts.is_empty():
 		return "Outcome recorded."
@@ -65,7 +65,18 @@ static func format_compact_preview(preview: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-static func _format_effect_label(effect: String, magnitude: float) -> String:
+static func _format_effect_label(effect: String, magnitude: float, outcome_key: String = "") -> String:
+	if effect == "production_boost":
+		var terms: Dictionary = {}
+		var loop := Engine.get_main_loop()
+		if loop is SceneTree:
+			var am: Node = (loop as SceneTree).root.get_node_or_null("AgentManager")
+			if am != null and am.has_method("production_boost_terms"):
+				var key := outcome_key if not outcome_key.is_empty() else "success"
+				terms = am.call("production_boost_terms", key, magnitude, null)
+		var bonus: float = float(terms.get("bonus", 0.15 if outcome_key != "partial" else 0.10))
+		var months: int = int(terms.get("duration_months", 9 if outcome_key != "partial" else 6))
+		return "+%d%% production output/speed for %d months" % [int(round(bonus * 100.0)), months]
 	match effect:
 		"production_delay":
 			return "~%.0f%% production disruption on target" % (magnitude * 100.0)
@@ -74,11 +85,9 @@ static func _format_effect_label(effect: String, magnitude: float) -> String:
 		"stability_damage":
 			return "~%.0f stability pressure on target" % magnitude
 		"research_progress":
-			return "~%.0f research progress stolen" % magnitude
+			return "+%d%% research speed" % int(round(magnitude * 100.0)) if magnitude <= 2.0 else "~%.0f research progress stolen" % magnitude
 		"long_term_tech_intel":
 			return "Long-term technology intel source"
-		"production_boost":
-			return "+%.0f%% production output/speed boost" % (magnitude * 100.0)
 		"resource_discovery":
 			return "+%.0f%% resource output / exploration gain" % (magnitude * 100.0)
 		"temporary_intel_bonus":
@@ -106,6 +115,8 @@ static func _format_effect_label(effect: String, magnitude: float) -> String:
 		"term_modifier":
 			return "Direct term influence applied (%.0f weight toward favorable outcome)" % magnitude
 		_:
+			if magnitude > 0.0 and magnitude <= 2.0:
+				return "%s +%d%%" % [effect.replace("_", " "), int(round(magnitude * 100.0))]
 			if magnitude > 0.0:
-				return "%s (%.2f)" % [effect.replace("_", " "), magnitude]
+				return "%s (%.0f)" % [effect.replace("_", " "), magnitude]
 			return effect.replace("_", " ").capitalize()

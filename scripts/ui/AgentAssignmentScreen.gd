@@ -230,7 +230,7 @@ func _layout_lists_column() -> void:
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/AgentsColumn/AgentsList"
 	) as ScrollContainer
 	if agents_list != null:
-		PanelScroll.harden(agents_list, 120.0)
+		PanelScroll.harden(agents_list, 180.0)
 		agents_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		agents_list.clip_contents = true
 		agents_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -250,7 +250,7 @@ func _layout_lists_column() -> void:
 		"MarginContainer/VBoxContainer/MainArea/ListsColumn/TargetsColumn/TargetsList"
 	) as ScrollContainer
 	if targets_list != null:
-		PanelScroll.harden(targets_list, 96.0)
+		PanelScroll.harden(targets_list, 140.0)
 		targets_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		targets_list.clip_contents = true
 		targets_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -315,15 +315,23 @@ func _harden_header_fit() -> void:
 		mission_category_filter.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		mission_category_filter.custom_minimum_size = Vector2(148, 28)
 	if total_agents_label != null:
-		total_agents_label.clip_text = true
+		total_agents_label.clip_text = false
+		total_agents_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		total_agents_label.custom_minimum_size.x = 110.0
+		total_agents_label.visible = true
+		total_agents_label.modulate.a = 1.0
 	if available_agents_label != null:
-		available_agents_label.clip_text = true
+		available_agents_label.clip_text = false
+		available_agents_label.visible = true
 	if on_mission_label != null:
-		on_mission_label.clip_text = true
+		on_mission_label.clip_text = false
+		on_mission_label.visible = true
 	if compromised_label != null:
-		compromised_label.clip_text = true
+		compromised_label.clip_text = false
+		compromised_label.visible = true
 	if inactive_label != null:
-		inactive_label.clip_text = true
+		inactive_label.clip_text = false
+		inactive_label.visible = true
 	clip_contents = true
 
 
@@ -384,7 +392,9 @@ func _on_close_pressed() -> void:
 
 func _apply_screen_theme() -> void:
 	RetrowaveTheme.style_production_screen(self)
-	RetrowaveTheme.style_title(title_label, RetrowaveTheme.MAGENTA)
+	RetrowaveTheme.style_title(title_label, RetrowaveTheme.CYAN)
+	title_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+	title_label.modulate = Color.WHITE
 	RetrowaveTheme.style_secondary_button(close_button)
 	title_label.text = "Agents — %s" % country_tag
 	RetrowaveTheme.style_summary_metric(total_agents_label)
@@ -670,13 +680,14 @@ func _apply_title_attention() -> void:
 		return
 	if current_data.compromised_agents > 0:
 		title_label.text = "%s  •  %d agent(s) compromised" % [base, current_data.compromised_agents]
-		title_label.modulate = RetrowaveTheme.WARNING
+		title_label.modulate = Color(1.0, 0.82, 0.45)
 	elif current_data.on_mission_agents > 0:
 		title_label.text = "%s  •  %d operation(s) active" % [base, current_data.on_mission_agents]
-		title_label.modulate = RetrowaveTheme.CYAN
+		title_label.modulate = Color(0.75, 0.95, 1.0)
 	else:
 		title_label.text = base
 		title_label.modulate = Color.WHITE
+	title_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
 
 
 func _populate_agents() -> void:
@@ -989,13 +1000,22 @@ func _create_intel_report_row(report: Dictionary) -> PanelContainer:
 	box.add_theme_constant_override("separation", 2)
 	panel.add_child(box)
 
+	var nation := str(report.get("target_name", report.get("target_tag", ""))).strip_edges()
+	if nation.is_empty():
+		nation = str(report.get("label", "Unknown"))
 	panel.tooltip_text = (
-		"%s intelligence: %d (%s tier).\nGathered by successful intel-category agent missions."
-		% [report.get("label", ""), int(report.get("value", 0)), report.get("tier", "")]
+		"%s intelligence on %s: %d (%s tier).\n%s"
+		% [
+			report.get("label", ""),
+			nation,
+			int(report.get("value", 0)),
+			report.get("tier", ""),
+			report.get("estimate_text", ""),
+		]
 	)
 
 	var title := Label.new()
-	title.text = "%s — %s" % [report.get("label", ""), report.get("tier", "")]
+	title.text = "%s — %s (%s)" % [nation, report.get("label", ""), report.get("tier", "")]
 	RetrowaveTheme.style_body_label(title)
 
 	var tier := str(report.get("tier", ""))
@@ -1005,7 +1025,11 @@ func _create_intel_report_row(report: Dictionary) -> PanelContainer:
 		title.add_theme_color_override("font_color", RetrowaveTheme.CYAN)
 
 	var value_label := Label.new()
-	value_label.text = "Intel strength: %d" % int(report.get("value", 0))
+	var estimate := str(report.get("estimate_text", "")).strip_edges()
+	if estimate.is_empty():
+		value_label.text = "Intel strength: %d" % int(report.get("value", 0))
+	else:
+		value_label.text = "%s  ·  strength %d" % [estimate, int(report.get("value", 0))]
 	RetrowaveTheme.style_body_label(value_label)
 	value_label.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 	box.add_child(title)
@@ -1340,14 +1364,12 @@ func _update_detail_panel() -> void:
 		_add_detail_mission_progress(summary)
 
 	var lines: PackedStringArray = [
-		summary.get("name", ""),
-		"Level %d  •  XP %d  •  %d / %d missions successful" % [
-			int(summary.get("level", 1)),
+		str(summary.get("skills_text", "")),
+		"XP %d  •  %d / %d missions successful" % [
 			int(summary.get("experience", 0)),
 			int(summary.get("successful_missions", 0)),
 			int(summary.get("missions_completed", 0)),
 		],
-		str(summary.get("skills_text", "")),
 	]
 	if not str(summary.get("mission_name", "")).is_empty():
 		lines.append(
@@ -1511,9 +1533,11 @@ func _update_agent_state_banner(summary: Dictionary) -> void:
 
 func _unavailable_mission_message(summary: Dictionary) -> String:
 	if bool(summary.get("is_compromised", false)):
-		var years := int(summary.get("recovery_years_remaining", 0))
-		if years > 0:
-			return "Agent is compromised — %d year(s) until they can be deployed again." % years
+		var months := int(summary.get("compromised_months_left", 0))
+		if months <= 0:
+			months = int(summary.get("recovery_years_remaining", 0)) * 12
+		if months > 0:
+			return "Agent is compromised — %d month(s) until they can be deployed again." % months
 		return "Agent is compromised and cannot be deployed until recovery completes."
 	if bool(summary.get("is_inactive", false)):
 		match str(summary.get("inactive_kind", "")):
@@ -1687,7 +1711,7 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 
 	for outcome_key in ["success", "partial", "failure"]:
 		var impact_key := "impact_%s" % outcome_key
-		var line_text := str(mission_row.get(impact_key, "")).strip_edges()
+		var line_text := _clean_impact_preview_line(str(mission_row.get(impact_key, "")).strip_edges())
 		if line_text.is_empty():
 			continue
 		var prefix := "✓" if outcome_key == "success" else ("◐" if outcome_key == "partial" else "✗")
@@ -1699,6 +1723,25 @@ func _create_mission_preview(mission_row: Dictionary) -> PanelContainer:
 		box.add_child(line)
 
 	return panel
+
+
+func _clean_impact_preview_line(text: String) -> String:
+	var cleaned := text
+	cleaned = cleaned.replace("+0.10", "+10%")
+	cleaned = cleaned.replace("0.10", "10%")
+	cleaned = cleaned.replace("+0.1 ", "+10% ")
+	if "research speed" in cleaned.to_lower() and "10%" in cleaned and "+10% research speed" in cleaned.to_lower():
+		var once := false
+		var parts: PackedStringArray = []
+		for chunk in cleaned.split("·"):
+			var bit := chunk.strip_edges()
+			if "10%" in bit and "research" in bit.to_lower():
+				if once:
+					continue
+				once = true
+			parts.append(bit)
+		cleaned = " · ".join(parts)
+	return cleaned
 
 
 func _detection_risk_label(risk: float) -> Label:
@@ -1924,16 +1967,22 @@ func _make_agent_portrait_picker(agent_id: String) -> PanelContainer:
 	var faces := HBoxContainer.new()
 	faces.add_theme_constant_override("separation", 4)
 	col.add_child(faces)
-	for path in AGENT_STOCK_PORTRAITS:
+	var catalog_paths := AgentPortraitCatalog.all_stock_paths()
+	var shown := 0
+	for path in catalog_paths:
+		if shown >= 12:
+			break
 		var btn := TextureButton.new()
 		btn.custom_minimum_size = Vector2(32, 32)
 		btn.ignore_texture_size = true
 		btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-		if ResourceLoader.exists(path):
-			btn.texture_normal = load(path) as Texture2D
+		var tex := AgentPortraitCatalog.load_texture(path)
+		if tex != null:
+			btn.texture_normal = tex
 		btn.tooltip_text = path.get_file().get_basename().replace("_", " ")
 		btn.pressed.connect(_on_stock_portrait_picked.bind(agent_id, path))
 		faces.add_child(btn)
+		shown += 1
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 8)
 	col.add_child(actions)
@@ -1988,8 +2037,12 @@ func _load_agent_face_texture(agent_id: String, stock_path: String) -> Texture2D
 		var img := Image.new()
 		if img.load(custom) == OK and img.get_width() > 0:
 			return ImageTexture.create_from_image(img)
-	if not stock_path.is_empty() and ResourceLoader.exists(stock_path):
-		return load(stock_path) as Texture2D
+	if not stock_path.is_empty():
+		var catalog_tex := AgentPortraitCatalog.load_texture(stock_path)
+		if catalog_tex != null:
+			return catalog_tex
+		if ResourceLoader.exists(stock_path):
+			return load(stock_path) as Texture2D
 	return null
 
 

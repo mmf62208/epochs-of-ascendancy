@@ -64,6 +64,8 @@ const OFFICER_TRAINING_DEATH_DEBUFF_PERCENT := 15.0             # immediate % qu
 # Cadet generation costs (Phase 1-2)
 # Per user direction: Prestige only for cadet generation (Stability reserved for more serious events like death/capture).
 const OFFICER_TRAINING_CADET_PRESTIGE_COST := 3.0   # Small but noticeable prestige cost per generated cadet
+## Day-1 academy quality so Officer Training never renders uninitialized Poor (0%).
+const OFFICER_TRAINING_STARTING_QUALITY := 40.0
 
 ## Very simple cost application for national positions (Officer Training first).
 ## Deducts prestige where we have tracking; logs other costs for now.
@@ -4515,7 +4517,7 @@ func unassign_officer_training_leader(country_tag: String = "") -> void:
 
 func get_officer_training_quality(country_tag: String) -> float:
 	var tag := country_tag.strip_edges().to_upper()
-	return clampf(float(officer_training_quality.get(tag, 0.0)), 0.0, 100.0)
+	return clampf(float(officer_training_quality.get(tag, OFFICER_TRAINING_STARTING_QUALITY)), 0.0, 100.0)
 
 
 func get_officer_training_months(country_tag: String) -> int:
@@ -5379,11 +5381,27 @@ func reload_leaders_from_roster_paths(paths: Array[String], as_of_year: int = -1
 		register_leader(leader)
 		loaded += 1
 
+	_seed_officer_training_quality()
 	print(
 		"Loaded %d leaders (%d in pool) from [%s] for year %d"
 		% [loaded, pooled, _historical_leaders_source_path, year]
 	)
 	return loaded
+
+
+func _seed_officer_training_quality() -> void:
+	var tags: Dictionary = {}
+	for raw in leaders.values():
+		var leader: Leader = raw as Leader
+		if leader == null:
+			continue
+		var tag := str(leader.country_tag).strip_edges().to_upper()
+		if not tag.is_empty():
+			tags[tag] = true
+	for tag_v in tags.keys():
+		var tag := str(tag_v)
+		if not officer_training_quality.has(tag):
+			officer_training_quality[tag] = OFFICER_TRAINING_STARTING_QUALITY
 
 
 func _roster_paths_are_modern_isolated(paths: Array[String]) -> bool:

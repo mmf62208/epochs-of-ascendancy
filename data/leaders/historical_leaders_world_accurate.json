@@ -73,7 +73,7 @@
     },
     {
       "leader_id": "ger_doenitz",
-      "name": "Karl D\u00f6nitz",
+      "name": "Karl Dönitz",
       "country_tag": "GER",
       "leader_type": "admiral",
       "attack_skill": 6,
@@ -162,7 +162,7 @@
     },
     {
       "leader_id": "ger_goering",
-      "name": "Hermann G\u00f6ring",
+      "name": "Hermann Göring",
       "country_tag": "GER",
       "leader_type": "air_marshal",
       "attack_skill": 5,
@@ -660,7 +660,7 @@
     },
     {
       "leader_id": "fra_darlan",
-      "name": "Fran\u00e7ois Darlan",
+      "name": "François Darlan",
       "country_tag": "FRA",
       "leader_type": "admiral",
       "attack_skill": 6,
@@ -761,8 +761,7 @@
       "battles_fought": 32,
       "trait_levels": {
         "carrier_admiral": 3,
-        "bold": 2,
-        "cautious": 1
+        "bold": 2
       },
       "birth_year": 1884,
       "start_year": 1936,
@@ -814,7 +813,7 @@
     },
     {
       "leader_id": "pol_rydz_smigly",
-      "name": "Edward Rydz-\u015amig\u0142y",
+      "name": "Edward Rydz-Śmigły",
       "country_tag": "POL",
       "leader_type": "general",
       "attack_skill": 6,
@@ -1232,16 +1231,17 @@
       "name": "Inigo Campioni",
       "country_tag": "ITA",
       "leader_type": "admiral",
-      "attack_skill": 6,
-      "defense_skill": 6,
-      "organization_skill": 7,
-      "logistics_skill": 6,
-      "planning_skill": 7,
-      "initiative_skill": 6,
-      "experience": 500,
+      "attack_skill": 7,
+      "defense_skill": 5,
+      "organization_skill": 6,
+      "logistics_skill": 5,
+      "planning_skill": 6,
+      "initiative_skill": 7,
+      "experience": 540,
       "battles_fought": 16,
       "trait_levels": {
-        "cautious": 2
+        "sea_wolf": 2,
+        "bold": 1
       },
       "birth_year": 1878,
       "start_year": 1936,
@@ -1961,7 +1961,7 @@
     },
     {
       "leader_id": "bel_van_den_bergen",
-      "name": "\u00c9douard van den Bergen",
+      "name": "Édouard van den Bergen",
       "country_tag": "BEL",
       "leader_type": "general",
       "attack_skill": 5,
@@ -2088,6 +2088,49 @@
       "start_year": 1935,
       "end_year": 1945,
       "portrait": "res://assets/graphics/portraits/leaders/usa_stillwell.png"
+    },
+    {
+      "leader_id": "ita_cavagnari_1936",
+      "name": "Domenico Cavagnari",
+      "country_tag": "ITA",
+      "leader_type": "admiral",
+      "attack_skill": 4,
+      "defense_skill": 6,
+      "organization_skill": 7,
+      "logistics_skill": 7,
+      "planning_skill": 7,
+      "initiative_skill": 4,
+      "experience": 480,
+      "battles_fought": 10,
+      "trait_levels": {
+        "cautious": 2,
+        "political_general": 1
+      },
+      "birth_year": 1876,
+      "start_year": 1934,
+      "end_year": 1940,
+      "portrait": "res://assets/graphics/portraits/leaders/nav_cmd.png"
+    },
+    {
+      "leader_id": "ita_iachino_1936",
+      "name": "Angelo Iachino",
+      "country_tag": "ITA",
+      "leader_type": "admiral",
+      "attack_skill": 6,
+      "defense_skill": 6,
+      "organization_skill": 6,
+      "logistics_skill": 5,
+      "planning_skill": 6,
+      "initiative_skill": 6,
+      "experience": 360,
+      "battles_fought": 8,
+      "trait_levels": {
+        "sea_wolf": 1,
+        "methodical": 1
+      },
+      "birth_year": 1889,
+      "start_year": 1936,
+      "portrait": "res://assets/graphics/portraits/leaders/nav_cmd_7.png"
     }
   ],
   "meta": {
