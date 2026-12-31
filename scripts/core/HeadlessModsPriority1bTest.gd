@@ -56,9 +56,12 @@ func _run() -> void:
 		return
 
 	_case_settings_mount()
-	_case_conflict_screen()
+	await _case_conflict_screen()
+	await _case_conflict_swallows_space()
+	_case_reopen_after_queue_free()
 	_case_notice()
 	_case_toast_gone()
+	_case_notice_retry_flag()
 	call_deferred("_capture_and_finish")
 
 
@@ -144,6 +147,8 @@ func _case_conflict_screen() -> void:
 	if screen == null:
 		_fail("conflict screen null")
 		return
+	await process_frame
+	await process_frame
 	if screen.find_child("ConflictList", true, false) == null:
 		_fail("conflict list missing")
 		return
@@ -154,9 +159,13 @@ func _case_conflict_screen() -> void:
 	if screen.layer < 140:
 		_fail("conflict screen layer %d should sit above pause (130)" % screen.layer)
 		return
+	var dim := screen.find_child("Dim", true, false) as Control
+	if dim == null or dim.mouse_filter != Control.MOUSE_FILTER_STOP:
+		_fail("conflict Dim must MOUSE_FILTER_STOP the full rect")
+		return
 	var focused: Control = root.gui_get_focus_owner()
 	if focused == null or not screen.is_ancestor_of(focused):
-		_fail("conflict screen did not grab_focus (owner=%s)" % str(focused))
+		_fail("conflict screen did not grab_focus after layout (owner=%s)" % str(focused))
 		return
 	var esc := InputEventKey.new()
 	esc.keycode = KEY_ESCAPE
@@ -170,6 +179,87 @@ func _case_conflict_screen() -> void:
 	rebuilt.name = "ModConflictScreen"
 	root.add_child(rebuilt)
 	_pass("conflict screen builds with rows")
+
+
+func _case_conflict_swallows_space() -> void:
+	var tm: Node = root.get_node_or_null("/root/TimeManager")
+	if tm == null:
+		_fail("TimeManager missing for input-swallow test")
+		return
+	tm.call("set_paused", true)
+	tm.call("set_time_scale", 1.0)
+	var paused_before: bool = bool(tm.call("is_paused"))
+	var scale_before: float = float(tm.get("time_scale"))
+	var probe := _GameplayProbe.new()
+	probe.name = "ModsPriority1bGameplayProbe"
+	root.add_child(probe)
+	var screen: CanvasLayer = root.get_node_or_null("ModConflictScreen") as CanvasLayer
+	if screen == null or not is_instance_valid(screen) or screen.is_queued_for_deletion():
+		var screen_script: GDScript = load("res://scripts/ui/ModConflictScreen.gd") as GDScript
+		screen = screen_script.new() as CanvasLayer
+		screen.name = "ModConflictScreen"
+		root.add_child(screen)
+	await process_frame
+	var space := InputEventKey.new()
+	space.keycode = KEY_SPACE
+	space.physical_keycode = KEY_SPACE
+	space.pressed = true
+	space.echo = false
+	var vp := root.get_viewport()
+	if vp != null:
+		vp.push_input(space, true)
+	else:
+		screen.call("_input", space)
+		screen.call("_unhandled_input", space)
+	if probe.spaces > 0:
+		_fail("Space reached gameplay probe while conflict screen open")
+		return
+	if bool(tm.call("is_paused")) != paused_before:
+		_fail("Space toggled pause while conflict screen open")
+		return
+	if abs(float(tm.get("time_scale")) - scale_before) > 0.001:
+		_fail("Space changed time scale while conflict screen open")
+		return
+	_pass("conflict screen swallows Space/hotkeys; pause and speed unchanged")
+
+
+func _case_reopen_after_queue_free() -> void:
+	var screen_script: GDScript = load("res://scripts/ui/ModConflictScreen.gd") as GDScript
+	var old: Node = root.get_node_or_null("ModConflictScreen")
+	if old != null and old.has_method("close_screen"):
+		old.call("close_screen")
+	var found := root.get_node_or_null("ModConflictScreen")
+	if found != null and is_instance_valid(found) and not found.is_queued_for_deletion():
+		_fail("close_screen left a live ModConflictScreen")
+		return
+	var fresh: CanvasLayer = screen_script.new() as CanvasLayer
+	fresh.name = "ModConflictScreen"
+	root.add_child(fresh)
+	if not is_instance_valid(fresh) or fresh.is_queued_for_deletion():
+		_fail("reopen after queue_free vanished")
+		return
+	if fresh.find_child("ConflictList", true, false) == null:
+		_fail("reopened conflict screen missing list")
+		return
+	_pass("reopen while old screen is dying creates a fresh screen")
+
+
+class _GameplayProbe extends Node:
+	var spaces: int = 0
+
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		set_process_unhandled_input(true)
+
+	func _unhandled_input(event: InputEvent) -> void:
+		if event is InputEventKey:
+			var key := event as InputEventKey
+			if key.pressed and not key.echo and (key.keycode == KEY_SPACE or key.physical_keycode == KEY_SPACE):
+				spaces += 1
+				var tm: Node = get_node_or_null("/root/TimeManager")
+				if tm != null:
+					tm.call("set_paused", not bool(tm.call("is_paused")))
+					tm.call("set_time_scale", 4.0)
 
 
 func _case_notice() -> void:
@@ -216,6 +306,33 @@ func _case_toast_gone() -> void:
 		_fail("emit_player_notices still toasts during load")
 		return
 	_pass("broken-mod toast during loading screen is gone")
+
+
+func _case_notice_retry_flag() -> void:
+	var src := FileAccess.get_file_as_string("res://scripts/ui/PlaytestHudHost.gd")
+	var fn_start := src.find("func _try_mods_post_load_notice")
+	if fn_start < 0:
+		_fail("PlaytestHudHost missing _try_mods_post_load_notice")
+		return
+	var fn_next := src.find("\nfunc ", fn_start + 1)
+	if fn_next < 0:
+		fn_next = src.length()
+	var body := src.substr(fn_start, fn_next - fn_start)
+	var load_at := body.find("ModsPostLoadNotice.gd")
+	var add_at := body.find("add_child(notice)")
+	var tried_at := body.find("_mods_notice_tried = true", add_at)
+	if load_at < 0 or add_at < 0 or tried_at < 0:
+		_fail("notice tried flag must be set only after the notice is created")
+		return
+	var premature := body.find("_mods_notice_tried = true")
+	if premature >= 0 and premature < load_at:
+		# Early-outs (nothing to show / already present) may set the flag; the
+		# load-failure path must not.
+		var between := body.substr(load_at, add_at - load_at)
+		if between.find("_mods_notice_tried = true") >= 0:
+			_fail("notice tried flag set before notice create on the load path")
+			return
+	_pass("notice tried flag waits for successful create")
 
 
 func _capture_and_finish() -> void:

@@ -77,14 +77,15 @@ func _build() -> void:
 		var tree := get_tree()
 		if tree != null and tree.root != null:
 			var existing := tree.root.get_node_or_null("ModConflictScreen")
-			if existing == null:
+			if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
+				if existing.has_method("present"):
+					existing.call("present")
+			else:
 				var scr: GDScript = load("res://scripts/ui/ModConflictScreen.gd") as GDScript
 				if scr != null:
 					var node: Node = scr.new()
 					node.name = "ModConflictScreen"
 					tree.root.add_child(node)
-			elif existing.has_method("present"):
-				existing.call("present")
 		dismiss()
 	)
 

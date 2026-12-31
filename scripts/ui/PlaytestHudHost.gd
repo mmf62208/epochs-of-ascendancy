@@ -193,15 +193,19 @@ func _try_mods_post_load_notice() -> void:
 	if not ModManager.post_load_should_notify():
 		_mods_notice_tried = true
 		return
-	if tree.root.get_node_or_null("ModsPostLoadNotice") != null:
+	var existing := tree.root.get_node_or_null("ModsPostLoadNotice")
+	if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
 		_mods_notice_tried = true
 		return
-	_mods_notice_tried = true
 	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
-	if notice_script != null:
-		var notice: Node = notice_script.new()
-		notice.name = "ModsPostLoadNotice"
-		tree.root.add_child(notice)
+	if notice_script == null:
+		return
+	var notice: Node = notice_script.new()
+	if notice == null:
+		return
+	notice.name = "ModsPostLoadNotice"
+	tree.root.add_child(notice)
+	_mods_notice_tried = true
 
 
 func _bind_mods_save_mismatch(tree: SceneTree) -> void:

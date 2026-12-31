@@ -11,9 +11,11 @@ func _ready() -> void:
 	layer = LAYER
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process_input(true)
+	set_process_unhandled_input(true)
+	set_process_unhandled_key_input(true)
 	_build()
 	refresh()
-	_take_focus()
+	call_deferred("_take_focus")
 
 
 func present() -> void:
@@ -21,7 +23,7 @@ func present() -> void:
 	if get_parent() != null:
 		get_parent().move_child(self, -1)
 	refresh()
-	_take_focus()
+	call_deferred("_take_focus")
 
 
 func _take_focus() -> void:
@@ -60,15 +62,52 @@ func _is_escape(event: InputEvent) -> bool:
 	return false
 
 
-func _input(event: InputEvent) -> void:
-	if not visible or is_queued_for_deletion():
-		return
-	if not _is_escape(event):
-		return
+func _is_focus_nav(event: InputEvent) -> bool:
+	if event == null:
+		return false
+	if event.is_action("ui_focus_next") or event.is_action("ui_focus_prev"):
+		return true
+	if event.is_action("ui_up") or event.is_action("ui_down") or event.is_action("ui_left") or event.is_action("ui_right"):
+		return true
+	return false
+
+
+func _is_pointer_event(event: InputEvent) -> bool:
+	return event is InputEventMouse or event is InputEventScreenTouch or event is InputEventScreenDrag
+
+
+func _mark_handled() -> void:
 	var vp := get_viewport()
 	if vp != null:
 		vp.set_input_as_handled()
-	close_screen()
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or is_queued_for_deletion():
+		return
+	if _is_escape(event):
+		_mark_handled()
+		close_screen()
+		return
+	if _is_focus_nav(event) or _is_pointer_event(event):
+		return
+	_mark_handled()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible or is_queued_for_deletion():
+		return
+	if _is_escape(event):
+		_mark_handled()
+		close_screen()
+		return
+	if _is_focus_nav(event) or _is_pointer_event(event):
+		return
+	_mark_handled()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	_unhandled_input(event)
 
 
 func _build() -> void:
@@ -162,13 +201,13 @@ func refresh() -> void:
 		if typeof(RetrowaveTheme) != TYPE_NIL:
 			RetrowaveTheme.style_row_label(empty)
 		list.add_child(empty)
-		_take_focus()
+		call_deferred("_take_focus")
 		return
 	for row in rows:
 		if typeof(row) != TYPE_DICTIONARY:
 			continue
 		list.add_child(_row_for(row as Dictionary))
-	_take_focus()
+	call_deferred("_take_focus")
 
 
 func _row_for(rec: Dictionary) -> Control:
@@ -210,5 +249,8 @@ func _row_for(rec: Dictionary) -> Control:
 
 
 func close_screen() -> void:
+	name = "ModConflictScreen_dying"
 	visible = false
+	if get_parent() != null:
+		get_parent().remove_child(self)
 	queue_free()

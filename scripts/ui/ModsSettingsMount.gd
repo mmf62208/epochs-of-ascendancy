@@ -69,7 +69,7 @@ func fill_into(parent: Node) -> Control:
 		if tree == null or tree.root == null:
 			return
 		var found := tree.root.get_node_or_null("ModConflictScreen")
-		if found != null:
+		if found != null and is_instance_valid(found) and not found.is_queued_for_deletion():
 			if found.has_method("present"):
 				found.call("present")
 			else:

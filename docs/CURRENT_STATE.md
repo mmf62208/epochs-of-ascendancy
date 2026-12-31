@@ -1,3 +1,5 @@
+> **2026-12-31 MODS-PRIORITY-1b Fix R2 (draft HOLD, stacked on 1a):** Conflict screen swallows gameplay input (Space/hotkeys) while open, defers focus until after layout, and reopens if the previous node is dying; post-load notice retries if script load fails. Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
+
 > **2026-12-31 MODS-PRIORITY-1b (draft HOLD, stacked on 1a):** SettingsPin mod list + conflict screen + post-load notice (after loading screen, with skip reason). Replaces the loading-screen broken-mod toast. Guard `HeadlessModsPriority1bTest`. Not MainMenu.gd / FirstSessionGuide.gd. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-PRIORITY-1a Fix R2 (draft HOLD):** Conflict keys/choices are merge-granularity leaf paths inside keyed `_patch` records; mod ids validated `^[a-z0-9_\\-]{1,64}$` before any path join; stale choices prune when uninstalled (disabled kept silent); no-mods save omits `mods` even with leftover choices; malformed `mods` field is unreadable. Guard `HeadlessModsPriority1Test`. Stay DRAFT / HOLD.
