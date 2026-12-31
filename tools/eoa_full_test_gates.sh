@@ -101,9 +101,66 @@ emit_timing_report() {
   rm -f "$TIMING_FILE"
 }
 
+# BEGIN quick engine lock wait
+# --quick waits until the shared engine lock is free, then releases the probe.
+# Each engine step still acquires and releases its own lock.
+QUICK_LOCK_TIMED_OUT=0
+
+wait_for_quick_engine_lock() {
+  local step="$1"
+  local limit="${EOA_GATES_LOCK_TIMEOUT:-1800}"
+  local lock_file="${HOME}/.eoa_godot.lock"
+  local start waited rc announced=0
+  if [[ ! "$limit" =~ ^[0-9]{1,9}$ ]]; then
+    log "FAIL invalid EOA_GATES_LOCK_TIMEOUT='$limit' (expected a non-negative integer number of seconds)"
+    return 1
+  fi
+  limit=$((10#$limit))
+  start=$SECONDS
+  while true; do
+    rc=0
+    (
+      exec {lock_fd}>>"$lock_file" || exit 1
+      flock -n -E 75 "$lock_fd"
+    ) || rc=$?
+    waited=$((SECONDS - start))
+    if [[ "$rc" -eq 0 ]]; then
+      if [[ "$announced" -eq 1 || "$step" == "quick headless steps" ]]; then
+        log "LOCK $step waited ${waited}s; $lock_file is free, proceeding"
+      fi
+      return 0
+    fi
+    if [[ "$rc" -ne 75 ]]; then
+      log "FAIL $step could not check engine lock $lock_file (exit $rc) after ${waited}s"
+      return 1
+    fi
+    if [[ "$waited" -ge "$limit" ]]; then
+      log "LOCK $step timed out after waiting ${waited}s (EOA_GATES_LOCK_TIMEOUT=${limit}s): $lock_file is still busy; failing as GODOT_BUSY"
+      return 1
+    fi
+    if [[ "$announced" -eq 0 ]]; then
+      log "LOCK $step waiting for $lock_file (timeout ${limit}s)"
+      announced=1
+    fi
+    sleep 0.2
+  done
+}
+# END quick engine lock wait
+
 run_step() {
   local name="$1"
   shift
+  if [[ "$QUICK" -eq 1 && "$name" == headless_* ]]; then
+    if [[ "$QUICK_LOCK_TIMED_OUT" -eq 1 ]]; then
+      log "FAIL $name GODOT_BUSY (previous engine lock wait failed; not starting this step)"
+      return 1
+    fi
+    if ! wait_for_quick_engine_lock "$name"; then
+      QUICK_LOCK_TIMED_OUT=1
+      log "FAIL $name GODOT_BUSY"
+      return 1
+    fi
+  fi
   log "STEP $name"
   local start_ts end_ts elapsed rc passed
   start_ts="$(_timing_now)"
@@ -276,7 +333,7 @@ run_step t11_starting_ports_airfields \
   "$PYTHON" -m unittest tools.map_generation.tests.test_t11_starting_ports_airfields -v || fail
 
 if [[ "$QUICK" -eq 1 ]]; then
-  if pgrep -af '[g]odot|[G]odot|[g]amescope' >/dev/null; then
+  if ! wait_for_quick_engine_lock "quick headless steps"; then
     log "FAIL headless_garrison1 GODOT_BUSY"
     log "FAIL headless_ai_war1 GODOT_BUSY"
     log "FAIL headless_cl1_siege_hold1 GODOT_BUSY"
