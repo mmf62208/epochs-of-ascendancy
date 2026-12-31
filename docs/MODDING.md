@@ -110,7 +110,7 @@ Default winner is the top-of-list valid value (else the base game). A conflictin
 
 `conflict_choices` in `load_order.json` maps a stable conflict key to a mod id. Choices survive restarts and reorders. If the chosen mod is gone or disabled, the default winner is used and the miss is logged.
 
-The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and these choices. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
+The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and these choices **only when at least one mod is enabled or a conflict choice is set**. With nothing active the `mods` key is omitted, so a no-mods save is byte-identical to main. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
 
 ## In-game UI (MODS-PRIORITY-1b)
 

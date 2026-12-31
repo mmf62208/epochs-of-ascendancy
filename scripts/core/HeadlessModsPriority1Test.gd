@@ -37,6 +37,7 @@ func _run() -> void:
 	_case_override_survives_reorder_restart()
 	_case_chosen_removed_falls_back()
 	_case_save_round_trip()
+	_case_no_mods_save_omits_key()
 	_case_combat_rules_same_field()
 	_case_combat_rules_field_merge()
 	_case_combat_rules_schema_fallback()
@@ -349,6 +350,47 @@ func _case_save_round_trip() -> void:
 			_fail("gathered save mods order %s" % str(gm))
 			return
 	_pass("conflict-choice save/load round-trip, changed warning, old-save no warning")
+
+
+func _case_no_mods_save_omits_key() -> void:
+	_wipe_mods()
+	_reset()
+	var tree_root: Window = Engine.get_main_loop().root
+	var sl: Node = tree_root.get_node_or_null("/root/SaveLoadManager")
+	if sl == null or not sl.has_method("_gather_save_data"):
+		_fail("no-mods save: SaveLoadManager missing")
+		return
+	var gathered_v: Variant = sl.call("_gather_save_data")
+	if typeof(gathered_v) != TYPE_DICTIONARY:
+		_fail("no-mods save: gather not dict")
+		return
+	var gathered: Dictionary = gathered_v
+	if gathered.has("mods"):
+		_fail("no-mods save should omit mods key, got %s" % str(gathered.get("mods")))
+		return
+	var without: Dictionary = gathered.duplicate(true)
+	without.erase("mods")
+	var hash_scr: Script = load("res://scripts/core/SaveStateHash.gd") as Script
+	if hash_scr == null or not hash_scr.has_method("state_hash"):
+		_fail("no-mods save: SaveStateHash missing")
+		return
+	var h_live: String = str(hash_scr.call("state_hash", gathered))
+	var h_without: String = str(hash_scr.call("state_hash", without))
+	if h_live != h_without:
+		_fail("no-mods save hash %s != hash without the feature %s" % [h_live, h_without])
+		return
+	var with_empty: Dictionary = gathered.duplicate(true)
+	with_empty["mods"] = {"mods": [], "conflict_choices": {}}
+	var h_empty_key: String = str(hash_scr.call("state_hash", with_empty))
+	if h_empty_key == h_live:
+		_fail("empty mods payload must not hash the same as omitting the key")
+		return
+	var section_keys: Array = gathered.keys()
+	if section_keys.has("mods"):
+		_fail("no-mods save sections still include mods")
+		return
+	print("HeadlessModsPriority1Test: no-mods save hash=%s (equals hash without feature; empty mods key would be %s; sections=%d)" % [h_live, h_empty_key, section_keys.size()])
+	_pass("no-mods save omits mods key; hash equals hash without the feature")
 
 
 func _case_combat_rules_same_field() -> void:

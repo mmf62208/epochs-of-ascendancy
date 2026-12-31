@@ -1997,8 +1997,16 @@ func _gather_save_data() -> Dictionary:
 	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("get_save_data"):
 		data["relations"] = RelationsManager.get_save_data()
 
-	# Active mods + conflict choices. Old saves without this key load with no warning.
-	data["mods"] = ModManager.get_save_payload()
+	# Active mods + conflict choices. Omit the key entirely when nothing is
+	# active so a no-mods save is byte-identical to main (old saves without
+	# this key already load as "no mods recorded" with no warning).
+	var mods_payload: Dictionary = ModManager.get_save_payload()
+	var mods_rows: Variant = mods_payload.get("mods", [])
+	var mods_choices: Variant = mods_payload.get("conflict_choices", {})
+	var has_enabled_mods := typeof(mods_rows) == TYPE_ARRAY and not (mods_rows as Array).is_empty()
+	var has_choices := typeof(mods_choices) == TYPE_DICTIONARY and not (mods_choices as Dictionary).is_empty()
+	if has_enabled_mods or has_choices:
+		data["mods"] = mods_payload
 
 	return data
 
