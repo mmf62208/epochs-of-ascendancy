@@ -1387,7 +1387,25 @@ func _route_unhandled_escape() -> void:
 	get_viewport().set_input_as_handled()
 
 
+func _briefing_holds_clock() -> bool:
+	# The opening history briefing pauses the clock. Space that begins the
+	# campaign is still delivered to this bar afterwards, and Space is passed
+	# through by the briefing, so a toggle here unpaused the clock while the
+	# 1 Jan modal stayed open. Hold the clock until the briefing closes.
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return false
+	var guide: Node = tree.root.get_node_or_null("FirstSessionGuide")
+	if guide == null or not is_instance_valid(guide):
+		return false
+	if guide.has_method("_briefing_is_holding_map"):
+		return bool(guide.call("_briefing_is_holding_map"))
+	return false
+
+
 func _overlay_holds_clock() -> bool:
+	if _briefing_holds_clock():
+		return true
 	if typeof(TimeManager) != TYPE_NIL and TimeManager.has_method("overlay_holds_clock"):
 		if bool(TimeManager.overlay_holds_clock()):
 			return true
