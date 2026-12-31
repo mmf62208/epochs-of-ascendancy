@@ -9,6 +9,8 @@ extends SceneTree
 ## duplicate load-order; symlink jail; _patch keyed upsert (no-key items ignored).
 ## Fix R2: DirAccess jail (no realpath); extra province layers; _patch warnings;
 ## root _replace on scenarios blocked; invalid JSON skips the whole mod.
+## Fix R3: data-folder jail; load_order enabled type-check; broken vs outside
+## symlink; skip a mod folder that is a symlink to another mod.
 ##
 ##   XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
 ##     tools/run_godot.sh --headless --path . \
@@ -67,6 +69,10 @@ func _run() -> void:
 	_case_ambiguous_patch()
 	_case_root_replace_scenario()
 	_case_invalid_json_skips_mod()
+	_case_data_dir_symlink_outside()
+	_case_enabled_not_bool()
+	_case_broken_symlink()
+	_case_symlinked_mod_folder()
 	_finish(t0)
 
 
@@ -691,6 +697,152 @@ func _case_invalid_json_skips_mod() -> void:
 		_fail("invalid JSON skip reason missing: '%s'" % reason)
 		return
 	_pass("invalid JSON skips whole mod")
+
+
+func _case_data_dir_symlink_outside() -> void:
+	_wipe_mods()
+	_reset()
+	var outside := OS.get_cache_dir().path_join("eoa-mod-data-root-outside")
+	DirAccess.make_dir_recursive_absolute(outside.path_join("production"))
+	var overlay := FileAccess.open(outside.path_join("production/production_line_rules.json"), FileAccess.WRITE)
+	if overlay == null:
+		_fail("data-root jail could not write outside overlay")
+		return
+	overlay.store_string(JSON.stringify({"tooling": {"max_efficiency": 13}}, "\t"))
+	overlay.close()
+	_write_json("user://mods/data_out/mod.json", {
+		"id": "data_out",
+		"name": "Data Out",
+		"version": "1.0.0",
+	})
+	var mod_dir := DirAccess.open("user://mods/data_out")
+	if mod_dir == null:
+		_fail("data-root jail could not open mod folder")
+		return
+	var link_err := mod_dir.create_link(outside, "data")
+	if link_err != OK:
+		_fail("data-root jail create_link failed err=%s" % str(link_err))
+		return
+	_write_load_order([{"id": "data_out", "enabled": true}])
+	_reset()
+	if not _assert_identity(RULES_PATH, "data-root symlink"):
+		return
+	var reason := _skipped_reason("data_out")
+	if not reason.contains("symlink") or not reason.contains("outside"):
+		_fail("data-root symlink skip reason missing: '%s'" % reason)
+		return
+	_pass("mod data folder symlink pointing outside user://mods refused")
+
+
+func _case_enabled_not_bool() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"str_enabled",
+		"String Enabled",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 13}},
+	)
+	_write_mod(
+		"bool_enabled",
+		"Bool Enabled",
+		"nations/nation_tags1.json",
+		{"tags": {"_patch": [{"tag": "GER", "name": "Patched GER"}]}},
+	)
+	_write_load_order([
+		{"id": "str_enabled", "enabled": "yes"},
+		{"id": "bool_enabled", "enabled": true},
+	])
+	_reset()
+	if not _assert_identity(RULES_PATH, "enabled string"):
+		return
+	var reason := _skipped_reason("str_enabled")
+	if not reason.contains("enabled") or not reason.contains("boolean"):
+		_fail("enabled type skip reason missing: '%s'" % reason)
+		return
+	if _stringify(_load_dict(NATIONS_PATH)) == _stringify(_raw_parse(NATIONS_PATH)):
+		_fail("boolean-enabled sibling did not apply after skipping string enabled")
+		return
+	var ids := ModManager.enabled_mod_ids()
+	if ids.size() != 1 or str(ids[0]) != "bool_enabled":
+		_fail("enabled type-check enabled_mod_ids=%s" % str(ids))
+		return
+	_pass("load_order enabled string skipped; boolean sibling still loads")
+
+
+func _case_broken_symlink() -> void:
+	_wipe_mods()
+	_reset()
+	_write_json("user://mods/broken_data/mod.json", {
+		"id": "broken_data",
+		"name": "Broken Data",
+		"version": "1.0.0",
+	})
+	var mod_dir := DirAccess.open("user://mods/broken_data")
+	if mod_dir == null:
+		_fail("broken symlink could not open mod folder")
+		return
+	var missing := OS.get_cache_dir().path_join("eoa-mod-broken-missing-target")
+	if DirAccess.dir_exists_absolute(missing):
+		OS.execute("rm", PackedStringArray(["-rf", missing]), [], true)
+	var link_err := mod_dir.create_link(missing, "data")
+	if link_err != OK:
+		_fail("broken symlink create_link failed err=%s" % str(link_err))
+		return
+	_write_load_order([{"id": "broken_data", "enabled": true}])
+	_reset()
+	if not _assert_identity(RULES_PATH, "broken symlink"):
+		return
+	var reason := _skipped_reason("broken_data")
+	if not reason.contains("broken"):
+		_fail("broken symlink reported as '%s' (want broken, not outside)" % reason)
+		return
+	if reason.contains("outside"):
+		_fail("broken symlink still reported as outside: '%s'" % reason)
+		return
+	_pass("broken symlink reported as broken")
+
+
+func _case_symlinked_mod_folder() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"real_mod",
+		"Real Mod",
+		"production/production_line_rules.json",
+		{"tooling": {"max_efficiency": 77}},
+	)
+	var mods_dir := DirAccess.open("user://mods")
+	if mods_dir == null:
+		_fail("symlinked mod folder could not open user://mods")
+		return
+	var real_abs := ProjectSettings.globalize_path("user://mods/real_mod")
+	var link_err := mods_dir.create_link(real_abs, "alias_mod")
+	if link_err != OK:
+		_fail("symlinked mod folder create_link failed err=%s" % str(link_err))
+		return
+	_write_load_order([
+		{"id": "real_mod", "enabled": true},
+		{"id": "alias_mod", "enabled": true},
+	])
+	_reset()
+	var via: Variant = _load_dict(RULES_PATH)
+	var tooling: Variant = via.get("tooling", {})
+	var max_eff := 0
+	if typeof(tooling) == TYPE_DICTIONARY:
+		max_eff = int((tooling as Dictionary).get("max_efficiency", 0))
+	if max_eff != 77:
+		_fail("symlinked mod folder: real mod did not apply max_efficiency=%s" % str(max_eff))
+		return
+	var alias_reason := _skipped_reason("alias_mod")
+	if not alias_reason.contains("symlinked mod folder"):
+		_fail("symlinked mod folder skip missing: skipped=%s" % str(ModManager.skipped_mods()))
+		return
+	var dup := _skipped_reason("real_mod")
+	if dup.contains("duplicate"):
+		_fail("symlinked mod folder treated as duplicate id: '%s'" % dup)
+		return
+	_pass("mod folder symlink to another mod skipped as symlinked mod folder")
 
 
 func _finish(t0: int) -> void:

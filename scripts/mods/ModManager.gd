@@ -225,18 +225,26 @@ static func _discover_mod_folders(discovered: Dictionary) -> void:
 	var pending: Dictionary = {} # id -> rec
 	for name in names:
 		var root := USER_MODS_DIR.path_join(name)
+		if dir.is_link(name):
+			var link_reason := _jail_skip_reason(root)
+			if link_reason.is_empty():
+				link_reason = "symlinked mod folder"
+			_skip_mod(name, link_reason)
+			continue
 		var abs_root := ProjectSettings.globalize_path(root)
 		if not DirAccess.dir_exists_absolute(abs_root):
 			continue
-		if not _path_inside_jail(root):
-			_skip_mod(name, "symlink points outside user://mods")
+		var root_reason := _jail_skip_reason(root)
+		if not root_reason.is_empty():
+			_skip_mod(name, root_reason)
 			continue
 		var manifest_path := root.path_join(MANIFEST_NAME)
 		if not FileAccess.file_exists(manifest_path):
 			_note("Mod folder '%s' has no mod.json — ignored" % name)
 			continue
-		if not _path_inside_jail(manifest_path):
-			_skip_mod(name, "symlink points outside user://mods")
+		var man_reason := _jail_skip_reason(manifest_path)
+		if not man_reason.is_empty():
+			_skip_mod(name, man_reason)
 			continue
 		var manifest: Variant = _parse_json_file(manifest_path)
 		if typeof(manifest) != TYPE_DICTIONARY:
@@ -280,8 +288,9 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 	if not FileAccess.file_exists(path):
 		# Default: nothing enabled even if folders exist.
 		return
-	if not _path_inside_jail(path):
-		_note("load_order.json symlink points outside user://mods — no mods enabled")
+	var order_reason := _jail_skip_reason(path)
+	if not order_reason.is_empty():
+		_note("load_order.json %s — no mods enabled" % order_reason)
 		return
 	var parsed: Variant = _parse_json_file(path)
 	if parsed == null:
@@ -315,7 +324,14 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 			continue
 		seen[mod_id] = true
 		order_ids.append(mod_id)
-		if bool(rec.get("enabled", true)) and not _skipped.has(mod_id):
+		var enabled_flag := true
+		if rec.has("enabled"):
+			var enabled_v: Variant = rec.get("enabled")
+			if typeof(enabled_v) != TYPE_BOOL:
+				_skip_mod(mod_id, "load_order 'enabled' must be a boolean")
+				continue
+			enabled_flag = bool(enabled_v)
+		if enabled_flag and not _skipped.has(mod_id):
 			enabled_set[mod_id] = true
 	# Folders not listed stay disabled.
 
@@ -438,15 +454,26 @@ static func path_inside_user_mods(user_path: String) -> bool:
 
 
 static func _path_inside_jail(user_path: String) -> bool:
-	var jail := _follow_links(_to_abs(USER_MODS_DIR), 0)
+	return _jail_skip_reason(user_path).is_empty()
+
+
+## Empty = inside the jail. Otherwise a skip reason (broken vs outside).
+static func _jail_skip_reason(user_path: String) -> String:
+	var jail_res: Dictionary = _resolve_path(_to_abs(USER_MODS_DIR), 0)
+	var jail := str(jail_res.get("resolved", ""))
 	if jail.is_empty():
 		jail = _normalize_abs(_to_abs(USER_MODS_DIR))
 	if jail.is_empty():
-		return false
-	var resolved := _follow_links(_to_abs(user_path), 0)
+		return "symlink points outside user://mods"
+	var res: Dictionary = _resolve_path(_to_abs(user_path), 0)
+	if bool(res.get("broken", false)):
+		return "broken symlink"
+	var resolved := str(res.get("resolved", ""))
 	if resolved.is_empty():
-		return false
-	return _abs_under_jail(resolved, jail)
+		return "symlink points outside user://mods"
+	if _abs_under_jail(resolved, jail):
+		return ""
+	return "symlink points outside user://mods"
 
 
 static func _abs_under_jail(resolved: String, jail: String) -> bool:
@@ -468,28 +495,58 @@ static func _to_abs(user_path: String) -> String:
 	return p
 
 
-static func _follow_links(abs_path: String, depth: int) -> String:
+## Follow every path component. `depth` counts symlink hops only (not parents).
+## `{ "resolved": String, "broken": bool }` — broken when a link target is missing.
+static func _resolve_path(abs_path: String, depth: int) -> Dictionary:
+	var empty := {"resolved": "", "broken": false}
 	var normalized := _normalize_abs(abs_path)
 	if normalized.is_empty():
-		return ""
-	if depth > JAIL_LINK_DEPTH:
-		return ""
+		return empty
 	var parent := normalized.get_base_dir()
 	var fname := normalized.get_file()
 	if fname.is_empty():
-		return normalized
-	var dir := DirAccess.open(parent)
+		return {"resolved": normalized, "broken": false}
+	var parent_res: Dictionary = _resolve_path(parent, depth)
+	if bool(parent_res.get("broken", false)):
+		return parent_res
+	var resolved_parent := str(parent_res.get("resolved", ""))
+	if resolved_parent.is_empty():
+		return empty
+	var dir := DirAccess.open(resolved_parent)
 	if dir == null:
-		return ""
+		return empty
 	if not dir.is_link(fname):
-		return normalized
+		var joined := resolved_parent.path_join(fname)
+		return {"resolved": _normalize_abs(joined), "broken": false}
+	if depth > JAIL_LINK_DEPTH:
+		return empty
 	var target := str(dir.read_link(fname)).strip_edges().replace("\\", "/")
 	if target.is_empty():
-		return ""
+		return {"resolved": "", "broken": true}
 	var next_path := target
 	if not _is_absolute_fs_path(target):
-		next_path = parent.path_join(target)
-	return _follow_links(next_path, depth + 1)
+		next_path = resolved_parent.path_join(target)
+	var next_norm := _normalize_abs(next_path)
+	if next_norm.is_empty():
+		return {"resolved": "", "broken": true}
+	if _link_target_missing(next_norm):
+		return {"resolved": "", "broken": true}
+	return _resolve_path(next_norm, depth + 1)
+
+
+static func _link_target_missing(abs_path: String) -> bool:
+	var parent := abs_path.get_base_dir()
+	var fname := abs_path.get_file()
+	var dir := DirAccess.open(parent)
+	if dir == null:
+		return true
+	if dir.is_link(fname):
+		return false
+	if FileAccess.file_exists(abs_path):
+		return false
+	if DirAccess.dir_exists_absolute(abs_path):
+		return false
+	return true
 
 
 static func _is_absolute_fs_path(path: String) -> bool:
@@ -528,7 +585,19 @@ static func _normalize_abs(path: String) -> String:
 
 
 static func _index_overlays(mod_id: String, root: String) -> void:
+	var root_reason := _jail_skip_reason(root)
+	if not root_reason.is_empty():
+		_skip_mod(mod_id, root_reason)
+		return
 	var data_root := root.path_join("data")
+	var root_dir := DirAccess.open(root)
+	var data_is_link := root_dir != null and root_dir.is_link("data")
+	var data_abs := ProjectSettings.globalize_path(data_root)
+	if data_is_link or DirAccess.dir_exists_absolute(data_abs):
+		var data_reason := _jail_skip_reason(data_root)
+		if not data_reason.is_empty():
+			_skip_mod(mod_id, data_reason)
+			return
 	if DirAccess.open(data_root) == null:
 		return
 	_walk_overlay_dir(mod_id, data_root, DATA_PREFIX)
@@ -545,8 +614,9 @@ static func _walk_overlay_dir(mod_id: String, abs_dir: String, res_prefix: Strin
 		if _skipped.has(mod_id):
 			return
 		var child := abs_dir.path_join(name)
-		if not _path_inside_jail(child):
-			_skip_mod(mod_id, "symlink points outside user://mods")
+		var child_reason := _jail_skip_reason(child)
+		if not child_reason.is_empty():
+			_skip_mod(mod_id, child_reason)
 			return
 		var abs_child := ProjectSettings.globalize_path(child)
 		if DirAccess.dir_exists_absolute(abs_child):
