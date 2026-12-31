@@ -9676,7 +9676,29 @@ static func get_battle_preview(attacker: Province, defender: Province) -> Dictio
 		preview["assault_recommendation"] = str(assault_card.get("recommendation", ""))
 		if not str(assault_card.get("recommendation", "")).is_empty():
 			preview["modifiers"].append(str(assault_card.get("recommendation", "")))
+	# COMBAT-RULES-1: switch on, the three power keys come from shared rules.
+	# The infra/dev and Rhine multiply above stay for the switch-off path.
+	_apply_shared_combat_rules_preview(attacker, defender, preview)
 	return preview
+
+
+static func _apply_shared_combat_rules_preview(attacker: Province, defender: Province, preview: Dictionary) -> void:
+	if not CombatRules.enabled():
+		return
+	if typeof(BattleManager) == TYPE_NIL or not BattleManager.has_method("_ai_front_powers"):
+		return
+	var att_tag := str(attacker.controller_tag).strip_edges().to_upper()
+	if att_tag.is_empty():
+		att_tag = str(attacker.owner_tag).strip_edges().to_upper()
+	var def_tag := str(defender.controller_tag).strip_edges().to_upper()
+	if def_tag.is_empty():
+		def_tag = str(defender.owner_tag).strip_edges().to_upper()
+	var summed: Dictionary = BattleManager._ai_front_powers(att_tag, int(attacker.id), def_tag, int(defender.id))
+	var ap := float(summed.get("attacker_power", 0.0))
+	var dp := float(summed.get("defender_power", 0.0))
+	preview["attack_power"] = ap
+	preview["defense_power"] = dp
+	preview["odds_attacker_win"] = clampf((ap / maxf(1.0, ap + dp)) * 100.0, 10.0, 90.0)
 
 
 static func _local_battle_block(province: Province) -> String:
