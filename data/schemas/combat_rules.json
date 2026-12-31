@@ -1,0 +1,58 @@
+{
+	"$id": "combat_rules",
+	"type": "object",
+	"additionalProperties": false,
+	"properties": {
+		"slice": {
+			"type": "string"
+		},
+		"planning_bonus_per_point": {
+			"type": "number"
+		},
+		"entrenchment_bonus_per_point": {
+			"type": "number"
+		},
+		"stance_hold_mult": {
+			"type": "number"
+		},
+		"stance_press_mult": {
+			"type": "number"
+		},
+		"hard_ground_press_mult": {
+			"type": "number"
+		},
+		"hard_ground_extra_org": {
+			"type": "number"
+		},
+		"rhine_unbridged_attack_malus": {
+			"type": "number"
+		},
+		"rhine_bridged_attack_malus": {
+			"type": "number"
+		},
+		"defense_bonus_ceiling": {
+			"type": "number"
+		},
+		"fort_bonus": {
+			"type": "number"
+		},
+		"hard_ground_terrains": {
+			"type": "array",
+			"items": {
+				"type": "string"
+			}
+		},
+		"terrain_defense_bonus": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "number"
+			}
+		},
+		"terrain_stretch": {
+			"type": "object",
+			"additionalProperties": {
+				"type": "number"
+			}
+		}
+	}
+}
