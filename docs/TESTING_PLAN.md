@@ -2,7 +2,7 @@
 
 ### 0-mods-schema-1. schema validation, skip broken mods, base data validates
 
-`HeadlessModsSchema1Test` covers MODS-SCHEMA-1: valid overlay still applies; broken JSON / type mismatch / unknown target / missing manifest field / missing dependency / load-order cycle each skip that mod with a specific error; shipped base data in covered families validates. Fix R1: scenario overlay `use_province_data_dir` is rejected by schema; a skipped dependency causes its dependent to skip; invalid `load_order.json` schema enables nothing. Isolated `XDG_*`. Guard on `--quick` as `headless_mods_schema1`. Stacked on MODS-LOADER-1.
+`HeadlessModsSchema1Test` covers MODS-SCHEMA-1: valid overlay still applies; broken JSON / type mismatch / unknown target / missing manifest field / missing dependency / load-order cycle each skip that mod with a specific error; shipped base data in covered families validates. Fix R1: scenario overlay `use_province_data_dir` is rejected by schema; a skipped dependency causes its dependent to skip; invalid `load_order.json` schema enables nothing. Fix R2: `_append` onto an object (e.g. `tooling`) is a type-change skip with no `schema["items"]` SCRIPT ERROR; keyless/non-object/ambiguous `_patch` skips the mod. Isolated `XDG_*`. Guard on `--quick` as `headless_mods_schema1`. Stacked on MODS-LOADER-1.
 
 ```bash
 XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \

@@ -64,7 +64,20 @@ static func check_overlay(_mod_id: String, res_path: String, overlay: Variant) -
 	var schema := load_schema(sid)
 	if schema.is_empty():
 		return "missing schema '%s' for %s" % [sid, res_path]
-	return validate(overlay, schema, "$", true, schema)
+	var err := validate(overlay, schema, "$", true, schema)
+	if not err.is_empty():
+		return err
+	# Keyless / non-object / ambiguous _patch: merge against the base file (not
+	# load_variant) and treat warnings as validation errors that skip the mod.
+	var base: Variant = JsonDataLoader.parse_file(res_path, false)
+	if base == null:
+		return ""
+	ModMerge.clear_patch_warnings()
+	ModMerge.merge(base, overlay)
+	var warns := ModMerge.patch_warnings()
+	if not warns.is_empty():
+		return "mod '%s' file '%s': %s" % [_mod_id, res_path, warns[0]]
+	return ""
 
 
 static func covered_roots() -> PackedStringArray:
@@ -249,11 +262,18 @@ static func _validate_op_dict(
 ) -> String:
 	if ops.has(ModMerge.OP_REPLACE):
 		return validate(ops[ModMerge.OP_REPLACE], schema, json_path + "._replace", overlay_mode, root)
+	var want := str(schema.get("type", ""))
+	var object_like := want == "object" or (
+		want.is_empty() and schema.has("properties") and not schema.has("items")
+	)
+	if object_like:
+		for op_key in [ModMerge.OP_APPEND, ModMerge.OP_PATCH, ModMerge.OP_REMOVE]:
+			if ops.has(op_key):
+				return "%s: operator %s is not allowed on object (would change type to array)" % [json_path, op_key]
 	var items_schema: Dictionary = {}
-	if typeof(schema.get("items", {})) == TYPE_DICTIONARY:
-		items_schema = schema["items"] as Dictionary
-	elif typeof(schema.get("type", "")) == TYPE_STRING and str(schema["type"]) == "object":
-		items_schema = schema
+	var items_raw: Variant = schema.get("items", null)
+	if typeof(items_raw) == TYPE_DICTIONARY:
+		items_schema = items_raw as Dictionary
 	for op_key in [ModMerge.OP_APPEND, ModMerge.OP_PATCH]:
 		if not ops.has(op_key):
 			continue

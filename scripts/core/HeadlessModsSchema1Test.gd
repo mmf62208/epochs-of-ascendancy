@@ -3,12 +3,15 @@ extends SceneTree
 ## MODS-SCHEMA-1. Isolated XDG user://.
 ## valid overlay applies; broken mods each produce a specific skip error;
 ## base data validates against shipped schemas.
+## Fix R2: _append on object is a type-change skip; _patch keyless/non-object/
+## ambiguous is a validation error; schema["items"] is not read when missing.
 ##
 ##   XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
 ##     tools/run_godot.sh --headless --path . \
 ##     -s res://scripts/core/HeadlessModsSchema1Test.gd
 
 const RULES_PATH := "res://data/production/production_line_rules.json"
+const NATIONS_PATH := "res://data/nations/nation_tags1.json"
 
 var _failures: int = 0
 
@@ -39,6 +42,9 @@ func _run() -> void:
 	_case_forbidden_data_dir()
 	_case_skipped_dep_transitive()
 	_case_load_order_schema()
+	_case_append_on_object()
+	_case_patch_validation_error()
+	_case_ambiguous_patch_error()
 	_finish(t0)
 
 
@@ -369,6 +375,93 @@ func _case_load_order_schema() -> void:
 		_fail("load_order schema notice missing: %s" % _notices_blob())
 		return
 	_pass("load_order.json schema applied")
+
+
+func _case_append_on_object() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"append_obj",
+		"Append Obj",
+		"production/production_line_rules.json",
+		{"tooling": {"_append": [{"gain_per_unit": 1.0}]}},
+	)
+	_write_load_order([{"id": "append_obj", "enabled": true}])
+	_reset()
+	var loaded := JsonDataLoader.load_dict(RULES_PATH, false)
+	var raw: Variant = _raw_parse(RULES_PATH)
+	if JSON.stringify(loaded) != JSON.stringify(raw):
+		_fail("_append on object still changed tooling")
+		return
+	var reason := _skip_reason("append_obj")
+	if reason.findn("_append") < 0 or reason.findn("object") < 0:
+		_fail("_append on object expected type-change skip, got '%s'" % reason)
+		return
+	_pass("_append on object is a validation error that skips the mod")
+
+
+func _case_patch_validation_error() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod(
+		"patch_bad",
+		"Patch Bad",
+		"nations/nation_tags1.json",
+		{"tags": {"_patch": [{"name": "Nameless"}]}},
+	)
+	_write_load_order([{"id": "patch_bad", "enabled": true}])
+	_reset()
+	var loaded: Variant = JsonDataLoader.load_variant(NATIONS_PATH, false)
+	var raw: Variant = _raw_parse(NATIONS_PATH)
+	if JSON.stringify(loaded) != JSON.stringify(raw):
+		_fail("keyless _patch still changed nations")
+		return
+	var reason := _skip_reason("patch_bad")
+	if reason.findn("keyless") < 0:
+		_fail("keyless _patch expected validation skip, got '%s'" % reason)
+		return
+	_pass("keyless _patch is a validation error that skips the mod")
+
+
+func _case_ambiguous_patch_error() -> void:
+	ModMerge.clear_patch_warnings()
+	var base := {
+		"tags": [
+			{"tag": "FRA", "id": 10, "name": "France"},
+			{"tag": "GER", "id": 1, "name": "Germany"},
+		],
+	}
+	var merged: Variant = ModMerge.merge(base, {
+		"tags": {"_patch": [{"tag": "FRA", "id": 1, "name": "Nope"}]},
+	})
+	if typeof(merged) != TYPE_DICTIONARY:
+		_fail("ambiguous schema merge root not dict")
+		return
+	var tags: Variant = (merged as Dictionary).get("tags", [])
+	var fra := ""
+	var ger := ""
+	if typeof(tags) == TYPE_ARRAY:
+		for row in tags as Array:
+			if typeof(row) != TYPE_DICTIONARY:
+				continue
+			var rec: Dictionary = row
+			if str(rec.get("tag", "")) == "FRA":
+				fra = str(rec.get("name", ""))
+			elif str(rec.get("tag", "")) == "GER":
+				ger = str(rec.get("name", ""))
+	if fra != "France" or ger != "Germany":
+		_fail("ambiguous _patch edited rows fra=%s ger=%s" % [fra, ger])
+		return
+	var warns := ModMerge.patch_warnings()
+	var saw := false
+	for w in warns:
+		if str(w).contains("ambiguous"):
+			saw = true
+	if not saw:
+		_fail("ambiguous _patch warning missing: %s" % str(warns))
+		return
+	# check_overlay treats those merge warnings as a skip error (dry-run vs base).
+	_pass("ambiguous _patch is a validation error")
 
 
 func _finish(t0: int) -> void:

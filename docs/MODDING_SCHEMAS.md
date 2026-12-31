@@ -8,7 +8,7 @@ A broken mod is **skipped** (the game stays playable). The log and an in-game no
 
 | Mode | When | Required keys | Extra keys | Op-dicts |
 |------|------|---------------|------------|----------|
-| Overlay | every mod file, before apply | not enforced (partial patch) | allowed unless the schema sets `additionalProperties: false` | `_replace` / `_remove` / `_append` / `_patch` / `_merge_by` allowed where an object or array is expected |
+| Overlay | every mod file, before apply | not enforced (partial patch) | allowed unless the schema sets `additionalProperties: false` | `_replace` / `_remove` / `_append` / `_patch` / `_merge_by` allowed where an **array** is expected. `_append` / `_patch` / `_remove` on an object is a type-change error (the mod is skipped). |
 | Base | `HeadlessModsSchema1Test` only (not every startup) | enforced | extra keys allowed on these families | n/a |
 
 Keys that start with `_` are treated as metadata (except as op-dict **values**).
@@ -48,6 +48,8 @@ Not covered (same list as `docs/MODDING.md`): focus trees, campaign Ink, setting
 | Load-order cycle | `load-order cycle:` |
 | Invalid `load_order.json` schema | `load_order.json schema:` — no mods enabled |
 | Overlay `use_province_data_dir` | `use_province_data_dir` / `mods cannot change` |
+| Operator on an object (`_append` / `_patch` onto e.g. `tooling`) | `operator _append is not allowed on object` |
+| Keyless, non-object, or ambiguous `_patch` | `keyless` / `non-object` / `ambiguous` — the mod is skipped |
 
 ## Example overlay (valid)
 

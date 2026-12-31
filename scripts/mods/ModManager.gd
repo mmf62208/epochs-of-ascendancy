@@ -175,11 +175,16 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 					_skip_mod(mod_id, err)
 				continue
 		ModMerge.clear_patch_warnings()
-		merged = ModMerge.merge(merged, overlay)
-		for w in ModMerge.patch_warnings():
+		var candidate: Variant = ModMerge.merge(merged, overlay)
+		var pwarns := ModMerge.patch_warnings()
+		if skip_mod_on_overlay_error and not pwarns.is_empty():
+			_skip_mod(mod_id, "mod '%s' file '%s': %s" % [mod_id, key, pwarns[0]])
+			continue
+		for w in pwarns:
 			var warn_msg := "ModManager: mod '%s' file '%s': %s" % [mod_id, key, w]
 			_note(warn_msg)
 			push_warning(warn_msg)
+		merged = candidate
 		applied.append(mod_id)
 	if not applied.is_empty():
 		_file_touches[key] = applied
@@ -564,9 +569,6 @@ static func _walk_overlay_dir(mod_id: String, abs_dir: String, res_prefix: Strin
 		var sid := ModSchema.schema_id_for_path(res_path)
 		if sid.is_empty():
 			_skip_mod(mod_id, "unknown target file %s (family not covered by the loader schema)" % res_path)
-			return
-		if overlay == null:
-			_skip_mod(mod_id, "invalid JSON in %s" % res_path)
 			return
 		if overlay_check.is_valid():
 			var err := str(overlay_check.call(mod_id, res_path, overlay))

@@ -1,3 +1,5 @@
+> **2026-12-31 MODS-SCHEMA-1 Fix R2 (draft HOLD, stacked on MODS-LOADER-1):** Guard `schema["items"]` (no SCRIPT ERROR when missing); `_append`/`_patch` on an object is a type-change skip; keyless/non-object/ambiguous `_patch` is a validation error that skips the mod. Merged loader Fix R2. Guard `HeadlessModsSchema1Test`. Stay DRAFT / HOLD.
+
 > **2026-12-31 MODS-SCHEMA-1 Fix R1 (draft HOLD, stacked on MODS-LOADER-1):** Scenario schema forbids mod `use_province_data_dir`; skipped dependencies count as missing (transitive); `load_order.json` schema is applied. Guard `HeadlessModsSchema1Test`. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-SCHEMA-1 (draft HOLD, stacked on MODS-LOADER-1):** JSON Schema subset in `data/schemas/` + `ModSchema.gd`. Broken mods skipped (JSON / type / unknown file / missing manifest / missing dep / cycle) with log + `LeaderEventUI` notice. Base data validates in `HeadlessModsSchema1Test`. Guard on `--quick`. No PCK / Workshop. Stay DRAFT / HOLD.

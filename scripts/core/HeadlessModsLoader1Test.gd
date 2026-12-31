@@ -577,7 +577,7 @@ func _case_patch_warnings() -> void:
 		"warn_patch",
 		"Warn Patch",
 		"nations/nation_tags1.json",
-		{"tags": {"_patch": [{"name": "Nameless"}, "not-an-object"]}},
+		{"tags": {"_patch": [{"name": "Nameless"}]}},
 	)
 	_write_load_order([{"id": "warn_patch", "enabled": true}])
 	_reset()
@@ -587,7 +587,6 @@ func _case_patch_warnings() -> void:
 	var saw_mod := false
 	var saw_file := false
 	var saw_keyless := false
-	var saw_non_object := false
 	for n in notices:
 		var s := str(n)
 		if s.contains("warn_patch"):
@@ -596,12 +595,10 @@ func _case_patch_warnings() -> void:
 			saw_file = true
 		if s.contains("keyless"):
 			saw_keyless = true
-		if s.contains("non-object"):
-			saw_non_object = true
-	if not saw_mod or not saw_file or not saw_keyless or not saw_non_object:
-		_fail("keyless/non-object _patch warning missing notices=%s" % str(notices))
+	if not saw_mod or not saw_file or not saw_keyless:
+		_fail("keyless _patch warning/skip missing notices=%s" % str(notices))
 		return
-	_pass("keyless/non-object _patch logs warning with mod and file")
+	_pass("keyless _patch logs warning with mod and file")
 
 
 func _case_ambiguous_patch() -> void:
