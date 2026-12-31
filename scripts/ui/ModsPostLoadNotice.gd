@@ -4,7 +4,7 @@ extends CanvasLayer
 ## Non-blocking summary after the loading screen finishes. Names skipped
 ## mods with the schema/JSON reason, plus how many conflicts to review.
 
-const LAYER := 71
+const LAYER := 135
 const MAX_SKIP_LINES := 6
 
 
@@ -37,8 +37,9 @@ func _build() -> void:
 	add_child(panel)
 
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
+	# 9-slice corner ornaments are ~48px; extra left pad keeps text off the frame.
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 20)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_bottom", 10)
 	panel.add_child(margin)

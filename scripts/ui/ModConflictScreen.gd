@@ -3,7 +3,7 @@ extends CanvasLayer
 
 ## Pick a winner for each same-field clash. Saves to user://mods/load_order.json.
 
-const LAYER := 72
+const LAYER := 140
 const PANEL_NAME := "ModConflictPanel"
 
 

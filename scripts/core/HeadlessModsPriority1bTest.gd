@@ -111,6 +111,17 @@ func _case_settings_mount() -> void:
 	if pin.find_child("ModsList", true, false) == null:
 		_fail("mods list missing")
 		return
+	var broken_row := pin.find_child("ModRow_mod_broken", true, false)
+	if broken_row == null:
+		_fail("mod_broken row missing")
+		return
+	var skip_tip := ""
+	for child in broken_row.get_children():
+		if child is Label and str((child as Label).text) == "skipped":
+			skip_tip = str((child as Label).tooltip_text)
+	if skip_tip.findn("hot") < 0 and skip_tip.findn("number") < 0 and skip_tip.findn("expected") < 0:
+		_fail("skipped label missing reason tooltip: '%s'" % skip_tip)
+		return
 	var first_row := pin.find_child("ModRow_mod_first", true, false)
 	if first_row == null:
 		_fail("mod_first row missing")
@@ -139,6 +150,9 @@ func _case_conflict_screen() -> void:
 	var list := screen.find_child("ConflictList", true, false) as VBoxContainer
 	if list == null or list.get_child_count() < 1:
 		_fail("conflict list empty")
+		return
+	if screen.layer < 140:
+		_fail("conflict screen layer %d should sit above pause (130)" % screen.layer)
 		return
 	_pass("conflict screen builds with rows")
 
@@ -174,6 +188,9 @@ func _case_notice() -> void:
 		return
 	if notice.find_child("ReviewConflicts", true, false) == null:
 		_fail("notice missing review button")
+		return
+	if notice.layer <= 130 or notice.layer >= 140:
+		_fail("notice layer %d should sit above pause/title (130) and under conflict (140)" % notice.layer)
 		return
 	_pass("post-load notice builds with reason + conflict count")
 

@@ -134,6 +134,10 @@ func _rebuild_list(block: Control) -> void:
 		if bool(rec.get("skipped", false)):
 			var skip := Label.new()
 			skip.text = "skipped"
+			skip.mouse_filter = Control.MOUSE_FILTER_STOP
+			var reason := str(rec.get("reason", "")).strip_edges()
+			if not reason.is_empty():
+				skip.tooltip_text = reason
 			if typeof(RetrowaveTheme) != TYPE_NIL:
 				skip.add_theme_color_override("font_color", RetrowaveTheme.WARNING)
 			line.add_child(skip)
