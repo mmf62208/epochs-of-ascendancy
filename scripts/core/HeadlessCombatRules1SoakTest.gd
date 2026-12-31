@@ -42,6 +42,10 @@ var _later_day_checks := 0
 var _hold_checks := 0
 var _mismatch_lines: Array = []
 var _started_ids: Dictionary = {}
+var _cas_checks := 0
+var _cas_mismatch := 0
+var _cas_att_checks := 0
+var _cas_def_checks := 0
 
 
 func _init() -> void:
@@ -157,6 +161,11 @@ func _run() -> void:
 		print("  [NOTE] HeadlessCombatRules1SoakTest: only %d fight days collected" % _fight_days)
 
 	_focused_cases()
+	print("SOAK_CR1 cas_coverage cas_battle_days=%d cas_mismatches=%d attacker_cas_days=%d defender_cas_days=%d" % [
+		_cas_checks, _cas_mismatch, _cas_att_checks, _cas_def_checks,
+	])
+	if _cas_checks <= 0:
+		print("  [NOTE] HeadlessCombatRules1SoakTest: the scenario produced no CAS-active battle-day; CAS is covered by the focused CAS cases")
 	_check_switch_off()
 	_finish(wall0)
 
@@ -370,10 +379,19 @@ func _check_battle(d: int, battle: Dictionary) -> bool:
 		float(live.get("_cas_att", 0.0)), float(live.get("_cas_def", 0.0)),
 		live_mods, ai_mods, live_reason, ai_reason, str(live.get("_inputs", {})),
 	]
+	var cas_active := float(live.get("_cas_att", 0.0)) > 0.0 or float(live.get("_cas_def", 0.0)) > 0.0
+	if cas_active:
+		_cas_checks += 1
+		if float(live.get("_cas_att", 0.0)) > 0.0:
+			_cas_att_checks += 1
+		if float(live.get("_cas_def", 0.0)) > 0.0:
+			_cas_def_checks += 1
 	if powers_ok and mods_ok:
 		print("AGREE ", line)
 	else:
 		_mismatch += 1
+		if cas_active:
+			_cas_mismatch += 1
 		_mismatch_lines.append(line)
 		print("DISAGREE ", line)
 	return true
@@ -476,6 +494,11 @@ func _focused_cases() -> void:
 				forms.erase(fid)
 	_focused_case("garrison", edge, false)
 	_focused_case("hold", edge, true)
+	# COMBAT-RULES-1b: CAS on one side, 3 days, Press and Hold.
+	_focused_case("cas_att_press", edge, false, "att")
+	_focused_case("cas_att_hold", edge, true, "att")
+	_focused_case("cas_def_press", edge, false, "def")
+	_focused_case("cas_def_hold", edge, true, "def")
 	for fid in forms.keys():
 		if str(fid).begins_with("cr1r2_"):
 			forms.erase(fid)
@@ -486,7 +509,24 @@ func _focused_cases() -> void:
 	_lm.call("invalidate_leader_cache", str(edge["def_tag"]))
 
 
-func _focused_case(label: String, edge: Dictionary, hold: bool) -> void:
+func _focus_wing(fid: String, tag: String, pid: int) -> Object:
+	var scr: GDScript = load("res://scripts/formations/Formation.gd") as GDScript
+	var f: Object = scr.new()
+	f.set("formation_id", fid)
+	f.set("country_tag", tag)
+	f.set("formation_type", "air_wing")
+	f.set("stationed_province_id", pid)
+	f.set("strength", 1.0)
+	f.set("organization", 1.0)
+	f.set("readiness", 1.0)
+	f.set("current_air_mission", "CAS")
+	f.set("assigned_region_id", 0)
+	f.set("name", fid)
+	_lm.call("register_formation", f)
+	return f
+
+
+func _focused_case(label: String, edge: Dictionary, hold: bool, cas_side: String = "") -> void:
 	var from_id := int(edge["from_id"])
 	var to_id := int(edge["to_id"])
 	var at := str(edge["att_tag"])
@@ -505,6 +545,11 @@ func _focused_case(label: String, edge: Dictionary, hold: bool) -> void:
 	if hold:
 		# An attacker standing in the source province but outside the battle.
 		_focus_unit("cr1r2_%s_reserve" % label, at, from_id, "division", 0.0, 0.0)
+	# A CAS wing of one side, stationed on the battle province.
+	if cas_side == "att":
+		_focus_wing("cr1r2_%s_wing" % label, at, to_id)
+	elif cas_side == "def":
+		_focus_wing("cr1r2_%s_wing" % label, dt, to_id)
 	var fp: Object = _mm.call("get_province", from_id)
 	var tp: Object = _mm.call("get_province", to_id)
 	var before := _failures
@@ -555,6 +600,7 @@ func _focused_case(label: String, edge: Dictionary, hold: bool) -> void:
 	_bm.call("_rebuild_land_battle_powers", battle)
 	(_bm.get("_open_land_battles") as Array).append(battle)
 	var hold_days := 0
+	var cas_days := 0
 	for day in range(3):
 		if hold:
 			var set_v: Variant = _bm.call("set_land_battle_stance", att_id, "hold")
@@ -564,6 +610,10 @@ func _focused_case(label: String, edge: Dictionary, hold: bool) -> void:
 		var ai: Dictionary = _bm.call("_ai_front_powers", at, from_id, dt, to_id)
 		var pv: Dictionary = _insight.call("get_battle_preview", fp, tp)
 		var trench := float(defender.get("entrenchment"))
+		var cas_v: Variant = _bm.call("_land_battle_cas", battle)
+		var cas: Dictionary = cas_v if cas_v is Dictionary else {}
+		var cas_att := float(cas.get("cas_att", 0.0))
+		var cas_def := float(cas.get("cas_def", 0.0))
 		var ev: Dictionary = _bm.call("_tick_one_open_land_battle", battle)
 		var la := float(ev.get("rules_attacker_power", -1.0))
 		var ld := float(ev.get("rules_defender_power", -1.0))
@@ -596,18 +646,32 @@ func _focused_case(label: String, edge: Dictionary, hold: bool) -> void:
 				ok = false
 		if elapsed > 0 and saw_plan:
 			ok = false
+		if cas_side == "att" and cas_att > 0.0 and cas_def <= 0.0:
+			cas_days += 1
+		elif cas_side == "def" and cas_def > 0.0 and cas_att <= 0.0:
+			cas_days += 1
+		elif not cas_side.is_empty():
+			ok = false
+			_fail("%s day %d: CAS fixture not active on the %s side only (cas=%.2f/%.2f)" % [label, day, cas_side, cas_att, cas_def])
 		print("FOCUS %s %s %d->%d %s elapsed=%d stance=%s defender_entrenchment=%.2f live=%.4f/%.4f ai=%.4f/%.4f preview=%.4f/%.4f dev=%.4f ai_mods=[%s]" % [
 			label, at, from_id, to_id, dt, elapsed, str(battle.get("att_stance", "")), trench,
 			la, ld, aa, ad, pa, pd, dev, _mods_key(mods),
-		])
+		] + " cas=%.2f/%.2f" % [cas_att, cas_def])
 		if not ok:
 			_fail("%s day %d: live, AI and preview disagree" % [label, day])
 		if bool(ev.get("resolved", false)):
-			_fail("%s resolved before three daily checks" % label)
+			# The third day's check already compared live, AI and preview above.
+			if day < 2:
+				_fail("%s resolved before three daily checks" % label)
 			break
 	if hold and hold_days < 2:
 		_fail("hold: only %d days with the Hold modifier" % hold_days)
+	if not cas_side.is_empty() and cas_days < 3:
+		_fail("%s: CAS active on only %d of 3 days" % [label, cas_days])
 	_bm.set("_open_land_battles", [])
 	if _failures == before:
-		_pass("focused %s: live = AI = preview over 3 days" % label)
+		if cas_side.is_empty():
+			_pass("focused %s: live = AI = preview over 3 days" % label)
+		else:
+			_pass("focused %s: CAS on %s side, live = AI = preview over 3 days" % [label, cas_side])
 
