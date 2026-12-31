@@ -7,6 +7,7 @@ Pure data + wiring tests (no Godot). Headless live apply:
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -193,7 +194,7 @@ class TestStartingQueues1936Data(unittest.TestCase):
 
 
 # OP-approved RIVER-ICON-1 exception (Dec 31, 2026): MapRenderer.gd may differ
-# from the base only by this exact insertion. Matched by content, not line number.
+# from the base only by this exact insertion at the approved anchor.
 MAP_RENDERER_PATH = "scripts/map/MapRenderer.gd"
 APPROVED_MAP_RENDERER_LINES = (
     '\t\t# RIVER-ICON-1 (approved exception): strait/chokepoint ◆ glyphs are replaced by one strait symbol.\n',
@@ -241,11 +242,42 @@ def is_approved_map_renderer_diff(diff: str) -> bool:
     return tuple(added) == APPROVED_MAP_RENDERER_LINES
 
 
+def expected_map_renderer_bytes(base: bytes) -> bytes | None:
+    """Rebuild the base with the approved insertion at the one approved anchor."""
+    lines = base.splitlines(keepends=True)
+    starts = [i for i, ln in enumerate(lines) if ln.startswith(b"func _create_province_node(")]
+    if len(starts) != 1:
+        return None
+    start = starts[0]
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        ln = lines[i]
+        if ln.strip() and not ln.startswith((b"\t", b" ", b"#")):
+            end = i
+            break
+    anchor = (
+        b"\tfor feature in province.special_features.keys():\n",
+        b"\t\tvar fk := str(feature)\n",
+        b'\t\tif fk == "capital" or icon_i >= icon_dirs.size():\n',
+        b"\t\t\tcontinue\n",
+    )
+    matches = [
+        i + len(anchor)
+        for i in range(start, end - len(anchor) + 1)
+        if tuple(lines[i:i + len(anchor)]) == anchor
+    ]
+    if len(matches) != 1:
+        return None
+    at = sum(len(ln) for ln in lines[:matches[0]])
+    insertion = "".join(APPROVED_MAP_RENDERER_LINES).encode("utf-8")
+    return base[:at] + insertion + base[at:]
+
+
 def map_renderer_change_allowed() -> bool:
-    """Check committed, staged and working-tree MapRenderer content against the base."""
+    """HEAD, index and working tree must each equal the exact approved reconstruction."""
     def git(*args: str) -> bytes | None:
         proc = subprocess.run(
-            ["git", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "--no-pager", *args],
+            ["git", "--no-pager", *args],
             cwd=str(ROOT),
             check=False,
             capture_output=True,
@@ -256,29 +288,44 @@ def map_renderer_change_allowed() -> bool:
     if base is None or not base.strip():
         return False
     base_ref = base.decode("ascii").strip()
-    untracked = git("ls-files", "--others", "--exclude-standard", "--", MAP_RENDERER_PATH)
-    if untracked is None or untracked.strip():
+
+    def tree_blob(ref: str) -> bytes | None:
+        entry = git("ls-tree", ref, "--", MAP_RENDERER_PATH)
+        if entry is None:
+            return None
+        m = re.fullmatch(
+            rb"100644 blob ([0-9a-f]+)\t" + re.escape(MAP_RENDERER_PATH.encode()) + rb"\n",
+            entry,
+        )
+        return git("cat-file", "blob", m.group(1).decode("ascii")) if m else None
+
+    index = git("ls-files", "--stage", "--", MAP_RENDERER_PATH)
+    if index is None:
         return False
-    diff_args = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--binary", "--unified=0")
-    views = (
-        (base_ref, "HEAD"),
-        ("--cached", base_ref),
-        (base_ref,),
+    m = re.fullmatch(
+        rb"100644 ([0-9a-f]+) 0\t" + re.escape(MAP_RENDERER_PATH.encode()) + rb"\n",
+        index,
     )
-    saw_approved = False
-    try:
-        for view in views:
-            out = git(*diff_args, *view, "--", MAP_RENDERER_PATH)
-            if out is None:
-                return False
-            if not out:
-                continue
-            if not is_approved_map_renderer_diff(out.decode("utf-8")):
-                return False
-            saw_approved = True
-    except UnicodeDecodeError:
+    if not m:
         return False
-    return saw_approved
+    base_bytes = tree_blob(base_ref)
+    head_bytes = tree_blob("HEAD")
+    index_bytes = git("cat-file", "blob", m.group(1).decode("ascii"))
+    path = ROOT / MAP_RENDERER_PATH
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        if os.name == "posix" and path.stat().st_mode & 0o111:
+            return False
+        work_bytes = path.read_bytes()
+    except OSError:
+        return False
+    if base_bytes is None:
+        return False
+    expected = expected_map_renderer_bytes(base_bytes)
+    if expected is None:
+        return False
+    return all(actual == expected for actual in (head_bytes, index_bytes, work_bytes))
 
 
 class TestStartingQueues1936Wiring(unittest.TestCase):
@@ -323,6 +370,7 @@ class TestStartingQueues1936Wiring(unittest.TestCase):
         for args in (
             ["git", "diff", "--name-only", "origin/main...HEAD"],
             ["git", "diff", "--name-only", "HEAD"],
+            ["git", "diff", "--cached", "--name-only", "HEAD"],
             ["git", "ls-files", "--others", "--exclude-standard"],
         ):
             proc = subprocess.run(
@@ -392,6 +440,92 @@ class TestStartingQueues1936Wiring(unittest.TestCase):
         for name, diff in cases.items():
             with self.subTest(name=name):
                 self.assertFalse(is_approved_map_renderer_diff(diff))
+
+
+    def test_map_renderer_fence_reconstructs_every_git_view(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        approved = "".join(APPROVED_MAP_RENDERER_LINES).encode("utf-8")
+        anchor = (
+            b"func _create_province_node(province):\n"
+            b"\tfor feature in province.special_features.keys():\n"
+            b"\t\tvar fk := str(feature)\n"
+            b'\t\tif fk == "capital" or icon_i >= icon_dirs.size():\n'
+            b"\t\t\tcontinue\n"
+        )
+        suffix = b"\t\tvar offs: Vector2 = icon_dirs[icon_i]\n\nfunc another_function():\n\tpass\n"
+        base = anchor + suffix + b"\nfunc existing_copy():\n" + approved
+        expected = anchor + approved + suffix + b"\nfunc existing_copy():\n" + approved
+        elsewhere = anchor + suffix + approved + b"\nfunc existing_copy():\n" + approved
+
+        with tempfile.TemporaryDirectory(prefix="river-icon-fence-") as td:
+            root = Path(td)
+            path = root / MAP_RENDERER_PATH
+            path.parent.mkdir(parents=True)
+
+            def git(*args: str) -> None:
+                env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+                subprocess.run(
+                    ["git", "-c", "user.name=Fence Test", "-c", "user.email=fence@example.invalid",
+                     "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                    cwd=str(root), env=env, check=True, capture_output=True,
+                )
+
+            git("init", "-q")
+            path.write_bytes(base)
+            git("add", "--", MAP_RENDERER_PATH)
+            git("commit", "-q", "-m", "base")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+            def run_fence() -> unittest.TestResult:
+                with patch.dict(map_renderer_change_allowed.__globals__, {"ROOT": root}):
+                    case = TestStartingQueues1936Wiring("test_forbidden_files_untouched_in_this_tree")
+                    result = unittest.TestResult()
+                    case.run(result)
+                return result
+
+            def set_views(head: bytes, index: bytes, work: bytes) -> None:
+                path.write_bytes(head)
+                git("add", "--", MAP_RENDERER_PATH)
+                git("commit", "-q", "--allow-empty", "-m", "candidate")
+                path.write_bytes(index)
+                git("add", "--", MAP_RENDERER_PATH)
+                path.write_bytes(work)
+
+            self.assertEqual(expected_map_renderer_bytes(base), expected)
+            set_views(expected, expected, expected)
+            result = run_fence()
+            self.assertTrue(result.wasSuccessful(), str(result.failures + result.errors))
+
+            negatives = {
+                "same lines in a different place": elsewhere,
+                "approved plus another edit": expected + b"# unrelated edit\n",
+                "approved plus removed other copy": anchor + approved + suffix + b"\nfunc existing_copy():\n",
+                "approved plus edited other copy": expected[:-len(b"\t\t\tcontinue\n")] + b"\t\t\tpass\n",
+                "approved plus added duplicate": expected + approved,
+            }
+            for name, bad in negatives.items():
+                self.assertNotEqual(bad, expected, name)
+                views = {
+                    "all views": (bad, bad, bad),
+                    "committed only": (bad, expected, expected),
+                    "staged only": (expected, bad, expected),
+                    "working tree only": (expected, expected, bad),
+                }
+                for view, values in views.items():
+                    with self.subTest(name=name, view=view):
+                        set_views(*values)
+                        result = run_fence()
+                        self.assertEqual(result.errors, [], str(result.errors))
+                        self.assertEqual(len(result.failures), 1, str(result.failures))
+
+            with self.subTest(name="other fenced file remains forbidden"):
+                set_views(expected, expected, expected)
+                other = root / "MainMenu.gd"
+                other.write_text("# changed\n", encoding="utf-8")
+                result = run_fence()
+                self.assertEqual(len(result.failures), 1, str(result.failures + result.errors))
 
 
 if __name__ == "__main__":
