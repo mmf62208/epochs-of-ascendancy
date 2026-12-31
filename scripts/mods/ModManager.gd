@@ -56,6 +56,7 @@ static func ensure_scanned() -> void:
 	_file_touches = {}
 	_skipped = {}
 	_notices = PackedStringArray()
+	ModSchema.bind_to_mod_manager()
 	if not DirAccess.dir_exists_absolute(_abs_user_mods()):
 		_log_startup()
 		return
@@ -94,6 +95,28 @@ static func mods_that_touched(res_path: String) -> PackedStringArray:
 	if _file_touches.has(key):
 		return (_file_touches[key] as PackedStringArray).duplicate()
 	return PackedStringArray()
+
+
+static func emit_player_notices() -> void:
+	ensure_scanned()
+	if _skipped.is_empty():
+		return
+	var parts: PackedStringArray = PackedStringArray()
+	for k in _skipped.keys():
+		parts.append("%s — %s" % [str(k), str(_skipped[k])])
+	var body := "\n".join(parts)
+	print("ModManager: player notice: %s" % body)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	var ui := tree.root.get_node_or_null("LeaderEventUI")
+	if ui == null:
+		return
+	var first_id := str(_skipped.keys()[0])
+	if ui.has_method("show_toast"):
+		ui.call("show_toast", "Mod skipped: %s" % first_id, 10.0, true)
+	if ui.has_method("post_news"):
+		ui.call("post_news", "Broken mod skipped", body, "crisis", true)
 
 
 static func apply_to_path(res_path: String, base: Variant) -> Variant:
@@ -146,11 +169,17 @@ static func _scan_and_resolve() -> void:
 	_read_load_order(order_ids, enabled_set, discovered)
 	var resolved: PackedStringArray = _order_enabled(order_ids, enabled_set, discovered)
 	for mod_id in resolved:
+		if _skipped.has(mod_id):
+			continue
 		if not discovered.has(mod_id):
 			_skip_mod(mod_id, "listed in load_order.json but folder is missing")
 			continue
 		var rec: Dictionary = discovered[mod_id]
 		var manifest: Dictionary = rec.get("manifest", {})
+		var missing := _missing_dependency(mod_id, manifest, enabled_set, discovered)
+		if not missing.is_empty():
+			_skip_mod(mod_id, "missing dependency '%s'" % missing)
+			continue
 		_manifests[mod_id] = manifest
 		_mod_roots[mod_id] = str(rec.get("root", ""))
 		_enabled_ids.append(mod_id)
@@ -180,14 +209,20 @@ static func _discover_mod_folders(discovered: Dictionary) -> void:
 				name = dir.get_next()
 				continue
 			var man: Dictionary = manifest
+			var man_err := ModSchema.validate(man, ModSchema.load_schema("mod_manifest"), "mod.json", false, ModSchema.load_schema("mod_manifest"))
+			if not man_err.is_empty():
+				_skip_mod(name, "missing manifest fields: %s" % man_err)
+				name = dir.get_next()
+				continue
 			var mod_id := str(man.get("id", "")).strip_edges()
 			if mod_id.is_empty():
 				_skip_mod(name, "mod.json missing id")
 				name = dir.get_next()
 				continue
 			if str(man.get("name", "")).strip_edges().is_empty() or str(man.get("version", "")).strip_edges().is_empty():
-				# PR1 warns; PR2 skips. Keep the mod loadable if id is present.
-				_note("Mod '%s' manifest is missing name or version" % mod_id)
+				_skip_mod(mod_id, "mod.json missing name or version")
+				name = dir.get_next()
+				continue
 			discovered[mod_id] = {"root": root, "manifest": man, "folder": name}
 		name = dir.get_next()
 	dir.list_dir_end()
@@ -199,6 +234,9 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 		# Default: nothing enabled even if folders exist.
 		return
 	var parsed: Variant = _parse_json_file(path)
+	if parsed == null:
+		_note("load_order.json is invalid JSON — no mods enabled")
+		return
 	if typeof(parsed) != TYPE_DICTIONARY:
 		_note("load_order.json is not a JSON object — no mods enabled")
 		return
@@ -237,32 +275,65 @@ static func _order_enabled(
 	for mod_id in wanted:
 		if discovered.has(mod_id):
 			by_id[mod_id] = discovered[mod_id]
-	var sorted_ids: PackedStringArray = wanted.duplicate()
-	var changed := true
-	var guard := 0
-	while changed and guard < 64:
-		changed = false
-		guard += 1
-		for i in range(sorted_ids.size()):
-			var mid := sorted_ids[i]
-			if not by_id.has(mid):
-				continue
-			var man: Dictionary = (by_id[mid] as Dictionary).get("manifest", {})
-			var afters: Array = _string_list(man.get("load_after", []))
-			afters.append_array(_string_list(man.get("dependencies", [])))
-			for dep in afters:
-				var dep_id := str(dep)
-				var dep_at := _index_of(sorted_ids, dep_id)
-				if dep_at < 0:
-					continue
-				if dep_at > i:
-					sorted_ids.remove_at(i)
-					sorted_ids.insert(dep_at, mid)
-					changed = true
-					break
-			if changed:
-				break
+	var sorted_ids: PackedStringArray = _topo_sort(wanted, by_id)
 	return sorted_ids
+
+
+static func _topo_sort(wanted: PackedStringArray, by_id: Dictionary) -> PackedStringArray:
+	var indeg: Dictionary = {}
+	var adj: Dictionary = {}
+	for mod_id in wanted:
+		indeg[mod_id] = 0
+		adj[mod_id] = PackedStringArray()
+	for mod_id in wanted:
+		if not by_id.has(mod_id):
+			continue
+		var man: Dictionary = (by_id[mod_id] as Dictionary).get("manifest", {})
+		var afters: Array = _string_list(man.get("load_after", []))
+		afters.append_array(_string_list(man.get("dependencies", [])))
+		for dep in afters:
+			var dep_id := str(dep)
+			if not indeg.has(dep_id):
+				continue
+			# dep must come before mod_id
+			(adj[dep_id] as PackedStringArray).append(mod_id)
+			indeg[mod_id] = int(indeg[mod_id]) + 1
+	var queue: PackedStringArray = PackedStringArray()
+	for mod_id in wanted:
+		if int(indeg.get(mod_id, 0)) == 0:
+			queue.append(mod_id)
+	var out: PackedStringArray = PackedStringArray()
+	while not queue.is_empty():
+		var n := queue[0]
+		queue.remove_at(0)
+		out.append(n)
+		for nxt in adj.get(n, PackedStringArray()) as PackedStringArray:
+			indeg[nxt] = int(indeg[nxt]) - 1
+			if int(indeg[nxt]) == 0:
+				queue.append(nxt)
+	if out.size() != wanted.size():
+		var cycle_ids: PackedStringArray = PackedStringArray()
+		for mod_id in wanted:
+			if _index_of(out, mod_id) < 0:
+				cycle_ids.append(mod_id)
+		var reason := "load-order cycle: %s" % ", ".join(cycle_ids)
+		for mod_id in cycle_ids:
+			_skip_mod(mod_id, reason)
+	return out
+
+
+static func _missing_dependency(
+	mod_id: String,
+	manifest: Dictionary,
+	enabled_set: Dictionary,
+	discovered: Dictionary,
+) -> String:
+	var deps := _string_list(manifest.get("dependencies", []))
+	for dep in deps:
+		var dep_id := str(dep)
+		if not enabled_set.has(dep_id) or not discovered.has(dep_id):
+			return dep_id
+	return ""
 
 
 static func _index_overlays(mod_id: String, root: String) -> void:
@@ -287,6 +358,29 @@ static func _walk_overlay_dir(mod_id: String, abs_dir: String, res_prefix: Strin
 			_walk_overlay_dir(mod_id, child, res_prefix.path_join(name))
 		elif name.ends_with(".json"):
 			var res_path := _normalize_res_path(res_prefix.path_join(name))
+			if _skipped.has(mod_id):
+				name = dir.get_next()
+				continue
+			if not FileAccess.file_exists(res_path):
+				_skip_mod(mod_id, "unknown target file %s (no base file at that path)" % res_path)
+				name = dir.get_next()
+				continue
+			var sid := ModSchema.schema_id_for_path(res_path)
+			if sid.is_empty():
+				_skip_mod(mod_id, "unknown target file %s (family not covered by the loader schema)" % res_path)
+				name = dir.get_next()
+				continue
+			var overlay: Variant = _parse_json_file(child)
+			if overlay == null:
+				_skip_mod(mod_id, "invalid JSON in %s" % res_path)
+				name = dir.get_next()
+				continue
+			if overlay_check.is_valid():
+				var err := str(overlay_check.call(mod_id, res_path, overlay))
+				if not err.is_empty():
+					_skip_mod(mod_id, err)
+					name = dir.get_next()
+					continue
 			if not _overlays.has(res_path):
 				_overlays[res_path] = []
 			(_overlays[res_path] as Array).append({

@@ -11,8 +11,13 @@ const _SystemToggles := preload("res://scripts/core/SystemTogglesDomain.gd")
 var design_data: DesignDataLoader = DesignDataLoader.new()
 
 
+func _emit_mod_load_notices() -> void:
+	ModManager.emit_player_notices()
+
+
 func _ready() -> void:
 	design_data.load_all()
+	call_deferred("_emit_mod_load_notices")
 	_init_peace_state_if_needed()
 	if OS.get_environment("EOA_TEST_SAVE_LOAD").strip_edges() == "1":
 		print("[GD_EARLY_TEST] EOA_TEST_SAVE_LOAD early in _ready — quick save/load + persist test first (guarantee RESULT), then erosion side effect for riots/research.")

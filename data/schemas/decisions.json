@@ -1,0 +1,49 @@
+{
+	"$id": "decisions",
+	"type": "object",
+	"additionalProperties": true,
+	"properties": {
+		"version": { "type": "integer" },
+		"year": { "type": "integer" },
+		"duration_months": { "type": "number" },
+		"source": { "type": "string" },
+		"supported": {
+			"type": "array",
+			"items": { "type": "string" }
+		},
+		"countries": {
+			"type": "object",
+			"additionalProperties": { "$ref": "#/$defs/country" }
+		}
+	},
+	"$defs": {
+		"country": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"display_name": { "type": "string" },
+				"headline": { "type": "string" },
+				"choices": {
+					"type": "array",
+					"items": { "$ref": "#/$defs/choice" }
+				}
+			}
+		},
+		"choice": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"id": { "type": "string" },
+				"focus": { "type": "string" },
+				"title": { "type": "string" },
+				"summary": { "type": "string" },
+				"tooltip": { "type": "string" },
+				"modifiers": { "type": "object", "additionalProperties": true },
+				"pillars": { "type": "object", "additionalProperties": true },
+				"factories": { "type": "number" },
+				"equipment": { "type": "object", "additionalProperties": true },
+				"relations": { "type": "array" }
+			}
+		}
+	}
+}

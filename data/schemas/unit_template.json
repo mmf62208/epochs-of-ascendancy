@@ -1,0 +1,21 @@
+{
+	"$id": "unit_template",
+	"type": "object",
+	"required": ["id", "name"],
+	"additionalProperties": true,
+	"properties": {
+		"id": { "type": "string" },
+		"name": { "type": "string" },
+		"design_family": { "type": "string" },
+		"base_type": { "type": "string" },
+		"size_category": { "type": "string" },
+		"visual_archetype": { "type": "string" },
+		"crew_required": { "type": "number" },
+		"base_training_level": { "type": "number" },
+		"max_experience_level": { "type": "number" },
+		"base_production_days": { "type": "number" },
+		"base_stats": { "type": "object", "additionalProperties": true },
+		"slots": { "type": "object", "additionalProperties": true },
+		"module_loadout": { "type": "object", "additionalProperties": true }
+	}
+}

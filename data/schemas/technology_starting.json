@@ -1,0 +1,14 @@
+{
+	"$id": "technology_starting",
+	"type": "object",
+	"additionalProperties": true,
+	"properties": {
+		"scenario": { "type": "string" },
+		"description": { "type": "string" },
+		"defaults": { "type": "object", "additionalProperties": true },
+		"countries": {
+			"type": "object",
+			"additionalProperties": { "type": "object", "additionalProperties": true }
+		}
+	}
+}

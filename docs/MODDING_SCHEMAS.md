@@ -1,0 +1,72 @@
+# Data schemas (MODS-SCHEMA-1)
+
+JSON Schema subset shipped as `data/schemas/*.json`, validated in GDScript (`ModSchema.gd`) with no extra dependencies. Engine code stays proprietary.
+
+A broken mod is **skipped** (the game stays playable). The log and an in-game notice name the mod, file, JSON path, and expected vs found.
+
+## Overlay vs base
+
+| Mode | When | Required keys | Extra keys | Op-dicts |
+|------|------|---------------|------------|----------|
+| Overlay | every mod file, before apply | not enforced (partial patch) | allowed unless the schema sets `additionalProperties: false` | `_replace` / `_remove` / `_append` / `_patch` / `_merge_by` allowed where an object or array is expected |
+| Base | `HeadlessModsSchema1Test` only (not every startup) | enforced | extra keys allowed on these families | n/a |
+
+Keys that start with `_` are treated as metadata (except as op-dict **values**).
+
+## Families
+
+| Family | Schema id | Typical paths | Root | Notes |
+|--------|-----------|---------------|------|--------|
+| Manifest | `mod_manifest` | `mod.json` | object | required `id`, `name`, `version`; optional `dependencies`, `load_after` |
+| Load order | `load_order` | `user://mods/load_order.json` | object | `mods[]` with `id` + optional `enabled` |
+| Nations | `nations` | `data/nations/*.json` | object | `tags[]` of `{tag, name, color, flag}` |
+| Scenarios | `scenario` | `data/scenarios/*.json` | object | `name`, `start_date`, `countries[]` |
+| Campaign rules | `campaign_rules` | `data/scenarios/campaign_rules_1936.json` | object | war/peace knobs + `tag_names` |
+| Technology trees | `technology_tree` | `data/technology/trees/*.json` | object | keys are tech ids |
+| Starting tech | `technology_starting` | `data/technology/starting/*.json` | object | `defaults` + `countries` |
+| Modules | `module` | `data/modules/*.json` | object | required `id`, `name` |
+| Unit templates | `unit_template` | `data/unit_templates/*.json` | object | required `id`, `name` |
+| Leaders | `leaders` | `data/leaders/historical_*.json` | object | `leaders[]` with `leader_id` |
+| Traits | `leader_traits` | `data/leaders/traits.json` | object | keys are trait ids |
+| Doctrine paths | `doctrine_paths` | `data/leaders/doctrine_training_paths.json` | object | keys are path ids |
+| Decisions | `decisions` | `data/decisions/opening_1936.json` | object | `countries.<TAG>.choices[]` |
+| Production | `production` | `data/production/*.json` | object | including `tooling.max_efficiency` |
+| Missions | `missions` | `data/agents/mission_definitions.json` | object | keys are mission ids |
+| Spirits | `spirits` | `data/national/spirit_definitions.json` | object | keys are spirit ids |
+
+Not covered (same list as `docs/MODDING.md`): focus trees, campaign Ink, settings, tutorial, briefing, map geometry loaders, PCK / script hooks / Workshop.
+
+## Errors the loader reports
+
+| Problem | Skip message contains |
+|---------|------------------------|
+| Invalid overlay JSON | `invalid JSON` |
+| Type mismatch | JSON path + `expected` type + `found` |
+| Unknown target path | `unknown target file` |
+| Missing `mod.json` id/name/version | `missing` / `name` / `version` |
+| Missing dependency | `missing dependency '<id>'` |
+| Load-order cycle | `load-order cycle:` |
+
+## Example overlay (valid)
+
+`user://mods/schema_ok/mod.json`:
+
+```json
+{
+  "id": "schema_ok",
+  "name": "Schema OK",
+  "version": "1.0.0"
+}
+```
+
+`user://mods/schema_ok/data/production/production_line_rules.json`:
+
+```json
+{
+  "tooling": {
+    "max_efficiency": 77
+  }
+}
+```
+
+A type error (`"max_efficiency": "hot"`) skips the whole mod, names `$.tooling.max_efficiency`, expected `number`, found `string "hot"`.
