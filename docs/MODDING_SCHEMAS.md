@@ -31,6 +31,7 @@ Keys that start with `_` are treated as metadata (except as op-dict **values**).
 | Doctrine paths | `doctrine_paths` | `data/leaders/doctrine_training_paths.json` | object | keys are path ids |
 | Decisions | `decisions` | `data/decisions/opening_1936.json` | object | `countries.<TAG>.choices[]` |
 | Production | `production` | `data/production/*.json` | object | including `tooling.max_efficiency` |
+| Combat rules | `combat_rules` | `data/combat/combat_rules.json` | object | strict: unknown keys are rejected; terrain maps hold numbers |
 | Missions | `missions` | `data/agents/mission_definitions.json` | object | keys are mission ids |
 | Spirits | `spirits` | `data/national/spirit_definitions.json` | object | keys are spirit ids |
 

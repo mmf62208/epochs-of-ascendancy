@@ -126,6 +126,7 @@ Routed through `JsonDataLoader` (the choke point):
 | Decisions | `data/decisions/opening_1936.json` (`OpeningDecisionsDomain`) |
 | Production rules | `data/production/*.json` (`DesignDataLoader`, `ProductionManager`, `FactoryManager`, harvest/cost/retooling/starting queues) |
 | Events-adjacent | `data/agents/mission_definitions.json`, `data/national/spirit_definitions.json` |
+| Combat rules | `data/combat/combat_rules.json` (`CombatRules`, behind `EOA_COMBAT_RULES=1`) |
 
 ### Not yet covered
 
