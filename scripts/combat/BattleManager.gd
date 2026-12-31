@@ -2911,6 +2911,13 @@ func _ai_front_powers(att_tag: String, from_id: int, def_tag: String, to_id: int
 			sit["terrain"] = str(open_battle.get("terrain", "plains"))
 		if open_battle.has("ground_hard"):
 			sit["ground_hard"] = bool(open_battle.get("ground_hard", false))
+		# COMBAT-RULES-1b: the live tick adds close air support to each side before
+		# the shared rules run. An open battle gets the same CAS here, from the same
+		# helper, so the AI front comparison and the preview match the live tick.
+		# Edges with no open battle keep the land-only fresh-attack view.
+		var cas: Dictionary = _land_battle_cas(open_battle)
+		sit["attacker_power"] = float(sit["attacker_power"]) + float(cas.get("cas_att", 0.0))
+		sit["defender_power"] = float(sit["defender_power"]) + float(cas.get("cas_def", 0.0))
 	sit["fort_level"] = 0.0
 	var adjusted: Dictionary = CombatRules.evaluate(sit)
 	out["attacker_power"] = float(adjusted.get("attacker_power", att_p))
