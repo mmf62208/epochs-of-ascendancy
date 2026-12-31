@@ -18,13 +18,7 @@ func spawn_factories_for_scenario(
 		push_warning("ScenarioFactorySpawner: scenario file not found: " + path)
 		return
 
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		push_warning("ScenarioFactorySpawner: could not open: " + path)
-		return
-
-	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	file.close()
+	var parsed: Variant = JsonDataLoader.load_variant(path, false)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		push_warning("ScenarioFactorySpawner: invalid JSON at " + path)
 		return

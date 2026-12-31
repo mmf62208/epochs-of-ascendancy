@@ -87,9 +87,6 @@ static func _load() -> void:
 	if not FileAccess.file_exists(DATA_PATH):
 		push_warning("RetoolingSimilarityTable: missing ", DATA_PATH)
 		return
-	var file := FileAccess.open(DATA_PATH, FileAccess.READ)
-	if file == null:
-		return
-	var parser := JSON.new()
-	if parser.parse(file.get_as_text()) == OK and typeof(parser.data) == TYPE_DICTIONARY:
-		_data = parser.data
+	var parsed: Variant = JsonDataLoader.load_variant(DATA_PATH, false)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		_data = parsed

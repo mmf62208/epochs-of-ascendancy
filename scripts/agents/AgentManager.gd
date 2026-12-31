@@ -124,11 +124,7 @@ func _load_mission_definitions() -> void:
 		push_error("AgentManager: Could not find mission definitions at %s" % MISSIONS_PATH)
 		return
 
-	var file := FileAccess.open(MISSIONS_PATH, FileAccess.READ)
-	var json_text := file.get_as_text()
-	file.close()
-
-	var parsed: Variant = JSON.parse_string(json_text)
+	var parsed: Variant = JsonDataLoader.load_variant(MISSIONS_PATH, false)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		mission_definitions = parsed
 	else:

@@ -51,11 +51,7 @@ static func _file_rules() -> Dictionary:
 	_file_cache = {}
 	if not FileAccess.file_exists(RULES_PATH):
 		return _file_cache
-	var f := FileAccess.open(RULES_PATH, FileAccess.READ)
-	if f == null:
-		return _file_cache
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
+	var parsed: Variant = JsonDataLoader.load_variant(RULES_PATH, false)
 	if parsed is Dictionary:
 		_file_cache = parsed
 	return _file_cache

@@ -12,6 +12,11 @@ static var _doc: Dictionary = {}
 static var _loaded: bool = false
 
 
+static func reset_for_test() -> void:
+	_loaded = false
+	_doc = {}
+
+
 static func _autoload(node_name: String) -> Node:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
@@ -27,12 +32,7 @@ static func load_doc() -> Dictionary:
 	if not FileAccess.file_exists(QUEUES_PATH):
 		push_warning("StartingQueues1936: missing %s" % QUEUES_PATH)
 		return _doc
-	var f := FileAccess.open(QUEUES_PATH, FileAccess.READ)
-	if f == null:
-		push_warning("StartingQueues1936: could not open %s" % QUEUES_PATH)
-		return _doc
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
+	var parsed: Variant = JsonDataLoader.load_variant(QUEUES_PATH, false)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		_doc = parsed
 	else:

@@ -1,5 +1,16 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-mods-loader-1. user://mods JSON overlays, load order, last-wins
+
+`HeadlessModsLoader1Test` covers MODS-LOADER-1: (a) no mods = identical parse vs raw file for nations / scenarios / technology / units / leaders / decisions / production; (b) a temp `user://mods` overlay changes `production_line_rules.tooling.max_efficiency`; (c) two enabled mods last-wins; (d) `"enabled": false` does not apply. Isolated `XDG_*`. Does not edit `scripts/map/`, combat, `MainMenu.gd`, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json`. Guard on `--quick` as `headless_mods_loader1`.
+
+```bash
+XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . \
+  -s res://scripts/core/HeadlessModsLoader1Test.gd
+```
+
 ### 0-forge-wave3-leaders-tech-agents-diplomacy. Leader roster, >=10% tech, 72 portraits, Diplomacy/Trade
 
 `HeadlessWave3LeadersTechAgentsDiplomacyTest` covers Forge Wave 3 at **1280×800** on the real `LeaderAssignmentScreen`, `TechnologyScreen`, `AgentAssignmentScreen`, `DiplomacyView`, and `TradeMarketView` (not mock nodes; no WorldMap geometry). **Fix R1** opens Leaders / Diplomacy / Trade through the live `TopInfoBar` → `UILayer` path, waits for layout, and asserts: Create Offer → My Offers produces a sized `OfferRow` with 0 SCRIPT ERROR; Leaders/Diplomacy are centered draggable/resizable modals (title below the top bar, content `is_visible_in_tree()` with real size, global rect inside clipping ancestors); most ITA leader rows fully visible; detail panel usable; trait vs XP rects do not overlap; Diplomacy dossier + `No active trade deals with <Nation>` visible; production_boost floors 10%/6mo partial and 15%/9mo success (preview matches); 72 imported `.import` textures load via `ResourceLoader`. Does not edit `scripts/map/`, soundtrack, `MainMenu.gd`, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json` (md5 `1435ed36498cb4fb41dcca67043e124a`).

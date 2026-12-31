@@ -118,15 +118,10 @@ func _get_base_daily_points() -> float:
 
 func _load_retooling_rules() -> void:
 	retooling_rules = {}
-	if not ResourceLoader.exists(RETOOLING_RULES_PATH):
+	if not ResourceLoader.exists(RETOOLING_RULES_PATH) and not FileAccess.file_exists(RETOOLING_RULES_PATH):
 		push_warning("retooling_similarity.json not found — using defaults")
 		return
-	var file := FileAccess.open(RETOOLING_RULES_PATH, FileAccess.READ)
-	if file == null:
-		push_warning("Failed to load retooling_similarity.json")
-		return
-	var text := file.get_as_text()
-	var parsed: Variant = JSON.parse_string(text)
+	var parsed: Variant = JsonDataLoader.load_variant(RETOOLING_RULES_PATH, false)
 	if typeof(parsed) == TYPE_DICTIONARY:
 		retooling_rules = parsed
 	else:
@@ -3090,16 +3085,7 @@ func _preset_block(data: Dictionary, key: String) -> Dictionary:
 
 
 func _load_json_dict(path: String) -> Dictionary:
-	if not FileAccess.file_exists(path):
-		push_warning("Missing JSON: " + path)
-		return {}
-	var file := FileAccess.open(path, FileAccess.READ)
-	if not file:
-		return {}
-	var json := JSON.new()
-	if json.parse(file.get_as_text()) != OK or typeof(json.data) != TYPE_DICTIONARY:
-		return {}
-	return json.data
+	return JsonDataLoader.load_dict(path)
 
 
 func _naval_production_allowed(line: ProductionLine, design_id: String) -> bool:

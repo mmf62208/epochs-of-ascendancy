@@ -825,14 +825,10 @@ static func _load_rules() -> void:
 	_rules = {}
 	_cost_rules = {}
 	if FileAccess.file_exists(RULES_PATH):
-		var file := FileAccess.open(RULES_PATH, FileAccess.READ)
-		if file != null:
-			var parser := JSON.new()
-			if parser.parse(file.get_as_text()) == OK and typeof(parser.data) == TYPE_DICTIONARY:
-				_rules = parser.data
+		var parsed: Variant = JsonDataLoader.load_variant(RULES_PATH, false)
+		if typeof(parsed) == TYPE_DICTIONARY:
+			_rules = parsed
 	if FileAccess.file_exists(COST_RULES_PATH):
-		var file2 := FileAccess.open(COST_RULES_PATH, FileAccess.READ)
-		if file2 != null:
-			var parser2 := JSON.new()
-			if parser2.parse(file2.get_as_text()) == OK and typeof(parser2.data) == TYPE_DICTIONARY:
-				_cost_rules = parser2.data
+		var parsed2: Variant = JsonDataLoader.load_variant(COST_RULES_PATH, false)
+		if typeof(parsed2) == TYPE_DICTIONARY:
+			_cost_rules = parsed2
