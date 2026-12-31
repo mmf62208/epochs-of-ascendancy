@@ -1676,5 +1676,33 @@
       "flavor": "VR for realistic sims (combat, space ops) and consumer escapism. Boosts readiness without real resource use. Trade-off: disconnect from reality, psychological strain, elite control of narratives.",
       "icon": "res://assets/graphics/icons/tech/deflector_shield.png"
     }
+  },
+  "tank_plant_i": {
+    "id": "tank_plant_i",
+    "name": "Tank Plant I",
+    "domain": "industry",
+    "tree_id": "industry_foundations",
+    "node_kind": "research",
+    "column": 2,
+    "row": 3,
+    "tier": 2,
+    "era_min": 1928,
+    "era_max": 1955,
+    "epoch": "interwar",
+    "prerequisites": [
+      "assembly_line_production_1913",
+      "tank_prototypes_1916"
+    ],
+    "research": {
+      "base_cost_days": 90,
+      "category": "industry",
+      "ahead_of_time_penalty_per_year": 0.1,
+      "repeatable": false
+    },
+    "unlocks": [],
+    "ui": {
+      "short_effect": "A dedicated armored-vehicle plant on the assembly-line base",
+      "flavor": "Jigs, armor plate, and an engine line sized for tanks rather than trucks. The industrial step a heavy-armor program needs. Not treated as already built in January 1936."
+    }
   }
 }

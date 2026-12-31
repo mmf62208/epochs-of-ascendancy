@@ -171,5 +171,33 @@
       "short_effect": "Soviet-style multi-echelon deep ops + airborne capability",
       "flavor": "Tukhachevsky legacy. Successive waves + operational maneuver groups. Rewards mass + coordination over pure speed."
     }
+  },
+  "infantry_support_tank_doctrine": {
+    "id": "infantry_support_tank_doctrine",
+    "name": "Infantry Support Tank Doctrine",
+    "domain": "land_doctrine",
+    "tree_id": "land_doctrine_core",
+    "node_kind": "doctrine",
+    "column": 2,
+    "row": 2,
+    "tier": 2,
+    "era_min": 1928,
+    "era_max": 1946,
+    "epoch": "interwar",
+    "prerequisites": [
+      "land_doctrine_i",
+      "tank_prototypes_1916"
+    ],
+    "research": {
+      "base_cost_days": 70,
+      "category": "land_doctrine",
+      "ahead_of_time_penalty_per_year": 0.1,
+      "repeatable": false
+    },
+    "unlocks": [],
+    "ui": {
+      "short_effect": "Tanks as infantry-support weapons before a heavy breakthrough program",
+      "flavor": "Interwar staffs argue whether armor accompanies the infantry or replaces the horse. Completing the study is the doctrinal step into heavy breakthrough tanks."
+    }
   }
 }

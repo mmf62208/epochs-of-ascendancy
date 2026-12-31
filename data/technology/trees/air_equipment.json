@@ -495,5 +495,60 @@
       "flavor": "Radio or heat-seeking guided missiles. Transforms fighter and bomber effectiveness. Expensive, electronics heavy, vulnerable to countermeasures. Trade-off vs gun armament (reliability in close range).",
       "icon": ""
     }
+  },
+  "aircraft_industry_ii_1935": {
+    "id": "aircraft_industry_ii_1935",
+    "name": "Aircraft Industry II",
+    "domain": "air_equipment",
+    "tree_id": "air_equipment",
+    "node_kind": "research",
+    "column": 0,
+    "row": 2,
+    "tier": 2,
+    "era_min": 1935,
+    "era_max": 1955,
+    "epoch": "industrial_war",
+    "prerequisites": [
+      "military_aviation_industry_1911"
+    ],
+    "research": {
+      "base_cost_days": 80,
+      "category": "industry",
+      "ahead_of_time_penalty_per_year": 0.1,
+      "repeatable": false
+    },
+    "unlocks": [],
+    "ui": {
+      "short_effect": "All-metal aircraft plants and a workforce that can build monoplanes",
+      "flavor": "Shadow factories, stressed-skin jigs, and a supplier base beyond the 1911 workshop. Required before 1936 fighters, naval air groups, and later rocketry."
+    }
+  },
+  "high_octane_aviation_fuel_1938": {
+    "id": "high_octane_aviation_fuel_1938",
+    "name": "High-Octane Aviation Fuel",
+    "domain": "air_equipment",
+    "tree_id": "air_equipment",
+    "node_kind": "research",
+    "column": 2,
+    "row": 4,
+    "tier": 2,
+    "era_min": 1936,
+    "era_max": 1955,
+    "epoch": "industrial_war",
+    "prerequisites": [
+      "synthetic_fuel_1917",
+      "early_gas_engines_1905"
+    ],
+    "research": {
+      "base_cost_days": 85,
+      "category": "industry",
+      "ahead_of_time_penalty_per_year": 0.1,
+      "repeatable": false
+    },
+    "unlocks": [],
+    "ui": {
+      "short_effect": "100-octane aviation gasoline for boosted piston engines",
+      "flavor": "Catalytic cracking and aromatics raise knock resistance. Not in general service in January 1936; researching it unlocks the Merlin and DB 601 generation."
+    }
   }
 }

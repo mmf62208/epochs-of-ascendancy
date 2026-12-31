@@ -1757,5 +1757,59 @@
       "flavor": "From prototypes to operational designs. First step to true space power projection. Trade-offs in mass, power, cost.",
       "icon": "res://assets/graphics/icons/tech/space_design_basic.png"
     }
+  },
+  "high_altitude_life_support": {
+    "id": "high_altitude_life_support",
+    "name": "High-Altitude Life Support",
+    "domain": "strategic_future",
+    "tree_id": "strategic_future",
+    "node_kind": "research",
+    "column": 5,
+    "row": 3,
+    "tier": 3,
+    "era_min": 1955,
+    "era_max": 1985,
+    "epoch": "cold_war",
+    "prerequisites": [
+      "airframe_1936"
+    ],
+    "research": {
+      "base_cost_days": 100,
+      "category": "strategic",
+      "ahead_of_time_penalty_per_year": 0.12,
+      "repeatable": false
+    },
+    "unlocks": [],
+    "ui": {
+      "short_effect": "Pressure cabins and oxygen systems before closed-loop habitation",
+      "flavor": "Late-1950s cockpit and cabin life support for high-altitude flight. The equipment module of the same name stays a module; this node is the research step into 1965 closed-loop systems."
+    }
+  },
+  "advanced_batteries_or_fuel_cell": {
+    "id": "advanced_batteries_or_fuel_cell",
+    "name": "Advanced Batteries or Fuel Cells",
+    "domain": "industry",
+    "tree_id": "strategic_future",
+    "node_kind": "research",
+    "column": 3,
+    "row": 3,
+    "tier": 3,
+    "era_min": 1952,
+    "era_max": 1985,
+    "epoch": "cold_war",
+    "prerequisites": [
+      "chemical_industry_1909"
+    ],
+    "research": {
+      "base_cost_days": 90,
+      "category": "electronics",
+      "ahead_of_time_penalty_per_year": 0.1,
+      "repeatable": false
+    },
+    "unlocks": [],
+    "ui": {
+      "short_effect": "Compact batteries or fuel cells for electric drives",
+      "flavor": "Late-1950s power storage dense enough for a vehicle or aircraft auxiliary drive. Required before the 1960 electric and hydraulic alternative."
+    }
   }
 }

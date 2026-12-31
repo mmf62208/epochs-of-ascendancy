@@ -272,6 +272,9 @@ run_step air_physics_p1 \
 run_step starting_queues_1936 \
   "$PYTHON" -m unittest tools.map_generation.tests.test_starting_queues_1936 -v || fail
 
+run_step tech_prereq_integrity \
+  "$PYTHON" -m unittest tools.map_generation.tests.test_tech_prereq_integrity -v || fail
+
 run_step t11_starting_ports_airfields \
   "$PYTHON" -m unittest tools.map_generation.tests.test_t11_starting_ports_airfields -v || fail
 
