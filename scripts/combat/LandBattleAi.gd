@@ -45,6 +45,17 @@ static func stall_fix_enabled() -> bool:
 	return OS.get_environment("EOA_AI_STALL_FIX").strip_edges() == "1"
 
 
+## AI-STALL-1 R2: min-ratio floor. Unset, invalid, or switch off is exactly 1.0.
+## Read only when EOA_AI_STALL_FIX=1. EOA_AI_STALL_FLOOR=0.9 opens the long-stall band.
+static func stall_attack_floor() -> float:
+	if not stall_fix_enabled():
+		return 1.0
+	var raw: String = OS.get_environment("EOA_AI_STALL_FLOOR").strip_edges()
+	if raw.is_empty() or not raw.is_valid_float():
+		return 1.0
+	return clampf(float(raw), 0.5, 1.5)
+
+
 static func personality_aggression(tag: String) -> float:
 	var t := tag.strip_edges().to_upper()
 	if PERSONALITY_AGGRESSION.has(t):
@@ -117,7 +128,11 @@ static func attack_ratio_ok(opp: Dictionary, min_ratio: float = -1.0) -> bool:
 	if min_ratio > 0.0:
 		need = min_ratio
 	elif opp.has("min_ratio"):
-		need = maxf(float(opp.get("min_ratio", MIN_ATTACK_STRENGTH_RATIO)), 1.0)
+		var carried: float = float(opp.get("min_ratio", MIN_ATTACK_STRENGTH_RATIO))
+		var floor_v: float = 1.0
+		if stall_fix_enabled():
+			floor_v = stall_attack_floor()
+		need = maxf(carried, floor_v)
 	return float(opp.get("attacker_power", 0.0)) + 0.0001 >= def_p * need
 
 

@@ -85,6 +85,15 @@ var _equipment_flow_seq: int = 0
 ## country_tag -> training policy id (see ReinforcementLogisticsCalculator.TRAINING_POLICIES)
 var country_training_policy: Dictionary = {}
 
+## AI-STALL-1 R2 runtime only. Written only when EOA_AI_STALL_FIX=1. Not a save key.
+const STALL_FIX_INF_LINES := 6
+const STALL_FIX_ARM_LINES := 1
+var _stall_fix_cutoff_days: Dictionary = {}
+var _stall_fix_toe_done: Dictionary = {}
+var _stall_fix_origin_pid: Dictionary = {}
+var _stall_fix_sea_air_units: Dictionary = {}
+var stall_fix_stats: Dictionary = {}
+
 # === Screen data caching ===
 var _production_screen_cache: Dictionary = {}  # country_tag -> ProductionScreenData
 
@@ -687,6 +696,8 @@ func _on_production_completed(_line_id: String, design_id: String, count: int) -
 			)
 			var units := int(credit.get("stock_units", count))
 			print("Production complete: %s × %d added to %s stockpile" % [design_id, units, owner_tag])
+			if _stall_fix_on():
+				_stall_fix_note_produced(owner_tag, design_id, units)
 			# Stamp shortage reliability onto design quality for combat hook.
 			if line != null:
 				_record_equipment_production_reliability(design_id, float(line.shortage_reliability_multiplier), count)
@@ -853,6 +864,343 @@ func apply_combat_equipment_loss(formation_id: String, severity: float = 0.5) ->
 	return removed
 
 
+func _stall_fix_on() -> bool:
+	return typeof(LandBattleAi) != TYPE_NIL and LandBattleAi.stall_fix_enabled()
+
+
+func _stall_fix_bump(key: String, n: int = 1) -> void:
+	if not _stall_fix_on():
+		return
+	stall_fix_stats[key] = int(stall_fix_stats.get(key, 0)) + n
+
+
+func _stall_fix_note_produced(owner_tag: String, design_id: String, units: int) -> void:
+	if not _stall_fix_on() or units <= 0:
+		return
+	var bucket: Dictionary = {}
+	if stall_fix_stats.get("produced") is Dictionary:
+		bucket = (stall_fix_stats["produced"] as Dictionary).duplicate(true)
+	var row: Dictionary = {}
+	if bucket.get(owner_tag) is Dictionary:
+		row = (bucket[owner_tag] as Dictionary).duplicate()
+	var cat: String = toe_category_for_stockpile_key(design_id)
+	if cat.is_empty():
+		cat = design_id
+	row[cat] = int(row.get(cat, 0)) + units
+	bucket[owner_tag] = row
+	stall_fix_stats["produced"] = bucket
+
+
+func stall_fix_strength_step(in_combat: bool) -> float:
+	if in_combat:
+		return 0.01
+	return 0.03
+
+
+func stall_fix_delivery_mode_kind(mode: String) -> String:
+	var m: String = mode.strip_edges().to_lower()
+	if m == "airlift" or m == "airdrop" or m == "air_supply" or m == "air":
+		return "air"
+	if m == "sealift" or m == "convoy" or m == "sea" or m == "naval":
+		return "sea"
+	return "land"
+
+
+## Rule 1. Connected and thin accept any mode. Pocket/encircled accept air, or sea with a working port.
+func stall_fix_delivery_allowed(supply: Dictionary, mode: String, sea_port_ok: bool) -> bool:
+	var cutoff: bool = bool(supply.get("encircled", false)) or bool(supply.get("pocket", false))
+	if not cutoff:
+		return true
+	var kind: String = stall_fix_delivery_mode_kind(mode)
+	if kind == "air":
+		return true
+	if kind == "sea":
+		return sea_port_ok
+	return false
+
+
+func _stall_fix_formation(unit_id: String) -> Formation:
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return null
+	return LeaderManager.get_formation(unit_id)
+
+
+func _stall_fix_test_supply(f: Formation) -> Dictionary:
+	if f == null:
+		return {}
+	if OS.get_environment("EOA_AI_STALL_TEST").strip_edges() != "1":
+		return {}
+	if not f.has_meta("stall_fix_supply_test"):
+		return {}
+	var raw: Variant = f.get_meta("stall_fix_supply_test")
+	if raw is Dictionary:
+		return raw as Dictionary
+	return {}
+
+
+func _stall_fix_supply_for_formation(f: Formation) -> Dictionary:
+	var empty := {"encircled": false, "pocket": false, "kind": "connected", "supply": 1.0}
+	if f == null:
+		return empty
+	var tag: String = str(f.country_tag).strip_edges().to_upper() if "country_tag" in f else ""
+	var pid: int = int(f.stationed_province_id) if "stationed_province_id" in f else -1
+	if pid <= 0 or typeof(BattleManager) == TYPE_NIL or not BattleManager.has_method("_land_side_supply_state"):
+		return empty
+	var st_v: Variant = BattleManager.call("_land_side_supply_state", tag, pid)
+	if st_v is Dictionary:
+		return st_v as Dictionary
+	return empty
+
+
+func _stall_fix_supply_for_unit(unit_id: String) -> Dictionary:
+	var f: Formation = _stall_fix_formation(unit_id)
+	var injected: Dictionary = _stall_fix_test_supply(f)
+	if not injected.is_empty():
+		return injected
+	return _stall_fix_supply_for_formation(f)
+
+
+func _stall_fix_unit_cutoff(unit_id: String) -> bool:
+	if not _stall_fix_on():
+		return false
+	var st: Dictionary = _stall_fix_supply_for_unit(unit_id)
+	return bool(st.get("encircled", false)) or bool(st.get("pocket", false))
+
+
+func _stall_fix_sea_port_ok(pid: int) -> bool:
+	if pid <= 0 or typeof(FactoryManager) == TYPE_NIL or not FactoryManager.has_method("province_has_port"):
+		return false
+	if not bool(FactoryManager.province_has_port(pid)):
+		return false
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_adjacent_provinces"):
+		return false
+	for nb in MapManager.get_adjacent_provinces(pid, true):
+		var np: Province = MapManager.get_province(int(nb)) if MapManager.has_method("get_province") else null
+		if np != null and bool(np.is_sea):
+			return true
+	return false
+
+
+func _stall_fix_sea_port_ok_unit(unit_id: String) -> bool:
+	var f: Formation = _stall_fix_formation(unit_id)
+	var injected: Dictionary = _stall_fix_test_supply(f)
+	if injected.has("sea_port_ok"):
+		return bool(injected.get("sea_port_ok", false))
+	var pid: int = int(f.stationed_province_id) if f != null and "stationed_province_id" in f else 0
+	return _stall_fix_sea_port_ok(pid)
+
+
+func stall_fix_apply_cutoff_penalty(f: Formation) -> int:
+	if not _stall_fix_on() or f == null:
+		return 0
+	var fid: String = str(f.formation_id)
+	var days: int = int(_stall_fix_cutoff_days.get(fid, 0)) + 1
+	_stall_fix_cutoff_days[fid] = days
+	var scaled: int = mini(days, 14)
+	# No morale field on Formation. Org, strength, and readiness grow with days cut off.
+	if "organization" in f:
+		f.organization = clampf(float(f.organization) - 0.01 * float(scaled), 0.0, 1.0)
+	if "strength" in f:
+		f.strength = clampf(float(f.strength) - 0.004 * float(scaled), 0.05, 1.0)
+	if "readiness" in f:
+		f.readiness = clampf(float(f.readiness) - 0.01 * float(scaled), 0.0, 1.0)
+	_stall_fix_bump("cutoff_penalty_days")
+	return days
+
+
+func stall_fix_clear_cutoff(formation_id: String) -> void:
+	if not _stall_fix_on():
+		return
+	_stall_fix_cutoff_days.erase(formation_id.strip_edges())
+
+
+## Rule 7: a reopened land route (live supply_state connected/thin) stops the cutoff clock.
+## Rule 1: still cut off, including after a sea/air delivery, gets no free strength.
+func stall_fix_cutoff_tick(f: Formation) -> bool:
+	if not _stall_fix_on() or f == null:
+		return false
+	var fid: String = str(f.formation_id)
+	if not _stall_fix_unit_cutoff(fid):
+		_stall_fix_cutoff_days.erase(fid)
+		return false
+	if bool(_stall_fix_sea_air_units.get(fid, false)):
+		_stall_fix_sea_air_units.erase(fid)
+		return true
+	stall_fix_apply_cutoff_penalty(f)
+	return true
+
+
+## Rule 3: one stockpile item pays the strength step. Returns false when the switch is off
+## so the caller keeps the historical free trickle.
+func stall_fix_pay_strength(formation_id: String) -> bool:
+	if not _stall_fix_on():
+		return false
+	var f: Formation = _stall_fix_formation(formation_id)
+	if f == null:
+		return false
+	var tag: String = str(f.country_tag).strip_edges().to_upper() if "country_tag" in f else ""
+	if tag.is_empty():
+		return false
+	var paid: int = take_toe_equipment_from_country_stockpile(tag, "infantry_equipment", 1)
+	if paid <= 0:
+		_stall_fix_bump("refill_unpaid")
+		return false
+	var cur: Dictionary = get_unit_equipment_stock(formation_id)
+	cur["infantry_equipment"] = int(cur.get("infantry_equipment", 0)) + paid
+	set_unit_equipment_stock(formation_id, cur)
+	_stall_fix_bump("refill_connected")
+	var by: Dictionary = {}
+	if stall_fix_stats.get("refill_by_tag") is Dictionary:
+		by = (stall_fix_stats["refill_by_tag"] as Dictionary).duplicate()
+	by[tag] = int(by.get(tag, 0)) + paid
+	stall_fix_stats["refill_by_tag"] = by
+	return true
+
+
+func stall_fix_in_combat_tick(f: Formation) -> void:
+	if not _stall_fix_on() or f == null:
+		return
+	var fid: String = str(f.formation_id)
+	if _stall_fix_unit_cutoff(fid):
+		if not bool(_stall_fix_sea_air_units.get(fid, false)):
+			stall_fix_apply_cutoff_penalty(f)
+		else:
+			_stall_fix_sea_air_units.erase(fid)
+		return
+	_stall_fix_cutoff_days.erase(fid)
+	if not stall_fix_pay_strength(fid):
+		return
+	# apply_manpower floors strength at 0.35, which would exceed the daily combat cap.
+	if "strength" in f:
+		var old_s: float = float(f.strength)
+		f.strength = clampf(old_s + stall_fix_strength_step(true), 0.0, 1.0)
+		var gain: float = float(f.strength) - old_s
+		if gain > 0.0001 and "combat_experience" in f:
+			f.combat_experience = LandCombatPower.dilute_xp_replacements(
+				float(f.combat_experience), gain, float(f.strength), 22.0
+			)
+
+
+func _stall_fix_capital_pid(tag: String) -> int:
+	var pid: int = 0
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_country"):
+		var c: Variant = MapManager.get_country(tag)
+		if c is Object and "capital_province_id" in c:
+			pid = int(c.capital_province_id)
+		elif c is Dictionary:
+			pid = int((c as Dictionary).get("capital_province_id", 0))
+	if pid > 0:
+		return pid
+	# Campaign-loop boots store capital_province_id 0. Use the lowest owned land
+	# province, the same stand-in CampaignLoopTestBoot uses for AI factories.
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_provinces_by_owner"):
+		return 0
+	var owned: Variant = MapManager.get_provinces_by_owner(tag)
+	if typeof(owned) != TYPE_ARRAY:
+		return 0
+	var best: int = 0
+	for pid_v in owned as Array:
+		var cand: int = int(pid_v)
+		if cand <= 0:
+			continue
+		if MapManager.has_method("get_province"):
+			var prov: Province = MapManager.get_province(cand)
+			if prov != null and bool(prov.is_sea):
+				continue
+		if best == 0 or cand < best:
+			best = cand
+	return best
+
+
+func _stall_fix_boot_lines(tag: String, pid: int, design_id: String, kind: String, count: int, slot0: int) -> int:
+	var made: int = 0
+	if design_id.is_empty() or pid <= 0 or count <= 0:
+		return 0
+	for i in range(count):
+		var slot: int = slot0 + i
+		var fac_id: int = Factory.make_id(pid, slot)
+		if FactoryManager.get_factory(fac_id) == null:
+			var fac := Factory.new()
+			fac.factory_id = fac_id
+			fac.province_id = pid
+			fac.owner_tag = tag
+			fac.factory_type = "standard"
+			fac.max_production_lines = 1
+			FactoryManager.register_factory(fac)
+		var line_id: String = "stallfix_%s_%s_%d" % [tag.to_lower(), kind, fac_id]
+		var existing: ProductionLine = get_line(line_id)
+		if existing != null and str(existing.design_id) == design_id:
+			made += 1
+			continue
+		if bootstrap_line_on_factory(line_id, design_id, fac_id):
+			made += 1
+	return made
+
+
+## Rule 3: give the tag real infantry and armor lines so replacements have a stockpile.
+## Line ids do not use the oob_ prefix, so StartingQueues1936 stays on scenario queues only.
+func stall_fix_ensure_tag_lines(tag: String, province_id: int = -1) -> int:
+	if not _stall_fix_on():
+		return 0
+	var t: String = tag.strip_edges().to_upper()
+	if t.is_empty() or bool(_stall_fix_toe_done.get(t, false)):
+		return 0
+	if typeof(FactoryManager) == TYPE_NIL:
+		return 0
+	var pid: int = province_id
+	if pid <= 0:
+		pid = _stall_fix_capital_pid(t)
+	if pid <= 0:
+		return 0
+	var made: int = 0
+	made += _stall_fix_boot_lines(t, pid, StartingDesignPools.infantry(t), "inf", STALL_FIX_INF_LINES, 1)
+	made += _stall_fix_boot_lines(t, pid, StartingDesignPools.armor(t), "arm", STALL_FIX_ARM_LINES, 1 + STALL_FIX_INF_LINES)
+	if made > 0:
+		_stall_fix_toe_done[t] = true
+		_stall_fix_origin_pid[t] = pid
+		_stall_fix_bump("lines_assigned", made)
+	return made
+
+
+func stall_fix_line_report(prefix: String) -> Dictionary:
+	var inf_n: int = 0
+	var arm_n: int = 0
+	var n: int = 0
+	for lid_v in _lines.keys():
+		var lid: String = str(lid_v)
+		if not prefix.is_empty() and not lid.begins_with(prefix):
+			continue
+		var line: ProductionLine = get_line(lid)
+		if line == null:
+			continue
+		n += 1
+		var cat: String = toe_category_for_stockpile_key(str(line.design_id))
+		if cat == "infantry_equipment":
+			inf_n += 1
+		elif cat == "tanks":
+			arm_n += 1
+	return {"n": n, "inf": inf_n, "arm": arm_n}
+
+
+func stall_fix_assign_toe_production() -> int:
+	if not _stall_fix_on():
+		return 0
+	if typeof(LeaderManager) == TYPE_NIL or not ("formations" in LeaderManager):
+		return 0
+	var tags: Dictionary = {}
+	for fid_v in LeaderManager.formations.keys():
+		var f: Formation = LeaderManager.formations[fid_v] as Formation
+		if f == null:
+			continue
+		var tag: String = str(f.country_tag).strip_edges().to_upper() if "country_tag" in f else ""
+		if not tag.is_empty():
+			tags[tag] = true
+	var made: int = 0
+	for tag_v in tags.keys():
+		made += stall_fix_ensure_tag_lines(str(tag_v), -1)
+	return made
+
+
 ## Seed a small on-hand pack when the formation has no combat stock.
 ## CombatLoop / start_land_battle (BattleManager is file-locked):
 ##   ProductionManager.ensure_demo_combat_stock(fid, tag)
@@ -864,6 +1212,9 @@ func ensure_demo_combat_stock(formation_id: String, country_tag: String = "") ->
 	for equipment_id in stock.keys():
 		if int(stock[equipment_id]) > 0:
 			return stock
+	# Rule 3: the stall fix does not invent a combat loadout. Switch off still seeds.
+	if _stall_fix_on():
+		return {}
 	var seeded := {
 		"infantry_equipment": 80,
 		"support_equipment": 10,
@@ -1766,6 +2117,23 @@ func create_equipment_flow(
 	var amt := maxi(0, amount)
 	if tag.is_empty() or eid.is_empty() or amt <= 0:
 		return {"ok": false, "error": "bad_args"}
+	# AI-STALL-1 R2: pocket/encircled units take only sea or air, and only what stock pays.
+	if _stall_fix_on():
+		var kind_mode: String = stall_fix_delivery_mode_kind(mode)
+		if kind_mode == "air":
+			mode = "airlift"
+		elif kind_mode == "sea":
+			mode = "sealift"
+		var dest: String = to_unit_id.strip_edges()
+		if not dest.is_empty() and _stall_fix_unit_cutoff(dest):
+			var sea_ok: bool = _stall_fix_sea_port_ok_unit(dest)
+			if not stall_fix_delivery_allowed(_stall_fix_supply_for_unit(dest), mode, sea_ok):
+				_stall_fix_bump("refill_cutoff_blocked")
+				return {"ok": false, "error": "cutoff_no_sea_air", "have": get_country_equipment_amount(tag, eid), "need": amt}
+		if from_province <= 0:
+			var origin: int = int(_stall_fix_origin_pid.get(tag, 0))
+			if origin > 0:
+				from_province = origin
 	# Pull from country stockpile (in-transit reservation)
 	var available := get_country_equipment_amount(tag, eid)
 	if available < amt and not bool(opts.get("allow_overdraw", false)):
@@ -1917,6 +2285,20 @@ func advance_equipment_flows(days: float = 1.0) -> Dictionary:
 		var tag := str(f.get("country_tag", ""))
 		var eid := str(f.get("equipment_id", ""))
 		var unit_id := str(f.get("to_unit_id", ""))
+		if amt > 0 and not unit_id.is_empty() and _stall_fix_on() and _stall_fix_unit_cutoff(unit_id):
+			var mode_s: String = str(f.get("mode", "rail"))
+			var sea_ok_d: bool = _stall_fix_sea_port_ok_unit(unit_id)
+			if not stall_fix_delivery_allowed(_stall_fix_supply_for_unit(unit_id), mode_s, sea_ok_d):
+				add_to_country_equipment_stockpile(tag, eid, amt)
+				f["amount_remaining"] = 0
+				f["active"] = false
+				f["days_left"] = 0.0
+				f["returned_cutoff"] = amt
+				_equipment_flows[fid] = f
+				_stall_fix_bump("refill_cutoff_blocked")
+				continue
+			_stall_fix_sea_air_units[unit_id] = true
+			_stall_fix_bump("refill_sea_air")
 		if amt > 0:
 			if not unit_id.is_empty():
 				var cur := get_unit_equipment_stock(unit_id)
@@ -2506,6 +2888,10 @@ func reinforce_unit_toe_from_stockpile(formation_id: String, share: float = -1.0
 	var fid := formation_id.strip_edges()
 	var toe: Dictionary = get_formation_toe(fid)
 	var fill_before := unit_toe_fill_ratio(fid)
+	var form_early: Formation = _stall_fix_formation(fid)
+	if _stall_fix_on() and _stall_fix_unit_cutoff(fid):
+		_stall_fix_bump("refill_cutoff_blocked")
+		return {"ok": false, "moved": {}, "fill_before": fill_before, "fill_after": fill_before, "error": "cutoff"}
 	if fid.is_empty() or toe.is_empty():
 		return {"ok": false, "moved": {}, "fill_before": fill_before, "fill_after": fill_before, "error": "no_toe"}
 	var sh := share
@@ -2529,6 +2915,9 @@ func reinforce_unit_toe_from_stockpile(formation_id: String, share: float = -1.0
 			continue
 		var want := maxi(1, int(ceil(float(gap) * 0.25 * sh)))
 		want = mini(want, gap)
+		# Rule 2: in combat, at most one item of each key per tick. Out of combat keeps the 25% share.
+		if _stall_fix_on() and form_early != null and "is_in_combat" in form_early and bool(form_early.is_in_combat):
+			want = mini(want, 1)
 		required[str(k)] = have + want
 	var fulfilled: Dictionary = {}
 	if not required.is_empty():
@@ -2538,6 +2927,11 @@ func reinforce_unit_toe_from_stockpile(formation_id: String, share: float = -1.0
 		var form: Formation = LeaderManager.get_formation(fid) if LeaderManager.has_method("get_formation") else null
 		if form != null and "strength" in form and float(form.strength) < 0.99:
 			var gain := clampf((fill_after - fill_before) * 0.4, 0.0, 0.08)
+			if _stall_fix_on():
+				var cap_g: float = 0.06
+				if "is_in_combat" in form and bool(form.is_in_combat):
+					cap_g = stall_fix_strength_step(true)
+				gain = minf(gain, cap_g)
 			form.strength = clampf(float(form.strength) + gain, 0.0, 1.0)
 	return {
 		"ok": true,
@@ -2670,7 +3064,8 @@ func daily_formation_reinforce_from_stockpile() -> Dictionary:
 			if int(on_hand[k]) > 0:
 				has_eq = true
 				break
-		if has_eq and "strength" in f and float(f.strength) < 0.99:
+		# Switch on: the day recovery tick owns the paid strength rate. This block stays the free path.
+		if not _stall_fix_on() and has_eq and "strength" in f and float(f.strength) < 0.99:
 			var old_s := float(f.strength)
 			var want := 0.05
 			# Extra stockpile pull when heavily damaged (rebuild costs equipment).
@@ -5050,6 +5445,8 @@ func tick_live_calendar_production() -> void:
 
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
+	if _stall_fix_on():
+		stall_fix_assign_toe_production()
 	var light := (
 		typeof(TimeManager) != TYPE_NIL
 		and TimeManager.has_method("is_interactive_light_sim")

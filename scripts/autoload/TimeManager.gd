@@ -1733,6 +1733,15 @@ func _tick_out_of_combat_recovery() -> void:
 			continue
 		if "is_training" in f and bool(f.is_training):
 			continue
+		# AI-STALL-1 R2: switch off falls through to the historical free recovery.
+		var stall_on: bool = typeof(LandBattleAi) != TYPE_NIL and LandBattleAi.stall_fix_enabled()
+		if stall_on and typeof(ProductionManager) != TYPE_NIL:
+			if "is_in_combat" in f and bool(f.is_in_combat):
+				if ProductionManager.has_method("stall_fix_in_combat_tick"):
+					ProductionManager.stall_fix_in_combat_tick(f)
+				continue
+			if ProductionManager.has_method("stall_fix_cutoff_tick") and bool(ProductionManager.stall_fix_cutoff_tick(f)):
+				continue
 		if "is_in_combat" in f and bool(f.is_in_combat):
 			continue
 		if "fuel_level" in f:
@@ -1753,13 +1762,18 @@ func _tick_out_of_combat_recovery() -> void:
 		if budgeted and org >= 0.99 and plan >= 1.0 and strn >= 0.99:
 			continue
 		if "strength" in f and strn < 1.0:
-			var new_s := clampf(strn + 0.03, 0.0, 1.0)
-			var gain := new_s - strn
-			f.strength = new_s
-			if gain > 0.0001 and "combat_experience" in f:
-				f.combat_experience = LandCombatPower.dilute_xp_replacements(
-					float(f.combat_experience), gain, new_s, 22.0
-				)
+			var allow_strength: bool = true
+			if stall_on and typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("stall_fix_pay_strength"):
+				var pay_id: String = str(f.formation_id) if "formation_id" in f else str(fid)
+				allow_strength = bool(ProductionManager.stall_fix_pay_strength(pay_id))
+			if allow_strength:
+				var new_s := clampf(strn + 0.03, 0.0, 1.0)
+				var gain := new_s - strn
+				f.strength = new_s
+				if gain > 0.0001 and "combat_experience" in f:
+					f.combat_experience = LandCombatPower.dilute_xp_replacements(
+						float(f.combat_experience), gain, new_s, 22.0
+					)
 		var rec := 0.06
 		var pid := int(f.stationed_province_id) if "stationed_province_id" in f else -1
 		if pid >= 0 and typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):

@@ -73,6 +73,8 @@ var _retake_blocked: Dictionary = {}
 ## tag -> {last_progress_day, commit_to_id, commit_from_id}
 var _ai_stall: Dictionary = {}
 var _attack_reject: Dictionary = {}
+## AI-STALL-1 R2 measurement only. Written when EOA_AI_STALL_FIX=1. Not saved.
+var _stall_fix_meas: Dictionary = {}
 const REJECT_LOG_ENV := "EOA_AI_REJECT_LOG"
 const AI_MASSING_MARCHES := 3
 const AI_MASSING_STACK := 3
@@ -1338,6 +1340,7 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 				"from_id": int(pick.get("from_id", -1)),
 				"defender_tag": str(pick.get("defender_tag", "")),
 			})
+			_stall_fix_note_band(pick)
 			_ai_drop_commit_on_attack(str(pick.get("tag", "")), int(pick.get("to_id", -1)))
 			if int(plan.get("eligible_n", 0)) > started.size():
 				_bump_attack_reject("max_starts")
@@ -1375,6 +1378,8 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 					"from_id": int(mp.get("from_id", -1)),
 					"formation_id": str(mp.get("formation_id", "")),
 				})
+				if typeof(LandBattleAi) != TYPE_NIL and LandBattleAi.stall_fix_enabled():
+					_stall_fix_meas["marches"] = int(_stall_fix_meas.get("marches", 0)) + 1
 	if not marched.is_empty():
 		print("BattleManager: AI marched %d spare(s) toward front (enqueue_own_land_march, day=%d)" % [marched.size(), int(day_index)])
 
@@ -2349,8 +2354,38 @@ func _ai_min_attack_ratio(tag: String = "") -> float:
 	if stalled < need:
 		return base
 	if stalled >= need + 30:
+		# AI-STALL-1 R2: EOA_AI_STALL_FLOOR replaces the 1.0 floor only while the stall fix is on.
+		# maxf(AI_EVEN_RATIO, 0.9) would stay 1.0, so a floor below 1.0 is returned itself.
+		if typeof(LandBattleAi) != TYPE_NIL and LandBattleAi.stall_fix_enabled():
+			var floor_v: float = LandBattleAi.stall_attack_floor()
+			if floor_v < AI_EVEN_RATIO:
+				return floor_v
 		return maxf(AI_EVEN_RATIO, 1.0)
 	return maxf(AI_RELAX_RATIO, 1.0)
+
+
+func _stall_fix_note_band(pick: Dictionary) -> void:
+	if typeof(LandBattleAi) == TYPE_NIL or not LandBattleAi.stall_fix_enabled():
+		return
+	if bool(pick.get("empty_hex", false)):
+		return
+	var def_p: float = float(pick.get("defender_power", 0.0))
+	if def_p <= 1.0:
+		return
+	var ratio: float = float(pick.get("attacker_power", 0.0)) / def_p
+	if ratio < 0.85 or ratio >= 1.0:
+		return
+	_stall_fix_meas["band_opened"] = int(_stall_fix_meas.get("band_opened", 0)) + 1
+	var by: Dictionary = {}
+	if _stall_fix_meas.get("band_by_tag") is Dictionary:
+		by = (_stall_fix_meas["band_by_tag"] as Dictionary).duplicate()
+	var tag: String = str(pick.get("tag", ""))
+	by[tag] = int(by.get(tag, 0)) + 1
+	_stall_fix_meas["band_by_tag"] = by
+
+
+func stall_fix_meas() -> Dictionary:
+	return _stall_fix_meas.duplicate(true)
 
 
 func ai_reject_counters(reset: bool = false) -> Dictionary:
