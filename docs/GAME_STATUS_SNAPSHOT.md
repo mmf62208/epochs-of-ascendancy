@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **MODS-PRIORITY-1b** | Draft HOLD, stacked on 1a. Conflict screen + post-load notice from SettingsPin (not MainMenu). Guard `HeadlessModsPriority1bTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-PRIORITY-1a** | Draft HOLD. Top-of-list wins, field-level merge, conflict map, never-crash fallback, saves record mods. Guard `HeadlessModsPriority1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-SCHEMA-1** | Merged on main. Guard `HeadlessModsSchema1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-LOADER-1** | Merged on main. Guard `HeadlessModsLoader1Test`. Bundled `mods/` not loaded. No PCK / Workshop. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |

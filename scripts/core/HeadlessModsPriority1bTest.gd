@@ -1,0 +1,242 @@
+extends SceneTree
+
+## MODS-PRIORITY-1b. Conflict screen + post-load notice construct without errors.
+##
+##   tools/run_godot.sh --headless --path . \
+##     -s res://scripts/core/HeadlessModsPriority1bTest.gd
+
+const RULES_PATH := "res://data/production/production_line_rules.json"
+const SHOT_DIR := "res://docs/evidence/mods-priority-1"
+
+var _failures: int = 0
+var _shot_paths: PackedStringArray = PackedStringArray()
+
+
+func _init() -> void:
+	call_deferred("_run")
+
+
+func _fail(msg: String) -> void:
+	_failures += 1
+	print("  [FAIL] HeadlessModsPriority1bTest: ", msg)
+
+
+func _pass(msg: String) -> void:
+	print("  [PASS] HeadlessModsPriority1bTest: ", msg)
+
+
+func _run() -> void:
+	_reset()
+	_wipe_mods()
+	_write_mod("mod_first", "First", {"tooling": {"max_efficiency": 77}})
+	_write_mod("mod_second", "Second", {"tooling": {"max_efficiency": 88}})
+	_write_json("user://mods/load_order.json", {
+		"mods": [
+			{"id": "mod_first", "enabled": true},
+			{"id": "mod_second", "enabled": true},
+		],
+	})
+	_write_mod("mod_broken", "Broken", {"tooling": {"max_efficiency": "hot"}})
+	var rows: Array = [
+		{"id": "mod_first", "enabled": true},
+		{"id": "mod_second", "enabled": true},
+		{"id": "mod_broken", "enabled": true},
+	]
+	_write_json("user://mods/load_order.json", {"mods": rows})
+	_reset()
+	var _loaded: Dictionary = JsonDataLoader.load_dict(RULES_PATH, false)
+
+	if ModManager.get_conflicts().is_empty():
+		_fail("expected a conflict for the UI")
+		_finish()
+		return
+	if not ModManager.skipped_mods().has("mod_broken"):
+		_fail("expected broken mod skip for the notice")
+		_finish()
+		return
+
+	_case_settings_mount()
+	_case_conflict_screen()
+	_case_notice()
+	_case_toast_gone()
+	call_deferred("_capture_and_finish")
+
+
+func _reset() -> void:
+	ModManager.reset_for_test()
+	JsonDataLoader.reset_fast_path()
+
+
+func _wipe_mods() -> void:
+	var abs_mods := ProjectSettings.globalize_path("user://mods")
+	if not abs_mods.is_empty():
+		OS.execute("rm", PackedStringArray(["-rf", abs_mods]), [], true)
+
+
+func _write_json(path: String, data: Variant) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_fail("could not write %s" % path)
+		return
+	f.store_string(JSON.stringify(data, "\t"))
+	f.close()
+
+
+func _write_mod(mod_id: String, name: String, overlay: Dictionary) -> void:
+	var root := "user://mods/%s" % mod_id
+	_write_json(root.path_join("mod.json"), {"id": mod_id, "name": name, "version": "1.0.0"})
+	_write_json(root.path_join("data/production/production_line_rules.json"), overlay)
+
+
+func _case_settings_mount() -> void:
+	var pin := VBoxContainer.new()
+	pin.name = "SettingsPin"
+	root.add_child(pin)
+	var mount_script: GDScript = load("res://scripts/ui/ModsSettingsMount.gd") as GDScript
+	if mount_script == null:
+		_fail("ModsSettingsMount failed to load")
+		return
+	var mount: RefCounted = mount_script.new()
+	var block: Control = mount.call("fill_into", pin) as Control
+	if block == null:
+		_fail("settings mount returned null")
+		return
+	if pin.get_node_or_null("ModsSettings") == null:
+		_fail("ModsSettings block missing")
+		return
+	if pin.find_child("ModsConflictsButton", true, false) == null:
+		_fail("conflicts button missing")
+		return
+	if pin.find_child("ModsList", true, false) == null:
+		_fail("mods list missing")
+		return
+	var first_row := pin.find_child("ModRow_mod_first", true, false)
+	if first_row == null:
+		_fail("mod_first row missing")
+		return
+	var chk := first_row.find_child("Enabled", true, false) as CheckButton
+	if chk == null or not chk.button_pressed:
+		_fail("mod_first enable toggle should be on")
+		return
+	_pass("mod list panel builds on SettingsPin")
+
+
+func _case_conflict_screen() -> void:
+	var screen_script: GDScript = load("res://scripts/ui/ModConflictScreen.gd") as GDScript
+	if screen_script == null:
+		_fail("ModConflictScreen failed to load")
+		return
+	var screen: CanvasLayer = screen_script.new() as CanvasLayer
+	screen.name = "ModConflictScreen"
+	root.add_child(screen)
+	if screen == null:
+		_fail("conflict screen null")
+		return
+	if screen.find_child("ConflictList", true, false) == null:
+		_fail("conflict list missing")
+		return
+	var list := screen.find_child("ConflictList", true, false) as VBoxContainer
+	if list == null or list.get_child_count() < 1:
+		_fail("conflict list empty")
+		return
+	_pass("conflict screen builds with rows")
+
+
+func _case_notice() -> void:
+	if not ModManager.post_load_should_notify():
+		_fail("post_load_should_notify false")
+		return
+	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	if notice_script == null:
+		_fail("ModsPostLoadNotice failed to load")
+		return
+	var notice: CanvasLayer = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	if notice == null or not is_instance_valid(notice):
+		_fail("post-load notice null")
+		return
+	var summary := notice.find_child("Summary", true, false) as Label
+	if summary == null or summary.text.is_empty():
+		_fail("notice summary empty")
+		return
+	if not summary.text.contains("mod_broken") and not summary.text.contains("Broken"):
+		# skip id is mod_broken
+		if not summary.text.contains("mod_broken"):
+			_fail("notice omitted skipped mod id: %s" % summary.text)
+			return
+	if not summary.text.contains("expected") and not summary.text.contains("hot") and not summary.text.contains("number"):
+		_fail("notice omitted skip reason: %s" % summary.text)
+		return
+	if not summary.text.contains("conflict"):
+		_fail("notice omitted conflict count: %s" % summary.text)
+		return
+	if notice.find_child("ReviewConflicts", true, false) == null:
+		_fail("notice missing review button")
+		return
+	_pass("post-load notice builds with reason + conflict count")
+
+
+func _case_toast_gone() -> void:
+	var src := FileAccess.get_file_as_string("res://scripts/mods/ModManager.gd")
+	if src.contains("show_toast"):
+		_fail("emit_player_notices still toasts during load")
+		return
+	_pass("broken-mod toast during loading screen is gone")
+
+
+func _capture_and_finish() -> void:
+	if DisplayServer.get_name() == "headless":
+		print("HeadlessModsPriority1bTest: skip screenshots (headless dummy renderer)")
+		_finish()
+		return
+	await process_frame
+	await process_frame
+	if RenderingServer.has_method("force_draw"):
+		RenderingServer.call("force_draw")
+	var abs_dir := ProjectSettings.globalize_path(SHOT_DIR)
+	DirAccess.make_dir_recursive_absolute(abs_dir)
+	_shot_named("conflict_screen", root.get_node_or_null("ModConflictScreen"))
+	_shot_named("post_load_notice", root.get_node_or_null("ModsPostLoadNotice"))
+	var pin := root.get_node_or_null("SettingsPin") as Control
+	_shot_named("mods_settings", pin)
+	_finish()
+
+
+func _shot_named(stem: String, node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if DisplayServer.get_name() == "headless":
+		return
+	var win := get_root() as Window
+	if win == null:
+		return
+	var vp := win.get_viewport()
+	if vp == null:
+		return
+	var tex := vp.get_texture()
+	if tex == null:
+		print("HeadlessModsPriority1bTest: no viewport texture for %s" % stem)
+		return
+	var img := tex.get_image()
+	if img == null or img.get_width() < 2:
+		print("HeadlessModsPriority1bTest: empty capture for %s" % stem)
+		return
+	var rel := "%s/%s.png" % [SHOT_DIR, stem]
+	var abs_path := ProjectSettings.globalize_path(rel)
+	if img.save_png(abs_path) == OK:
+		_shot_paths.append(abs_path)
+		print("HeadlessModsPriority1bTest: screenshot %s" % abs_path)
+	var art := "/opt/cursor/artifacts/%s.png" % stem
+	img.save_png(art)
+
+
+func _finish() -> void:
+	var ok := _failures == 0
+	print("HeadlessModsPriority1bTest: screenshots=%s" % str(_shot_paths))
+	print("HeadlessModsPriority1bTest: ", "PASS" if ok else "FAIL", " (failures=", _failures, ")")
+	print("HeadlessModsPriority1bTest: RESULT=", "PASS" if ok else "FAIL")
+	if OS.has_method("flush_stdout"):
+		OS.call("flush_stdout")
+	quit(0 if ok else 1)

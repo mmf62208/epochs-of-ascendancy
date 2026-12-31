@@ -1,3 +1,5 @@
+> **2026-12-31 MODS-PRIORITY-1b (draft HOLD, stacked on 1a):** SettingsPin mod list + conflict screen + post-load notice (after loading screen, with skip reason). Replaces the loading-screen broken-mod toast. Guard `HeadlessModsPriority1bTest`. Not MainMenu.gd / FirstSessionGuide.gd. Stay DRAFT / HOLD.
+
 > **2026-12-31 MODS-PRIORITY-1a (draft HOLD):** Top of the load-order list wins overlapping fields; non-overlapping fields merge; `get_conflicts()` + `conflict_choices` in `user://mods/load_order.json`; never-crash fallback; saves record active mods + choices (old saves with no `mods` key = no warning). Guard `HeadlessModsPriority1Test`. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-SCHEMA-1 Fix R2 (draft HOLD, stacked on MODS-LOADER-1):** Guard `schema["items"]` (no SCRIPT ERROR when missing); `_append`/`_patch` on an object is a type-change skip; keyless/non-object/ambiguous `_patch` is a validation error that skips the mod. Merged loader Fix R2. Guard `HeadlessModsSchema1Test`. Stay DRAFT / HOLD.

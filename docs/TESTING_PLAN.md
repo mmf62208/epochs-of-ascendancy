@@ -1,5 +1,17 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-mods-priority-1b. conflict screen + post-load notice
+
+`HeadlessModsPriority1bTest` covers MODS-PRIORITY-1b: the SettingsPin mod list, conflict screen, and post-load notice construct without errors; the notice names skipped mods with the schema/JSON reason and the conflict count; `ModManager.emit_player_notices` no longer toasts during the loading screen. Guard on `--quick` as `headless_mods_priority1b`. Stacked on MODS-PRIORITY-1a. Entry is Settings (PlaytestHudHost / SettingsPin), not MainMenu.gd / FirstSessionGuide.gd. Windowed captures (gl_compatibility): `docs/evidence/mods-priority-1/conflict_screen.png`, `post_load_notice.png`, `mods_settings.png`, `mods_ui_composite.png`.
+
+```bash
+TMPDIR=/workspace/tmp-eoa \
+XDG_DATA_HOME=$TMPDIR/xdg-data XDG_CONFIG_HOME=$TMPDIR/xdg-config XDG_CACHE_HOME=$TMPDIR/xdg-cache \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . \
+  -s res://scripts/core/HeadlessModsPriority1bTest.gd
+```
+
 ### 0-mods-priority-1a. top-of-list wins, field merge, conflicts, save mods
 
 `HeadlessModsPriority1Test` covers MODS-PRIORITY-1a: top of the load-order list wins overlapping fields; two mods on different fields of one record both apply; same-field clash is reported with the correct winner; a player override survives reorder + restart; a chosen mod that is removed falls back to the default and is logged; save payload round-trips (mod-list-changed warning; old save with no `mods` key does not warn); fuzz of 20 overlapping/broken mods (bad JSON, schema errors, missing refs, dangling `_patch`, duplicate ids, dep cycles, symlinks) completes with 0 crash. Isolated `XDG_*`. Guard on `--quick` as `headless_mods_priority1`. Stacked after MODS-SCHEMA-1.

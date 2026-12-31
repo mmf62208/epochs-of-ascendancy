@@ -242,26 +242,80 @@ static func _mods_list_canon(rows: Array) -> String:
 	return "|".join(parts)
 
 
+## Log-only. The in-game toast used to fire during the loading screen and
+## omitted the skip reason. MODS-PRIORITY-1b shows ModsPostLoadNotice after
+## the loading screen instead.
 static func emit_player_notices() -> void:
 	ensure_scanned()
-	if _skipped.is_empty():
+	if _skipped.is_empty() and _conflicts.is_empty():
 		return
 	var parts: PackedStringArray = PackedStringArray()
 	for k in _skipped.keys():
 		parts.append("%s — %s" % [str(k), str(_skipped[k])])
 	var body := "\n".join(parts)
-	print("ModManager: player notice: %s" % body)
-	var tree := Engine.get_main_loop() as SceneTree
-	if tree == null:
+	if not body.is_empty():
+		print("ModManager: player notice: %s" % body)
+	if not _conflicts.is_empty():
+		print("ModManager: %d conflict(s) — top of the list wins unless you pick another" % _conflicts.size())
+
+
+static func listed_mods() -> Array:
+	ensure_scanned()
+	var out: Array = []
+	for row in _load_order_rows:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		var mod_id := str(rec.get("id", "")).strip_edges()
+		if mod_id.is_empty():
+			continue
+		var enabled_flag := true
+		if rec.has("enabled"):
+			enabled_flag = bool(rec.get("enabled"))
+		var man: Dictionary = _manifests.get(mod_id, {})
+		out.append({
+			"id": mod_id,
+			"name": str(man.get("name", mod_id)),
+			"version": str(man.get("version", "")),
+			"enabled": enabled_flag,
+			"skipped": _skipped.has(mod_id),
+			"reason": str(_skipped.get(mod_id, "")),
+		})
+	return out
+
+
+static func set_mod_enabled(mod_id: String, enabled: bool) -> void:
+	ensure_scanned()
+	var want := mod_id.strip_edges()
+	if want.is_empty():
 		return
-	var ui := tree.root.get_node_or_null("LeaderEventUI")
-	if ui == null:
-		return
-	var first_id := str(_skipped.keys()[0])
-	if ui.has_method("show_toast"):
-		ui.call("show_toast", "Mod skipped: %s" % first_id, 10.0, true)
-	if ui.has_method("post_news"):
-		ui.call("post_news", "Broken mod skipped", body, "crisis", true)
+	var found := false
+	for i in range(_load_order_rows.size()):
+		var row: Variant = _load_order_rows[i]
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if str(rec.get("id", "")) != want:
+			continue
+		rec["enabled"] = enabled
+		_load_order_rows[i] = rec
+		found = true
+	if not found:
+		_load_order_rows.append({"id": want, "enabled": enabled})
+	_write_profile()
+	rescan()
+
+
+static func rescan() -> void:
+	_scanned = false
+	_logged = false
+	JsonDataLoader.reset_fast_path()
+	ensure_scanned()
+
+
+static func post_load_should_notify() -> bool:
+	ensure_scanned()
+	return not _skipped.is_empty() or not _conflicts.is_empty() or not _save_mismatch.is_empty()
 
 
 static func apply_to_path(res_path: String, base: Variant) -> Variant:

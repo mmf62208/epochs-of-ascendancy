@@ -112,6 +112,10 @@ Default winner is the top-of-list valid value (else the base game). A conflictin
 
 The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and these choices. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
 
+## In-game UI (MODS-PRIORITY-1b)
+
+Pause / Command Center **Settings** (not the title Main Menu) has a **MODS** block: listed order, enabled/disabled, and a Conflicts button. The conflict screen lets you pick the winner; that writes `conflict_choices`. After the loading screen finishes (never during it), a short notice lists skipped broken mods **with the reason** (mod, file, path, expected vs found) and the conflict count, with a link to that screen. This replaces the old loading-screen toast.
+
 ## Covered data families
 
 Routed through `JsonDataLoader` (the choke point):
