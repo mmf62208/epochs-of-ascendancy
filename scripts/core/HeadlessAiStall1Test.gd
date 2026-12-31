@@ -138,6 +138,7 @@ func _run() -> void:
 		_pass("floor 0.9 accepts ratio 0.90")
 	_test_long_stall_floor()
 	_test_supply_rules()
+	_test_real_game_supply_boot()
 	OS.set_environment("EOA_AI_STALL_FLOOR", "")
 	OS.set_environment("EOA_AI_STALL_TEST", "")
 	OS.set_environment("EOA_AI_STALL_FIX", "")
@@ -342,3 +343,21 @@ func _test_supply_rules() -> void:
 		_fail("assigned lines did not fill the stockpile %d -> %d" % [before_prod, after_prod])
 	else:
 		_pass("assigned lines credit the national stockpile (%d -> %d)" % [before_prod, after_prod])
+
+
+func _test_real_game_supply_boot() -> void:
+	var boot_scr: GDScript = load("res://scripts/core/CampaignLoopTestBoot.gd") as GDScript
+	if boot_scr == null:
+		_fail("CampaignLoopTestBoot missing")
+		return
+	var res: Dictionary = boot_scr.boot_starting_equipment_stockpiles()
+	var applied: int = int(res.get("applied", 0))
+	if applied < 8:
+		_fail("boot_starting_equipment_stockpiles applied=%d (expected >=8)" % applied)
+		return
+	var ger_rifles: int = _pm().get_country_equipment_amount("GER", "infantry_k98_bolt_action")
+	var fra_rifles: int = _pm().get_country_equipment_amount("FRA", "infantry_mas36")
+	if ger_rifles < 10000 or fra_rifles < 6000:
+		_fail("starting stockpile amounts low GER=%d FRA=%d" % [ger_rifles, fra_rifles])
+	else:
+		_pass("real-game starting stockpiles loaded (applied=%d GER=%d FRA=%d)" % [applied, ger_rifles, fra_rifles])
