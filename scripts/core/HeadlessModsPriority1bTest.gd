@@ -154,6 +154,21 @@ func _case_conflict_screen() -> void:
 	if screen.layer < 140:
 		_fail("conflict screen layer %d should sit above pause (130)" % screen.layer)
 		return
+	var focused: Control = root.gui_get_focus_owner()
+	if focused == null or not screen.is_ancestor_of(focused):
+		_fail("conflict screen did not grab_focus (owner=%s)" % str(focused))
+		return
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	esc.echo = false
+	screen.call("_input", esc)
+	if is_instance_valid(screen) and not screen.is_queued_for_deletion():
+		_fail("Esc should close the conflict screen")
+		return
+	var rebuilt: CanvasLayer = screen_script.new() as CanvasLayer
+	rebuilt.name = "ModConflictScreen"
+	root.add_child(rebuilt)
 	_pass("conflict screen builds with rows")
 
 

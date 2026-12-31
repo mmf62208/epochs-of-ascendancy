@@ -10,8 +10,65 @@ const PANEL_NAME := "ModConflictPanel"
 func _ready() -> void:
 	layer = LAYER
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process_input(true)
 	_build()
 	refresh()
+	_take_focus()
+
+
+func present() -> void:
+	visible = true
+	if get_parent() != null:
+		get_parent().move_child(self, -1)
+	refresh()
+	_take_focus()
+
+
+func _take_focus() -> void:
+	var ctl := _first_focusable()
+	if ctl != null and is_instance_valid(ctl):
+		ctl.grab_focus()
+
+
+func _first_focusable() -> Control:
+	var list := find_child("ConflictList", true, false)
+	if list != null:
+		var btn := _first_button_under(list)
+		if btn != null:
+			return btn
+	return find_child("Close", true, false) as Control
+
+
+func _first_button_under(n: Node) -> Button:
+	if n is Button:
+		return n as Button
+	for child in n.get_children():
+		var found := _first_button_under(child)
+		if found != null:
+			return found
+	return null
+
+
+func _is_escape(event: InputEvent) -> bool:
+	if event == null:
+		return false
+	if event.is_action_pressed("ui_cancel"):
+		return true
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		return key.pressed and not key.echo and (key.keycode == KEY_ESCAPE or key.physical_keycode == KEY_ESCAPE)
+	return false
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or is_queued_for_deletion():
+		return
+	if not _is_escape(event):
+		return
+	var vp := get_viewport()
+	if vp != null:
+		vp.set_input_as_handled()
+	close_screen()
 
 
 func _build() -> void:
@@ -105,11 +162,13 @@ func refresh() -> void:
 		if typeof(RetrowaveTheme) != TYPE_NIL:
 			RetrowaveTheme.style_row_label(empty)
 		list.add_child(empty)
+		_take_focus()
 		return
 	for row in rows:
 		if typeof(row) != TYPE_DICTIONARY:
 			continue
 		list.add_child(_row_for(row as Dictionary))
+	_take_focus()
 
 
 func _row_for(rec: Dictionary) -> Control:

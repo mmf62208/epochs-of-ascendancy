@@ -83,6 +83,8 @@ func _build() -> void:
 					var node: Node = scr.new()
 					node.name = "ModConflictScreen"
 					tree.root.add_child(node)
+			elif existing.has_method("present"):
+				existing.call("present")
 		dismiss()
 	)
 

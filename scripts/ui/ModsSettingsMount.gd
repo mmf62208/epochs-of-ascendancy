@@ -70,10 +70,13 @@ func fill_into(parent: Node) -> Control:
 			return
 		var found := tree.root.get_node_or_null("ModConflictScreen")
 		if found != null:
-			if found.has_method("refresh"):
-				found.call("refresh")
-			if found is CanvasLayer:
-				(found as CanvasLayer).visible = true
+			if found.has_method("present"):
+				found.call("present")
+			else:
+				if found.has_method("refresh"):
+					found.call("refresh")
+				if found is CanvasLayer:
+					(found as CanvasLayer).visible = true
 			return
 		var scr: GDScript = load("res://scripts/ui/ModConflictScreen.gd") as GDScript
 		if scr == null:
