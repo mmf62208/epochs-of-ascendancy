@@ -1873,6 +1873,15 @@ func _tick_one_open_land_battle(battle: Dictionary) -> Dictionary:
 		_write_land_supply_stamps(battle, att_sup, def_sup)
 		stance = str(battle.get("att_stance", "press")).to_lower()
 		ground_hard = _resolve_ground_hard(battle, to_id)
+		# COMBAT-RULES-1 Fix R1: fight with the strength still standing, summed the
+		# same way the AI front comparison and the preview sum it. No refill.
+		var standing: Dictionary = _rules_standing_powers(
+			str(battle.get("att_tag", "")), from_id, str(battle.get("def_tag", "")), to_id
+		)
+		if int(standing.get("att_n", 0)) > 0:
+			att_p = float(standing.get("attacker_power", att_p)) + cas_att
+		if int(standing.get("def_n", 0)) > 0:
+			def_p = float(standing.get("defender_power", def_p)) + cas_def
 		var adjusted: Dictionary = CombatRules.evaluate(_rules_tick_inputs(
 			battle, from_id, to_id, att_p, def_p, plan, trench, att_sup, def_sup, stance, ground_hard, first_day
 		))
@@ -2742,6 +2751,58 @@ func _avg_stationed_stat(pid: int, tag: String, stat: String) -> float:
 	return total / float(n)
 
 
+## COMBAT-RULES-1 Fix R1. Raw land power of the divisions standing on each side,
+## summed exactly as _ai_front_powers sums it (before the shared rules).
+func _rules_standing_powers(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
+	var terrain := "plains"
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
+		var tp: Province = MapManager.get_province(to_id)
+		if tp != null and not str(tp.terrain).is_empty():
+			terrain = str(tp.terrain)
+	var att_divs: Array[Dictionary] = get_divisions_at_province(from_id, att_tag)
+	var def_divs: Array[Dictionary] = get_divisions_at_province(to_id, def_tag)
+	var att_p := 0.0
+	var def_p := 0.0
+	var opp_def: Object = null
+	if not def_divs.is_empty():
+		opp_def = _formation_from_id(str(def_divs[0].get("formation_id", "")), def_tag)
+	var opp_att: Object = null
+	if not att_divs.is_empty():
+		opp_att = _formation_from_id(str(att_divs[0].get("formation_id", "")), att_tag)
+	for row in att_divs:
+		var f: Formation = _formation_from_id(str(row.get("formation_id", "")), att_tag)
+		att_p += land_combat_power(f, terrain, "attack", opp_def)
+	for row2 in def_divs:
+		var df: Formation = _formation_from_id(str(row2.get("formation_id", "")), def_tag)
+		def_p += land_combat_power(df, terrain, "defend", opp_att)
+	return {
+		"attacker_power": att_p,
+		"defender_power": def_p,
+		"att_n": att_divs.size(),
+		"def_n": def_divs.size(),
+	}
+
+
+## COMBAT-RULES-1 Fix R1. The open land battle on this attacker -> defender edge, or {}.
+func _rules_open_battle_for(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
+	var a := att_tag.strip_edges().to_upper()
+	var d := def_tag.strip_edges().to_upper()
+	for raw in _open_land_battles:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var battle: Dictionary = raw
+		if int(battle.get("to_id", -1)) != to_id:
+			continue
+		if int(battle.get("from_id", -1)) != from_id:
+			continue
+		if str(battle.get("att_tag", "")).strip_edges().to_upper() != a:
+			continue
+		if str(battle.get("def_tag", "")).strip_edges().to_upper() != d:
+			continue
+		return battle
+	return {}
+
+
 func _ai_front_powers(att_tag: String, from_id: int, def_tag: String, to_id: int) -> Dictionary:
 	var terrain := "plains"
 	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province"):
@@ -2778,6 +2839,14 @@ func _ai_front_powers(att_tag: String, from_id: int, def_tag: String, to_id: int
 	sit["defender_power"] = def_p
 	sit["stance"] = "press"
 	sit["day_index"] = 0
+	# COMBAT-RULES-1 Fix R1: an open battle on this edge is read at its real
+	# elapsed day and stance, so planning counts only on its first day.
+	# Provinces with no open battle keep the fresh-attack view (day 0, press).
+	var open_battle: Dictionary = _rules_open_battle_for(att_tag, from_id, def_tag, to_id)
+	if not open_battle.is_empty():
+		var elapsed := int(open_battle.get("days_elapsed", 0))
+		sit["day_index"] = 0 if elapsed <= 0 else elapsed
+		sit["stance"] = str(open_battle.get("att_stance", "press")).to_lower()
 	sit["fort_level"] = 0.0
 	var adjusted: Dictionary = CombatRules.evaluate(sit)
 	out["attacker_power"] = float(adjusted.get("attacker_power", att_p))

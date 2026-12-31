@@ -1,0 +1,411 @@
+extends SceneTree
+
+## COMBAT-RULES-1 multi-day switch-on agreement check.
+## Real 1936 world (CampaignLoopTestBoot board, scenario formations, 1936
+## garrisons, USA observer). Wars are declared by the AI and every land battle
+## is opened by the AI. Each day, right after the day's marches and right
+## before the open land battles tick, every open battle is sampled:
+##   live    = the shared rules evaluated on the inputs the live tick builds
+##             (_rules_tick_inputs on the battle as it stands at tick time)
+##   ai      = BattleManager._ai_front_powers (rules_modifiers)
+##   preview = ProvinceInsight.get_battle_preview
+## The day is then finished through the normal day_battles steps.
+## Fails if no battle was ever checked, or if any sample disagrees.
+## Switch off afterwards: no rules_* save keys.
+##
+##   EOA_COMBAT_RULES=1 tools/run_godot.sh --headless --path . -s res://scripts/core/HeadlessCombatRules1SoakTest.gd
+
+const ENV_KEY := "EOA_COMBAT_RULES"
+const TARGET_FIGHT_DAYS := 8
+const MAX_DAYS := 320
+const TOL := 0.01
+
+var _failures := 0
+var _mm: Node = null
+var _bm: Node = null
+var _tm: Node = null
+var _lm: Node = null
+var _sm: Node = null
+var _rules: Object = null
+var _insight: Script = null
+var _boot: GDScript = null
+var _war: GDScript = null
+
+var _fight_days := 0
+var _checks := 0
+var _mismatch := 0
+var _max_dev := 0.0
+var _days_run := 0
+var _started_seen := 0
+var _resolved_seen := 0
+var _later_day_checks := 0
+var _hold_checks := 0
+var _mismatch_lines: Array = []
+var _started_ids: Dictionary = {}
+
+
+func _init() -> void:
+	OS.set_environment("EOA_CAMPAIGN_LOOP", "1")
+	OS.set_environment("EOA_SCENARIO_EARLY_WARS", "0")
+	OS.set_environment(ENV_KEY, "1")
+	call_deferred("_run")
+
+
+func _fail(msg: String) -> void:
+	_failures += 1
+	print("  [FAIL] HeadlessCombatRules1SoakTest: ", msg)
+
+
+func _pass(msg: String) -> void:
+	print("  [PASS] HeadlessCombatRules1SoakTest: ", msg)
+
+
+func _run() -> void:
+	var wall0 := Time.get_ticks_msec()
+	_mm = root.get_node_or_null("MapManager")
+	_bm = root.get_node_or_null("BattleManager")
+	_tm = root.get_node_or_null("TimeManager")
+	_lm = root.get_node_or_null("LeaderManager")
+	_sm = root.get_node_or_null("SupplyManager")
+	_boot = load("res://scripts/core/CampaignLoopTestBoot.gd") as GDScript
+	_war = load("res://scripts/core/WarStateDomain.gd") as GDScript
+	var cap: GDScript = load("res://scripts/core/CapitulationDomain.gd") as GDScript
+	var endd: GDScript = load("res://scripts/core/CampaignEndDomain.gd") as GDScript
+	var rules_scr: Script = load("res://scripts/combat/CombatRules.gd") as Script
+	_insight = load("res://scripts/map/ProvinceInsight.gd") as Script
+	if _mm == null or _bm == null or _tm == null or _lm == null or _boot == null or _war == null or cap == null or endd == null:
+		_fail("autoloads missing")
+		_finish(wall0)
+		return
+	if rules_scr == null or _insight == null:
+		_fail("CombatRules.gd or ProvinceInsight.gd missing")
+		_finish(wall0)
+		return
+	_rules = rules_scr
+	if not bool(_rules.call("enabled")):
+		_fail("switch is not on (EOA_COMBAT_RULES != 1)")
+		_finish(wall0)
+		return
+	if not _bm.has_method("_rules_tick_inputs") or not _bm.has_method("_ai_front_powers"):
+		_fail("BattleManager lacks the shared-rules hooks")
+		_finish(wall0)
+		return
+
+	if "formations" in _lm and _lm.formations is Dictionary:
+		(_lm.formations as Dictionary).clear()
+	_bm.set("include_player_in_ai_land_battles", false)
+	if "_open_land_battles" in _bm:
+		_bm._open_land_battles = []
+	if _bm.has_method("reset_ai_war1_for_test"):
+		_bm.call("reset_ai_war1_for_test")
+	if "_pending_light_captures" in _bm:
+		_bm._pending_light_captures.clear()
+	if not _boot.boot(_mm, _sm, "USA"):
+		_fail("boot failed")
+		_finish(wall0)
+		return
+	_boot.set_observer("USA")
+	cap.apply_economy_factories_to_map()
+	_war.reset_for_test()
+	cap.reset_for_test()
+	endd.call("reset_for_test")
+	_war.clear_rule_overrides()
+	var spawned := _spawn_world()
+	var garr := 0
+	if _lm.has_method("seed_1936_start_garrisons"):
+		var gs: Variant = _lm.call("seed_1936_start_garrisons", true)
+		if gs is Dictionary:
+			garr = int((gs as Dictionary).get("placed", 0))
+	print("SOAK_CR1 boot spawned=%d garrisons=%d switch_on=%s" % [spawned, garr, str(bool(_rules.call("enabled")))])
+
+	if _bm.has_signal("battle_started"):
+		_bm.battle_started.connect(func(ctx: Dictionary) -> void:
+			_started_seen += 1
+			_started_ids[str(ctx.get("id", ctx.get("battle_id", "")))] = true
+		)
+	if _bm.has_signal("battle_resolved"):
+		_bm.battle_resolved.connect(func(_res: Dictionary) -> void:
+			_resolved_seen += 1
+		)
+
+	# Live F5 equivalent: light sim, split day_emit / day_ai / day_battles.
+	_tm.set("_live_f5_equiv_clock", true)
+	_tm.paused = false
+	for d in range(1, MAX_DAYS + 1):
+		await _advance_one_day(d)
+		_days_run = d
+		await process_frame
+		await process_frame
+		if _fight_days >= TARGET_FIGHT_DAYS:
+			break
+		if bool(_tm.call("_campaign_clock_locked")) if _tm.has_method("_campaign_clock_locked") else false:
+			break
+	_tm.set("_live_f5_equiv_clock", false)
+
+	print("SOAK_CR1 summary days_run=%d fight_days=%d battles_checked=%d later_day_checks=%d hold_checks=%d mismatches=%d max_dev=%.6f battles_started=%d battles_resolved=%d" % [
+		_days_run, _fight_days, _checks, _later_day_checks, _hold_checks, _mismatch, _max_dev, _started_seen, _resolved_seen,
+	])
+	if _checks <= 0:
+		_fail("no open AI battle was checked in %d days (started=%d)" % [_days_run, _started_seen])
+	elif _mismatch > 0:
+		for line in _mismatch_lines:
+			print("  MISMATCH ", line)
+		_fail("%d of %d battle-day checks disagree (max_dev=%.4f)" % [_mismatch, _checks, _max_dev])
+	else:
+		_pass("preview = AI = live on %d battle-day checks over %d fight days (max_dev=%.6f)" % [_checks, _fight_days, _max_dev])
+	if _fight_days < 5:
+		print("  [NOTE] HeadlessCombatRules1SoakTest: only %d fight days collected" % _fight_days)
+
+	_check_switch_off()
+	_finish(wall0)
+
+
+func _finish(wall0: int) -> void:
+	var ok := _failures == 0
+	print("SOAK_CR1 wall_ms=%d" % (Time.get_ticks_msec() - wall0))
+	print("HeadlessCombatRules1SoakTest: ", "PASS" if ok else "FAIL", " (failures=", _failures, ")")
+	print("HeadlessCombatRules1SoakTest: RESULT=", "PASS" if ok else "FAIL")
+	print("RESULT=", "PASS" if ok else "FAIL")
+	quit(0 if ok else 1)
+
+
+func _spawn_world() -> int:
+	var majors := ["GER", "FRA", "ENG", "USA", "SOV", "ITA", "JAP"]
+	var provs: Dictionary = _mm.call("get_all_provinces")
+	var by_owner: Dictionary = {}
+	for pid_k in provs.keys():
+		var p = provs[pid_k]
+		if p == null or bool(p.is_sea):
+			continue
+		var ot := str(p.owner_tag).strip_edges().to_upper()
+		if ot.is_empty():
+			continue
+		if not by_owner.has(ot):
+			by_owner[ot] = []
+		(by_owner[ot] as Array).append(int(p.id))
+	var spawner_scr: GDScript = load("res://scripts/formations/FormationSpawner.gd") as GDScript
+	var spawner: Node = spawner_scr.new() as Node
+	var owner_tags: Array = by_owner.keys()
+	owner_tags.sort()
+	var spawned := 0
+	for tag_v in owner_tags:
+		var tag := str(tag_v)
+		var owned_arr: Array = by_owner[tag]
+		owned_arr.sort()
+		var owned_typed: Array[int] = []
+		for pid_i in owned_arr:
+			owned_typed.append(int(pid_i))
+		var border_ids: Array = []
+		for pid_i in owned_typed:
+			var nbrs: Array = _mm.call("get_adjacent_provinces", pid_i, true)
+			for nid_v in nbrs:
+				var np = _mm.call("get_province", int(nid_v))
+				if np != null and not bool(np.is_sea):
+					var notag := str(np.owner_tag).strip_edges().to_upper()
+					if not notag.is_empty() and notag != tag:
+						border_ids.append(pid_i)
+						break
+		var cap_id := int(owned_typed[0]) if not owned_typed.is_empty() else 0
+		var cnt := 8 if majors.has(tag) else 4
+		spawner.spawn_test_formations_for_country(tag, cnt, cap_id, owned_typed, [], border_ids)
+		spawned += cnt
+	spawner.free()
+	return spawned
+
+
+func _pending() -> Array:
+	var raw: Variant = _tm.get("_pending_sim_events")
+	return raw if raw is Array else []
+
+
+func _advance_one_day(d: int) -> void:
+	_tm.paused = false
+	_tm.call("advance_days", 1.0)
+	var guard := 0
+	var checked_today := 0
+	while not _pending().is_empty() and guard < 40:
+		guard += 1
+		var q := _pending()
+		var nxt: Dictionary = q[0] if q[0] is Dictionary else {}
+		var kind := str(nxt.get("kind", ""))
+		if kind != "day_battles":
+			_tm.call("_flush_sim_events")
+			continue
+		# Same steps as TimeManager day_battles, with the sample in between
+		# the marches and the battle tick.
+		q.pop_front()
+		_tm.call("_reseed_sim_day", int(nxt.get("elapsed", _tm.total_days_elapsed)))
+		var defer_combat := bool(_tm.call("smoke_advance_should_defer_combat"))
+		var n_res := 0
+		if not defer_combat:
+			_tm.call("_campaign_before_battles")
+			_tm.call("_tick_own_land_marches")
+			checked_today = _sample_open_battles(d)
+			var resolved: Variant = _bm.call("tick_open_land_battles", 1.0)
+			if resolved is Array:
+				for ev in resolved as Array:
+					if ev is Dictionary and bool((ev as Dictionary).get("resolved", false)):
+						n_res += 1
+			_tm.call("_campaign_after_battles")
+		var light := bool(_tm.call("is_interactive_light_sim"))
+		if n_res > 0 and light:
+			_tm.call_deferred("_tick_out_of_combat_recovery")
+			_tm.call_deferred("_tick_organize_queue")
+		else:
+			_tm.call("_tick_out_of_combat_recovery")
+			_tm.call("_tick_organize_queue")
+	if checked_today > 0:
+		_fight_days += 1
+		print("SOAK_CR1 fight_day=%d calendar_day=%d battles_checked=%d open_after=%d" % [
+			_fight_days, d, checked_today, (_bm.call("get_open_land_battles") as Array).size(),
+		])
+
+
+func _sample_open_battles(d: int) -> int:
+	var raw: Variant = _bm.get("_open_land_battles")
+	if not (raw is Array):
+		return 0
+	var n := 0
+	for b_v in raw as Array:
+		if not (b_v is Dictionary):
+			continue
+		var battle: Dictionary = b_v
+		if bool(battle.get("withdraw_pending", false)):
+			continue
+		if _check_battle(d, battle):
+			n += 1
+	return n
+
+
+func _live_rules(battle: Dictionary) -> Dictionary:
+	var from_id := int(battle.get("from_id", -1))
+	var to_id := int(battle.get("to_id", -1))
+	var first_day := int(battle.get("days_elapsed", 0)) == 0
+	var cas_v: Variant = _bm.call("_land_battle_cas", battle)
+	var cas: Dictionary = cas_v if cas_v is Dictionary else {}
+	var att_p := float(battle.get("att_power", 0.0)) + float(cas.get("cas_att", 0.0))
+	var def_p := float(battle.get("def_power", 0.0)) + float(cas.get("cas_def", 0.0))
+	# Fix R1: with the switch on, the live tick fights with the strength still
+	# standing, summed the same way the AI and the preview sum it.
+	if _bm.has_method("_rules_standing_powers"):
+		var st_v: Variant = _bm.call("_rules_standing_powers", str(battle.get("att_tag", "")), from_id, str(battle.get("def_tag", "")), to_id)
+		var st: Dictionary = st_v if st_v is Dictionary else {}
+		if int(st.get("att_n", 0)) > 0:
+			att_p = float(st.get("attacker_power", att_p)) + float(cas.get("cas_att", 0.0))
+		if int(st.get("def_n", 0)) > 0:
+			def_p = float(st.get("defender_power", def_p)) + float(cas.get("cas_def", 0.0))
+	var plan := float(_bm.call("_side_avg_stat", battle, "att_fids", "att_fid", "planning"))
+	var trench := float(_bm.call("_side_avg_stat", battle, "def_fids", "def_fid", "entrenchment"))
+	var att_sup_v: Variant = _bm.call("_land_side_supply_state", str(battle.get("att_tag", "")), from_id)
+	var def_sup_v: Variant = _bm.call("_land_side_supply_state", str(battle.get("def_tag", "")), to_id)
+	var att_sup: Dictionary = att_sup_v if att_sup_v is Dictionary else {}
+	var def_sup: Dictionary = def_sup_v if def_sup_v is Dictionary else {}
+	var stance := str(battle.get("att_stance", "press")).to_lower()
+	var ground_hard := bool(_bm.call("_resolve_ground_hard", battle, to_id))
+	var inputs_v: Variant = _bm.call("_rules_tick_inputs", battle, from_id, to_id, att_p, def_p, plan, trench, att_sup, def_sup, stance, ground_hard, first_day)
+	var inputs: Dictionary = inputs_v if inputs_v is Dictionary else {}
+	var out_v: Variant = _rules.call("evaluate", inputs)
+	var out: Dictionary = out_v if out_v is Dictionary else {}
+	out["_inputs"] = inputs
+	out["_cas_att"] = float(cas.get("cas_att", 0.0))
+	out["_cas_def"] = float(cas.get("cas_def", 0.0))
+	out["_base_att"] = att_p
+	out["_base_def"] = def_p
+	return out
+
+
+func _mods_key(mods_v: Variant) -> String:
+	if not (mods_v is Array):
+		return "<none>"
+	var parts: Array = []
+	for m in mods_v as Array:
+		if m is Dictionary:
+			var row: Dictionary = m
+			parts.append("%s/%s=%.4f" % [str(row.get("id", "")), str(row.get("side", "")), float(row.get("multiplier", 0.0))])
+	parts.sort()
+	return ",".join(PackedStringArray(parts))
+
+
+func _check_battle(d: int, battle: Dictionary) -> bool:
+	var from_id := int(battle.get("from_id", -1))
+	var to_id := int(battle.get("to_id", -1))
+	var att_tag := str(battle.get("att_tag", "")).strip_edges().to_upper()
+	var def_tag := str(battle.get("def_tag", "")).strip_edges().to_upper()
+	var live := _live_rules(battle)
+	var ai_v: Variant = _bm.call("_ai_front_powers", att_tag, from_id, def_tag, to_id)
+	var ai: Dictionary = ai_v if ai_v is Dictionary else {}
+	var att_p: Object = _mm.call("get_province", from_id)
+	var def_p: Object = _mm.call("get_province", to_id)
+	var prev: Dictionary = {}
+	if att_p != null and def_p != null:
+		var pv: Variant = _insight.call("get_battle_preview", att_p, def_p)
+		if pv is Dictionary:
+			prev = pv
+	var live_att := float(live.get("attacker_power", -1.0))
+	var live_def := float(live.get("defender_power", -1.0))
+	var ai_att := float(ai.get("attacker_power", -2.0))
+	var ai_def := float(ai.get("defender_power", -2.0))
+	var pv_att := float(prev.get("attack_power", -3.0))
+	var pv_def := float(prev.get("defense_power", -3.0))
+	var live_mods := _mods_key(live.get("modifiers", []))
+	var ai_mods := _mods_key(ai.get("rules_modifiers", null))
+	var live_reason := str(live.get("main_reason", ""))
+	var ai_reason := str(ai.get("rules_main_reason", ""))
+	var dev := maxf(maxf(absf(live_att - ai_att), absf(live_def - ai_def)), maxf(absf(live_att - pv_att), absf(live_def - pv_def)))
+	dev = maxf(dev, maxf(absf(ai_att - pv_att), absf(ai_def - pv_def)))
+	_max_dev = maxf(_max_dev, dev)
+	_checks += 1
+	var elapsed := int(battle.get("days_elapsed", 0))
+	if elapsed > 0:
+		_later_day_checks += 1
+	var stance := str(battle.get("att_stance", "press")).to_lower()
+	if stance == "hold":
+		_hold_checks += 1
+	var powers_ok := dev <= TOL
+	var mods_ok := live_mods == ai_mods and live_reason == ai_reason
+	var line := "day=%d battle=%s %s %d->%d %s elapsed=%d stance=%s live=%.4f/%.4f ai=%.4f/%.4f preview=%.4f/%.4f dev=%.4f cas=%.2f/%.2f live_mods=[%s] ai_mods=[%s] live_reason=%s ai_reason=%s live_inputs=%s" % [
+		d, str(battle.get("id", "")), att_tag, from_id, to_id, def_tag, elapsed, stance,
+		live_att, live_def, ai_att, ai_def, pv_att, pv_def, dev,
+		float(live.get("_cas_att", 0.0)), float(live.get("_cas_def", 0.0)),
+		live_mods, ai_mods, live_reason, ai_reason, str(live.get("_inputs", {})),
+	]
+	if powers_ok and mods_ok:
+		print("AGREE ", line)
+	else:
+		_mismatch += 1
+		_mismatch_lines.append(line)
+		print("DISAGREE ", line)
+	return true
+
+
+func _check_switch_off() -> void:
+	if OS.has_method("unset_environment"):
+		OS.unset_environment(ENV_KEY)
+	else:
+		OS.set_environment(ENV_KEY, "")
+	if bool(_rules.call("enabled")):
+		_fail("switch did not turn off")
+		return
+	var bad: Array = []
+	var save_v: Variant = _bm.call("get_save_data")
+	_collect_rules_keys(save_v, "save", bad)
+	var open_v: Variant = _bm.call("get_open_land_battles")
+	_collect_rules_keys(open_v, "open", bad)
+	if not bad.is_empty():
+		_fail("switch off left rules keys: %s" % str(bad))
+		return
+	_pass("switch off: no rules save keys")
+
+
+func _collect_rules_keys(v: Variant, path: String, bad: Array) -> void:
+	if v is Dictionary:
+		for k in (v as Dictionary).keys():
+			var ks := str(k)
+			if ks.begins_with("rules_") or "combat_rules" in ks:
+				bad.append(path + "." + ks)
+			_collect_rules_keys((v as Dictionary)[k], path + "." + ks, bad)
+	elif v is Array:
+		var i := 0
+		for item in v as Array:
+			_collect_rules_keys(item, path + "[%d]" % i, bad)
+			i += 1
