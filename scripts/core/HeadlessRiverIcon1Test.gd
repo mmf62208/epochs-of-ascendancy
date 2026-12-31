@@ -51,6 +51,7 @@ func _run() -> void:
 	_test_site_glyph()
 	await _test_straits()
 	await _test_strait_hover_cache()
+	_test_strait_tooltips()
 	_test_no_diamond_path()
 	var ok := _failures == 0
 	print("HeadlessRiverIcon1Test: ", "PASS" if ok else "FAIL", " (failures=", _failures, ")")
@@ -251,6 +252,32 @@ func _test_strait_hover_cache() -> void:
 	layer.set("_site_label_cache_msec", Time.get_ticks_msec() - 10000)
 	layer.call("_site_glyph_clear_of_labels", Vector2(10, 10), 24.0, 1.0)
 	_check(int(layer.get("_site_label_scan_count")) == scans + 1, "(f) expired label cache is refreshed")
+	layer.free()
+	fake.free()
+
+
+func _test_strait_tooltips() -> void:
+	var script: Script = load("res://scripts/map/InfrastructureOverlayLayer.gd")
+	if script == null or not script.can_instantiate():
+		_check(false, "(g) overlay loads for tooltip test")
+		return
+	var layer: Node = script.new()
+	if not layer.has_method("strait_symbol_tooltip_text"):
+		_check(false, "(g) detailed strait tooltip exists")
+		layer.free()
+		return
+	var blocked := str(layer.call("strait_symbol_tooltip_text", "Danish Straits", "blocked", {"controller": "FRA", "contested": true}, "FRA", "GER"))
+	_check("Blocked to your fleets by FRA" in blocked and "Contested" in blocked, "(g) blocked tooltip still shows contested")
+	var plain := str(layer.call("strait_symbol_tooltip_text", "Danish Straits", "blocked", {"controller": "FRA"}, "FRA", "GER"))
+	_check("Contested" not in plain, "(g) blocked tooltip does not invent contested state")
+	var mine := str(layer.call("strait_symbol_tooltip_text", "Danish Straits", "controlled", {"controller": "GER"}, "GER", "GER"))
+	_check(mine.ends_with("Controlled by you"), "(g) player control says controlled by you")
+	var other := str(layer.call("strait_symbol_tooltip_text", "Danish Straits", "controlled", {"controller": "FRA"}, "FRA", "GER"))
+	_check(other.ends_with("Controlled by FRA"), "(g) other control names the controller")
+	var fake := FakeStraitMap.new()
+	layer.set("map_manager", fake)
+	fake.contest = {"controller": layer.call("_living_player_tag"), "contested": false}
+	_check(str(layer.call("strait_symbol_hover_text", -1)).ends_with("Controlled by you"), "(g) live hover text uses player control wording")
 	layer.free()
 	fake.free()
 

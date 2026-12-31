@@ -3706,26 +3706,41 @@ func strait_symbol_display_name(province_id: int) -> String:
     return "Strait"
 
 
+static func strait_symbol_tooltip_text(display_name: String, state: String, contest: Dictionary, ctrl: String, viewer: String) -> String:
+    var lines: PackedStringArray = [display_name]
+    var mine := not ctrl.is_empty() and not viewer.is_empty() and ctrl.strip_edges().to_upper() == viewer.strip_edges().to_upper()
+    match state:
+        "blocked":
+            lines.append("Blocked to your fleets%s" % ((" by %s" % ctrl) if not ctrl.is_empty() else ""))
+            if bool(contest.get("contested", false)):
+                lines.append("Contested")
+        "contested":
+            if mine:
+                lines.append("Contested · controlled by you")
+            else:
+                lines.append("Contested%s" % ((" · controller %s" % ctrl) if not ctrl.is_empty() else ""))
+        "unowned":
+            lines.append("Unowned")
+        _:
+            if mine:
+                lines.append("Controlled by you")
+            else:
+                lines.append("Controlled by %s" % ctrl if not ctrl.is_empty() else "Controlled")
+    return "\n".join(lines)
+
+
 func strait_symbol_hover_text(province_id: int) -> String:
     var p: Province = null
     if map_manager and map_manager.has_method("get_province"):
         p = map_manager.get_province(province_id)
     var state := strait_symbol_state(province_id, p)
-    var lines: PackedStringArray = [strait_symbol_display_name(province_id)]
     var contest: Dictionary = {}
     if map_manager and map_manager.has_method("get_chokepoint_contest_state"):
         contest = map_manager.get_chokepoint_contest_state(province_id)
     var ctrl := str(contest.get("controller", "")).strip_edges()
-    match state:
-        "blocked":
-            lines.append("Blocked to your fleets%s" % ((" by %s" % ctrl) if not ctrl.is_empty() else ""))
-        "contested":
-            lines.append("Contested%s" % ((" · controller %s" % ctrl) if not ctrl.is_empty() else ""))
-        "unowned":
-            lines.append("Unowned")
-        _:
-            lines.append("Controlled by %s" % ctrl if not ctrl.is_empty() else "Controlled")
-    return "\n".join(lines)
+    if ctrl.is_empty() and p != null:
+        ctrl = str(p.owner_tag).strip_edges()
+    return strait_symbol_tooltip_text(strait_symbol_display_name(province_id), state, contest, ctrl, _living_player_tag())
 
 
 ## province ids that carry a strait symbol (the 15 strait markers), deduplicated.
