@@ -4,6 +4,9 @@ extends RefCounted
 ## Discovers mods under user://mods/, reads load_order.json, and layers
 ## JSON overlays onto base data. Bundled res://mods/ is never loaded.
 ## Fast path: missing user://mods or no enabled entries → has_enabled_mods() is false.
+## MODS-PRIORITY-1: the first listed enabled mod (top of the load-order list)
+## wins overlapping fields. Non-overlapping fields merge. Player conflict
+## choices persist next to load order under user://mods.
 
 const USER_MODS_DIR := "user://mods/"
 const LOAD_ORDER_NAME := "load_order.json"
@@ -42,6 +45,11 @@ static var _file_touches: Dictionary = {} # res:// path -> PackedStringArray of 
 static var _skipped: Dictionary = {} # mod_id -> reason
 static var _notices: PackedStringArray = PackedStringArray()
 static var _logged: bool = false
+static var _conflict_choices: Dictionary = {} # conflict_key -> chosen mod_id
+static var _conflicts: Array = [] # internal rows (include raw values)
+static var _save_mismatch: String = ""
+static var _last_scan_msec: int = 0
+static var _load_order_rows: Array = [] # last parsed mods[] for rewrite
 
 
 static func reset_for_test() -> void:
@@ -54,6 +62,11 @@ static func reset_for_test() -> void:
 	_skipped = {}
 	_notices = PackedStringArray()
 	_logged = false
+	_conflict_choices = {}
+	_conflicts = []
+	_save_mismatch = ""
+	_last_scan_msec = 0
+	_load_order_rows = []
 	overlay_check = Callable()
 	skip_mod_on_overlay_error = false
 	ModMerge.clear_patch_warnings()
@@ -74,11 +87,18 @@ static func ensure_scanned() -> void:
 	_file_touches = {}
 	_skipped = {}
 	_notices = PackedStringArray()
+	_conflicts = []
+	_save_mismatch = ""
+	_conflict_choices = {}
+	_load_order_rows = []
 	ModSchema.bind_to_mod_manager()
 	if not DirAccess.dir_exists_absolute(_abs_user_mods()):
 		_log_startup()
 		return
+	var t0 := Time.get_ticks_msec()
 	_scan_and_resolve()
+	_rebuild_conflicts()
+	_last_scan_msec = Time.get_ticks_msec() - t0
 	_log_startup()
 
 
@@ -113,6 +133,113 @@ static func mods_that_touched(res_path: String) -> PackedStringArray:
 	if _file_touches.has(key):
 		return (_file_touches[key] as PackedStringArray).duplicate()
 	return PackedStringArray()
+
+
+static func last_scan_msec() -> int:
+	ensure_scanned()
+	return _last_scan_msec
+
+
+static func get_conflicts() -> Array:
+	ensure_scanned()
+	var out: Array = []
+	for row in _conflicts:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		out.append({
+			"key": str(rec.get("key", "")),
+			"label": str(rec.get("label", "")),
+			"mods": (rec.get("mods", PackedStringArray()) as PackedStringArray).duplicate(),
+			"values": (rec.get("summaries", {}) as Dictionary).duplicate(true),
+			"winner": str(rec.get("winner", "")),
+		})
+	return out
+
+
+static func conflict_choices() -> Dictionary:
+	ensure_scanned()
+	return _conflict_choices.duplicate(true)
+
+
+static func set_conflict_choice(conflict_key: String, mod_id: String) -> void:
+	ensure_scanned()
+	var key := conflict_key.strip_edges()
+	if key.is_empty():
+		return
+	var chosen := mod_id.strip_edges()
+	if chosen.is_empty():
+		_conflict_choices.erase(key)
+	else:
+		_conflict_choices[key] = chosen
+	_write_profile()
+	_resolve_conflict_winners()
+	JsonDataLoader.reset_fast_path()
+
+
+static func get_save_payload() -> Dictionary:
+	ensure_scanned()
+	var rows: Array = []
+	for mod_id in _enabled_ids:
+		var man: Dictionary = _manifests.get(mod_id, {})
+		var row := {"id": mod_id}
+		var ver := str(man.get("version", "")).strip_edges()
+		if not ver.is_empty():
+			row["version"] = ver
+		rows.append(row)
+	return {
+		"mods": rows,
+		"conflict_choices": _conflict_choices.duplicate(true),
+	}
+
+
+static func save_mismatch_warning() -> String:
+	return _save_mismatch
+
+
+## Compare a save's recorded mods payload to the current setup.
+## `recorded == null` means an old save with no mods field — no warning.
+static func compare_save_mods(recorded: Variant) -> String:
+	_save_mismatch = ""
+	if recorded == null:
+		return ""
+	ensure_scanned()
+	var current := get_save_payload()
+	var rec_mods: Array = []
+	var rec_choices: Dictionary = {}
+	if typeof(recorded) == TYPE_DICTIONARY:
+		var d: Dictionary = recorded
+		var m: Variant = d.get("mods", [])
+		if typeof(m) == TYPE_ARRAY:
+			rec_mods = m
+		var c: Variant = d.get("conflict_choices", {})
+		if typeof(c) == TYPE_DICTIONARY:
+			rec_choices = c
+	else:
+		_save_mismatch = "Save recorded a mods payload this session cannot read."
+		push_warning("ModManager: %s" % _save_mismatch)
+		_note("ModManager: %s" % _save_mismatch)
+		return _save_mismatch
+	var cur_mods: Array = current.get("mods", [])
+	var cur_choices: Dictionary = current.get("conflict_choices", {})
+	if _mods_list_canon(rec_mods) != _mods_list_canon(cur_mods) or JSON.stringify(rec_choices) != JSON.stringify(cur_choices):
+		_save_mismatch = "This save was made with a different mod list or conflict choices than the current setup."
+		push_warning("ModManager: %s" % _save_mismatch)
+		_note("ModManager: %s" % _save_mismatch)
+	return _save_mismatch
+
+
+static func _mods_list_canon(rows: Array) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY:
+			parts.append(str(row))
+			continue
+		var rec: Dictionary = row
+		var id := str(rec.get("id", ""))
+		var ver := str(rec.get("version", ""))
+		parts.append("%s@%s" % [id, ver])
+	return "|".join(parts)
 
 
 static func emit_player_notices() -> void:
@@ -150,8 +277,13 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 	elif typeof(merged) == TYPE_ARRAY:
 		merged = (merged as Array).duplicate(true)
 	var layers: Array = _overlays[key]
-	var applied: PackedStringArray = PackedStringArray()
-	for layer in layers:
+	# Lowest priority first so the top of the load-order list overwrites
+	# overlapping fields; non-overlapping fields from lower mods remain.
+	var applied_set: Dictionary = {}
+	var i := layers.size() - 1
+	while i >= 0:
+		var layer: Variant = layers[i]
+		i -= 1
 		if typeof(layer) != TYPE_DICTIONARY:
 			continue
 		var rec: Dictionary = layer
@@ -161,16 +293,19 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 		var overlay_path := str(rec.get("file_path", ""))
 		var overlay: Variant = _parse_overlay_file(mod_id, overlay_path)
 		if overlay == null:
+			_fallback_log(mod_id, key, "$", "invalid JSON — skipped overlay, using next valid / base")
 			_skip_mod(mod_id, "invalid JSON in %s" % key)
 			continue
 		var blocked := blocked_overlay_reason(key, overlay)
 		if not blocked.is_empty():
+			_fallback_log(mod_id, key, "$", blocked)
 			_skip_mod(mod_id, blocked)
 			continue
 		if overlay_check.is_valid():
 			var err := str(overlay_check.call(mod_id, key, overlay))
 			if not err.is_empty():
 				_skip_overlay(mod_id, key, err)
+				_fallback_log(mod_id, key, "$", err)
 				if skip_mod_on_overlay_error:
 					_skip_mod(mod_id, err)
 				continue
@@ -179,15 +314,24 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 		var pwarns := ModMerge.patch_warnings()
 		if skip_mod_on_overlay_error and not pwarns.is_empty():
 			_skip_mod(mod_id, "mod '%s' file '%s': %s" % [mod_id, key, pwarns[0]])
+			_fallback_log(mod_id, key, "$", str(pwarns[0]))
 			continue
 		for w in pwarns:
 			var warn_msg := "ModManager: mod '%s' file '%s': %s" % [mod_id, key, w]
 			_note(warn_msg)
 			push_warning(warn_msg)
+		if candidate == null:
+			_fallback_log(mod_id, key, "$", "merge returned empty — kept previous valid value")
+			continue
 		merged = candidate
-		applied.append(mod_id)
+		applied_set[mod_id] = true
+	var applied: PackedStringArray = PackedStringArray()
+	for mod_id in _enabled_ids:
+		if applied_set.has(mod_id):
+			applied.append(mod_id)
 	if not applied.is_empty():
 		_file_touches[key] = applied
+	merged = _apply_conflict_winners(key, merged)
 	return merged
 
 
@@ -308,6 +452,7 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 			_note("load_order.json schema: %s — no mods enabled" % schema_err)
 			return
 	var doc: Dictionary = parsed
+	_ingest_conflict_choices(doc.get("conflict_choices", {}))
 	var rows: Variant = doc.get("mods", [])
 	if typeof(rows) != TYPE_ARRAY:
 		_note("load_order.json 'mods' is not an array — no mods enabled")
@@ -335,6 +480,10 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 			enabled_flag = bool(enabled_v)
 		if enabled_flag and not _skipped.has(mod_id):
 			enabled_set[mod_id] = true
+	_load_order_rows = []
+	for row in rows as Array:
+		if typeof(row) == TYPE_DICTIONARY:
+			_load_order_rows.append((row as Dictionary).duplicate(true))
 	# Folders not listed stay disabled.
 
 
@@ -365,10 +514,21 @@ static func _order_enabled(
 	for mod_id in wanted:
 		if discovered.has(mod_id):
 			by_id[mod_id] = discovered[mod_id]
-	return _topo_sort(wanted, by_id)
+	# Skip cycle members only. Do not reorder: the listed order is priority
+	# (top of the list wins overlapping fields).
+	var cycle_ids := _cycle_members(wanted, by_id)
+	if not cycle_ids.is_empty():
+		var reason := "load-order cycle: %s" % ", ".join(cycle_ids)
+		for mod_id in cycle_ids:
+			_skip_mod(mod_id, reason)
+	var out: PackedStringArray = PackedStringArray()
+	for mod_id in wanted:
+		if _index_of(cycle_ids, mod_id) < 0:
+			out.append(mod_id)
+	return out
 
 
-static func _topo_sort(wanted: PackedStringArray, by_id: Dictionary) -> PackedStringArray:
+static func _cycle_members(wanted: PackedStringArray, by_id: Dictionary) -> PackedStringArray:
 	var indeg: Dictionary = {}
 	var adj: Dictionary = {} # id -> Array of dependents
 	for mod_id in wanted:
@@ -390,25 +550,22 @@ static func _topo_sort(wanted: PackedStringArray, by_id: Dictionary) -> PackedSt
 	for mod_id in wanted:
 		if int(indeg.get(mod_id, 0)) == 0:
 			queue.append(mod_id)
-	var out: PackedStringArray = PackedStringArray()
+	var resolved: PackedStringArray = PackedStringArray()
 	while not queue.is_empty():
 		var n := queue[0]
 		queue.remove_at(0)
-		out.append(n)
+		resolved.append(n)
 		for nxt in adj.get(n, []) as Array:
 			var nxt_id := str(nxt)
 			indeg[nxt_id] = int(indeg[nxt_id]) - 1
 			if int(indeg[nxt_id]) == 0:
 				queue.append(nxt_id)
-	if out.size() != wanted.size():
-		var cycle_ids: PackedStringArray = PackedStringArray()
+	var cycle_ids: PackedStringArray = PackedStringArray()
+	if resolved.size() != wanted.size():
 		for mod_id in wanted:
-			if _index_of(out, mod_id) < 0:
+			if _index_of(resolved, mod_id) < 0:
 				cycle_ids.append(mod_id)
-		var reason := "load-order cycle: %s" % ", ".join(cycle_ids)
-		for mod_id in cycle_ids:
-			_skip_mod(mod_id, reason)
-	return out
+	return cycle_ids
 
 
 static func _missing_dependency(
@@ -728,6 +885,169 @@ static func _log_startup() -> void:
 		print("ModManager: skipped %s — %s" % [str(mod_id), str(_skipped[mod_id])])
 	var files := _overlays.size()
 	print("ModManager: %d overlay file(s) indexed" % files)
+
+
+static func _ingest_conflict_choices(raw: Variant) -> void:
+	_conflict_choices = {}
+	if typeof(raw) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = raw
+	for k in d.keys():
+		var key := str(k).strip_edges()
+		var mid := str(d[k]).strip_edges()
+		if key.is_empty() or mid.is_empty():
+			continue
+		_conflict_choices[key] = mid
+
+
+static func _rebuild_conflicts() -> void:
+	_conflicts = []
+	var by_key: Dictionary = {} # key -> { mods: PackedStringArray, raw: Dictionary, res_path, record, field }
+	for res_path in _overlays.keys():
+		var layers: Array = _overlays[res_path]
+		for layer in layers:
+			if typeof(layer) != TYPE_DICTIONARY:
+				continue
+			var rec: Dictionary = layer
+			var mod_id := str(rec.get("mod_id", ""))
+			if mod_id.is_empty() or _skipped.has(mod_id):
+				continue
+			if _index_of(_enabled_ids, mod_id) < 0:
+				continue
+			var overlay: Variant = _parse_overlay_file(mod_id, str(rec.get("file_path", "")))
+			if overlay == null:
+				continue
+			var writes: Array = ModConflict.collect_writes(overlay)
+			for w in writes:
+				if typeof(w) != TYPE_DICTIONARY:
+					continue
+				var wr: Dictionary = w
+				var record_id := str(wr.get("record", ""))
+				var field := str(wr.get("field", ""))
+				var ck := ModConflict.make_key(str(res_path), record_id, field)
+				if not by_key.has(ck):
+					by_key[ck] = {
+						"key": ck,
+						"label": ModConflict.label_for(str(res_path), record_id, field),
+						"res_path": str(res_path),
+						"record": record_id,
+						"field": field,
+						"raw": {},
+					}
+				var bucket: Dictionary = by_key[ck]
+				var raw_map: Dictionary = bucket.get("raw", {})
+				raw_map[mod_id] = wr.get("value", null)
+				bucket["raw"] = raw_map
+	for ck in by_key.keys():
+		var bucket: Dictionary = by_key[ck]
+		var raw_map: Dictionary = bucket.get("raw", {})
+		if raw_map.size() < 2:
+			continue
+		var canons: Dictionary = {}
+		for mid in raw_map.keys():
+			canons[ModConflict.canon(raw_map[mid])] = true
+		if canons.size() < 2:
+			continue
+		var mods_pri := PackedStringArray()
+		for mod_id in _enabled_ids:
+			if raw_map.has(mod_id):
+				mods_pri.append(mod_id)
+		if mods_pri.size() < 2:
+			continue
+		var summaries: Dictionary = {}
+		for mid in mods_pri:
+			summaries[mid] = ModConflict.value_summary(raw_map[mid])
+		bucket["mods"] = mods_pri
+		bucket["summaries"] = summaries
+		bucket["raw"] = raw_map
+		_conflicts.append(bucket)
+	_resolve_conflict_winners()
+	_warn_stale_choices()
+
+
+static func _resolve_conflict_winners() -> void:
+	for i in range(_conflicts.size()):
+		var row: Dictionary = _conflicts[i]
+		var key := str(row.get("key", ""))
+		var mods_pri: PackedStringArray = row.get("mods", PackedStringArray())
+		var raw_map: Dictionary = row.get("raw", {})
+		var winner := _pick_winner(key, mods_pri, raw_map)
+		row["winner"] = winner
+		_conflicts[i] = row
+
+
+static func _pick_winner(key: String, mods_pri: PackedStringArray, raw_map: Dictionary) -> String:
+	var choice := str(_conflict_choices.get(key, "")).strip_edges()
+	if not choice.is_empty():
+		if _index_of(_enabled_ids, choice) >= 0 and not _skipped.has(choice) and raw_map.has(choice) and _write_is_valid(raw_map[choice]):
+			return choice
+		var gone_msg := "conflict choice for %s pointed at '%s' which is gone or disabled — falling back to top-of-list" % [key, choice]
+		_fallback_log(choice, key, key, gone_msg)
+	for mod_id in mods_pri:
+		if _skipped.has(mod_id):
+			continue
+		if not raw_map.has(mod_id):
+			continue
+		if not _write_is_valid(raw_map[mod_id]):
+			_fallback_log(mod_id, key, key, "invalid value — trying next")
+			continue
+		return mod_id
+	return ""
+
+
+static func _write_is_valid(value: Variant) -> bool:
+	return value != null
+
+
+static func _warn_stale_choices() -> void:
+	for key in _conflict_choices.keys():
+		var mid := str(_conflict_choices[key]).strip_edges()
+		if mid.is_empty():
+			continue
+		if _index_of(_enabled_ids, mid) >= 0 and not _skipped.has(mid):
+			continue
+		_fallback_log(mid, str(key), str(key), "conflict choice for %s pointed at '%s' which is gone or disabled — falling back to top-of-list" % [str(key), mid])
+
+
+static func _apply_conflict_winners(res_path: String, merged: Variant) -> Variant:
+	var out: Variant = merged
+	for row in _conflicts:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if str(rec.get("res_path", "")) != res_path:
+			continue
+		var winner := str(rec.get("winner", ""))
+		var raw_map: Dictionary = rec.get("raw", {})
+		if winner.is_empty() or not raw_map.has(winner):
+			continue
+		out = ModConflict.apply_leaf(out, str(rec.get("record", "")), str(rec.get("field", "")), raw_map[winner])
+	return out
+
+
+static func _write_profile() -> void:
+	var path := USER_MODS_DIR.path_join(LOAD_ORDER_NAME)
+	var rows: Array = _load_order_rows
+	if rows.is_empty():
+		for mod_id in _enabled_ids:
+			rows.append({"id": mod_id, "enabled": true})
+	var doc := {
+		"mods": rows,
+		"conflict_choices": _conflict_choices.duplicate(true),
+	}
+	DirAccess.make_dir_recursive_absolute(_abs_user_mods())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		push_warning("ModManager: could not write %s" % path)
+		return
+	f.store_string(JSON.stringify(doc, "\t"))
+	f.close()
+
+
+static func _fallback_log(mod_id: String, res_path: String, json_path: String, reason: String) -> void:
+	var msg := "ModManager: fallback mod='%s' file='%s' path='%s': %s" % [mod_id, res_path, json_path, reason]
+	_note(msg)
+	push_warning(msg)
 
 
 static func _abs_user_mods() -> String:

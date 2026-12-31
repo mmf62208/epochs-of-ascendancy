@@ -36,7 +36,7 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 ```
 
 - `id`, `name`, `version` are required fields (id is what load-order uses).
-- `dependencies` / `load_after` are optional string arrays of other mod ids. Load-after (and dependencies) pull a listed mod earlier in the resolved order when both are enabled. **MODS-SCHEMA-1** skips a mod with a missing dependency or a load-order cycle, and skips overlays that fail schema / JSON / unknown-target checks (see `docs/MODDING_SCHEMAS.md`).
+- `dependencies` / `load_after` are optional string arrays of other mod ids. They do **not** change who wins a field clash — listed order does. A missing dependency or a load-order cycle still skips that mod. **MODS-SCHEMA-1** skips overlays that fail schema / JSON / unknown-target checks (see `docs/MODDING_SCHEMAS.md`).
 
 ## Load order
 
@@ -46,14 +46,17 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 {
   "mods": [
     {"id": "example_tooling_cap", "enabled": true}
-  ]
+  ],
+  "conflict_choices": {}
 }
 ```
+
+**Priority (MODS-PRIORITY-1):** the **first** listed enabled mod (top of this list) **wins** overlapping fields, like most mod managers. This is a change from the earlier last-listed-wins apply order.
 
 - If the file is missing, **no mods apply** even if folders exist.
 - Folders not listed are disabled.
 - `"enabled": false` skips that mod.
-- Listed order is the apply order (last enabled mod wins). `load_after` / `dependencies` only reorder when both ids are enabled.
+- Listed order is priority: top of the list wins a same-field clash. Non-overlapping fields from several mods **merge** (both apply). `load_after` / `dependencies` do not reorder the list.
 - Duplicate `id` values across folders, or the same id listed twice in `load_order.json`, skip that id with a clear error.
 - Folder scan order is sorted. Symlinks under `user://mods/` that resolve outside that directory are refused (`DirAccess.is_link` / `read_link`; no `realpath` / `OS.execute`). A mod folder that is itself a symlink (including to another mod) is skipped. A `data/` folder that is a symlink is jailed the same way. Broken symlinks are reported as broken, not as "outside".
 - `"enabled"` in `load_order.json` must be a boolean; any other type skips that entry.
@@ -68,7 +71,7 @@ Overlays are JSON files whose path under `data/` matches `res://data/...`.
 | Overlay shape | Result |
 |---------------|--------|
 | Object vs object | Deep-merge. Nested objects merge; scalars replace; arrays replace unless an op-dict is used. |
-| Array vs array | **Replace** the whole array (last mod wins). |
+| Array vs array | **Replace** the whole array (top-of-list wins). |
 | Scalar / type mismatch | Overlay replaces the base value. |
 
 Op-dicts (the overlay value is an object that contains one of these keys):
@@ -97,7 +100,17 @@ Example — rename Germany in a `countries` array and add Italy, without replaci
 
 ## Provenance
 
-`ModManager.mods_that_touched(res_path)` returns the enabled mod ids that overlaid that file, in apply order. Used later for a "why" inspector. File-level only in this slice.
+`ModManager.mods_that_touched(res_path)` returns the enabled mod ids that overlaid that file, in listed (priority) order.
+
+## Conflicts and player choice
+
+At load, `ModManager.get_conflicts()` lists every place two or more enabled mods write **different** values to the same file + record id (`_patch` / `_merge_by` keys) + field. Each row has `key`, a readable `label`, `mods` in priority order, per-mod value summaries, and the current `winner`.
+
+Default winner is the top-of-list valid value (else the base game). A conflicting, invalid, or missing reference falls back the same way and is logged (`push_warning` plus the mod notice list, naming mod / file / path). Load always finishes. Whole-mod skip for invalid JSON/schema is unchanged.
+
+`conflict_choices` in `load_order.json` maps a stable conflict key to a mod id. Choices survive restarts and reorders. If the chosen mod is gone or disabled, the default winner is used and the miss is logged.
+
+The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and these choices. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
 
 ## Covered data families
 

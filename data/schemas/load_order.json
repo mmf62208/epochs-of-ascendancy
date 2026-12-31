@@ -15,6 +15,10 @@
 					"enabled": { "type": "boolean" }
 				}
 			}
+		},
+		"conflict_choices": {
+			"type": "object",
+			"additionalProperties": { "type": "string" }
 		}
 	}
 }

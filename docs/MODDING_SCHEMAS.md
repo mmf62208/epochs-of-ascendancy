@@ -18,7 +18,7 @@ Keys that start with `_` are treated as metadata (except as op-dict **values**).
 | Family | Schema id | Typical paths | Root | Notes |
 |--------|-----------|---------------|------|--------|
 | Manifest | `mod_manifest` | `mod.json` | object | required `id`, `name`, `version`; optional `dependencies`, `load_after` |
-| Load order | `load_order` | `user://mods/load_order.json` | object | Applied at scan. `mods[]` with `id` + optional `enabled`. Invalid schema → no mods enabled. A non-boolean `enabled` skips that entry only (other mods still load). |
+| Load order | `load_order` | `user://mods/load_order.json` | object | Applied at scan. `mods[]` with `id` + optional `enabled`. Optional `conflict_choices` map (conflict key → chosen mod id). Invalid schema → no mods enabled. A non-boolean `enabled` skips that entry only (other mods still load). First listed enabled mod wins overlapping fields. |
 | Nations | `nations` | `data/nations/*.json` | object | `tags[]` of `{tag, name, color, flag}` |
 | Scenarios | `scenario` | `data/scenarios/*.json` | object | `name`, `start_date`, `countries[]`. `use_province_data_dir` is **forbidden on overlays** (`x-mod-forbidden`; swapping it would change the province ID set). Base files may still contain it. |
 | Campaign rules | `campaign_rules` | `data/scenarios/campaign_rules_1936.json` | object | war/peace knobs + `tag_names` |

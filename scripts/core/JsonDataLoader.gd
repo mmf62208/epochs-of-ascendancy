@@ -3,7 +3,8 @@ extends RefCounted
 
 ## Central JSON-load choke point. With no enabled mods (the default) this is a
 ## thin parse of the on-disk file — base data is never written. When mods are
-## enabled, overlays from user://mods/<id>/data/... are merged in load order.
+## enabled, overlays from user://mods/<id>/data/... are merged in listed
+## load-order: the first (top) enabled mod wins overlapping fields.
 
 static var _fast_no_mods: bool = false
 
