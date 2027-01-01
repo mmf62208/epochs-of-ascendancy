@@ -124,13 +124,20 @@ func _run() -> void:
 	else:
 		_pass("infantry completions majors=%d (day-path units_produced; completed_count is the PP counter)" % majors_done)
 	var sample := "GER"
+	var same: Dictionary = pm.advance_days_for_country(sample, 1.0)
+	if int(same.get("lines_touched", 0)) != 0:
+		_fail("same-day %s lines_touched=%d want 0 after the calendar tick" % [sample, int(same.get("lines_touched", 0))])
+	else:
+		_pass("same-day %s country advance does not double-tick" % sample)
+	if "total_days_elapsed" in tm:
+		tm.set("total_days_elapsed", int(tm.total_days_elapsed) + 1)
 	var rep: Dictionary = pm.advance_days_for_country(sample, 1.0)
 	var touched := int(rep.get("lines_touched", 0))
 	var soft := int(rep.get("soft_stock_credit", 0))
 	if touched < 1 or soft != 0:
-		_fail("%s advance lines_touched=%d soft_stock_credit=%d" % [sample, touched, soft])
+		_fail("%s next-day advance lines_touched=%d soft_stock_credit=%d" % [sample, touched, soft])
 	else:
-		_pass("%s advance lines_touched=%d soft_stock_credit=0" % [sample, touched])
+		_pass("%s next-day advance lines_touched=%d soft_stock_credit=0" % [sample, touched])
 	_print_battle_counters(bm)
 	_finish()
 

@@ -333,6 +333,17 @@ func set_line_template(line_id: String, template_id: String) -> Dictionary:
 
 
 func advance_days(days: float) -> Dictionary:
+	return _advance_all_lines(days, false)
+
+
+## Global daily line advance. Each line moves at most once per elapsed day,
+## whichever path (global or per-country) reaches it first. Explicit
+## advance_days(n) stays the unguarded multi-day API.
+func _advance_days_once_per_line() -> Dictionary:
+	return _advance_all_lines(1.0, true)
+
+
+func _advance_all_lines(days: float, once_per_day: bool) -> Dictionary:
 	var report := {
 		"days_advanced": days,
 		"lines": {},
@@ -341,8 +352,12 @@ func advance_days(days: float) -> Dictionary:
 
 	for line_id in _lines:
 		var line: ProductionLine = _lines[line_id]
+		if once_per_day and _line_stamped_today(str(line_id)):
+			continue
 		_refresh_line_modifiers(line)
 		var line_report: Dictionary = line.advance_days(days)
+		if once_per_day:
+			_stamp_line_advanced_today(str(line_id))
 		report["lines"][line_id] = line_report
 		report["total_units_completed"] += int(line_report.get("units_completed", 0))
 
@@ -404,6 +419,13 @@ func advance_days_for_country(country_tag: String, days: float = 1.0) -> Diction
 		report["ok"] = false
 		report["reason"] = "bad_tag_or_days"
 		return report
+	# Each line advances at most once per elapsed day, whatever the call order.
+	# A line already moved today by the global tick or by an earlier country call
+	# is skipped; lines not yet moved today still advance. Countries with no lines
+	# still get soft credit: the global tick does not grant it.
+	var once_per_day := is_equal_approx(days, 1.0)
+	var owned_lines := 0
+	var skipped_lines := 0
 	var line_ids: Array = []
 	if _interactive_ai_day_cache_ready and _interactive_ai_line_ids_by_owner.has(tag):
 		line_ids = _interactive_ai_line_ids_by_owner[tag] as Array
@@ -421,12 +443,25 @@ func advance_days_for_country(country_tag: String, days: float = 1.0) -> Diction
 		var owner := _resolve_line_owner_tag(line, line_id)
 		if owner != tag:
 			continue
+		owned_lines += 1
+		if once_per_day and _line_already_advanced_today(line_id):
+			skipped_lines += 1
+			continue
 		_refresh_line_modifiers(line)
 		var line_report: Dictionary = line.advance_days(days)
+		if once_per_day:
+			_stamp_line_advanced_today(line_id)
 		report["lines"][line_id] = line_report
 		report["total_units_completed"] += int(line_report.get("units_completed", 0))
 		report["lines_touched"] = int(report["lines_touched"]) + 1
 		report["empty"] = false
+	if owned_lines > 0 and skipped_lines == owned_lines:
+		report["days_advanced"] = 0.0
+		report["lines_touched"] = 0
+		report["empty"] = false
+		report["ok"] = true
+		report["reason"] = "already_ticked_today"
+		return report
 	# Soft stockpile credit when no lines exist yet (majors without seeded OOB still "act")
 	# AI-STALL-1 R3: switch on, no free stock credit (rule 3).
 	if bool(report["empty"]) and _stall_fix_on():
@@ -4936,6 +4971,7 @@ func get_save_data() -> Dictionary:
 		"family_units_produced": _family_units_produced.duplicate(true),
 		"lines": lines_data,
 		"civil_works": _serialize_civil_works(),
+		"last_calendar_production_elapsed": _last_calendar_production_elapsed,
 	}
 
 
@@ -5017,6 +5053,14 @@ func _restore_active_modifiers(raw: Variant) -> void:
 
 
 func apply_save_data(data: Dictionary) -> void:
+	_line_production_day.clear()
+	if data.has("last_calendar_production_elapsed"):
+		_last_calendar_production_elapsed = int(data["last_calendar_production_elapsed"])
+	else:
+		# Old saves have no guard. Treat the loaded day as already produced.
+		var loaded_day := _calendar_production_day()
+		if loaded_day >= 0:
+			_last_calendar_production_elapsed = loaded_day
 	if data.has("production_stance"):
 		production_stance = str(data["production_stance"])
 	if data.has("national_stockpile"):
@@ -5090,11 +5134,32 @@ func apply_save_data(data: Dictionary) -> void:
 ## Game loop entry point: one day of national production (supply hooks can chain here later).
 ## Uses day-based line.advance_days (proven factory→stockpile for OOB lines), not only the
 ## separate PP accumulator in advance_production — so TimeManager days fill country stockpiles.
+## Line advance is once per elapsed day. Harvest and civil works still run every call.
 func daily_production_tick() -> void:
-	# Province deposits → major stockpiles before equipment lines consume inputs.
 	daily_resource_harvest_tick(1.0)
-	advance_days(1.0)
+	if not _production_day_already_ticked():
+		_mark_production_day_ticked()
+		_advance_days_once_per_line()
 	_reconcile_all_civil_works()
+
+
+## Evidence and tests call the daily entry once per intended day without leaving
+## the live calendar on that synthetic day. advance_days(n) remains the multi-day API.
+## The caller's elapsed day and guard are restored so the live day is not replayed or skipped.
+func run_distinct_daily_production_ticks(count: int) -> void:
+	if count <= 0:
+		return
+	var saved_day := _calendar_production_day()
+	var saved_guard := _last_calendar_production_elapsed
+	var origin := maxi(saved_day, saved_guard) + 1
+	var can_clock := typeof(TimeManager) != TYPE_NIL and "total_days_elapsed" in TimeManager
+	for i in count:
+		if can_clock:
+			TimeManager.total_days_elapsed = origin + i
+		daily_production_tick()
+	if can_clock:
+		TimeManager.total_days_elapsed = saved_day if saved_day >= 0 else 0
+	_last_calendar_production_elapsed = saved_guard
 
 
 ## Auto-harvest strategic resources from owned provinces into national_stockpile.
@@ -5358,14 +5423,78 @@ func _harvest_unlocks_for_tag(tag: String) -> Dictionary:
 ## Listener for central TimeManager daily tick (wired in _ready).
 ## Keeps production in sync with the rest of the daily simulation loop (Supply/Agents/Repair).
 var _last_calendar_production_elapsed: int = -1
+## Per-line stamp: line id → elapsed day on which that line last advanced through
+## a daily path (global daily advance or a one-day per-country advance).
+## Not saved, like the country map it replaces. After a load, the saved global
+## guard (or, for old saves, the loaded day) marks the loaded day as produced.
+var _line_production_day: Dictionary = {}
+
+
+func _calendar_production_day() -> int:
+	if typeof(TimeManager) == TYPE_NIL:
+		return -1
+	if TimeManager.has_method("get_total_days_elapsed"):
+		return int(TimeManager.get_total_days_elapsed())
+	if "total_days_elapsed" in TimeManager:
+		return int(TimeManager.total_days_elapsed)
+	return -1
+
+
+## A new campaign or scenario starts its clock at elapsed day 0. Drop the
+## previous campaign's day guard and per-line stamps. Loading a save restores
+## the saved guard afterwards through apply_save_data.
+func reset_production_day_guard_for_new_campaign() -> void:
+	_last_calendar_production_elapsed = -1
+	_line_production_day.clear()
+
+
+func _production_day_already_ticked() -> bool:
+	var day_n := _calendar_production_day()
+	return day_n >= 0 and day_n == _last_calendar_production_elapsed
+
+
+func _mark_production_day_ticked() -> void:
+	var day_n := _calendar_production_day()
+	if day_n >= 0:
+		_last_calendar_production_elapsed = day_n
+
+
+## A line already advanced today if its own stamp is today, or if the global
+## guard says this elapsed day was already produced by the global daily advance
+## (also set on load, including old saves without the key).
+func _line_already_advanced_today(line_id: String) -> bool:
+	var day_n := _calendar_production_day()
+	if day_n < 0:
+		return false
+	if day_n == _last_calendar_production_elapsed:
+		return true
+	return int(_line_production_day.get(line_id, -2)) == day_n
+
+
+## The global daily advance runs after its caller marks the global guard, so it
+## checks only each line's own stamp. Lines a country already moved today are
+## skipped; every other line advances and is stamped.
+func _line_stamped_today(line_id: String) -> bool:
+	var day_n := _calendar_production_day()
+	if day_n < 0:
+		return false
+	return int(_line_production_day.get(line_id, -2)) == day_n
+
+
+func _stamp_line_advanced_today(line_id: String) -> void:
+	var day_n := _calendar_production_day()
+	if day_n >= 0:
+		_line_production_day[line_id] = day_n
 
 
 ## T0-1: live light path ticks production lines on the calendar roll so factories
 ## and shipyards keep advancing when stay-alive drops the queued day_emit.
+## One global line advance per elapsed day. A repeat the same day returns.
 func tick_live_calendar_production() -> void:
-	var day_n := int(TimeManager.total_days_elapsed) if typeof(TimeManager) != TYPE_NIL and "total_days_elapsed" in TimeManager else -1
-	_last_calendar_production_elapsed = day_n
-	advance_days(1.0)
+	if _production_day_already_ticked():
+		return
+	_mark_production_day_ticked()
+	_advance_days_once_per_line()
 
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
@@ -5384,8 +5513,9 @@ func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
 	# (Daily harvest + reinforce scans were still heavy enough to stall 1x near Feb→Mar.)
 	# Live F5: same cadence, but reinforce stays player-capped (day +5 hitch).
 	if light:
-		if not (day_n >= 0 and day_n == _last_calendar_production_elapsed):
-			advance_days(1.0)
+		if not _production_day_already_ticked():
+			_mark_production_day_ticked()
+			_advance_days_once_per_line()
 		# PERF-6: same 5-day cadence, split so one 1x day never runs both.
 		var do_harvest := day_n % 5 == 0
 		var do_reinforce := day_n % 5 == 2

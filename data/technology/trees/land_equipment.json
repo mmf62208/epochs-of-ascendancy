@@ -73,5 +73,33 @@
       "flavor": "Composite armor, active protection, and networked fire control for peer conflict."
     },
     "icon": "res://assets/graphics/icons/tech/genetic_engineering.png"
+  },
+  "medium_tank_ii": {
+    "id": "medium_tank_ii",
+    "name": "Medium Tank II",
+    "domain": "land_equipment",
+    "tree_id": "land_equipment",
+    "node_kind": "research",
+    "column": 1,
+    "row": 0,
+    "tier": 3,
+    "era_min": 1950,
+    "era_max": 1995,
+    "epoch": "cold_war",
+    "prerequisites": [
+      "light_armor_1918",
+      "tank_plant_i"
+    ],
+    "research": {
+      "base_cost_days": 120,
+      "category": "armor",
+      "ahead_of_time_penalty_per_year": 0.12,
+      "repeatable": false
+    },
+    "unlocks": [],
+    "ui": {
+      "short_effect": "Postwar medium-tank generation before the main battle tank",
+      "flavor": "A Cold War bridge from wartime mediums to a single main battle tank. No new 1936 vehicle designs."
+    }
   }
 }

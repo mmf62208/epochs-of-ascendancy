@@ -389,8 +389,14 @@ func _test_production_cache_measured(pm: Node) -> void:
 	if scan0 < 0:
 		_fail("interactive_ai_line_scan_count missing")
 		return
+	var tm_cache: Node = root.get_node_or_null("/root/TimeManager")
+	var saved_elapsed := 0
+	if tm_cache != null and "total_days_elapsed" in tm_cache:
+		saved_elapsed = int(tm_cache.get("total_days_elapsed"))
 	var t0 := Time.get_ticks_usec()
 	for _i in 6:
+		if tm_cache != null:
+			tm_cache.set("total_days_elapsed", 9200 + _i)
 		pm.call("advance_days_for_country", "JAP", 1.0)
 		pm.call("advance_days_for_country", "FRA", 1.0)
 		pm.call("advance_days_for_country", "ENG", 1.0)
@@ -400,9 +406,13 @@ func _test_production_cache_measured(pm: Node) -> void:
 	var scan1 := int(pm.get("interactive_ai_line_scan_count"))
 	t0 = Time.get_ticks_usec()
 	for _j in 6:
+		if tm_cache != null:
+			tm_cache.set("total_days_elapsed", 9300 + _j)
 		pm.call("advance_days_for_country", "JAP", 1.0)
 		pm.call("advance_days_for_country", "FRA", 1.0)
 		pm.call("advance_days_for_country", "ENG", 1.0)
+	if tm_cache != null:
+		tm_cache.set("total_days_elapsed", saved_elapsed)
 	var cached_ms := float(Time.get_ticks_usec() - t0) / 1000.0
 	var scan_c := int(pm.get("interactive_ai_line_scan_count")) - scan1
 	if pm.has_method("end_interactive_multi_ai_day_cache"):

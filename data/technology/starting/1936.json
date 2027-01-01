@@ -28,7 +28,8 @@
       "completed": [
         "mobile_warfare_study",
         "methodical_battle_study",
-        "national_revival_initiative"
+        "national_revival_initiative",
+        "aircraft_industry_ii_1935"
       ],
       "research_slots": 3
     },
@@ -36,7 +37,8 @@
       "completed": [
         "mobile_warfare_study",
         "deep_battle_advanced",
-        "methodical_battle_study"
+        "methodical_battle_study",
+        "aircraft_industry_ii_1935"
       ],
       "research_slots": 3
     },
@@ -44,14 +46,16 @@
       "completed": [
         "methodical_battle_study",
         "mobile_warfare_study",
-        "steam_turbine_naval_1906"
+        "steam_turbine_naval_1906",
+        "aircraft_industry_ii_1935"
       ],
       "research_slots": 3
     },
     "FRA": {
       "completed": [
         "methodical_battle_study",
-        "mobile_warfare_study"
+        "mobile_warfare_study",
+        "aircraft_industry_ii_1935"
       ],
       "research_slots": 3
     },
@@ -60,7 +64,8 @@
         "mobile_warfare_study",
         "tukhachevsky_deep_battle_1932",
         "deep_battle_advanced",
-        "national_revival_initiative"
+        "national_revival_initiative",
+        "aircraft_industry_ii_1935"
       ],
       "research_slots": 3
     },
@@ -75,7 +80,8 @@
     "ITA": {
       "completed": [
         "methodical_battle_study",
-        "mobile_warfare_study"
+        "mobile_warfare_study",
+        "aircraft_industry_ii_1935"
       ],
       "research_slots": 2
     },
