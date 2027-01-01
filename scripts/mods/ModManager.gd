@@ -441,6 +441,8 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 	# Lowest priority first so the top of the load-order list overwrites
 	# overlapping fields; non-overlapping fields from lower mods remain.
 	var applied_set: Dictionary = {}
+	var research_priority := key == "res://data/technology/research_rules.json" and OS.get_environment("EOA_RESEARCH_SLOTS").strip_edges() == "1"
+	var research_layers: Array = []
 	var i := layers.size() - 1
 	while i >= 0:
 		var layer: Variant = layers[i]
@@ -484,21 +486,87 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 		if candidate == null:
 			_fallback_log(mod_id, key, "$", "merge returned empty — kept previous valid value")
 			continue
-		if key == "res://data/technology/research_rules.json" and OS.get_environment("EOA_RESEARCH_SLOTS").strip_edges() == "1":
-			var cumulative_err := ModSchema.validate_base(key, candidate)
-			if not cumulative_err.is_empty():
-				_skip_mod(mod_id, "mod '%s' file '%s': %s" % [mod_id, key, cumulative_err])
-				continue
+		if research_priority:
+			research_layers.append({"mod_id": mod_id, "overlay": overlay})
+			continue
 		merged = candidate
 		applied_set[mod_id] = true
+	if research_priority:
+		var resolved: Dictionary = _resolve_research_rules(key, base, research_layers)
+		merged = resolved["merged"]
+		applied_set = resolved["applied"]
 	var applied: PackedStringArray = PackedStringArray()
 	for mod_id in _enabled_ids:
 		if applied_set.has(mod_id):
 			applied.append(mod_id)
 	if not applied.is_empty():
 		_file_touches[key] = applied
+	if research_priority:
+		return merged
 	merged = _apply_conflict_winners(key, merged)
 	return merged
+
+
+## Accept enabled research-rule overlays from highest priority to lowest, so a
+## lower-priority mod cannot cause an incompatible higher-priority mod to be skipped.
+## Layers arrive lowest priority first, as in the normal merge loop.
+static func _resolve_research_rules(key: String, base: Variant, layers: Array) -> Dictionary:
+	var accepted: Array = []
+	var applied: Dictionary = {}
+	var merged: Variant = base
+	if typeof(base) == TYPE_DICTIONARY:
+		merged = (base as Dictionary).duplicate(true)
+	var i := layers.size() - 1
+	while i >= 0:
+		var entry: Dictionary = layers[i]
+		i -= 1
+		var mod_id := str(entry["mod_id"])
+		if _skipped.has(mod_id):
+			continue
+		var trial_layers: Array = [entry]
+		trial_layers.append_array(accepted)
+		var trial_applied: Dictionary = applied.duplicate()
+		trial_applied[mod_id] = true
+		var trial: Variant = base
+		for layer in trial_layers:
+			trial = ModMerge.merge(trial, (layer as Dictionary)["overlay"])
+		var err := ""
+		if typeof(trial) != TYPE_DICTIONARY:
+			err = "$: expected object"
+		else:
+			trial = (trial as Dictionary).duplicate(true)
+			trial = _apply_research_conflict_winners(key, trial, trial_applied)
+			err = ModSchema.validate_base(key, trial)
+		if not err.is_empty():
+			_skip_mod(mod_id, "mod '%s' file '%s': %s" % [mod_id, key, err])
+			continue
+		accepted = trial_layers
+		applied = trial_applied
+		merged = trial
+	return {"merged": merged, "applied": applied}
+
+
+static func _apply_research_conflict_winners(res_path: String, merged: Variant, accepted: Dictionary) -> Variant:
+	var out: Variant = merged
+	for row in _conflicts:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		if str(rec.get("res_path", "")) != res_path:
+			continue
+		var winner := str(rec.get("winner", ""))
+		var raw_map: Dictionary = rec.get("raw", {})
+		if not accepted.has(winner):
+			winner = ""
+			for mod_id in rec.get("mods", PackedStringArray()):
+				var candidate_id := str(mod_id)
+				if accepted.has(candidate_id) and raw_map.has(candidate_id) and _write_is_valid(raw_map[candidate_id]):
+					winner = candidate_id
+					break
+		if winner.is_empty() or not raw_map.has(winner):
+			continue
+		out = ModConflict.apply_leaf(out, str(rec.get("record", "")), str(rec.get("field", "")), raw_map[winner])
+	return out
 
 
 static func technology_tree_mod_overlays() -> Array:

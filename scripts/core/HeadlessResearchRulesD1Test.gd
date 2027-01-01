@@ -449,7 +449,7 @@ func _case_overlay_loader() -> void:
 		var prod_base: Variant = _raw(PROD_PATH)
 		if _canon(prod_loaded) != _canon(prod_base):
 			_fail("invalid research mod also changed its production overlay: %s" % row[0])
-	# Two valid mods: independent fields and later same-field priority.
+	# Two valid mods: independent fields and top-of-list same-field priority.
 	_write_json("user://mods/rsd1_a/mod.json", {"id": "rsd1_a", "name": "a", "version": "1"})
 	_write_json("user://mods/rsd1_a/data/technology/research_rules.json", {"agent_caps": {"max_talent_active": 4}})
 	_write_json("user://mods/rsd1_b/mod.json", {"id": "rsd1_b", "name": "b", "version": "1"})
@@ -466,8 +466,8 @@ func _case_overlay_loader() -> void:
 	_write_json("user://mods/load_order.json", {"mods": [{"id": "rsd1_a", "enabled": true}, {"id": "rsd1_b", "enabled": true}, {"id": "rsd1_c", "enabled": true}]})
 	_reset(); OS.set_environment("EOA_RESEARCH_SLOTS", "1")
 	var conflict := ResearchRules.rules()
-	if float(conflict["early"]["extra_cost_by_year"]["1"]) != 0.9:
-		_fail("same-field conflict did not follow later loader priority")
+	if float(conflict["early"]["extra_cost_by_year"]["1"]) != 0.8:
+		_fail("same-field conflict did not follow top-of-list loader priority")
 	# Each overlay is valid against the base; together they reverse the thresholds.
 	_write_mod("rsd1_combo_a", {"discounts": {"diffusion": {"high_adoption": 3}}})
 	_write_mod("rsd1_combo_b", {"discounts": {"diffusion": {"min_completers": 4}}})
