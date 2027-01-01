@@ -313,6 +313,8 @@ func initialize_from_scenario_start_date(start_date_str: String) -> void:
 	# Saves restore time directly and then restore their own production guard.
 	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("reset_production_day_guard_for_new_campaign"):
 		ProductionManager.call("reset_production_day_guard_for_new_campaign")
+	if typeof(BattleManager) != TYPE_NIL and BattleManager.has_method("clear_ai_offense_for_new_campaign"):
+		BattleManager.call("clear_ai_offense_for_new_campaign")
 	_smoke_chunk_stepping = false
 	_smoke_chunk_i = 0
 	_smoke_chunk_start_elapsed = 0

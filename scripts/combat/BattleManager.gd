@@ -78,6 +78,8 @@ var _stall_fix_meas: Dictionary = {}
 ## AI-OFFENSE-1 day cache. Written only when EOA_AI_OFFENSE=1. Not saved.
 var _offense_border_cache: Dictionary = {}
 var _offense_cache_day: int = -1
+## Attack groups and per-front timers. Saved only when EOA_AI_OFFENSE=1.
+var _ai_offense: Dictionary = {}
 const REJECT_LOG_ENV := "EOA_AI_REJECT_LOG"
 const AI_MASSING_MARCHES := 3
 const AI_MASSING_STACK := 3
@@ -812,6 +814,8 @@ func try_ai_cover_threatened_borders() -> Dictionary:
 		)
 		for hole in threatened:
 			if not pool.is_empty():
+				if _offense_enabled() and _offense_cover_hole(pool, int(hole), tag2, friendly, result):
+					continue
 				var spare = pool.pop_front()
 				var from_pid := int(spare.stationed_province_id)
 				spare.stationed_province_id = hole
@@ -1366,6 +1370,9 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 		if diag_on:
 			_ai_diag_candidate(true, {"reason": "scan_miss"})
 
+	if _offense_enabled():
+		_offense_refresh_groups(under_ratio_opps, opportunities, int(day_index))
+
 	# Harness autopilot only. Live play passes the real player so plan_day
 	# will not order the human's divisions.
 	var plan_player := player_tag
@@ -1466,7 +1473,10 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 
 	_ai_refresh_massing_commits(under_ratio_opps, int(day_index))
 	var marched: Array = []
-	if true:
+	var offense_forming := false
+	if _offense_enabled():
+		offense_forming = _offense_any_group_forming()
+	if not offense_forming:
 		var mass_opps: Array = _ai_massing_march_opps(march_opps)
 		var use_mass := not mass_opps.is_empty()
 		var mplan: Dictionary = LandBattleAi.plan_marches(
@@ -1605,7 +1615,7 @@ func try_ai_follow_on_after_win(player_tag: String = "") -> Dictionary:
 
 
 func get_save_data() -> Dictionary:
-	return {
+	var data := {
 		"version": 1,
 		"open_battles": get_open_land_battles(),
 		"next_seq": _next_land_battle_seq,
@@ -1614,6 +1624,9 @@ func get_save_data() -> Dictionary:
 		"retake_blocked": _retake_blocked.duplicate(true),
 		"ai_stall": _ai_stall.duplicate(true),
 	}
+	if _offense_enabled():
+		data["ai_offense"] = _ai_offense.duplicate(true)
+	return data
 
 
 func apply_save_data(data: Dictionary) -> void:
@@ -1622,6 +1635,7 @@ func apply_save_data(data: Dictionary) -> void:
 	_retake_cooldown.clear()
 	_retake_blocked.clear()
 	_ai_stall.clear()
+	_offense_clear_state()
 	if data.is_empty():
 		return
 	_load_retake_cooldown(data)
@@ -1644,6 +1658,8 @@ func apply_save_data(data: Dictionary) -> void:
 	_next_land_battle_seq = maxi(1, int(data.get("next_seq", _open_land_battles.size() + 1)))
 	if data.get("last_aar") is Dictionary:
 		_last_land_aar = (data["last_aar"] as Dictionary).duplicate(true)
+	if _offense_enabled() and data.get("ai_offense") is Dictionary:
+		_ai_offense = (data["ai_offense"] as Dictionary).duplicate(true)
 	if not _open_land_battles.is_empty():
 		print("BattleManager: restored %d open land battle(s)" % _open_land_battles.size())
 
@@ -2571,6 +2587,7 @@ func reset_ai_war1_for_test() -> void:
 	_retake_blocked.clear()
 	_ai_stall.clear()
 	_attack_reject.clear()
+	_offense_clear_state()
 
 
 ## Product session reset. Absolute until-days must not survive a new game
@@ -2937,6 +2954,11 @@ func apply_ai_offense_command(cmd: Dictionary) -> Dictionary:
 	if _offense_is_human(who):
 		return {"ok": false, "applied": false, "reason": "human"}
 	var action := str(cmd.get("action", "")).strip_edges().to_lower()
+	if action == "cover":
+		var cover_dest := int(targets.get("dest_id", -1))
+		if _offense_is_sea(cover_dest):
+			return {"ok": false, "applied": false, "reason": "sea"}
+		return _offense_apply_cover(who, targets, int(cmd.get("day", _ai_day())))
 	if action == "march":
 		var dest := int(targets.get("dest_id", -1))
 		if _offense_is_sea(dest):
@@ -2992,6 +3014,566 @@ func _offense_apply_march(actor: String, targets: Dictionary) -> Dictionary:
 	var ok := bool(enq.get("ok", false))
 	return {"ok": ok, "applied": ok, "reason": str(enq.get("reason", "")), "result": enq}
 
+
+func _offense_clear_state() -> void:
+	_ai_offense = {}
+	_offense_border_cache = {}
+	_offense_cache_day = -1
+
+
+func clear_ai_offense_for_new_campaign() -> void:
+	_offense_clear_state()
+
+
+func offense_state() -> Dictionary:
+	return _ai_offense.duplicate(true)
+
+
+func _offense_bucket(key: String) -> Dictionary:
+	var raw: Variant = _ai_offense.get(key, {})
+	var bucket: Dictionary = raw if raw is Dictionary else {}
+	_ai_offense[key] = bucket
+	return bucket
+
+
+func _offense_key(tag: String, foe: String) -> String:
+	return "%s|%s" % [_tag_up(tag), _tag_up(foe)]
+
+
+func offense_seed_front(tag: String, foe: String, last_progress_day: int) -> void:
+	if not _offense_enabled():
+		return
+	var fronts: Dictionary = _offense_bucket("fronts")
+	fronts[_offense_key(tag, foe)] = {"last_progress_day": int(last_progress_day)}
+
+
+func offense_seed_group(tag: String, foe: String, stage: int, target: int, fids: Array, day: int) -> void:
+	if not _offense_enabled():
+		return
+	var ids: Array[String] = []
+	for fid_v in fids:
+		var fid := str(fid_v).strip_edges()
+		if not fid.is_empty():
+			ids.append(fid)
+	ids.sort()
+	var groups: Dictionary = _offense_bucket("groups")
+	groups[_offense_key(tag, foe)] = {
+		"tag": _tag_up(tag),
+		"foe": _tag_up(foe),
+		"stage": int(stage),
+		"target": int(target),
+		"fids": ids,
+		"started_day": int(day),
+		"last_improve_day": int(day),
+		"last_ratio": 0.0,
+	}
+
+
+func offense_seed_cover_lock(fid: String, from_pid: int, to_pid: int, day: int) -> void:
+	if not _offense_enabled():
+		return
+	var locks: Dictionary = _offense_bucket("cover_locks")
+	locks[fid.strip_edges()] = {
+		"from": int(from_pid),
+		"to": int(to_pid),
+		"until": int(day) + 4,
+	}
+
+
+func _offense_pair_start(tag: String, foe: String, day: int) -> int:
+	var start := int(day)
+	if typeof(WarStateDomain) == TYPE_NIL or typeof(GameData) == TYPE_NIL:
+		return start
+	var key := str(WarStateDomain.pair_key(tag, foe))
+	var raw: Variant = GameData.peace_state.get("campaign_wars", {})
+	if not (raw is Dictionary):
+		return start
+	var wars_v: Variant = (raw as Dictionary).get("wars", {})
+	if not (wars_v is Dictionary):
+		return start
+	var wars: Dictionary = wars_v
+	if wars.has(key) and wars[key] is Dictionary:
+		start = int((wars[key] as Dictionary).get("start_day", day))
+	return start
+
+
+func _offense_ensure_front(tag: String, foe: String) -> void:
+	var key := _offense_key(tag, foe)
+	var fronts: Dictionary = _offense_bucket("fronts")
+	if fronts.has(key) and fronts[key] is Dictionary:
+		return
+	var day := _ai_day()
+	fronts[key] = {"last_progress_day": _offense_pair_start(_tag_up(tag), _tag_up(foe), day)}
+
+
+func offense_front_stall_days(tag: String, foe: String) -> int:
+	if not _offense_enabled():
+		return 0
+	_offense_ensure_front(tag, foe)
+	var fronts: Dictionary = _offense_bucket("fronts")
+	var row_v: Variant = fronts.get(_offense_key(tag, foe), {})
+	var row: Dictionary = row_v if row_v is Dictionary else {}
+	return maxi(0, _ai_day() - int(row.get("last_progress_day", _ai_day())))
+
+
+## Inline ladder until LandBattleAi.offense_ratio_for_stall_days exists.
+func offense_front_ratio(tag: String, foe: String) -> float:
+	var days := offense_front_stall_days(tag, foe)
+	if days >= 20:
+		return 1.0
+	if days >= 10:
+		return 1.2
+	return 1.5
+
+
+func offense_note_control(winner: String, loser: String) -> void:
+	if not _offense_enabled():
+		return
+	var a := _tag_up(winner)
+	var b := _tag_up(loser)
+	if a.is_empty() or b.is_empty():
+		return
+	var day := _ai_day()
+	var fronts: Dictionary = _offense_bucket("fronts")
+	for key in [_offense_key(a, b), _offense_key(b, a)]:
+		if not fronts.has(key) or not (fronts[key] is Dictionary):
+			continue
+		var row: Dictionary = fronts[key]
+		row["last_progress_day"] = day
+		fronts[key] = row
+
+
+func _offense_fid_in_group(fid: String, skip_key: String = "") -> bool:
+	var groups_v: Variant = _ai_offense.get("groups", {})
+	if not (groups_v is Dictionary):
+		return false
+	var groups: Dictionary = groups_v
+	for key_v in groups.keys():
+		if str(key_v) == skip_key:
+			continue
+		var group_v: Variant = groups[key_v]
+		if not (group_v is Dictionary):
+			continue
+		var ids_v: Variant = (group_v as Dictionary).get("fids", [])
+		if ids_v is Array and (ids_v as Array).has(fid):
+			return true
+	return false
+
+
+func _offense_province_threatened(tag: String, pid: int) -> bool:
+	if pid <= 0 or typeof(MapManager) == TYPE_NIL:
+		return false
+	for nid_v in MapManager.get_adjacent_provinces(pid, true):
+		var province: Province = MapManager.get_province(int(nid_v)) if MapManager.has_method("get_province") else null
+		if province == null or bool(province.is_sea):
+			continue
+		var owner := _province_controller_tag(province)
+		if owner.is_empty() or owner == tag:
+			continue
+		if not get_divisions_at_province(int(nid_v), owner).is_empty():
+			return true
+	return false
+
+
+func _offense_adjacent_enemy_land(tag: String, pid: int) -> bool:
+	if pid <= 0 or typeof(MapManager) == TYPE_NIL:
+		return false
+	for nid_v in MapManager.get_adjacent_provinces(pid, true):
+		var province: Province = MapManager.get_province(int(nid_v)) if MapManager.has_method("get_province") else null
+		if province == null or bool(province.is_sea):
+			continue
+		var owner := _province_controller_tag(province)
+		if not owner.is_empty() and owner != tag:
+			return true
+	return false
+
+
+func _offense_pull_context(tag: String, fid: String, station: int, skip_key: String) -> Dictionary:
+	var siege := false
+	var siege_v: Variant = _empty_hex_siege.get(tag, {})
+	if siege_v is Dictionary:
+		var siege_row: Dictionary = siege_v
+		siege = str(siege_row.get("fid", "")) == fid or int(siege_row.get("from_id", -1)) == station
+	var fighting := false
+	var marching := false
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formation"):
+		var form: Formation = LeaderManager.get_formation(fid)
+		if form != null and "is_in_combat" in form:
+			fighting = bool(form.is_in_combat)
+	if typeof(FormationMovement) != TYPE_NIL and FormationMovement.has_march(fid):
+		marching = true
+	return {
+		"n_at_station": get_divisions_at_province(station, tag).size(),
+		"threatened": _offense_province_threatened(tag, station),
+		"capital": _capital_pid_for_tag(tag) == station and station > 0,
+		"siege": siege,
+		"reserved_elsewhere": _offense_fid_in_group(fid, skip_key),
+		"in_combat": fighting,
+		"marching": marching,
+	}
+
+
+func _offense_march_budget(day: int) -> int:
+	if int(_ai_offense.get("marches_day", -99999)) != int(day):
+		_ai_offense["marches_day"] = int(day)
+		_ai_offense["marches_n"] = 0
+	return maxi(0, 2 - int(_ai_offense.get("marches_n", 0)))
+
+
+func offense_form_group_for_edge(tag: String, foe: String, stage: int, target: int, day: int) -> Dictionary:
+	if not _offense_enabled():
+		return {"ok": false, "reason": "offense_off", "group": {}}
+	var t := _tag_up(tag)
+	var f := _tag_up(foe)
+	var key := _offense_key(t, f)
+	var groups: Dictionary = _offense_bucket("groups")
+	var existing_v: Variant = groups.get(key, {})
+	var existing: Dictionary = existing_v if existing_v is Dictionary else {}
+	var use_stage := int(stage)
+	var use_target := int(target)
+	var started := int(day)
+	var last_improve := int(day)
+	var last_ratio := 0.0
+	if not existing.is_empty():
+		var age := int(day) - int(existing.get("last_improve_day", day))
+		if age < 10 or (int(existing.get("stage", -1)) == use_stage and int(existing.get("target", -1)) == use_target):
+			use_stage = int(existing.get("stage", use_stage))
+			use_target = int(existing.get("target", use_target))
+			started = int(existing.get("started_day", day))
+			last_improve = int(existing.get("last_improve_day", day))
+			last_ratio = float(existing.get("last_ratio", 0.0))
+	var present: Array[String] = []
+	for row_v in get_divisions_at_province(use_stage, t):
+		var present_fid := str(row_v.get("formation_id", "")).strip_edges()
+		if not present_fid.is_empty():
+			present.append(present_fid)
+	present.sort()
+	var powers: Dictionary = _ai_front_powers(t, use_stage, f, use_target)
+	var att := float(powers.get("attacker_power", 0.0))
+	var def_p := float(powers.get("defender_power", 0.0))
+	var ratio := 0.0 if def_p <= 1.0 else att / def_p
+	var need: float = offense_front_ratio(t, f)
+	var unit_p := att if present.size() <= 1 else att / float(present.size())
+	var next_ratio := ratio
+	if def_p > 1.0:
+		next_ratio = (att + unit_p) / def_p
+	var fids: Array[String] = []
+	for present_id in present:
+		fids.append(present_id)
+	var marched := 0
+	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formations_for_country") and typeof(LandBattleAi) != TYPE_NIL:
+		var extras: Array[String] = []
+		for form in LeaderManager.get_formations_for_country(t):
+			if form == null:
+				continue
+			var extra := str(form.formation_id) if "formation_id" in form else ""
+			if extra.is_empty() or fids.has(extra):
+				continue
+			var ftype := str(form.formation_type) if "formation_type" in form else ""
+			if ftype != Formation.TYPE_DIVISION:
+				continue
+			extras.append(extra)
+		extras.sort()
+		for extra_fid in extras:
+			if _offense_march_budget(day) <= 0:
+				break
+			if not LandBattleAi.offense_should_add_unit(fids.size(), ratio, need, next_ratio):
+				break
+			var form2: Formation = LeaderManager.get_formation(extra_fid)
+			if form2 == null:
+				continue
+			var station := int(form2.stationed_province_id) if "stationed_province_id" in form2 else -1
+			if station <= 0 or station == use_stage:
+				continue
+			var ctx: Dictionary = _offense_pull_context(t, extra_fid, station, key)
+			if not LandBattleAi.offense_may_pull_unit(ctx):
+				continue
+			var moved: Dictionary = apply_ai_offense_command({
+				"who": t,
+				"action": "march",
+				"targets": {"tag": t, "formation_id": extra_fid, "dest_id": use_stage},
+				"day": int(day),
+			})
+			if not bool(moved.get("ok", false)):
+				continue
+			fids.append(extra_fid)
+			marched += 1
+			_ai_offense["marches_n"] = int(_ai_offense.get("marches_n", 0)) + 1
+			if def_p <= 1.0:
+				ratio = next_ratio
+			else:
+				var att_now := att + unit_p * float(fids.size() - present.size())
+				ratio = att_now / def_p
+				next_ratio = (att_now + unit_p) / def_p
+	if ratio > last_ratio + 0.01:
+		last_improve = int(day)
+		last_ratio = ratio
+	var group := {
+		"tag": t,
+		"foe": f,
+		"stage": use_stage,
+		"target": use_target,
+		"fids": fids,
+		"started_day": started,
+		"last_improve_day": last_improve,
+		"last_ratio": last_ratio,
+	}
+	groups[key] = group
+	var ready := def_p <= 1.0 or att + 0.0001 >= def_p * need
+	return {"ok": true, "group": group.duplicate(true), "marched": marched, "ready": ready, "need": need}
+
+
+func _offense_refresh_groups(under_ratio_opps: Array, opportunities: Array, day: int) -> void:
+	var by_key: Dictionary = {}
+	for raw in under_ratio_opps:
+		if not (raw is Dictionary):
+			continue
+		var opp: Dictionary = raw
+		var key := _offense_key(str(opp.get("tag", "")), str(opp.get("defender_tag", "")))
+		if key.begins_with("|") or key.ends_with("|"):
+			continue
+		if not by_key.has(key):
+			by_key[key] = []
+		(by_key[key] as Array).append(opp)
+	var keys: Array = by_key.keys()
+	keys.sort()
+	for key_v in keys:
+		var key := str(key_v)
+		var parts: PackedStringArray = key.split("|")
+		if parts.size() < 2:
+			continue
+		if offense_front_stall_days(parts[0], parts[1]) < 7:
+			continue
+		var edges: Array = by_key[key]
+		edges.sort_custom(func(a: Variant, b: Variant) -> bool:
+			var ad: Dictionary = a if a is Dictionary else {}
+			var bd: Dictionary = b if b is Dictionary else {}
+			var ashort := _offense_units_short(ad)
+			var bshort := _offense_units_short(bd)
+			if ashort != bshort:
+				return ashort < bshort
+			return int(ad.get("to_id", 0)) < int(bd.get("to_id", 0))
+		)
+		if edges.is_empty() or not (edges[0] is Dictionary):
+			continue
+		var pick: Dictionary = edges[0]
+		var formed: Dictionary = offense_form_group_for_edge(
+			str(pick.get("tag", "")),
+			str(pick.get("defender_tag", "")),
+			int(pick.get("from_id", -1)),
+			int(pick.get("to_id", -1)),
+			day,
+		)
+		if not bool(formed.get("ready", false)):
+			continue
+		var group_v: Variant = formed.get("group", {})
+		if not (group_v is Dictionary):
+			continue
+		var group: Dictionary = group_v
+		var stage := int(group.get("stage", -1))
+		var target := int(group.get("target", -1))
+		var already := false
+		for have_v in opportunities:
+			if have_v is Dictionary and int((have_v as Dictionary).get("to_id", -1)) == target and int((have_v as Dictionary).get("from_id", -1)) == stage:
+				already = true
+				break
+		if already or stage <= 0 or target <= 0:
+			continue
+		var ids_v: Variant = group.get("fids", [])
+		var fid := ""
+		if ids_v is Array and not (ids_v as Array).is_empty():
+			fid = str((ids_v as Array)[0])
+		var side: Dictionary = _ai_front_powers(str(group.get("tag", "")), stage, str(group.get("foe", "")), target)
+		opportunities.append({
+			"tag": str(group.get("tag", "")),
+			"from_id": stage,
+			"to_id": target,
+			"defender_tag": str(group.get("foe", "")),
+			"formation_id": fid,
+			"has_formation": not fid.is_empty(),
+			"defender_power": float(side.get("defender_power", 80.0)),
+			"attacker_power": float(side.get("attacker_power", 0.0)),
+			"empty_hex": bool(side.get("empty_hex", false)),
+			"min_ratio": float(formed.get("need", 1.5)),
+			"offense_group": true,
+		})
+
+
+func _offense_units_short(opp: Dictionary) -> int:
+	var att := float(opp.get("attacker_power", 0.0))
+	var def_p := float(opp.get("defender_power", 0.0))
+	var need := float(opp.get("min_ratio", 1.5))
+	if def_p <= 1.0 or att + 0.0001 >= def_p * maxf(need, 1.0):
+		return 0
+	var unit := att if att > 0.01 else 1.0
+	return int(ceil((def_p * maxf(need, 1.0) - att) / unit))
+
+
+func _offense_any_group_forming() -> bool:
+	var groups_v: Variant = _ai_offense.get("groups", {})
+	if not (groups_v is Dictionary):
+		return false
+	var groups: Dictionary = groups_v
+	for key_v in groups.keys():
+		var group_v: Variant = groups[key_v]
+		if not (group_v is Dictionary):
+			continue
+		var group: Dictionary = group_v
+		var side: Dictionary = _ai_front_powers(
+			str(group.get("tag", "")),
+			int(group.get("stage", -1)),
+			str(group.get("foe", "")),
+			int(group.get("target", -1)),
+		)
+		var att := float(side.get("attacker_power", 0.0))
+		var def_p := float(side.get("defender_power", 0.0))
+		var need: float = offense_front_ratio(str(group.get("tag", "")), str(group.get("foe", "")))
+		if def_p > 1.0 and att + 0.0001 < def_p * need:
+			return true
+	return false
+
+
+func offense_cover_skips(fid: String, dest_pid: int, day: int) -> bool:
+	var clean := fid.strip_edges()
+	if clean.is_empty():
+		return false
+	if _offense_fid_in_group(clean):
+		return true
+	var locks_v: Variant = _ai_offense.get("cover_locks", {})
+	if not (locks_v is Dictionary):
+		return false
+	var row_v: Variant = (locks_v as Dictionary).get(clean, {})
+	if not (row_v is Dictionary):
+		return false
+	var row: Dictionary = row_v
+	if row.is_empty():
+		return false
+	if int(day) >= int(row.get("until", 0)):
+		return false
+	return int(dest_pid) == int(row.get("from", -2))
+
+
+func _offense_cover_hole(pool: Array, hole: int, tag: String, friendly: Dictionary, result: Dictionary) -> bool:
+	var best := -1
+	var best_rear := false
+	var best_sid := 2147483647
+	var best_fid := ""
+	var day := _ai_day()
+	for i in pool.size():
+		var spare: Variant = pool[i]
+		if spare == null:
+			continue
+		var fid := str(spare.formation_id) if "formation_id" in spare else ""
+		var sid := int(spare.stationed_province_id) if "stationed_province_id" in spare else -1
+		if fid.is_empty() or offense_cover_skips(fid, hole, day):
+			continue
+		var rear := not _offense_adjacent_enemy_land(tag, sid)
+		var better := false
+		if best < 0:
+			better = true
+		elif rear != best_rear:
+			better = rear
+		elif sid < best_sid or (sid == best_sid and fid < best_fid):
+			better = true
+		if better:
+			best = i
+			best_rear = rear
+			best_sid = sid
+			best_fid = fid
+	if best < 0:
+		if _raise_garrison_at(tag, hole):
+			friendly[hole] = true
+			result["raised"] = int(result["raised"]) + 1
+		return true
+	var chosen: Variant = pool[best]
+	var from_pid := int(chosen.stationed_province_id) if "stationed_province_id" in chosen else -1
+	var chosen_fid := str(chosen.formation_id) if "formation_id" in chosen else ""
+	var applied: Dictionary = apply_ai_offense_command({
+		"who": tag,
+		"action": "cover",
+		"targets": {"tag": tag, "formation_id": chosen_fid, "dest_id": hole, "from_id": from_pid},
+		"day": day,
+	})
+	if bool(applied.get("ok", false)):
+		pool.remove_at(best)
+		friendly[hole] = true
+		result["moved"] = int(result["moved"]) + 1
+		print("GARRISON_COVER move %s %d -> %d" % [chosen_fid, from_pid, hole])
+		return true
+	if _raise_garrison_at(tag, hole):
+		friendly[hole] = true
+		result["raised"] = int(result["raised"]) + 1
+	return true
+
+
+func _offense_apply_cover(actor: String, targets: Dictionary, day: int) -> Dictionary:
+	var fid := str(targets.get("formation_id", "")).strip_edges()
+	var dest := int(targets.get("dest_id", -1))
+	if fid.is_empty() or dest <= 0:
+		return {"ok": false, "applied": false, "reason": "bad target"}
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return {"ok": false, "applied": false, "reason": "no leaders"}
+	var form: Formation = LeaderManager.get_formation(fid)
+	if form == null:
+		return {"ok": false, "applied": false, "reason": "no formation"}
+	if _tag_up(str(form.country_tag)) != actor:
+		return {"ok": false, "applied": false, "reason": "owner"}
+	if "is_in_combat" in form and bool(form.is_in_combat):
+		return {"ok": false, "applied": false, "reason": "in combat"}
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return {"ok": false, "applied": false, "reason": "no map"}
+	var dest_p: Province = MapManager.get_province(dest)
+	if dest_p == null or bool(dest_p.is_sea):
+		return {"ok": false, "applied": false, "reason": "sea"}
+	if _province_controller_tag(dest_p) != actor:
+		return {"ok": false, "applied": false, "reason": "not own land"}
+	var from_pid := int(form.stationed_province_id) if "stationed_province_id" in form else int(targets.get("from_id", -1))
+	form.stationed_province_id = dest
+	_note_garrison_station(fid, actor, dest)
+	var locks: Dictionary = _offense_bucket("cover_locks")
+	locks[fid] = {"from": from_pid, "to": dest, "until": int(day) + 4}
+	return {"ok": true, "applied": true, "reason": ""}
+
+
+func _offense_release_finished(battle: Dictionary) -> void:
+	if not _offense_enabled():
+		return
+	var skip := str(battle.get("id", ""))
+	var fids: Array = []
+	for fid_v in _fid_list(battle, "att_fids", "att_fid"):
+		fids.append(str(fid_v))
+	for fid_v2 in _fid_list(battle, "def_fids", "def_fid"):
+		fids.append(str(fid_v2))
+	for fid_v3 in fids:
+		var fid := str(fid_v3)
+		if _offense_fid_in_other_battle(fid, skip):
+			_set_formation_in_combat(fid, true)
+		else:
+			_set_formation_in_combat(fid, false)
+
+
+func _offense_fid_in_other_battle(fid: String, skip_id: String) -> bool:
+	for raw in _open_land_battles:
+		if not (raw is Dictionary):
+			continue
+		var battle: Dictionary = raw
+		if str(battle.get("id", "")) == skip_id:
+			continue
+		if _fid_list(battle, "att_fids", "att_fid").has(fid) or _fid_list(battle, "def_fids", "def_fid").has(fid):
+			return true
+	return false
+
+
+func _offense_release_capture(to_id: int, from_id: int) -> void:
+	if not _offense_enabled():
+		return
+	for raw in _open_land_battles:
+		if not (raw is Dictionary):
+			continue
+		var battle: Dictionary = raw
+		if int(battle.get("to_id", -1)) == to_id and int(battle.get("from_id", -1)) == from_id:
+			_offense_release_finished(battle)
+			return
 
 ## Prints only. Does not create a stall row and does not touch RNG.
 func _ai_diag_candidate(diag_on: bool, row: Dictionary) -> void:
@@ -3559,6 +4141,8 @@ func _apply_attacker_win_capture_light(att_tag: String, to_id: int, from_id: int
 			f.stationed_province_id = to_id
 			if "is_in_combat" in f:
 				f.is_in_combat = false
+	if _offense_enabled():
+		_offense_release_capture(to_id, from_id)
 	if not att_fid.is_empty() and typeof(SupplyManager) != TYPE_NIL:
 		SupplyManager.division_deployments[att_fid] = {
 			"province_id": to_id,
@@ -3817,6 +4401,8 @@ func _finish_land_battle_hold(battle: Dictionary) -> void:
 		_set_formation_in_combat(str(fid_v), false)
 	for fid_v2 in _fid_list(battle, "def_fids", "def_fid"):
 		_set_formation_in_combat(str(fid_v2), false)
+	if _offense_enabled():
+		_offense_release_finished(battle)
 
 
 func _apply_open_battle_org_to_formations(battle: Dictionary) -> void:

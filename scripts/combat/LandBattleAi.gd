@@ -122,6 +122,31 @@ static func offense_merge_seeds(live: Array, seeds: Array) -> Array:
 	return seeds
 
 
+static func offense_should_add_unit(have: int, ratio: float, need: float, next_ratio: float) -> bool:
+	var n := maxi(0, int(have))
+	if n >= 4:
+		return false
+	var need_r := maxf(float(need), 1.0)
+	if ratio + 0.0001 >= need_r:
+		return false
+	if n >= 3:
+		return ratio + 0.0001 < 1.5 and next_ratio + 0.0001 >= 1.5
+	return true
+
+
+static func offense_may_pull_unit(ctx: Dictionary) -> bool:
+	if bool(ctx.get("reserved_elsewhere", false)):
+		return false
+	if bool(ctx.get("in_combat", false)):
+		return false
+	if bool(ctx.get("marching", false)):
+		return false
+	var n := int(ctx.get("n_at_station", 1))
+	if n <= 1 and (bool(ctx.get("threatened", false)) or bool(ctx.get("capital", false)) or bool(ctx.get("siege", false))):
+		return false
+	return true
+
+
 static func personality_aggression(tag: String) -> float:
 	var t := tag.strip_edges().to_upper()
 	if PERSONALITY_AGGRESSION.has(t):
