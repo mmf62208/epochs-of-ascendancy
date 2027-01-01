@@ -147,6 +147,9 @@ const _AwayOverlay := preload("res://scripts/ui/AwayOverlay.gd")
 signal load_completed(slot_name: String)
 ## Fired after a slot is written, deleted, or renamed. S1/S2/S3 listen.
 signal save_list_changed
+## Non-blocking: this save recorded a different mod list or conflict choices
+## than the current setup. Old saves with no `mods` key never emit this.
+signal mods_setup_mismatch(warning: String)
 
 const SAVE_DIR := "user://saves/"
 const SAVE_VERSION := 2
@@ -1994,11 +1997,29 @@ func _gather_save_data() -> Dictionary:
 	if typeof(RelationsManager) != TYPE_NIL and RelationsManager.has_method("get_save_data"):
 		data["relations"] = RelationsManager.get_save_data()
 
+	# Active mods + conflict choices. Omit the key whenever no mods are
+	# ENABLED (leftover choices for disabled mods stay in load_order.json).
+	# Old saves without this key already load as "no mods recorded" with no warning.
+	var mods_payload: Dictionary = ModManager.get_save_payload()
+	var mods_rows: Variant = mods_payload.get("mods", [])
+	var has_enabled_mods := typeof(mods_rows) == TYPE_ARRAY and not (mods_rows as Array).is_empty()
+	if has_enabled_mods:
+		data["mods"] = mods_payload
+
 	return data
 
 
 func _apply_save_data(data: Dictionary) -> void:
 	# Deliberate order matters because of cross-references and signal side-effects.
+
+	# Mods: compare recorded list/choices to the current setup (non-blocking).
+	# Missing `mods` = old save = "no mods recorded" = no warning.
+	if data.has("mods"):
+		var mismatch := ModManager.compare_save_mods(data["mods"])
+		if not mismatch.is_empty():
+			mods_setup_mismatch.emit(mismatch)
+	else:
+		ModManager.compare_save_mods(null)
 
 	# 1. Time (affects many yearly/monthly trackers)
 	if data.has("time") and typeof(TimeManager) != TYPE_NIL:
