@@ -24,6 +24,26 @@
 				}
 			}
 		},
-		"provinces": { "type": ["array", "object"] }
+		"provinces": { "type": ["array", "object"] },
+		"minor_factory_bootstrap": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": [
+				"high_economy_factories",
+				"high_population",
+				"high_count",
+				"mid_economy_factories",
+				"mid_count",
+				"low_count"
+			],
+			"properties": {
+				"high_economy_factories": { "type": "integer", "minimum": 0 },
+				"high_population": { "type": "integer", "minimum": 0 },
+				"high_count": { "type": "integer", "minimum": 0 },
+				"mid_economy_factories": { "type": "integer", "minimum": 0 },
+				"mid_count": { "type": "integer", "minimum": 0 },
+				"low_count": { "type": "integer", "minimum": 0 }
+			}
+		}
 	}
 }
