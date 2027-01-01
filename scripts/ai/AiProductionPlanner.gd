@@ -290,6 +290,7 @@ func _refresh_snapshot(pm: Node, tag: String, ps: Dictionary) -> void:
 	row["known_factories"] = known
 	row["idle_factories"] = idle
 	row["completed_techs"] = _completed_techs(tag)
+	row["unlocked_designs"] = _unlocked_designs(tag)
 	row["at_war"] = _at_war(ps, tag)
 
 
@@ -318,6 +319,11 @@ func _diff_triggers(pm: Node, tag: String, ps: Dictionary) -> void:
 	for tech_id in _completed_techs(tag):
 		if tech_id not in prev_tech:
 			_add_trigger(tag, "tech")
+			break
+	var prev_designs: Array = row.get("unlocked_designs", [])
+	for design_id in _unlocked_designs(tag):
+		if design_id not in prev_designs:
+			_add_trigger(tag, "design")
 			break
 	var war_now: bool = _at_war(ps, tag)
 	if war_now != bool(row.get("at_war", false)):
@@ -365,6 +371,7 @@ func _plan_nation(pm: Node, tag: String, today: int, month_key: int) -> void:
 		var weight: float = _weight(tag, bucket, ratio, at_war)
 		info[design_id] = {
 			"bucket": bucket,
+			"role": _role(template, bucket),
 			"days": days,
 			"need": need,
 			"stock": stock,
@@ -407,13 +414,15 @@ func _plan_nation(pm: Node, tag: String, today: int, month_key: int) -> void:
 		if _hold_blocks(_nation(tag), factory, line2, today):
 			continue
 		var current2: String = factory.current_production_design.strip_edges()
-		if not _is_donor(current2, info, virtual):
+		if not _is_donor(current2, info, virtual) and not _has_newer_role_target(tag, current2, factory, info):
 			continue
 		for design_id in info.keys():
 			var did: String = str(design_id)
 			if did == current2:
 				continue
 			if not _factory_design_ok(tag, did, factory):
+				continue
+			if _obsolete_for_role(tag, did, factory, info):
 				continue
 			if not _retool_profitable(pm, tag, factory, line2, current2, did, info):
 				continue
@@ -436,6 +445,8 @@ func _best_design(tag: String, factory: Factory, info: Dictionary, virtual: Dict
 	for key in info.keys():
 		var did: String = str(key)
 		if not _factory_design_ok(tag, did, factory):
+			continue
+		if _obsolete_for_role(tag, did, factory, info):
 			continue
 		var score: float = _scored(tag, info, did, virtual, at_war)
 		var take: bool = best.is_empty() or score > best_score + 0.000001
@@ -584,6 +595,7 @@ func _candidate_ids(pm: Node, tag: String, factories: Array) -> Array[String]:
 		for design_id in _unlocked_designs(tag):
 			found[design_id] = true
 		_add_category_fills(tag, factories, found)
+		_add_newest_role_designs(tag, found)
 	var out: Array[String] = []
 	for key in found.keys():
 		out.append(str(key))
@@ -663,6 +675,43 @@ func _add_category_fills(tag: String, factories: Array, found: Dictionary) -> vo
 			best_score[bucket] = score
 	for bucket in best_id.keys():
 		found[str(best_id[bucket])] = true
+
+
+func _add_newest_role_designs(tag: String, found: Dictionary) -> void:
+	# Category fill deliberately adds one design per open bucket.  That is a
+	# useful demand seed, but it must not hide a newer legal design in the same
+	# role when the seed happened to be the faster/older design.
+	var data: Object = _design_data()
+	if data == null:
+		return
+	var templates_v: Variant = data.get("templates")
+	if not (templates_v is Dictionary):
+		return
+	var newest_by_role: Dictionary = {}
+	for key in found.keys():
+		var existing_id := str(key)
+		var existing := _template(existing_id)
+		if existing == null or not _nation_design_ok(tag, existing_id):
+			continue
+		var role := _role(existing, _bucket(existing))
+		var year := _design_year(existing_id, existing)
+		var current: Dictionary = newest_by_role.get(role, {})
+		if current.is_empty() or year > int(current.get("year", 0)):
+			newest_by_role[role] = {"id": existing_id, "year": year}
+	for raw_id in (templates_v as Dictionary).keys():
+		var design_id := str(raw_id)
+		var template := _template(design_id)
+		if template == null or not _nation_design_ok(tag, design_id):
+			continue
+		var role := _role(template, _bucket(template))
+		if not newest_by_role.has(role):
+			continue
+		var year := _design_year(design_id, template)
+		if year > int((newest_by_role[role] as Dictionary).get("year", 0)):
+			newest_by_role[role] = {"id": design_id, "year": year}
+	for row in newest_by_role.values():
+		if row is Dictionary:
+			found[str((row as Dictionary).get("id", ""))] = true
 
 
 func _audit_leaks(pm: Node, tag: String, factories: Array, today: int) -> void:
@@ -1202,6 +1251,110 @@ func _bucket(template: UnitTemplate) -> String:
 	return cat
 
 
+func _role(template: UnitTemplate, bucket: String) -> String:
+	if template == null:
+		return bucket
+	if _is_naval_template(template):
+		return "naval:%s" % _naval_class(template)
+	# Keep air production roles distinct (a newer bomber must not obsolete a
+	# fighter), while collapsing tank variants into the shared armor role so a
+	# researched heavy tank can upgrade an armor line.  Other explicit
+	# production categories identify their own land role; bucket is the fallback
+	# for legacy templates without a category.
+	var category := template.get_inferred_production_category().strip_edges().to_lower()
+	if category in ["fighter", "bomber", "airplane", "air"]:
+		return "air:%s" % category
+	if category in ["light_tank", "medium_tank", "heavy_tank", "tank_afv", "armor", "tank"]:
+		return "land:armor"
+	if not category.is_empty():
+		return "land:%s" % category
+	return bucket
+
+
+func _era_year(era: String) -> int:
+	var e: String = era.strip_edges().to_lower()
+	if e == "ww1" or e == "great_war":
+		return 1918
+	if e == "interwar":
+		return 1936
+	if e == "ww2" or e == "world_war_2":
+		return 1942
+	if e == "early_cold_war":
+		return 1955
+	if e == "late_cold_war":
+		return 1975
+	if e == "modern":
+		return 2005
+	if e == "future" or e == "space":
+		return 2030
+	return 0
+
+
+func _design_year(design_id: String, template: UnitTemplate = null) -> int:
+	# DesignManager.get_unlock_year takes the max of era and 1936 when the id
+	# has no later decade, so a 1918 design reports 1936. Use the template era
+	# and the year in the id so a 1918 design stays older than a 1936 design.
+	var tpl: UnitTemplate = template if template != null else _template(design_id)
+	if tpl != null:
+		if tpl.unlock_year > 0:
+			return tpl.unlock_year
+		var era_year: int = _era_year(str(tpl.production_era))
+		if era_year > 0:
+			return era_year
+	var parts: PackedStringArray = design_id.split("_")
+	for i in range(parts.size() - 1, -1, -1):
+		var part: String = parts[i]
+		if part.length() == 4 and part.is_valid_int():
+			return int(part)
+	var dm: Node = _root_node("DesignManager")
+	if dm != null and dm.has_method("get_unlock_year"):
+		var year_v: Variant = dm.call("get_unlock_year", design_id)
+		return int(year_v)
+	return 0
+
+
+func _obsolete_for_role(tag: String, design_id: String, factory: Factory, info: Dictionary) -> bool:
+	if not info.has(design_id):
+		return false
+	var row: Dictionary = info[design_id]
+	var role: String = str(row.get("role", ""))
+	var year: int = _design_year(design_id, _template(design_id))
+	if year <= 0:
+		return false
+	for key in info.keys():
+		var other_id: String = str(key)
+		if other_id == design_id:
+			continue
+		var other: Dictionary = info[other_id]
+		if str(other.get("role", "")) != role:
+			continue
+		if factory != null and not _factory_design_ok(tag, other_id, factory):
+			continue
+		if factory == null and not _nation_design_ok(tag, other_id):
+			continue
+		if _design_year(other_id, _template(other_id)) > year:
+			return true
+	return false
+
+
+func _has_newer_role_target(tag: String, current_id: String, factory: Factory, info: Dictionary) -> bool:
+	if not info.has(current_id):
+		return false
+	var current: Dictionary = info[current_id]
+	var role := str(current.get("role", ""))
+	var year := _design_year(current_id, _template(current_id))
+	for raw_id in info.keys():
+		var design_id := str(raw_id)
+		if design_id == current_id:
+			continue
+		var row: Dictionary = info[design_id]
+		if str(row.get("role", "")) != role or _design_year(design_id, _template(design_id)) <= year:
+			continue
+		if _factory_design_ok(tag, design_id, factory):
+			return true
+	return false
+
+
 func _personality(tag: String, bucket: String) -> float:
 	var p: float = 1.0
 	if tag == "GER":
@@ -1412,6 +1565,7 @@ func _nation(tag: String) -> Dictionary:
 			"known_factories": [],
 			"idle_factories": [],
 			"completed_techs": [],
+			"unlocked_designs": [],
 			"at_war": false,
 			"seen": false,
 			"plans": 0,

@@ -8,10 +8,12 @@ const AI := "GER"
 const OTHER := "FRA"
 const ARMOR := "ger_armor_1936"
 const FIGHTER := "ger_fighter_1936"
+const OLD_FIGHTER := "fra_fighter_1918"
 const FOREIGN := "eng_armor_1936"
 const FUTURE := "m4_sherman_medium_tank"
 const SHIP := "z_class_destroyer_1936"
 const RESEARCHED_ARMOR := "tiger_i_heavy_tank"
+const NEWER_ARMOR := "panzer_iv_h_medium"
 
 var _failures: int = 0
 var _script_log = null
@@ -208,6 +210,8 @@ func _all() -> void:
 		_fail("switch on was not seen")
 		return
 	_test_on()
+	_test_newest_fighter_role()
+	_test_research_completed_replans()
 	_test_researched_design_candidate()
 	_test_shipyard_spawn()
 	_test_idle_before_retool()
@@ -230,6 +234,179 @@ func _test_math() -> void:
 		_fail("stagger day %d / %d" % [a, b])
 	else:
 		_pass("stagger day is stable and inside 1..28")
+
+
+func _test_newest_fighter_role() -> void:
+	var gd: Node = root.get_node("GameData")
+	if gd.design_data.get_template(OLD_FIGHTER) == null or gd.design_data.get_template("fra_fighter_1936") == null:
+		_fail("fighter obsolescence fixture templates missing")
+		return
+	var p: Object = _planner_script().new()
+	# Headless boot has not completed Biplane Airframes, so unlock the 1918 fighter
+	# for FRA the way a campaign that can build it already has.
+	var tech_f: Node = root.get_node_or_null("TechnologyManager")
+	var fra_state_saved: Dictionary = {}
+	var fra_had_state := false
+	if tech_f != null and tech_f.get("country_state") is Dictionary:
+		var cs: Dictionary = tech_f.get("country_state")
+		fra_had_state = cs.has(OTHER)
+		var prev_v: Variant = cs.get(OTHER, {})
+		if prev_v is Dictionary:
+			fra_state_saved = (prev_v as Dictionary).duplicate(true)
+		var fra_state: Dictionary = fra_state_saved.duplicate(true)
+		var unlocked: Array = []
+		var unlocked_v: Variant = fra_state.get("unlocked_unit_designs", [])
+		if unlocked_v is Array:
+			unlocked = (unlocked_v as Array).duplicate()
+		if not "fra_fighter_1918" in unlocked:
+			unlocked.append("fra_fighter_1918")
+		fra_state["unlocked_unit_designs"] = unlocked
+		cs[OTHER] = fra_state
+	if not bool(p.call("_nation_design_ok", OTHER, "fra_fighter_1918")) or not bool(p.call("_nation_design_ok", OTHER, "fra_fighter_1936")):
+		_fail("both FRA fighter fixture candidates are not legal")
+		return
+	var fid: int = _make_factory(OTHER, 910801)
+	p.set("initial_done", true)
+	# Restrict this fixture to the two legal FRA fighters.  This tests newest-role
+	# selection without allowing normal discovery to add infantry or other air
+	# designs to the comparison.
+	var fighter_candidates: Array[String] = ["fra_fighter_1918", "fra_fighter_1936"]
+	p.set("debug_candidate_ids", fighter_candidates)
+	p.call("debug_set_last_plan_day", OTHER, -1)
+	p.call("note_trigger", OTHER, "obsolete_fixture")
+	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", OTHER)
+	_pm().call("set_country_equipment_stockpile", OTHER, {})
+	if fid < 0:
+		_fail("fighter obsolescence factory fixture failed")
+	else:
+		p.call("collect_and_plan", _pm())
+		var picked: String = ""
+		for item in _pending(p):
+			if item is Dictionary:
+				var row: Dictionary = item
+				if str(row.get("who", "")) != OTHER or str(row.get("action", "")) != "assign":
+					continue
+				var targets_v: Variant = (item as Dictionary).get("targets", {})
+				if targets_v is Dictionary:
+					if int((targets_v as Dictionary).get("factory_id", -1)) == fid:
+						picked = str((targets_v as Dictionary).get("design_id", ""))
+		if picked == "fra_fighter_1918":
+			_fail("FRA idle factory selected obsolete 1918 fighter")
+		elif picked != "fra_fighter_1936":
+			_fail("FRA idle factory did not select the newest legal fighter (%s)" % picked)
+		else:
+			_pass("FRA idle fighter selects fra_fighter_1936, not fra_fighter_1918")
+	_pm().call("set_country_equipment_stockpile", OTHER, old_stock_v if old_stock_v is Dictionary else {})
+	var fac: Object = _fm().call("get_factory", fid) as Object
+	if fac != null:
+		fac.set("current_production_design", "")
+		fac.set("assigned_lines", [])
+	if tech_f != null and tech_f.get("country_state") is Dictionary:
+		var cs_restore: Dictionary = tech_f.get("country_state")
+		if fra_had_state:
+			cs_restore[OTHER] = fra_state_saved
+		else:
+			cs_restore.erase(OTHER)
+
+
+func _test_research_completed_replans() -> void:
+	var tech: Node = root.get_node_or_null("TechnologyManager")
+	var p: Object = _planner_script().new()
+	var gd: Node = root.get_node("GameData")
+	var template: Object = gd.design_data.get_template(NEWER_ARMOR) as Object
+	if tech == null or p == null or template == null:
+		_fail("research completion fixture missing")
+		return
+	var country_state_v: Variant = tech.get("country_state")
+	if not (country_state_v is Dictionary):
+		_fail("research completion country state missing")
+		return
+	var country_state: Dictionary = country_state_v
+	var old_state: Variant = country_state.get(AI, {})
+	var saved_state: Dictionary = old_state.duplicate(true) if old_state is Dictionary else {}
+	var state: Dictionary = saved_state.duplicate(true)
+	state["unlocked_unit_designs"] = []
+	state["completed"] = {}
+	country_state[AI] = state
+	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
+	var old_days: float = float(template.get("base_production_days"))
+	var old_year: int = int(_tm().get("current_year"))
+	var queues: Dictionary = StartingQueues1936.load_doc()
+	var countries_v: Variant = queues.get("countries", {})
+	var ger_v: Variant = countries_v[AI] if countries_v is Dictionary else {}
+	var military: Array = []
+	var old_military: Array = []
+	if ger_v is Dictionary and (ger_v as Dictionary).get("military", []) is Array:
+		military = (ger_v as Dictionary)["military"]
+		old_military = military.duplicate(true)
+		military.erase(NEWER_ARMOR)
+	_tm().set("current_year", 1942)
+	var old_tech_year: int = int(tech.call("get_current_year")) if tech.has_method("get_current_year") else 1936
+	if tech.has_method("set_current_year"):
+		tech.call("set_current_year", 1942)
+	template.set("base_production_days", 1.0)
+	_pm().call("set_country_equipment_stockpile", AI, {})
+	var fid: int = _make_factory(AI, 910802)
+	var line_id := "research_retool_busy"
+	var disabled_idle: Array = []
+	p.set("initial_done", true)
+	p.set("debug_candidate_ids", [])
+	p.call("debug_clear_commands")
+	if fid >= 0:
+		_boot_line(line_id, ARMOR, fid)
+	for item in p.call("_factories", _pm(), AI):
+		var existing: Object = item as Object
+		if existing != null and int(existing.get("factory_id")) != fid and bool(p.call("_is_idle", existing)):
+			disabled_idle.append({"factory": existing, "seized": bool(existing.get("is_seized"))})
+			existing.set("is_seized", true)
+	if fid < 0 or _pm().call("get_line", line_id) == null:
+		_fail("research retool fixture failed")
+	else:
+		_set_elapsed(400)
+		_set_days(line_id, 400.0)
+		_set_progress(line_id, 0.0)
+		p.call("_refresh_snapshot", _pm(), AI, {})
+		state["unlocked_unit_designs"] = [NEWER_ARMOR]
+		var cats_v: Variant = state.get("unlocked_production_categories", {})
+		var cats: Dictionary = cats_v if cats_v is Dictionary else {}
+		cats["medium_tank"] = {"min_factory_type": "", "source_tech": "german_armored_ww2"}
+		state["unlocked_production_categories"] = cats
+		state["completed"] = {"german_armored_ww2": true}
+		p.call("debug_set_last_plan_day", AI, -1)
+		p.call("note_trigger", AI, "research_completed")
+		p.call("collect_and_plan", _pm())
+		var target_id: int = -1
+		for item in _pending(p):
+			if item is Dictionary:
+				var row: Dictionary = item
+				var targets_v: Variant = row.get("targets", {})
+				if str(row.get("who", "")) == AI and str(row.get("action", "")) == "retool" and targets_v is Dictionary and str((targets_v as Dictionary).get("design_id", "")) == NEWER_ARMOR:
+					target_id = int((targets_v as Dictionary).get("factory_id", -1))
+		if target_id < 0:
+			_fail("completed research did not retool a past-hold active line")
+		else:
+			var applied: int = int(p.call("apply_pending", _pm()))
+			if applied < 1 or _design_of(target_id) != NEWER_ARMOR:
+				_fail("research retool command was not applied at the tick boundary")
+			else:
+				_pass("completed research queues and applies a profitable newer-role retool at the tick boundary")
+	country_state[AI] = saved_state
+	_tm().set("current_year", old_year)
+	if tech.has_method("set_current_year"):
+		tech.call("set_current_year", old_tech_year)
+	template.set("base_production_days", old_days)
+	_pm().call("set_country_equipment_stockpile", AI, old_stock_v if old_stock_v is Dictionary else {})
+	if not old_military.is_empty() and ger_v is Dictionary:
+		military.assign(old_military)
+	for item in disabled_idle:
+		if item is Dictionary:
+			var restore_existing: Object = (item as Dictionary).get("factory") as Object
+			if restore_existing != null:
+				restore_existing.set("is_seized", bool((item as Dictionary).get("seized", false)))
+	var fac: Object = _fm().call("get_factory", fid) as Object
+	if fac != null:
+		fac.set("current_production_design", "")
+		fac.set("assigned_lines", [])
 
 
 func _test_off() -> void:
@@ -700,6 +877,65 @@ func _test_holds(p: Object, busy: int, busy_line: String) -> void:
 		_fail("day 120 still blocked")
 	else:
 		_pass("120-day hold allows on day 120")
+	# Apply one legal retool, then prove a following plan cannot flip the same
+	# line again while its new hold/retooling cooldown is active.
+	p.call("debug_clear_retools", AI)
+	p.call("debug_clear_commands")
+	p.set("debug_candidate_ids", [ARMOR, FIGHTER])
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 0, FIGHTER: 200})
+	var cooldown_factory: Object = _fm().call("get_factory", busy) as Object
+	var old_retooling: bool = bool(cooldown_factory.get("is_retooling")) if cooldown_factory != null else false
+	var old_retooling_required: float = float(cooldown_factory.get("retooling_required")) if cooldown_factory != null else 0.0
+	var old_retooling_progress: float = float(cooldown_factory.get("retooling_progress")) if cooldown_factory != null else 0.0
+	var old_current_design: String = str(cooldown_factory.get("current_production_design")) if cooldown_factory != null else ""
+	var old_assigned_lines: Array = []
+	if cooldown_factory != null and cooldown_factory.get("assigned_lines") is Array:
+		old_assigned_lines = (cooldown_factory.get("assigned_lines") as Array).duplicate(true)
+	var cooldown_line: Variant = _pm().call("get_line", busy_line)
+	var old_retooling_days: float = float(cooldown_line.get("retooling_days_remaining")) if cooldown_line != null else 0.0
+	# The first cooldown assertion starts from a settled, past-hold active line;
+	# otherwise the prior same-family fixture makes the factory ineligible.
+	if cooldown_factory != null:
+		cooldown_factory.set("is_retooling", false)
+		cooldown_factory.set("retooling_required", 0.0)
+		cooldown_factory.set("retooling_progress", 0.0)
+	if cooldown_line != null:
+		cooldown_line.set("retooling_days_remaining", 0.0)
+	var disabled_idle: Array = []
+	for item in p.call("_factories", _pm(), AI):
+		var idle_factory: Object = item as Object
+		if idle_factory != null and bool(p.call("_is_idle", idle_factory)):
+			disabled_idle.append({"factory": idle_factory, "seized": bool(idle_factory.get("is_seized"))})
+			idle_factory.set("is_seized", true)
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("note_trigger", AI, "cooldown_first")
+	p.call("collect_and_plan", _pm())
+	var first: int = _count_action(p, AI, "retool")
+	if first == 1:
+		p.call("apply_pending", _pm())
+		p.call("debug_clear_commands")
+		p.call("debug_set_last_plan_day", AI, -1)
+		p.call("note_trigger", AI, "cooldown_second")
+		p.call("collect_and_plan", _pm())
+		if _count_action(p, AI, "retool") != 0:
+			_fail("line retooled twice inside its cooldown")
+		else:
+			_pass("a line cannot retool twice inside its cooldown")
+	else:
+		_fail("cooldown fixture did not queue its first retool")
+	for item in disabled_idle:
+		if item is Dictionary:
+			var restore_idle_factory: Object = (item as Dictionary).get("factory") as Object
+			if restore_idle_factory != null:
+				restore_idle_factory.set("is_seized", bool((item as Dictionary).get("seized", false)))
+	if cooldown_factory != null:
+		cooldown_factory.set("is_retooling", old_retooling)
+		cooldown_factory.set("retooling_required", old_retooling_required)
+		cooldown_factory.set("retooling_progress", old_retooling_progress)
+		cooldown_factory.set("current_production_design", old_current_design)
+		cooldown_factory.set("assigned_lines", old_assigned_lines)
+	if cooldown_line != null:
+		cooldown_line.set("retooling_days_remaining", old_retooling_days)
 
 
 func _test_ship_hold() -> void:
