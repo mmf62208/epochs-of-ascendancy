@@ -7,7 +7,7 @@ extends CanvasLayer
 
 const LAYER := 135
 const MAX_SKIP_LINES := 6
-const FRAME_INSET := 36
+const FRAME_INSET := 48
 const TOP_BAR_CLEAR := 72.0
 const PANEL_NAME := "Panel"
 

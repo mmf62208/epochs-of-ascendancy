@@ -644,7 +644,7 @@ func _case_title_insets() -> void:
 		notice.name = "ModsPostLoadNotice"
 		root.add_child(notice)
 	var n_pad := notice.find_child("FramePad", true, false) as MarginContainer
-	if n_pad == null or n_pad.get_theme_constant("margin_top") < 32 or n_pad.get_theme_constant("margin_left") < 32:
+	if n_pad == null or n_pad.get_theme_constant("margin_top") < 40 or n_pad.get_theme_constant("margin_left") < 40:
 		_fail("notice title pad too small for corner art")
 		return
 	var screen := root.get_node_or_null("ModConflictScreen") as CanvasLayer
@@ -652,7 +652,7 @@ func _case_title_insets() -> void:
 		_fail("title insets: conflict screen missing")
 		return
 	var c_pad := screen.find_child("FramePad", true, false) as MarginContainer
-	if c_pad == null or c_pad.get_theme_constant("margin_top") < 32 or c_pad.get_theme_constant("margin_left") < 32:
+	if c_pad == null or c_pad.get_theme_constant("margin_top") < 40 or c_pad.get_theme_constant("margin_left") < 40:
 		_fail("conflict title pad too small for corner art")
 		return
 	var pin := root.get_node_or_null("SettingsPin") as Control
@@ -662,7 +662,7 @@ func _case_title_insets() -> void:
 		_fail("title insets: SettingsPin missing")
 		return
 	var hdr_pad := pin.find_child("ModsSettingsHeaderPad", true, false) as MarginContainer
-	if hdr_pad == null or hdr_pad.get_theme_constant("margin_top") < 8 or hdr_pad.get_theme_constant("margin_left") < 8:
+	if hdr_pad == null or hdr_pad.get_theme_constant("margin_top") < 12 or hdr_pad.get_theme_constant("margin_left") < 12:
 		_fail("Settings Mods title pad too small")
 		return
 	_pass("panel titles sit inside the decorative corners")
@@ -772,9 +772,9 @@ func _capture_and_finish() -> void:
 		RetrowaveTheme.style_detail_panel(frame)
 	pause.add_child(frame)
 	var pad := MarginContainer.new()
-	pad.add_theme_constant_override("margin_left", 28)
-	pad.add_theme_constant_override("margin_right", 28)
-	pad.add_theme_constant_override("margin_top", 36)
+	pad.add_theme_constant_override("margin_left", 48)
+	pad.add_theme_constant_override("margin_right", 48)
+	pad.add_theme_constant_override("margin_top", 48)
 	pad.add_theme_constant_override("margin_bottom", 20)
 	frame.add_child(pad)
 	var pin := VBoxContainer.new()

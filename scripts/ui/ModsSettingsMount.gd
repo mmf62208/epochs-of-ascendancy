@@ -36,9 +36,9 @@ func fill_into(parent: Node) -> Control:
 
 	var hdr_pad := MarginContainer.new()
 	hdr_pad.name = "ModsSettingsHeaderPad"
-	hdr_pad.add_theme_constant_override("margin_left", 12)
-	hdr_pad.add_theme_constant_override("margin_right", 12)
-	hdr_pad.add_theme_constant_override("margin_top", 10)
+	hdr_pad.add_theme_constant_override("margin_left", 16)
+	hdr_pad.add_theme_constant_override("margin_right", 16)
+	hdr_pad.add_theme_constant_override("margin_top", 16)
 	hdr_pad.add_theme_constant_override("margin_bottom", 4)
 	var hdr := Label.new()
 	hdr.name = "ModsSettingsHeader"
