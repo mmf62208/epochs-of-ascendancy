@@ -153,7 +153,7 @@ func _case_overlay_loader() -> void:
 		if not ModManager.skipped_mods().has("rsd1_bad_%s" % row[0]):
 			_fail("invalid overlay did not skip whole mod: %s" % row[0])
 		var prod_loaded := JsonDataLoader.load_dict(PROD_PATH, false)
-		var prod_base := _raw(PROD_PATH)
+		var prod_base: Variant = _raw(PROD_PATH)
 		if _canon(prod_loaded) != _canon(prod_base):
 			_fail("invalid research mod also changed its production overlay: %s" % row[0])
 	# Two valid mods: independent fields and later same-field priority.

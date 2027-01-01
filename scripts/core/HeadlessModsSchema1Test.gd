@@ -132,7 +132,7 @@ func _case_valid_overlay() -> void:
 
 
 func _case_research_rules_base() -> void:
-	var raw := _raw_parse(RESEARCH_RULES_PATH)
+	var raw: Variant = _raw_parse(RESEARCH_RULES_PATH)
 	if typeof(raw) != TYPE_DICTIONARY:
 		_fail("research rules base did not parse")
 		return
