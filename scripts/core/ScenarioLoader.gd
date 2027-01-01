@@ -931,6 +931,12 @@ func load_scenario(scenario_name: String) -> bool:
 	await _report_load_progress(0.13, "Parsing scenario JSON + loading province data dir...")
 
 	current_scenario_name = scenario_name
+	# PROD-RESET-1: the autoloads keep the previous campaign's production lines,
+	# factories and planner state across the title scene reload. Clear them before
+	# this load spawns factories and bootstraps OOB lines. Save loads do not
+	# reload the scenario, so they keep their saved production state.
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("reset_for_new_campaign"):
+		ProductionManager.call("reset_for_new_campaign")
 	var parsed: Variant = JsonDataLoader.load_variant(file_path, false)
 	if typeof(parsed) != TYPE_DICTIONARY:
 		push_warning("Failed to parse scenario JSON: " + file_path)

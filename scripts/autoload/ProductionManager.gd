@@ -5472,6 +5472,60 @@ func reset_production_day_guard_for_new_campaign() -> void:
 		_ai_production_planner.clear_runtime_state()
 
 
+## Clear campaign-owned production state when a scenario (re)loads, which is
+## what Return to Title does before the title scene spawns its factories and
+## OOB lines. ScenarioLoader.load_scenario calls this before spawning.
+## It is separate from reset_production_day_guard_for_new_campaign because
+## TimeManager calls the latter during scene load and again on Begin, after
+## the new scene has spawned its factories and OOB lines. Save loads restore
+## into the already loaded scene without calling load_scenario, and restore
+## through apply_save_data instead.
+func reset_for_new_campaign() -> void:
+	var old_line_ids: Array[String] = get_line_ids()
+	for line_id in old_line_ids:
+		remove_line(line_id)
+
+	var fm: Node = get_node_or_null("/root/FactoryManager")
+	if fm != null and fm.has_method("unregister_factory"):
+		var old_factory_ids: Array = []
+		var raw_factories: Variant = fm.get("factories")
+		if raw_factories is Dictionary:
+			old_factory_ids = (raw_factories as Dictionary).keys()
+		for factory_id_v in old_factory_ids:
+			fm.call("unregister_factory", int(factory_id_v))
+	elif fm != null:
+		var factories_v: Variant = fm.get("factories")
+		if factories_v is Dictionary:
+			(factories_v as Dictionary).clear()
+		var province_factories_v: Variant = fm.get("province_to_factories")
+		if province_factories_v is Dictionary:
+			(province_factories_v as Dictionary).clear()
+
+	national_stockpile.clear()
+	national_equipment_stockpile.clear()
+	country_equipment_stockpiles.clear()
+	country_civilian_goods.clear()
+	_unit_equipment_stock.clear()
+	province_resource_dev.clear()
+	_active_modifiers.clear()
+	_family_units_produced.clear()
+	_civil_works_by_tag.clear()
+	equipment_production_reliability.clear()
+	priority_reinforcement_units.clear()
+	_equipment_flows.clear()
+	_equipment_flow_seq = 0
+	country_training_policy.clear()
+	_stall_fix_cutoff_days.clear()
+	_stall_fix_sea_air_units.clear()
+	stall_fix_stats.clear()
+	last_stockpile_toe_plain = ""
+	last_daily_harvest_report.clear()
+	_resource_plants_seeded = false
+	production_stance = "balanced"
+	reset_production_day_guard_for_new_campaign()
+	clear_all_caches()
+
+
 func _production_day_already_ticked() -> bool:
 	var day_n := _calendar_production_day()
 	return day_n >= 0 and day_n == _last_calendar_production_elapsed
