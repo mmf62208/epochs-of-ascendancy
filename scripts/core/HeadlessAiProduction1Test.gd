@@ -1,0 +1,676 @@
+extends SceneTree
+
+## EOA_AI_PRODUCTION off (unset, empty, 0) and on.
+## A fresh -s script does not resolve autoload names. Use the tree.
+
+const PLAYER := "ITA"
+const AI := "GER"
+const OTHER := "FRA"
+const ARMOR := "ger_armor_1936"
+const FIGHTER := "ger_fighter_1936"
+const FOREIGN := "eng_armor_1936"
+const FUTURE := "m4_sherman_medium_tank"
+const SHIP := "z_class_destroyer_1936"
+
+var _failures: int = 0
+
+
+func _init() -> void:
+	call_deferred("_run")
+
+
+func _fail(msg: String) -> void:
+	_failures += 1
+	print("  [FAIL] HeadlessAiProduction1Test: ", msg)
+
+
+func _pass(msg: String) -> void:
+	print("  [PASS] HeadlessAiProduction1Test: ", msg)
+
+
+func _pm() -> Node:
+	return root.get_node("ProductionManager")
+
+
+func _tm() -> Node:
+	return root.get_node("TimeManager")
+
+
+func _fm() -> Node:
+	return root.get_node("FactoryManager")
+
+
+func _set_elapsed(day: int) -> void:
+	_tm().set("total_days_elapsed", day)
+
+
+func _set_guard(day: int) -> void:
+	_pm().set("_last_calendar_production_elapsed", day)
+
+
+func _elapsed() -> int:
+	return int(_tm().get("total_days_elapsed"))
+
+
+func _tick(day: int) -> void:
+	_set_elapsed(day)
+	_set_guard(day - 1)
+	_pm().call("tick_live_calendar_production")
+
+
+func _days(line_id: String) -> float:
+	var line: Variant = _pm().call("get_line", line_id)
+	if line == null:
+		return -1.0
+	var st: Variant = line.call("get_current_state")
+	if st == null:
+		return -1.0
+	return float(st.get("days_on_design"))
+
+
+func _set_days(line_id: String, days: float) -> void:
+	var line: Variant = _pm().call("get_line", line_id)
+	if line == null:
+		return
+	var st: Variant = line.call("get_current_state")
+	if st != null:
+		st.set("days_on_design", days)
+
+
+func _set_progress(line_id: String, progress: float) -> void:
+	var line: Variant = _pm().call("get_line", line_id)
+	if line != null:
+		line.set("production_progress", progress)
+		line.set("retooling_days_remaining", 0.0)
+
+
+func _design_of(factory_id: int) -> String:
+	var factory: Variant = _fm().call("get_factory", factory_id)
+	if factory == null:
+		return ""
+	return str(factory.get("current_production_design")).strip_edges()
+
+
+func _make_factory(tag: String, province_id: int, factory_type: String = "standard") -> int:
+	var factory_id := province_id * 100 + 1
+	var factory: Resource = null
+	if ClassDB.class_exists("Factory"):
+		factory = ClassDB.instantiate("Factory") as Resource
+	if factory == null:
+		var fac_script: Script = load("res://scripts/map/Factory.gd") as Script
+		if fac_script != null:
+			factory = fac_script.new() as Resource
+	if factory == null:
+		return -1
+	factory.set("factory_id", factory_id)
+	factory.set("province_id", province_id)
+	factory.set("owner_tag", tag)
+	factory.set("factory_type", factory_type)
+	factory.set("max_production_lines", 2)
+	factory.set("current_efficiency", 1.0)
+	factory.set("current_production_design", "")
+	factory.set("is_retooling", false)
+	factory.set("current_damage", 0.0)
+	factory.set("is_seized", false)
+	_fm().call("register_factory", factory)
+	return factory_id
+
+
+func _boot_line(line_id: String, design_id: String, factory_id: int) -> bool:
+	return bool(_pm().call("bootstrap_line_on_factory", line_id, design_id, factory_id))
+
+
+func _planner_script() -> GDScript:
+	# Named class references are compiled before autoloads exist. load() runs
+	# after the tree is up, so ProductionLine can see GameData.
+	return load("res://scripts/ai/AiProductionPlanner.gd") as GDScript
+
+
+func _planner() -> Object:
+	return _pm().call("ai_production_planner") as Object
+
+
+func _pending(p: Object) -> Array:
+	var raw: Variant = p.call("pending_commands")
+	if raw is Array:
+		return raw
+	return []
+
+
+func _count_action(p: Object, who: String, action: String) -> int:
+	var n := 0
+	for item in _pending(p):
+		if not (item is Dictionary):
+			continue
+		var row: Dictionary = item
+		if str(row.get("who", "")) == who and str(row.get("action", "")) == action:
+			n += 1
+	return n
+
+
+func _has_who(p: Object, who: String) -> bool:
+	for item in _pending(p):
+		if item is Dictionary and str((item as Dictionary).get("who", "")) == who:
+			return true
+	return false
+
+
+func _save_has_ai() -> bool:
+	var data: Variant = _pm().call("get_save_data")
+	return data is Dictionary and (data as Dictionary).has("ai_production")
+
+
+func _run() -> void:
+	OS.set_environment("EOA_AI_RESEARCH", "")
+	OS.set_environment("EOA_AI_STALL_FIX", "")
+	var leader := root.get_node_or_null("LeaderManager")
+	if leader != null and leader.has_method("set_player_country_tag"):
+		leader.call("set_player_country_tag", PLAYER)
+	_tm().set("current_year", 1936)
+	_tm().set("current_month", 1)
+	_tm().set("current_day", 0)
+	_all()
+	var ok := _failures == 0
+	print("HeadlessAiProduction1Test: ", "PASS" if ok else "FAIL", " (failures=", _failures, ")")
+	print("HeadlessAiProduction1Test: RESULT=", "PASS" if ok else "FAIL")
+	quit(0 if ok else 1)
+
+
+func _all() -> void:
+	if _pm() == null or _fm() == null or root.get_node_or_null("GameData") == null:
+		_fail("autoloads missing")
+		return
+	var gd: Node = root.get_node("GameData")
+	if not ("design_data" in gd) or gd.design_data == null:
+		_fail("design data missing")
+		return
+	if gd.design_data.get_template(ARMOR) == null or gd.design_data.get_template(FIGHTER) == null:
+		_fail("armor or fighter template missing")
+		return
+	var planner_script: GDScript = _planner_script()
+	if planner_script == null or not planner_script.can_instantiate():
+		_fail("planner script did not compile")
+		return
+	_test_math()
+	_test_off()
+	OS.set_environment("EOA_AI_PRODUCTION", "1")
+	if not bool(_pm().call("ai_production_enabled")):
+		_fail("switch on was not seen")
+		return
+	_test_on()
+	_test_shipyard_spawn()
+
+
+func _test_math() -> void:
+	var planner_script: GDScript = _planner_script()
+	if bool(planner_script.call("retool_gain_beats_loss", 1.0, 1.0, 90.0, 0.0, 0.0)):
+		_fail("similar cross-family retool was accepted")
+	elif not bool(planner_script.call("retool_gain_beats_loss", 0.05, 1.0, 90.0, 0.0, 0.0)):
+		_fail("short donor versus empty target was rejected")
+	elif bool(planner_script.call("retool_gain_beats_loss", 0.05, 0.1, 90.0, 0.0, 0.0)):
+		_fail("mild target versus donor was accepted")
+	else:
+		_pass("retool gain rejects a similar switch and a mild one, and accepts a real shortage")
+	var a: int = int(planner_script.call("stagger_day", AI))
+	var b: int = int(planner_script.call("stagger_day", AI))
+	if a != b or a < 1 or a > 28:
+		_fail("stagger day %d / %d" % [a, b])
+	else:
+		_pass("stagger day is stable and inside 1..28")
+
+
+func _test_off() -> void:
+	var fac := _make_factory(AI, 910101)
+	var line := "off_ger_armor"
+	if fac < 0 or not _boot_line(line, ARMOR, fac):
+		_fail("off fixture failed")
+		return
+	var factory: Object = _fm().call("get_factory", fac) as Object
+	factory.set("is_retooling", true)
+	factory.set("retooling_required", 8.0)
+	factory.set("retooling_progress", 0.0)
+	OS.unset_environment("EOA_AI_PRODUCTION")
+	_assert_off_tick(line, factory, 1, "unset")
+	OS.set_environment("EOA_AI_PRODUCTION", "")
+	_assert_off_tick(line, factory, 2, "empty")
+	OS.set_environment("EOA_AI_PRODUCTION", "0")
+	_assert_off_tick(line, factory, 3, "zero")
+	_pm().call("apply_save_data", {
+		"ai_production": {
+			"initial_done": true,
+			"commands": [{
+				"who": AI,
+				"action": "assign",
+				"targets": {"factory_id": fac, "design_id": FIGHTER},
+			}],
+		},
+	})
+	if _design_of(fac) != ARMOR or _save_has_ai():
+		_fail("off load honored ai_production")
+	else:
+		_pass("off load ignores planner state and writes no save key")
+
+
+func _assert_off_tick(line_id: String, factory: Object, day: int, label: String) -> void:
+	var before := _days(line_id)
+	_tick(day)
+	var after := _days(line_id)
+	if not is_equal_approx(after, before + 1.0):
+		_fail("%s tick days %.3f -> %.3f" % [label, before, after])
+	elif float(factory.get("retooling_progress")) > 0.001:
+		_fail("%s advanced factory retool" % label)
+	elif _save_has_ai() or bool(_pm().call("ai_production_enabled")):
+		_fail("%s enabled the planner" % label)
+	else:
+		_pass("switch %s leaves production on the old path" % label)
+
+
+func _test_on() -> void:
+	_tm().set("current_day", 0)
+	var p: Object = _planner()
+	p.set("initial_done", true)
+	var only: Array[String] = [ARMOR]
+	p.set("debug_candidate_ids", only)
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 80})
+	var idle := _make_factory(AI, 910201)
+	var busy := _make_factory(AI, 910202)
+	var fra := _make_factory(OTHER, 910203)
+	var ita := _make_factory(PLAYER, 910204)
+	var busy_line := "on_ger_busy"
+	if idle < 0 or busy < 0 or fra < 0 or ita < 0 or not _boot_line(busy_line, ARMOR, busy):
+		_fail("on fixture failed")
+		return
+	_set_elapsed(20)
+	p.call("collect_and_plan", _pm())
+	p.call("collect_and_plan", _pm())
+	if p.call("nation_plan_count", AI) != 0 or _pending(p).size() != 0:
+		_fail("planned with no trigger")
+	else:
+		_pass("no plan without a trigger")
+	_tm().set("current_day", int(_planner_script().call("stagger_day", AI)))
+	p.call("note_trigger", AI, "manual_a")
+	p.call("note_trigger", AI, "manual_b")
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("collect_and_plan", _pm())
+	_tm().set("current_day", 0)
+	if int(p.call("nation_plan_count", AI)) != 1:
+		_fail("triggers did not coalesce into one plan")
+	elif int(p.call("nation_plan_count", OTHER)) != 0 or _has_who(p, OTHER) or _has_who(p, PLAYER):
+		_fail("another nation or the player was planned")
+	elif _count_action(p, AI, "assign") < 1 or _design_of(idle) != "":
+		_fail("assign was applied before the tick or not queued")
+	else:
+		_pass("one nation plans once when several triggers land on the same day")
+	var player_fac: Object = _fm().call("get_factory", ita) as Object
+	player_fac.set("is_retooling", true)
+	player_fac.set("retooling_required", 8.0)
+	player_fac.set("retooling_progress", 0.0)
+	var ai_retool_id := 910101 * 100 + 1
+	var ai_retool: Object = _fm().call("get_factory", ai_retool_id) as Object
+	_tick(20)
+	if _design_of(idle) != ARMOR:
+		_fail("tick did not apply the queued assign (%s)" % _design_of(idle))
+	elif not is_equal_approx(_days("line_f%d_%s" % [idle, ARMOR]), 1.0):
+		_fail("new line did not receive exactly one production day")
+	elif _design_of(ita) != "" or _design_of(fra) != "":
+		_fail("player or other nation factory changed")
+	elif ai_retool == null or float(ai_retool.get("retooling_progress")) < 0.9:
+		_fail("switch-on tick did not advance an AI factory retool timer")
+	elif float(player_fac.get("retooling_progress")) > 0.001:
+		_fail("player factory retool timer advanced")
+	else:
+		_pass("command applied on the tick boundary and the new line advanced once")
+	var held := _days("line_f%d_%s" % [idle, ARMOR])
+	_pm().call("tick_live_calendar_production")
+	if not is_equal_approx(_days("line_f%d_%s" % [idle, ARMOR]), held):
+		_fail("same-day tick advanced production again")
+	else:
+		_pass("a second tick on the same day does not advance production")
+	_set_elapsed(21)
+	_set_guard(20)
+	_pm().call("daily_production_tick")
+	var after_daily := _days("line_f%d_%s" % [idle, ARMOR])
+	_pm().call("daily_production_tick")
+	if not is_equal_approx(after_daily, held + 1.0):
+		_fail("daily production tick did not advance one day")
+	elif not is_equal_approx(_days("line_f%d_%s" % [idle, ARMOR]), after_daily):
+		_fail("second daily tick on the same day advanced production")
+	else:
+		_pass("daily production tick advances once per day")
+
+	_test_retool(p, busy, busy_line)
+	_test_holds(p, busy, busy_line)
+	_test_ship_hold()
+	_test_illegal(p, busy)
+	_test_save(p, idle)
+	_test_determinism(idle)
+	if _design_of(ita) != "":
+		_fail("player factory changed by the end")
+	else:
+		_pass("player factories stayed untouched")
+
+
+func _test_retool(p: Object, busy: int, busy_line: String) -> void:
+	var both: Array[String] = [ARMOR, FIGHTER]
+	p.set("debug_candidate_ids", both)
+	_set_days(busy_line, 200.0)
+	_set_progress(busy_line, 500.0)
+	_set_elapsed(200)
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 80, FIGHTER: 27})
+	p.call("debug_clear_commands")
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("note_trigger", AI, "retool_reject")
+	p.call("collect_and_plan", _pm())
+	if _count_action(p, AI, "retool") != 0:
+		_fail("unprofitable retool was queued")
+	else:
+		_pass("unprofitable retool was rejected")
+	_set_progress(busy_line, 0.0)
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 80, FIGHTER: 0})
+	p.call("debug_clear_commands")
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("note_trigger", AI, "retool_accept")
+	p.call("collect_and_plan", _pm())
+	if _count_action(p, AI, "retool") != 1:
+		_fail("profitable retool was not queued (%d)" % _count_action(p, AI, "retool"))
+		return
+	_pass("profitable retool queued while the factory is past its hold")
+	p.call("debug_clear_commands")
+	p.call("debug_clear_retools", AI)
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("debug_add_retool", AI, 200, 1936 * 12 + 1)
+	p.call("note_trigger", AI, "month_cap")
+	p.call("collect_and_plan", _pm())
+	if _count_action(p, AI, "retool") != 0:
+		_fail("month cap did not hold")
+	else:
+		_pass("month cap holds")
+	p.call("debug_clear_commands")
+	p.call("debug_clear_retools", AI)
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("debug_add_retool", AI, 190, 5)
+	p.call("debug_add_retool", AI, 191, 5)
+	p.call("note_trigger", AI, "narrow_cap")
+	p.call("collect_and_plan", _pm())
+	if _count_action(p, AI, "retool") != 0:
+		_fail("cap of 2 for a small nation did not hold")
+	else:
+		_pass("a nation with 1-4 lines stops at 2 retools in the year")
+	_test_year_cap(p)
+	_test_same_family(p, busy, busy_line)
+
+
+func _test_year_cap(p: Object) -> void:
+	var ids: Array[int] = []
+	for i in 5:
+		var fid := _make_factory(AI, 910301 + i)
+		var line := "cap_line_%d" % i
+		if fid < 0 or not _boot_line(line, ARMOR, fid):
+			_fail("cap fixture %d failed" % i)
+			return
+		_set_days(line, 400.0)
+		_set_progress(line, 0.0)
+		ids.append(fid)
+	_set_elapsed(400)
+	_tm().set("current_month", 6)
+	for n in 4:
+		p.call("debug_add_retool", AI, 390, 1)
+	p.call("debug_clear_commands")
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("note_trigger", AI, "year_cap")
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 200, FIGHTER: 0})
+	p.call("collect_and_plan", _pm())
+	if _count_action(p, AI, "retool") != 0:
+		_fail("year cap did not hold")
+	else:
+		_pass("year cap holds")
+	_tm().set("current_month", 1)
+	p.call("debug_clear_commands")
+	p.call("debug_queue", AI, "retool", ids[0], FIGHTER)
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("note_trigger", AI, "queued_cap")
+	p.call("collect_and_plan", _pm())
+	if _count_action(p, AI, "retool") > 1:
+		_fail("queued retool was not counted against the cap")
+	else:
+		_pass("queued retools count against the cap")
+
+
+func _test_same_family(p: Object, busy: int, busy_line: String) -> void:
+	var gd: Node = root.get_node("GameData")
+	var armor: Object = gd.design_data.get_template(ARMOR)
+	var fighter: Object = gd.design_data.get_template(FIGHTER)
+	if armor == null or fighter == null:
+		_fail("same-family templates missing")
+		return
+	var old_armor: String = str(armor.get("design_family"))
+	var old_fighter: String = str(fighter.get("design_family"))
+	armor.set("design_family", "ai_prod_same_family")
+	fighter.set("design_family", "ai_prod_same_family")
+	_set_days(busy_line, 400.0)
+	_set_progress(busy_line, 0.0)
+	_set_elapsed(400)
+	var line_v: Variant = _pm().call("get_line", busy_line)
+	var old_tool := 45.0
+	if line_v != null:
+		var st: Variant = line_v.call("get_current_state")
+		if st != null:
+			old_tool = float(st.get("tooling_efficiency"))
+	var rules: Dictionary = {}
+	if line_v != null:
+		var rules_v: Variant = line_v.get("_rules")
+		if rules_v is Dictionary:
+			rules = rules_v
+	var params_v: Variant = _pm().call(
+		"get_retooling_params",
+		_pm().call("_retool_group_for_design", ARMOR),
+		_pm().call("_retool_group_for_design", FIGHTER),
+	)
+	var factory_days := 90.0
+	if params_v is Dictionary:
+		factory_days = float((params_v as Dictionary).get("retool_days", 90.0))
+	var calc: Script = load("res://scripts/production/RetoolingCalculator.gd") as Script
+	var sim: float = float(calc.call("compute_similarity", armor, fighter, rules))
+	var line_days: float = float(calc.call("compute_retooling_days", sim, rules))
+	if line_v != null and line_v.has_method("get_layer_retool_multiplier"):
+		line_days *= float(line_v.call("get_layer_retool_multiplier"))
+	p.call("debug_clear_retools", AI)
+	p.call("debug_clear_commands")
+	p.call("debug_set_last_plan_day", AI, -1)
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 200, FIGHTER: 0})
+	p.call("note_trigger", AI, "same_family")
+	p.call("collect_and_plan", _pm())
+	var queued_factory := -1
+	for item in _pending(p):
+		if item is Dictionary and str((item as Dictionary).get("action", "")) == "retool":
+			var targets_v: Variant = (item as Dictionary).get("targets", {})
+			if targets_v is Dictionary:
+				queued_factory = int((targets_v as Dictionary).get("factory_id", -1))
+	if _count_action(p, AI, "retool") != 1 or queued_factory != busy:
+		_fail("same-family retool was not queued on the held line (%d factory %d)" % [_count_action(p, AI, "retool"), queued_factory])
+	else:
+		p.call("apply_pending", _pm())
+		var fac: Object = _fm().call("get_factory", busy) as Object
+		var got_factory := float(fac.get("retooling_required"))
+		var got_line := 0.0
+		var got_tool := 0.0
+		var line_after: Variant = _pm().call("get_line", busy_line)
+		if line_after == null:
+			var created := "line_f%d_%s" % [busy, FIGHTER]
+			line_after = _pm().call("get_line", created)
+		if line_after != null:
+			got_line = float(line_after.get("retooling_days_remaining"))
+			var st_after: Variant = line_after.call("get_current_state")
+			if st_after != null:
+				got_tool = float(st_after.get("tooling_efficiency"))
+		var want_factory := factory_days * 0.70
+		var want_line := line_days * 0.70
+		var want_tool := old_tool * 0.80
+		if not is_equal_approx(got_factory, want_factory):
+			_fail("same-family factory time %.3f want %.3f" % [got_factory, want_factory])
+		elif not is_equal_approx(got_line, want_line):
+			_fail("same-family line time %.3f want %.3f" % [got_line, want_line])
+		elif not is_equal_approx(got_tool, want_tool):
+			_fail("same-family tooling %.3f want %.3f" % [got_tool, want_tool])
+		else:
+			_pass("same-family retool keeps 70 percent of the time and 80 percent of the tooling")
+	armor.set("design_family", old_armor)
+	fighter.set("design_family", old_fighter)
+
+
+func _set_current_line_days(factory_id: int, days: float) -> void:
+	var factory: Object = _fm().call("get_factory", factory_id) as Object
+	if factory == null:
+		return
+	var design := str(factory.get("current_production_design")).strip_edges()
+	var ids: Variant = factory.get("assigned_lines")
+	if not (ids is Array):
+		return
+	for lid in ids:
+		var line: Variant = _pm().call("get_line", str(lid))
+		if line == null:
+			continue
+		var on_design := str(line.get("design_id")) == design or str(line.get("current_template_id")) == design
+		if not on_design:
+			continue
+		line.set("production_progress", 0.0)
+		var st: Variant = line.call("get_current_state")
+		if st != null:
+			st.set("days_on_design", days)
+		return
+
+
+func _test_holds(p: Object, busy: int, busy_line: String) -> void:
+	# The same-family step already applied a retool and stored a later hold.
+	# This check is the 119/120 boundary on days spent on the current design.
+	p.call("debug_clear_holds", AI)
+	_set_elapsed(119)
+	_set_current_line_days(busy, 119.0)
+	_set_days(busy_line, 119.0)
+	_set_progress(busy_line, 0.0)
+	if not bool(p.call("hold_blocks", _pm(), AI, busy)):
+		_fail("day 119 did not block")
+	else:
+		_pass("120-day hold blocks on day 119")
+	_set_elapsed(120)
+	_set_current_line_days(busy, 120.0)
+	_set_days(busy_line, 120.0)
+	if bool(p.call("hold_blocks", _pm(), AI, busy)):
+		_fail("day 120 still blocked")
+	else:
+		_pass("120-day hold allows on day 120")
+
+
+func _test_ship_hold() -> void:
+	if root.get_node("GameData").design_data.get_template(SHIP) == null:
+		_fail("ship template missing")
+		return
+	var fid := _make_factory(AI, 910401, "shipyard")
+	var line := "ship_line"
+	if fid < 0 or not _boot_line(line, SHIP, fid):
+		_fail("ship fixture failed")
+		return
+	var p: Object = _planner()
+	_set_elapsed(179)
+	_set_days(line, 179.0)
+	_set_progress(line, 0.0)
+	if not bool(p.call("hold_blocks", _pm(), AI, fid)):
+		_fail("ship day 179 did not block")
+	else:
+		_pass("180-day ship hold blocks on day 179")
+	_set_elapsed(180)
+	_set_days(line, 180.0)
+	if bool(p.call("hold_blocks", _pm(), AI, fid)):
+		_fail("ship day 180 with no hull in progress still blocked")
+	else:
+		_pass("180-day ship hold allows when no hull is in progress")
+	_set_progress(line, 4.0)
+	if not bool(p.call("hold_blocks", _pm(), AI, fid)):
+		_fail("ship under construction was interruptible")
+	else:
+		_pass("a ship already under construction is not interrupted")
+
+
+func _test_illegal(p: Object, busy: int) -> void:
+	var before := _design_of(busy)
+	p.call("debug_clear_commands")
+	p.call("debug_queue", AI, "retool", busy, FOREIGN)
+	p.call("debug_queue", AI, "retool", busy, FUTURE)
+	p.call("debug_queue", PLAYER, "assign", busy, ARMOR)
+	p.call("apply_pending", _pm())
+	if _design_of(busy) != before:
+		_fail("illegal or player command changed the factory to %s" % _design_of(busy))
+	elif not p.call("design_allowed", AI, ARMOR):
+		_fail("own current-year design was rejected")
+	elif bool(p.call("design_allowed", AI, FOREIGN)) or bool(p.call("design_allowed", AI, FUTURE)):
+		_fail("foreign or future design was allowed")
+	else:
+		_pass("foreign, future, and player commands are dropped")
+
+
+func _test_save(p: Object, _idle: int) -> void:
+	var fresh := _make_factory(AI, 910501)
+	if fresh < 0:
+		_fail("save fixture failed")
+		return
+	p.call("debug_clear_commands")
+	p.set("initial_done", true)
+	p.call("debug_queue", AI, "assign", fresh, FIGHTER)
+	var data: Dictionary = _pm().call("get_save_data")
+	if not data.has("ai_production"):
+		_fail("on save omitted planner state")
+		return
+	_pm().call("apply_save_data", data)
+	if _design_of(fresh) != "":
+		_fail("load applied a command")
+		return
+	_tick(_elapsed() + 1)
+	if _design_of(fresh) != FIGHTER:
+		_fail("loaded command was not applied on the next tick (%s)" % _design_of(fresh))
+	else:
+		_pass("save/load keeps planner state and does not apply it during load")
+
+
+func _test_determinism(idle: int) -> void:
+	var script: Script = load("res://scripts/ai/AiProductionPlanner.gd")
+	var a: Object = script.new()
+	var b: Object = script.new()
+	a.set("initial_done", true)
+	b.set("initial_done", true)
+	var ids: Array[String] = [ARMOR, FIGHTER]
+	a.set("debug_candidate_ids", ids)
+	b.set("debug_candidate_ids", ids)
+	a.call("note_trigger", AI, "det")
+	b.call("note_trigger", AI, "det")
+	a.call("collect_and_plan", _pm())
+	b.call("collect_and_plan", _pm())
+	if str(a.call("pending_commands")) != str(b.call("pending_commands")):
+		_fail("two planners disagreed")
+	else:
+		_pass("repeated planning is deterministic")
+	if idle < 0:
+		_fail("idle id missing")
+
+
+func _test_shipyard_spawn() -> void:
+	var spawner: Node = (load("res://scripts/scenarios/ScenarioFactorySpawner.gd") as Script).new()
+	var none: Array[int] = []
+	OS.set_environment("EOA_AI_PRODUCTION", "0")
+	var off: Array = spawner.call("resolve_shipyard_provinces", "ENG", none, null)
+	OS.set_environment("EOA_AI_PRODUCTION", "1")
+	var hits := 0
+	for tag in ["ENG", "USA", "JAP", "GER", "ITA", "FRA"]:
+		var got: Array = spawner.call("resolve_shipyard_provinces", tag, none, null)
+		if got.size() > 0:
+			hits += 1
+	var cze: Array = spawner.call("resolve_shipyard_provinces", "CZE", none, null)
+	var zzz: Array = spawner.call("resolve_shipyard_provinces", "ZZZ", none, null)
+	OS.set_environment("EOA_AI_PRODUCTION", "0")
+	var off_again: Array = spawner.call("resolve_shipyard_provinces", "ENG", none, null)
+	OS.set_environment("EOA_AI_PRODUCTION", "1")
+	if off.size() != 0 or off_again.size() != 0:
+		_fail("null loader returned shipyards with the switch off")
+	elif hits < 3 or cze.size() != 0 or zzz.size() != 0:
+		_fail("shipyard fallback hits=%d cze=%d zzz=%d" % [hits, cze.size(), zzz.size()])
+	else:
+		_pass("null-loader shipyards stay empty when off and resolve ports when on")
