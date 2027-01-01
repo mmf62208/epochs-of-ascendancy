@@ -6,6 +6,7 @@ extends SceneTree
 const TAG: String = "GER"
 var _failures: int = 0
 var _passes: int = 0
+var _completed_cases: int = 0
 
 
 func _init() -> void:
@@ -174,8 +175,8 @@ func _technology_case(slot_count: int) -> void:
 	var baseline_done: int = int(tm.call("get_completed_count", TAG))
 
 	var tech_scene: PackedScene = load("res://scenes/ui/TechnologyScreen.tscn") as PackedScene
-	var screen: TechnologyScreen = tech_scene.instantiate() as TechnologyScreen
-	screen.country_tag = TAG
+	var screen: Control = tech_scene.instantiate() as Control
+	screen.set("country_tag", TAG)
 	root.add_child(screen)
 	await _frames(8)
 	var label: Label = screen.find_child("ActiveResearchLabel", true, false) as Label
@@ -218,8 +219,8 @@ func _technology_case(slot_count: int) -> void:
 	await _frames(6)
 	_display_check(label.text, saved21_expected, mode, "JSON save/load restores the independently computed 21-day display")
 	var loaded_scene: PackedScene = load("res://scenes/ui/TechnologyScreen.tscn") as PackedScene
-	var loaded_screen: TechnologyScreen = loaded_scene.instantiate() as TechnologyScreen
-	loaded_screen.country_tag = TAG
+	var loaded_screen: Control = loaded_scene.instantiate() as Control
+	loaded_screen.set("country_tag", TAG)
 	root.add_child(loaded_screen)
 	await _frames(8)
 	var loaded_label: Label = loaded_screen.find_child("ActiveResearchLabel", true, false) as Label
@@ -298,8 +299,8 @@ func _technology_case(slot_count: int) -> void:
 	screen.queue_free()
 	await _frames(2)
 	var reopened_scene: PackedScene = load("res://scenes/ui/TechnologyScreen.tscn") as PackedScene
-	var reopened: TechnologyScreen = reopened_scene.instantiate() as TechnologyScreen
-	reopened.country_tag = TAG
+	var reopened: Control = reopened_scene.instantiate() as Control
+	reopened.set("country_tag", TAG)
 	root.add_child(reopened)
 	await _frames(8)
 	var reopened_label: Label = reopened.find_child("ActiveResearchLabel", true, false) as Label
@@ -308,6 +309,7 @@ func _technology_case(slot_count: int) -> void:
 	else:
 		_tech_check(reopened_label.text == after_all_complete.banked_rp_label or reopened_label.text == "—", mode, "fresh TechnologyScreen opens with the real empty-state display")
 	reopened.queue_free()
+	_completed_cases += 1
 
 
 func _modal_case() -> void:
@@ -358,8 +360,10 @@ func _modal_case() -> void:
 		_check(from_notice != null and from_notice.visible, "Review opens the conflict dialog from the notice")
 		if from_notice != null:
 			from_notice.call("close_screen")
-	notice.call("dismiss")
+	if is_instance_valid(notice) and not notice.is_queued_for_deletion():
+		notice.call("dismiss")
 	loading.queue_free()
+	_completed_cases += 1
 
 
 func _tree_has_text(node: Node, needle: String) -> bool:
@@ -396,6 +400,7 @@ func _run() -> void:
 	await _technology_case(1)
 	await _technology_case(0)
 	await _modal_case()
+	_check(_completed_cases == 3, "both technology cases and the modal case reached their end")
 	print("HeadlessRsD1PlayFix1Test: passes=%d failures=%d" % [_passes, _failures])
 	print("HeadlessRsD1PlayFix1Test: RESULT=", "PASS" if _failures == 0 else "FAIL")
 	quit(0 if _failures == 0 else 1)

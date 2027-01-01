@@ -102,8 +102,9 @@ func _boot_campaign() -> bool:
 		return false
 	if not CampaignLoopTestBoot.boot(mm, sm, TAG):
 		return false
-	if typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("set_player_country_tag"):
-		LeaderManager.set_player_country_tag(TAG)
+	var leaders: Node = _node("LeaderManager")
+	if leaders != null and leaders.has_method("set_player_country_tag"):
+		leaders.call("set_player_country_tag", TAG)
 	return _ensure_three_active(tm)
 
 
@@ -148,8 +149,8 @@ func _generate() -> void:
 		if typeof(raw) != TYPE_DICTIONARY or float((raw as Dictionary).get("progress_days", 0.0)) <= 0.0:
 			progress_ok = false
 	_check(active.size() == 3 and progress_ok, "three GER items have positive progress after 21 days")
-	var destination: String = str(SaveLoadManager.call("get_save_path_global", SLOT))
-	var saved: Dictionary = SaveLoadManager.call("save_game_detailed", SLOT)
+	var destination: String = str(_node("SaveLoadManager").call("get_save_path_global", SLOT))
+	var saved: Dictionary = _node("SaveLoadManager").call("save_game_detailed", SLOT)
 	_check(bool(saved.get("ok", false)), "real campaign save_game_detailed succeeds")
 	_check(not destination.is_empty() and FileAccess.file_exists(destination), "real campaign save exists at %s" % destination)
 	var fixture: String = _fixture_path()
@@ -237,11 +238,11 @@ func _load_fixture() -> void:
 	open_screen.set("country_tag", TAG)
 	root.add_child(open_screen)
 	await _frames(8)
-	var destination: String = str(SaveLoadManager.call("get_save_path_global", SLOT))
+	var destination: String = str(_node("SaveLoadManager").call("get_save_path_global", SLOT))
 	var before_label: Label = open_screen.find_child("ActiveResearchLabel", true, false) as Label
 	_check(before_label != null and before_label.text.contains("░░░░░░ 0%"), "already-open screen shows zero progress before loading")
 	_check(_copy_file(source, destination), "external save copied to the real user save slot")
-	var load_result: Dictionary = SaveLoadManager.call("load_game_detailed", SLOT)
+	var load_result: Dictionary = _node("SaveLoadManager").call("load_game_detailed", SLOT)
 	_check(bool(load_result.get("ok", false)), "load_game_detailed restores the external full save")
 	await _frames(8)
 	var restored: Array = _active_state(tm)
