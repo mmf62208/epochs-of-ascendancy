@@ -65,6 +65,7 @@ func _run() -> void:
 	await _case_notice_blocks_begin(Vector2i(1280, 800), 1.0)
 	await _case_notice_blocks_begin(Vector2i(1280, 800), 1.65)
 	await _case_notice_blocks_begin(Vector2i(1024, 768), 1.0)
+	await _case_notice_focused_begin_keys()
 	await _case_review_from_notice_focus()
 	_case_readable_labels()
 	_case_title_insets()
@@ -603,6 +604,101 @@ func _case_notice_blocks_begin(win_size: Vector2i, scale: float) -> void:
 	_free_named("TitleBeginLayer")
 	_apply_ui_scale(1.0)
 	ModModalInputGuard.reset_for_test()
+
+
+func _spawn_notice_vs_begin() -> Dictionary:
+	ModModalInputGuard.reset_for_test()
+	_apply_window(Vector2i(1280, 800), 1.0)
+	_free_named("ModsPostLoadNotice")
+	_free_named("ModConflictScreen")
+	_free_named("LivingTitleBoot")
+	_free_named("TitleBeginLayer")
+	var title_layer := CanvasLayer.new()
+	title_layer.name = "TitleBeginLayer"
+	title_layer.layer = 120
+	root.add_child(title_layer)
+	var begin := Button.new()
+	begin.name = "Begin"
+	begin.text = "Begin · Germany · 1936"
+	begin.focus_mode = Control.FOCUS_ALL
+	var begin_fired: Array = [0]
+	begin.pressed.connect(func() -> void:
+		begin_fired[0] = int(begin_fired[0]) + 1
+	)
+	title_layer.add_child(begin)
+	var boot := _TitleBootStub.new()
+	boot.name = "LivingTitleBoot"
+	root.add_child(boot)
+	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	var notice: CanvasLayer = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	return {"notice": notice, "boot": boot, "begin_fired": begin_fired}
+
+
+func _case_notice_focused_begin_keys() -> void:
+	await _assert_focused_notice_button_keys("Dismiss", true)
+	await _assert_focused_notice_button_keys("ReviewConflicts", false)
+
+
+func _assert_focused_notice_button_keys(button_name: String, is_ok: bool) -> void:
+	var tag := "OK" if is_ok else "Review conflicts"
+	# Enter, then Space, each with the named button focused.
+	for code in [KEY_ENTER, KEY_SPACE]:
+		var key_name := "Enter" if code == KEY_ENTER else "Space"
+		var setup: Dictionary = _spawn_notice_vs_begin()
+		var notice: CanvasLayer = setup["notice"]
+		var boot: _TitleBootStub = setup["boot"]
+		var begin_fired: Array = setup["begin_fired"]
+		await process_frame
+		await process_frame
+		if notice.has_method("_layout_panel"):
+			notice.call("_layout_panel")
+		await process_frame
+		var btn := notice.find_child(button_name, true, false) as Button
+		if btn == null or not btn.visible:
+			_fail("focused %s: %s button missing" % [tag, button_name])
+			_apply_ui_scale(1.0)
+			return
+		btn.grab_focus()
+		await process_frame
+		if root.gui_get_focus_owner() != btn:
+			_fail("focused %s: could not grab_focus before %s" % [tag, key_name])
+			_apply_ui_scale(1.0)
+			return
+		var camp_before: int = boot.campaign
+		var begin_before: int = int(begin_fired[0])
+		_push_key(code)
+		await process_frame
+		await process_frame
+		if boot.campaign != camp_before or int(begin_fired[0]) != begin_before:
+			_fail("focused %s + %s started campaign (boot=%s begin=%s)" % [tag, key_name, str(boot.campaign), str(begin_fired[0])])
+			_apply_ui_scale(1.0)
+			return
+		var leftover: Node = root.get_node_or_null("ModsPostLoadNotice")
+		var notice_open: bool = leftover != null and is_instance_valid(leftover) and not leftover.is_queued_for_deletion() and leftover.visible
+		if is_ok:
+			if notice_open:
+				_fail("focused OK + %s did not close the notice" % key_name)
+				_apply_ui_scale(1.0)
+				return
+		else:
+			if notice_open:
+				_fail("focused Review + %s left the notice open" % key_name)
+				_apply_ui_scale(1.0)
+				return
+			var screen := root.get_node_or_null("ModConflictScreen") as CanvasLayer
+			if screen == null or not is_instance_valid(screen) or screen.is_queued_for_deletion():
+				_fail("focused Review + %s did not open the conflict screen" % key_name)
+				_apply_ui_scale(1.0)
+				return
+		_free_named("ModsPostLoadNotice")
+		_free_named("ModConflictScreen")
+		_free_named("LivingTitleBoot")
+		_free_named("TitleBeginLayer")
+		ModModalInputGuard.reset_for_test()
+	_pass("focused %s: Enter then Space activate the button and do not start the campaign" % tag)
+	_apply_ui_scale(1.0)
 
 
 func _case_review_from_notice_focus() -> void:

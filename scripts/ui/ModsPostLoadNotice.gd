@@ -279,6 +279,28 @@ func _is_escape(event: InputEvent) -> bool:
 	return false
 
 
+func _is_notice_activate_key(event: InputEvent) -> bool:
+	if event == null:
+		return false
+	if event.is_action_pressed("ui_accept"):
+		return true
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if not key.pressed or key.echo:
+			return false
+		if key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+			return false
+		return (
+			key.keycode == KEY_ENTER
+			or key.keycode == KEY_KP_ENTER
+			or key.keycode == KEY_SPACE
+			or key.physical_keycode == KEY_ENTER
+			or key.physical_keycode == KEY_KP_ENTER
+			or key.physical_keycode == KEY_SPACE
+		)
+	return false
+
+
 func _is_begin_key(event: InputEvent) -> bool:
 	if event == null:
 		return false
@@ -325,13 +347,19 @@ func _input(event: InputEvent) -> void:
 	# Dim STOP + mute LivingTitleBoot block Begin underneath.
 	if _is_pointer_event(event):
 		return
-	if _is_begin_key(event):
-		# Focused notice buttons activate via GUI. Swallow otherwise so
-		# Enter/Space cannot start the campaign through LivingTitleBoot.
+	if _is_notice_activate_key(event):
+		# Consume Enter/Space here (do not rely on the button to eat them)
+		# so LivingTitleBoot cannot start the campaign, then fire the
+		# focused notice button ourselves.
+		_mark_handled()
 		var vp := get_viewport()
 		var owner: Control = vp.gui_get_focus_owner() if vp != null else null
-		if owner != null and is_ancestor_of(owner):
-			return
+		if owner != null and is_ancestor_of(owner) and owner is BaseButton:
+			var btn := owner as BaseButton
+			if not btn.disabled:
+				btn.pressed.emit()
+		return
+	if _is_begin_key(event):
 		_mark_handled()
 		return
 
