@@ -7,6 +7,8 @@ const TREE_PATH := "res://data/technology/trees/support_radio.json"
 const PROD_PATH := "res://data/production/production_line_rules.json"
 var _failures := 0
 var _old_switch := ""
+var _old_switch_present := false
+var _env_saved := false
 
 
 func _init() -> void:
@@ -22,8 +24,34 @@ func _pass(msg: String) -> void:
 	print("  [PASS] HeadlessResearchRulesD1Test: ", msg)
 
 
+func _restore_environment() -> void:
+	if not _env_saved:
+		return
+	if _old_switch_present:
+		OS.set_environment("EOA_RESEARCH_SLOTS", _old_switch)
+	else:
+		OS.unset_environment("EOA_RESEARCH_SLOTS")
+	_env_saved = false
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		_restore_environment()
+
+
 func _run() -> void:
+	_old_switch_present = OS.has_environment("EOA_RESEARCH_SLOTS")
 	_old_switch = OS.get_environment("EOA_RESEARCH_SLOTS")
+	_env_saved = true
+	_run_body()
+	_restore_environment()
+	_write_json("user://mods/load_order.json", {"mods": []})
+	_reset()
+	print("HeadlessResearchRulesD1Test: RESULT=", "PASS" if _failures == 0 else "FAIL")
+	quit(0 if _failures == 0 else 1)
+
+
+func _run_body() -> void:
 	OS.set_environment("EOA_RESEARCH_SLOTS", "")
 	_write_json("user://mods/load_order.json", {"mods": []})
 	_reset()
@@ -35,13 +63,12 @@ func _run() -> void:
 	_reset()
 	_case_base()
 	_case_direct_invalids()
+	_case_nested_type_safety()
+	_case_deterministic_errors()
+	_case_cross_checks()
 	_case_overlay_loader()
+	_case_legacy_differential()
 	_case_tree_schema()
-	OS.set_environment("EOA_RESEARCH_SLOTS", _old_switch)
-	_write_json("user://mods/load_order.json", {"mods": []})
-	_reset()
-	print("HeadlessResearchRulesD1Test: RESULT=", "PASS" if _failures == 0 else "FAIL")
-	quit(0 if _failures == 0 else 1)
 
 
 func _reset() -> void:
@@ -77,6 +104,13 @@ func _write_mod(mod_id: String, research_overlay: Variant, extra_overlay: Varian
 	_write_json("user://mods/load_order.json", {"mods": [{"id": mod_id, "enabled": true}]})
 
 
+func _write_tree_mod(mod_id: String, tree_overlay: Variant) -> void:
+	var root := "user://mods/%s" % mod_id
+	_write_json(root.path_join("mod.json"), {"id": mod_id, "name": mod_id, "version": "1.0.0"})
+	_write_json(root.path_join("data/technology/trees/support_radio.json"), tree_overlay)
+	_write_json("user://mods/load_order.json", {"mods": [{"id": mod_id, "enabled": true}]})
+
+
 func _case_base() -> void:
 	var raw: Variant = _raw(RULES_PATH)
 	if typeof(raw) != TYPE_DICTIONARY:
@@ -92,6 +126,11 @@ func _case_base() -> void:
 		_fail("exact early values do not match")
 	if ModSchema.schema_id_for_path(RULES_PATH) != "technology_research_rules" or ModSchema.schema_id_for_path(TREE_PATH) != "technology_tree":
 		_fail("technology path schema mapping is wrong")
+	# The new rules file keeps its own schema in both modes; only existing trees use the legacy schema.
+	OS.set_environment("EOA_RESEARCH_SLOTS", "")
+	if not ModSchema.validate_base(RULES_PATH, raw).is_empty():
+		_fail("new research rules base was rejected with switch off")
+	OS.set_environment("EOA_RESEARCH_SLOTS", "1")
 	if (raw as Dictionary).get("discounts", {}).get("catch_up", {}).get("exclude_node_kinds", []) != ["project"]:
 		_fail("base catch-up must exclude only project nodes")
 	var node := {"research": {"category": "armor", "early_extra_cost_by_year": {"1": 0.25}}}
@@ -135,6 +174,210 @@ func _case_direct_invalids() -> void:
 		if err.is_empty():
 			_fail("direct invalid case accepted: %s" % row[0])
 	_pass("direct malformed, range, ID, band, and date mutations reject")
+
+
+func _nested_overlay(path: String, value: Variant) -> Dictionary:
+	var parts := path.split(".")
+	var result: Dictionary = {}
+	var current: Dictionary = result
+	for i in range(parts.size() - 1):
+		var child: Dictionary = {}
+		current[parts[i]] = child
+		current = child
+	current[parts[parts.size() - 1]] = value
+	return result
+
+
+func _case_nested_type_safety() -> void:
+	OS.set_environment("EOA_RESEARCH_SLOTS", "1")
+	var base: Dictionary = (_raw(RULES_PATH) as Dictionary).duplicate(true)
+	var paths: Array = [
+		"early", "early.extra_cost_by_year", "early.category_extra_cost_by_year",
+		"early.category_extra_cost_by_year.armor", "discounts", "discounts.diffusion",
+		"discounts.catch_up", "discounts.catch_up.known_by", "slots", "slots.third",
+		"slots.third.eligibility", "slots.third.earliest_non_opening", "slots.caps",
+		"slots.caps.overrides", "slots.caps.overrides.USA",
+		"slots.caps.overrides.USA.from_year", "slots.caps.earliest_year_by_slot", "ai"
+	]
+	var checked := 0
+	for path_value in paths:
+		var path: String = path_value
+		for bad in [[], "bad", 3, null]:
+			var value: Dictionary = base.duplicate(true)
+			var parts := path.split(".")
+			var current: Dictionary = value
+			for i in range(parts.size() - 1):
+				current = current[parts[i]] as Dictionary
+			current[parts[parts.size() - 1]] = bad
+			var overlay := _nested_overlay(path, bad)
+			var results: Array = [
+				ModSchema.semantic_validate_research_rules(value),
+				ModSchema.validate_base(RULES_PATH, value),
+				ModSchema.check_overlay("nested_%d" % checked, RULES_PATH, overlay)
+			]
+			for result in results:
+				var err: String = result
+				if err.is_empty() or err.find("$." + parts[0]) < 0:
+					_fail("malformed nested value at %s (%s) was not rejected readably: '%s'" % [path, str(bad), err])
+			checked += 1
+
+	var scalar_paths: Array = ["early.max_years", "early.visibility_years", "discounts.diffusion.min_completers", "discounts.diffusion.high_adoption", "discounts.diffusion.very_high_adoption", "slots.third.earliest_non_opening.1936"]
+	for path_value in scalar_paths:
+		var path: String = path_value
+		for bad in [[], {}, null]:
+			var value: Dictionary = base.duplicate(true)
+			var parts := path.split(".")
+			var current: Dictionary = value
+			for i in range(parts.size() - 1):
+				current = current[parts[i]] as Dictionary
+			current[parts[parts.size() - 1]] = bad
+			if ModSchema.semantic_validate_research_rules(value).is_empty():
+				_fail("malformed scalar at %s was accepted" % path)
+
+	var manager_cases: Array = [[], "bad", 3, null]
+	for i in range(manager_cases.size()):
+		var mod_id := "rsd1_nested_%d" % i
+		_write_mod(mod_id, {"discounts": {"catch_up": {"known_by": manager_cases[i]}}}, {"tooling": {"max_efficiency": 99}})
+		_reset()
+		OS.set_environment("EOA_RESEARCH_SLOTS", "1")
+		var loaded: Dictionary = ResearchRules.rules()
+		var reason := str(ModManager.skipped_mods().get(mod_id, ""))
+		if not reason.contains("discounts.catch_up.known_by"):
+			_fail("ModManager did not skip malformed nested overlay %d with a reason: '%s'" % [i, reason])
+		if _canon(loaded) != _canon(base):
+			_fail("malformed nested overlay %d changed loaded research rules" % i)
+	_pass("nested research-rule type mutations reject safely in direct, base, overlay and ModManager paths")
+
+
+func _case_deterministic_errors() -> void:
+	var first: Dictionary = {"early": {"extra_cost_by_year": {"2": "bad", "1": "bad"}}}
+	var second: Dictionary = {"early": {"extra_cost_by_year": {"1": "bad", "2": "bad"}}}
+	var first_err := ModSchema.check_overlay("order_a", RULES_PATH, first)
+	var second_err := ModSchema.check_overlay("order_b", RULES_PATH, second)
+	if first_err.is_empty() or first_err != second_err:
+		_fail("reversed research-rule keys produced different first errors")
+	var base: Dictionary = (_raw(RULES_PATH) as Dictionary).duplicate(true)
+	var semantic_a: Dictionary = base.duplicate(true)
+	var semantic_b: Dictionary = base.duplicate(true)
+	semantic_a["early"]["category_extra_cost_by_year"] = {"unknown_z": {}, "unknown_a": {}}
+	semantic_b["early"]["category_extra_cost_by_year"] = {"unknown_a": {}, "unknown_z": {}}
+	var sem_a := ModSchema.semantic_validate_research_rules(semantic_a)
+	var sem_b := ModSchema.semantic_validate_research_rules(semantic_b)
+	if sem_a != "$.early.category_extra_cost_by_year: unknown category 'unknown_a'" or sem_a != sem_b:
+		_fail("reversed semantic keys produced different first errors: '%s' / '%s'" % [sem_a, sem_b])
+	semantic_a = base.duplicate(true)
+	semantic_b = base.duplicate(true)
+	semantic_a["slots"]["third"]["earliest_non_opening"] = {"1937": "1937-02-30", "1936": "1936-02-30"}
+	semantic_b["slots"]["third"]["earliest_non_opening"] = {"1936": "1936-02-30", "1937": "1937-02-30"}
+	if ModSchema.semantic_validate_research_rules(semantic_a) != ModSchema.semantic_validate_research_rules(semantic_b) or ModSchema.semantic_validate_research_rules(semantic_a).is_empty():
+		_fail("reversed date keys produced different first errors")
+	var node_a := {"z": {"research": {"early_extra_cost_by_year": {"4": 0.1, "3": 0.1}}}, "a": {"unlocks": [{"type": "research_slot", "cost_ref": "bad"}]}}
+	var node_b := {"a": {"unlocks": [{"type": "research_slot", "cost_ref": "bad"}]}, "z": {"research": {"early_extra_cost_by_year": {"3": 0.1, "4": 0.1}}}}
+	var node_err_a := ModSchema.semantic_validate_technology_tree(node_a)
+	var node_err_b := ModSchema.semantic_validate_technology_tree(node_b)
+	if node_err_a.is_empty() or node_err_a != node_err_b:
+		_fail("reversed technology nodes produced different semantic errors")
+	var tree_a: Dictionary = {"z_node": {"research": {"base_cost_days": "bad"}}, "a_node": {"research": {"base_cost_days": "bad"}}}
+	var tree_b: Dictionary = {"a_node": {"research": {"base_cost_days": "bad"}}, "z_node": {"research": {"base_cost_days": "bad"}}}
+	var tree_err_a := ModSchema.check_overlay("tree_order_a", TREE_PATH, tree_a)
+	var tree_err_b := ModSchema.check_overlay("tree_order_b", TREE_PATH, tree_b)
+	if tree_err_a.is_empty() or tree_err_a != tree_err_b:
+		_fail("reversed technology-tree keys produced different first errors")
+	else:
+		_pass("enabled validation reports deterministic first errors")
+
+
+func _case_cross_checks() -> void:
+	if not ModSchema.cross_check_research_rule_ids(["radio_i"]).is_empty():
+		_fail("known technology ID cross-check was rejected")
+	if ModSchema.cross_check_research_rule_ids(["not_a_real_technology"]).is_empty():
+		_fail("unknown technology ID cross-check was accepted")
+	if not ModSchema.cross_check_research_rule_ids(["research_institutes_1936", "national_research_council"]).is_empty():
+		_fail("temporary RS-D2 route exceptions were rejected")
+	var rules_with_unknown: Dictionary = (_raw(RULES_PATH) as Dictionary).duplicate(true)
+	rules_with_unknown["slots"]["third"]["routes"] = ["not_a_real_technology"]
+	rules_with_unknown["slots"]["third"]["tie_break"] = "not_a_real_technology"
+	rules_with_unknown["ai"]["slot_route_by_default"] = "not_a_real_technology"
+	var unknown_reason := ModSchema.semantic_validate_research_rules(rules_with_unknown)
+	if not unknown_reason.contains("$.slots.third.routes: unknown technology ID 'not_a_real_technology'"):
+		_fail("rules with unknown technology ID were not rejected with a reason: '%s'" % unknown_reason)
+	if ModSchema.validate_base(RULES_PATH, rules_with_unknown).is_empty():
+		_fail("base validation accepted an unknown technology ID")
+	if ModSchema.check_overlay("unknown_tech", RULES_PATH, {"slots": {"third": {"routes": ["not_a_real_technology"]}}}).is_empty():
+		_fail("overlay validation accepted an unknown technology ID")
+	if ModSchema.check_overlay("unknown_kind", RULES_PATH, {"discounts": {"catch_up": {"exclude_node_kinds": ["missing_kind"]}}}).is_empty():
+		_fail("overlay validation accepted an unknown node kind")
+	var base: Dictionary = _raw(RULES_PATH) as Dictionary
+	var valid_kinds: Dictionary = base.duplicate(true)
+	valid_kinds["discounts"]["catch_up"]["exclude_node_kinds"] = ["project", "research"]
+	if not ModSchema.semantic_validate_research_rules(valid_kinds).is_empty():
+		_fail("valid node-kind exclusions were rejected")
+	var invalid_kinds: Dictionary = base.duplicate(true)
+	invalid_kinds["discounts"]["catch_up"]["exclude_node_kinds"] = ["missing_kind"]
+	if ModSchema.semantic_validate_research_rules(invalid_kinds).is_empty():
+		_fail("unknown node-kind exclusion was accepted")
+	else:
+		_pass("technology ID and node-kind cross-checks reject unknown data")
+
+
+func _case_legacy_differential() -> void:
+	OS.set_environment("EOA_RESEARCH_SLOTS", "")
+	var legacy: Dictionary = _legacy_tree_schema()
+	var paths: Array = _tree_paths("res://data/technology/trees")
+	for path_value in paths:
+		var path: String = path_value as String
+		var value: Variant = _raw(path)
+		var expected := ModSchema.validate(value, legacy, "$", false, legacy)
+		var actual := ModSchema.validate_base(path, value)
+		if expected != actual:
+			_fail("legacy differential mismatch for %s: %s != %s" % [path, expected, actual])
+	var overlays: Array = [
+		{"legacy": {"research": {"base_cost_days": "legacy"}, "unlocks": ["x", 3, null, {"wrong": []}]}},
+		{"legacy": {"prerequisites": ["ok"], "unlocks": [null, {"type": 3}]}},
+		{"legacy": {"prerequisites": "wrong", "unlocks": ["ok"]}},
+		{"legacy": {"research": [], "unlocks": ["ok"]}},
+		{"legacy": {"research": {"base_cost_days": "bad"}, "prerequisites": [3]}}
+	]
+	for overlay in overlays:
+		var expected_overlay := ModSchema.validate(overlay, legacy, "$", true, legacy)
+		var actual_overlay := ModSchema.check_overlay("legacy_diff", TREE_PATH, overlay)
+		if expected_overlay != actual_overlay:
+			_fail("legacy overlay differential mismatch: %s != %s" % [expected_overlay, actual_overlay])
+	for fixture in overlays + [{"legacy": null}, {"legacy": []}, []]:
+		var expected_base := ModSchema.validate(fixture, legacy, "$", false, legacy)
+		var actual_base := ModSchema.validate_base(TREE_PATH, fixture)
+		if expected_base != actual_base:
+			_fail("legacy base fixture differential mismatch: %s != %s" % [expected_base, actual_base])
+	_pass("switch-off base trees and nested legacy overlays match independent legacy schema")
+
+
+func _legacy_tree_schema() -> Dictionary:
+	return {"$id": "technology_tree", "type": "object", "additionalProperties": {"$ref": "#/$defs/node"}, "$defs": {"node": {"type": "object", "additionalProperties": true, "properties": {
+		"id": {"type": "string"}, "name": {"type": "string"}, "domain": {"type": "string"}, "tree_id": {"type": "string"}, "node_kind": {"type": "string"},
+		"column": {"type": "number"}, "row": {"type": "number"}, "tier": {"type": "number"}, "era_min": {"type": "number"}, "era_max": {"type": "number"},
+		"prerequisites": {"type": "array", "items": {"type": "string"}}, "research": {"type": "object", "additionalProperties": true}, "unlocks": {"type": "array"},
+		"ui": {"type": "object", "additionalProperties": true}
+	}}}}
+
+
+func _tree_paths(root: String) -> Array:
+	var result: Array = []
+	var dir := DirAccess.open(root)
+	if dir == null:
+		return result
+	dir.list_dir_begin()
+	var name: String = dir.get_next()
+	while not name.is_empty():
+		if not name.begins_with("."):
+			var path: String = root.path_join(name)
+			if DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(path)):
+				result.append_array(_tree_paths(path))
+			elif name.ends_with(".json") and not name.ends_with(".example.json"):
+				result.append(path)
+		name = dir.get_next()
+	dir.list_dir_end()
+	result.sort()
+	return result
 
 
 func _case_overlay_loader() -> void:
@@ -209,7 +452,30 @@ func _case_tree_schema() -> void:
 	OS.set_environment("EOA_RESEARCH_SLOTS", "")
 	if not ModSchema.validate_base(TREE_PATH, legacy_tree).is_empty():
 		_fail("switch-off technology tree validation changed legacy behavior")
+	_write_tree_mod("rsd1_legacy_tree", {"legacy_node": {"requirements": "legacy metadata", "unlocks": ["legacy unlock", 3, null]}})
+	_reset()
+	var legacy_tree_loaded: Dictionary = JsonDataLoader.load_dict(TREE_PATH, false)
+	var explicit_applied: Variant = ModManager.apply_to_path(TREE_PATH, tree)
+	if not legacy_tree_loaded.has("legacy_node") or typeof(explicit_applied) != TYPE_DICTIONARY or not (explicit_applied as Dictionary).has("legacy_node") or ModManager.skipped_mods().has("rsd1_legacy_tree"):
+		_fail("legacy-valid tree overlay was not applied through both loader paths")
+	_write_tree_mod("rsd1_bad_tree", {"bad_node": {"requirements": [], "unlocks": "wrong"}})
+	_reset()
+	JsonDataLoader.load_dict(TREE_PATH, false)
+	var bad_tree_reason: String = str(ModManager.skipped_mods().get("rsd1_bad_tree", ""))
+	if not ModManager.skipped_mods().has("rsd1_bad_tree") or bad_tree_reason.find("$.bad_node.unlocks") < 0:
+		_fail("invalid legacy tree overlay was not skipped with expected reason")
+	var expected_bad_fixture := {"bad_node": {"requirements": [], "unlocks": "wrong"}}
+	var legacy_schema := _legacy_tree_schema()
+	var expected_bad := ModSchema.validate(expected_bad_fixture, legacy_schema, "$", true, legacy_schema)
+	if expected_bad.is_empty() or not bad_tree_reason.contains(expected_bad):
+		_fail("switch-off ModManager rejection differs from legacy validation: '%s'" % bad_tree_reason)
+	if not ResearchRules.rules().is_empty():
+		_fail("switch-off ModManager path loaded research rules")
+	_pass("switch-off ModManager applies legacy trees and skips invalid trees")
 	OS.set_environment("EOA_RESEARCH_SLOTS", "1")
+	_reset()
+	if ModSchema.check_overlay("rsd1_legacy_tree", TREE_PATH, {"legacy_node": {"requirements": "legacy metadata", "unlocks": ["legacy unlock"]}}).is_empty():
+		_fail("legacy-valid tree overlay was accepted when switch on")
 	var node_tree := {"node": {"research": {"early_extra_cost_by_year": {"3": 0.2}}}}
 	if ModSchema.validate_base(TREE_PATH, node_tree).is_empty():
 		_fail("per-node early override beyond max_years was accepted")

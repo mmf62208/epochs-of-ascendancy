@@ -4,6 +4,8 @@ See [docs/TECHNOLOGY_SYSTEM_DESIGN.md](../../docs/TECHNOLOGY_SYSTEM_DESIGN.md) f
 
 `data/technology/research_rules.json` is the RS-D1 research-rules family. It is loaded by `ResearchRules` only when `EOA_RESEARCH_SLOTS=1` and is otherwise ignored. Mod overlays use the normal `JsonDataLoader` priority. Early-cost precedence is node override, category override, then global year band. The two-year early window and 15% agent cap are Mike-decided; remaining tuning is proposal data.
 
+Technology trees use the unchanged `data/schemas/technology_tree.json` while `EOA_RESEARCH_SLOTS` is off, and `data/schemas/technology_tree_research_slots.json` when it is `1`. Until RS-D2 adds them, only the two pending route IDs `research_institutes_1936` and `national_research_council` may be absent from the technology tree.
+
 ## Required fields
 
 | Field | Type | Description |
