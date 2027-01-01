@@ -18,6 +18,49 @@ const BASE_RP_PER_DAY := 1.0
 ## AI countries never accrue or pour so multi_ai_decisions stay pinned.
 const BANKED_RP_MAX_DAYS := 30
 
+const AI_RESEARCH_ENV := "EOA_AI_RESEARCH"
+const AI_RESEARCH_NEUTRAL_WEIGHT := 1.0
+const AI_RESEARCH_NAVAL_POWERS: Array[String] = ["ENG", "JAP", "USA", "ITA"]
+## Front categories. Electronics is the radio/radar/sonar column; trees do not split radio.
+const AI_RESEARCH_WAR_CATEGORIES: Array[String] = ["armor", "air", "land_doctrine", "electronics"]
+## No res://data/focus_trees/*_1936.json (only *_1910.json). This is the priority table.
+## Unlisted nations and categories use AI_RESEARCH_NEUTRAL_WEIGHT.
+## SIM-15 resolve_unit_designs is absent; picks use get_node_status / can_research.
+const AI_RESEARCH_WEIGHTS := {
+	"GER": {
+		"armor": 3.0, "air": 3.0, "naval": 1.0, "industry": 2.5,
+		"electronics": 1.0, "land_doctrine": 2.0, "strategic": 0.5,
+	},
+	"SOV": {
+		"armor": 2.5, "air": 1.5, "naval": 0.5, "industry": 3.0,
+		"electronics": 1.0, "land_doctrine": 2.0, "strategic": 0.5,
+	},
+	"JAP": {
+		"armor": 0.8, "air": 2.5, "naval": 3.0, "industry": 1.5,
+		"electronics": 1.0, "land_doctrine": 1.0, "strategic": 0.3,
+	},
+	"ENG": {
+		"armor": 1.0, "air": 2.5, "naval": 3.0, "industry": 1.5,
+		"electronics": 3.0, "land_doctrine": 1.0, "strategic": 0.3,
+	},
+	"USA": {
+		"armor": 1.0, "air": 1.5, "naval": 2.0, "industry": 3.0,
+		"electronics": 1.0, "land_doctrine": 1.0, "strategic": 0.5,
+	},
+	"FRA": {
+		"armor": 1.5, "air": 1.2, "naval": 1.0, "industry": 1.5,
+		"electronics": 1.0, "land_doctrine": 3.0, "strategic": 0.3,
+	},
+	"ITA": {
+		"armor": 0.8, "air": 2.5, "naval": 2.5, "industry": 1.2,
+		"electronics": 1.0, "land_doctrine": 1.0, "strategic": 0.3,
+	},
+	"POL": {
+		"armor": 1.5, "air": 1.5, "naval": 0.5, "industry": 2.0,
+		"electronics": 1.2, "land_doctrine": 2.0, "strategic": 0.2,
+	},
+}
+
 # Diffusion thresholds (tunable for balance - per user: protect single-rush rewards, allow high-adoption early bonuses)
 const DIFFUSION_MIN_COMPLETERS := 3  # Count bonuses require this many nations before kicking in (lowered per user; protects vs 1-2 rushes but allows earlier with 3+)
 const DIFFUSION_HIGH_ADOPTION := 5   # If this many+ have it, 1-year-behind nations get early catch-up discount (widespread knowledge helps; lowered per user for advancing ahead penalty)
@@ -69,6 +112,7 @@ const ERA_SWIMLANES: Array[Dictionary] = [
 
 var technology_nodes: Dictionary = {}
 var country_state: Dictionary = {}
+var _ai_research_commands: Array[Dictionary] = []
 var custom_tech_nodes: Dictionary = {}  # runtime "custom" techs for editable in-game tweaks (merged to get_editable; persist via country_state or separate in Save)
 
 ## template_id -> tech_id that grants the design (built from tree data)
@@ -1241,6 +1285,10 @@ func tick_daily_research() -> void:
 	if elapsed >= 0 and elapsed == _last_daily_research_elapsed:
 		return
 	_last_daily_research_elapsed = elapsed
+	if _ai_research_enabled():
+		_apply_ai_research_commands()
+		_queue_ai_research_fills()
+		_apply_ai_research_commands()
 	advance_research(1.0)
 
 
@@ -1312,6 +1360,8 @@ func _complete_research(tag: String, tech_id: String) -> void:
 	research_completed.emit(tag, tech_id)
 	_sync_doctrine_keys_to_leader_manager(tag)
 	research_state_changed.emit(tag)
+	if _ai_research_enabled() and not _is_player_country(tag):
+		_enqueue_ai_research(tag, "fill_research_slots", [])
 
 
 const ARMY_DOCTRINE_SYNC_PRIORITY: Array[String] = [
@@ -2157,8 +2207,234 @@ func _log_agent_tech_operation(country_tag: String, entry: Dictionary) -> void:
 
 # === Scenario starting tech (Phase E) ===
 
+func _ai_research_enabled() -> bool:
+	return OS.get_environment(AI_RESEARCH_ENV).strip_edges() == "1"
+
+
+func _ai_research_at_war(tag: String) -> bool:
+	# Read wars already stored by the campaign loop. Do not call
+	# WarStateDomain.ensure_booted / war_count: those write peace_state.
+	if typeof(GameData) == TYPE_NIL or not GameData.has_method("get_peace_state"):
+		return false
+	if not WarStateDomain.loop_enabled():
+		return false
+	var ps: Dictionary = GameData.get_peace_state()
+	var raw: Variant = ps.get("campaign_wars", null)
+	if not (raw is Dictionary):
+		return false
+	var wars_v: Variant = (raw as Dictionary).get("wars", {})
+	if not (wars_v is Dictionary):
+		return false
+	var wars: Dictionary = wars_v as Dictionary
+	var want := tag.strip_edges().to_upper()
+	for key_v in wars.keys():
+		var row_v: Variant = wars[key_v]
+		if not (row_v is Dictionary):
+			continue
+		var row: Dictionary = row_v as Dictionary
+		var a := str(row.get("a", "")).strip_edges().to_upper()
+		var b := str(row.get("b", "")).strip_edges().to_upper()
+		if a == want or b == want:
+			return true
+	return false
+
+
+func _ai_research_weight(tag: String, category: String, at_war: bool) -> float:
+	var w := AI_RESEARCH_NEUTRAL_WEIGHT
+	var table_v: Variant = AI_RESEARCH_WEIGHTS.get(tag, null)
+	if table_v is Dictionary and (table_v as Dictionary).has(category):
+		w = float((table_v as Dictionary)[category])
+	if at_war:
+		# electronics is the radio/radar/sonar column. Trees do not split radio out.
+		if category in AI_RESEARCH_WAR_CATEGORIES:
+			w *= 1.5
+		if category == "naval" and tag in AI_RESEARCH_NAVAL_POWERS:
+			w *= 1.25
+	return w
+
+
+func _ai_research_score(tag: String, node: Dictionary, year: int, at_war: bool) -> float:
+	var research: Dictionary = node.get("research", {}) as Dictionary
+	var category := str(research.get("category", "")).strip_edges().to_lower()
+	var weight := _ai_research_weight(tag, category, at_war)
+	var era_min := int(node.get("era_min", year))
+	var years_behind := maxi(year - era_min, 0)
+	var catch_up := 1.0 + float(mini(years_behind, 20)) * 0.1
+	var years_early := maxi(era_min - year, 0)
+	var aot := 1.0
+	if years_early > 0:
+		var penalty := float(research.get("ahead_of_time_penalty_per_year", 0.1))
+		aot = 1.0 / (1.0 + float(years_early) * penalty)
+	var cost := get_effective_cost_days(node, year, tag)
+	return weight * catch_up * aot / maxf(cost, 1.0)
+
+
+func _ai_research_add_mutex_partners(blocked: Dictionary) -> void:
+	var extra: Array[String] = []
+	for tech_id_v in blocked.keys():
+		var tech_id := str(tech_id_v)
+		if tech_id.is_empty() or not technology_nodes.has(tech_id):
+			continue
+		var node: Dictionary = technology_nodes[tech_id] as Dictionary
+		for raw in node.get("mutually_exclusive_with", []) as Array:
+			extra.append(str(raw))
+	for tech_id in extra:
+		blocked[tech_id] = true
+
+
+func _ai_research_blocked_ids(tag: String) -> Dictionary:
+	var blocked: Dictionary = {}
+	var state := _ensure_country(tag)
+	var completed: Dictionary = state.get("completed", {}) as Dictionary
+	for tech_id_v in completed.keys():
+		if bool(completed[tech_id_v]):
+			blocked[str(tech_id_v)] = true
+	for slot_v in state.get("active", []) as Array:
+		if typeof(slot_v) != TYPE_DICTIONARY:
+			continue
+		var tech_id := str((slot_v as Dictionary).get("tech_id", ""))
+		if not tech_id.is_empty():
+			blocked[tech_id] = true
+	_ai_research_add_mutex_partners(blocked)
+	return blocked
+
+
+func _ai_research_candidate_blocked(tech_id: String, blocked: Dictionary) -> bool:
+	if blocked.has(tech_id):
+		return true
+	if not technology_nodes.has(tech_id):
+		return true
+	var node: Dictionary = technology_nodes[tech_id] as Dictionary
+	for raw in node.get("mutually_exclusive_with", []) as Array:
+		if blocked.has(str(raw)):
+			return true
+	return false
+
+
+func _choose_ai_research_targets(tag: String, slot_count: int) -> Array[String]:
+	var chosen: Array[String] = []
+	if slot_count <= 0 or _is_player_country(tag):
+		return chosen
+	var blocked := _ai_research_blocked_ids(tag)
+	var at_war := _ai_research_at_war(tag)
+	var year := _current_year
+	var ids: Array[String] = []
+	for key_v in technology_nodes.keys():
+		ids.append(str(key_v))
+	ids.sort()
+	for _n in slot_count:
+		var best_id := ""
+		var best_score := -1.0
+		var have_best := false
+		for tech_id in ids:
+			if _ai_research_candidate_blocked(tech_id, blocked):
+				continue
+			if get_node_status(tag, tech_id) != "available":
+				continue
+			var node: Dictionary = technology_nodes[tech_id] as Dictionary
+			var score := _ai_research_score(tag, node, year, at_war)
+			if (
+				not have_best
+				or score > best_score
+				or (is_equal_approx(score, best_score) and tech_id < best_id)
+			):
+				best_score = score
+				best_id = tech_id
+				have_best = true
+		if best_id.is_empty():
+			break
+		chosen.append(best_id)
+		blocked[best_id] = true
+		_ai_research_add_mutex_partners(blocked)
+	return chosen
+
+
+func _enqueue_ai_research(tag: String, action: String, targets: Array) -> void:
+	if not _ai_research_enabled() or _is_player_country(tag):
+		return
+	var copy: Array[String] = []
+	for raw in targets:
+		var tech_id := str(raw).strip_edges()
+		if not tech_id.is_empty():
+			copy.append(tech_id)
+	_ai_research_commands.append({
+		"who": tag.strip_edges().to_upper(),
+		"action": action,
+		"targets": copy,
+	})
+
+
+func _queue_ai_research_fills() -> void:
+	if not _ai_research_enabled():
+		return
+	var tags: Array[String] = []
+	for key_v in country_state.keys():
+		tags.append(str(key_v))
+	tags.sort()
+	for tag in tags:
+		if _is_player_country(tag):
+			continue
+		var free := get_research_slots_max(tag) - get_active_research_count(tag)
+		if free <= 0:
+			continue
+		var targets := _choose_ai_research_targets(tag, free)
+		if targets.is_empty():
+			continue
+		_enqueue_ai_research(tag, "start_research", targets)
+
+
+func _apply_one_ai_research_command(tag: String, cmd: Dictionary) -> void:
+	var targets: Array = []
+	if str(cmd.get("action", "")) == "fill_research_slots":
+		var free := get_research_slots_max(tag) - get_active_research_count(tag)
+		var picked := _choose_ai_research_targets(tag, free)
+		for tech_id in picked:
+			targets.append(tech_id)
+	else:
+		var raw_targets: Variant = cmd.get("targets", [])
+		if raw_targets is Array:
+			targets = raw_targets as Array
+	for raw in targets:
+		var tech_id := str(raw).strip_edges()
+		if tech_id.is_empty():
+			continue
+		if not has_idle_research_slot(tag):
+			break
+		start_research(tag, tech_id)
+
+
+func _apply_ai_research_commands() -> void:
+	if _ai_research_commands.is_empty():
+		return
+	if not _ai_research_enabled():
+		_ai_research_commands.clear()
+		return
+	var pending: Array = _ai_research_commands.duplicate()
+	_ai_research_commands.clear()
+	var tags: Array[String] = []
+	for cmd_v in pending:
+		if typeof(cmd_v) != TYPE_DICTIONARY:
+			continue
+		var who := str((cmd_v as Dictionary).get("who", "")).strip_edges().to_upper()
+		if who.is_empty() or who in tags:
+			continue
+		tags.append(who)
+	tags.sort()
+	for tag in tags:
+		if _is_player_country(tag):
+			continue
+		for cmd_v2 in pending:
+			if typeof(cmd_v2) != TYPE_DICTIONARY:
+				continue
+			var cmd: Dictionary = cmd_v2 as Dictionary
+			if str(cmd.get("who", "")).strip_edges().to_upper() != tag:
+				continue
+			_apply_one_ai_research_command(tag, cmd)
+
+
 func reset_for_scenario() -> void:
 	country_state.clear()
+	_ai_research_commands.clear()
 
 
 func apply_scenario_starting_tech(
@@ -2204,6 +2480,9 @@ func apply_scenario_starting_tech(
 			if ls and ls.has_method("update_progress"):
 				ls.call("update_progress", p, "Applying starting tech for " + tag + " (" + str(applied) + "/" + str(total_tags) + ")...")
 				print("[LOAD PROGRESS] ", "%.1f" % (p * 100), "% - ", "Applying starting tech for " + tag + " (" + str(applied) + "/" + str(total_tags) + ")...")
+	if _ai_research_enabled():
+		_queue_ai_research_fills()
+		_apply_ai_research_commands()
 	print(
 		"TechnologyManager: Applied starting tech for scenario '%s' (%d countries, year %d)"
 		% [scenario_name, applied, start_year]
@@ -2254,6 +2533,7 @@ func get_save_data() -> Dictionary:
 
 ## Replaces research state and rebuilds derived indices. Call after scenario is loaded.
 func apply_save_data(data: Dictionary) -> void:
+	_ai_research_commands.clear()
 	if data.has("country_state"):
 		country_state = (data["country_state"] as Dictionary).duplicate(true)
 	if data.has("current_year"):

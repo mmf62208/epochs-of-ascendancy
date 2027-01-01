@@ -327,6 +327,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     log "FAIL headless_ui_scale_readability GODOT_BUSY"
     log "FAIL headless_mods_loader1 GODOT_BUSY"
     log "FAIL headless_mods_schema1 GODOT_BUSY"
+    log "FAIL headless_ai_research1 GODOT_BUSY"
     FAILED=1
   else
     run_step headless_garrison1 env \
@@ -1432,6 +1433,24 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_ai_research1 bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        flock -n "${HOME}/.eoa_godot.lock" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessAiResearch1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_ai_research1 SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessAiResearch1Test: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_ai_research1 missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
   fi
   if [[ "$FAILED" -eq 0 ]]; then
     log "ALL PASSED (quick)"
@@ -2387,6 +2406,25 @@ else
     fi
     if ! grep -q "HeadlessModsSchema1Test: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_mods_schema1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_ai_research1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessAiResearch1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_ai_research1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessAiResearch1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_ai_research1 missing RESULT=PASS"
       exit 1
     fi
     exit "$code"
