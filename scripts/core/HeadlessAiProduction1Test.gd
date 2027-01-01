@@ -213,6 +213,7 @@ func _all() -> void:
 	_test_newest_fighter_role()
 	_test_research_completed_replans()
 	_test_research_retool_60_to_90()
+	_test_research_fighter_keeps_infantry()
 	_test_researched_design_candidate()
 	_test_shipyard_spawn()
 	_test_idle_before_retool()
@@ -1061,6 +1062,152 @@ func _test_research_retool_60_to_90() -> void:
 			_fail("research retool between day 60 and day 90 had unexpected or repeated changes (%d)" % problems)
 		else:
 			_pass("research-unlocked better design triggers a retool between day 60 and day 90")
+	country_state[AI] = saved_state
+	_tm().set("current_year", old_year)
+	_tm().set("current_month", old_month)
+	_tm().set("current_day", old_day)
+	_set_elapsed(old_elapsed)
+	if tech.has_method("set_current_year"):
+		tech.call("set_current_year", old_tech_year)
+	template.set("base_production_days", old_days)
+	_pm().call("set_country_equipment_stockpile", AI, old_stock_v if old_stock_v is Dictionary else {})
+	if not old_military.is_empty() and ger_v is Dictionary:
+		military.assign(old_military)
+	for item in disabled_idle:
+		if item is Dictionary:
+			var restore_existing: Object = (item as Dictionary).get("factory") as Object
+			if restore_existing != null:
+				restore_existing.set("is_seized", bool((item as Dictionary).get("seized", false)))
+	var fac: Object = _fm().call("get_factory", fid) as Object
+	if fac != null:
+		fac.set("current_production_design", "")
+		fac.set("assigned_lines", [])
+
+
+func _test_research_fighter_keeps_infantry() -> void:
+	var infantry := "infantry_k98_bolt_action"
+	var tech: Node = root.get_node_or_null("TechnologyManager")
+	var p: Object = _planner_script().new()
+	var gd: Node = root.get_node("GameData")
+	var template: Object = gd.design_data.get_template(FIGHTER) as Object
+	if tech == null or p == null or template == null:
+		_fail("research completion fixture missing")
+		return
+	var country_state_v: Variant = tech.get("country_state")
+	if not (country_state_v is Dictionary):
+		_fail("research completion country state missing")
+		return
+	var country_state: Dictionary = country_state_v
+	var old_state: Variant = country_state.get(AI, {})
+	var saved_state: Dictionary = old_state.duplicate(true) if old_state is Dictionary else {}
+	var state: Dictionary = saved_state.duplicate(true)
+	state["unlocked_unit_designs"] = []
+	state["completed"] = {}
+	country_state[AI] = state
+	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
+	var old_days: float = float(template.get("base_production_days"))
+	var old_year: int = int(_tm().get("current_year"))
+	var queues: Dictionary = StartingQueues1936.load_doc()
+	var countries_v: Variant = queues.get("countries", {})
+	var ger_v: Variant = countries_v[AI] if countries_v is Dictionary else {}
+	var military: Array = []
+	var old_military: Array = []
+	if ger_v is Dictionary and (ger_v as Dictionary).get("military", []) is Array:
+		military = (ger_v as Dictionary)["military"]
+		old_military = military.duplicate(true)
+		military.erase(FIGHTER)
+	var old_elapsed: int = _elapsed()
+	var old_month: int = int(_tm().get("current_month"))
+	var old_day: int = int(_tm().get("current_day"))
+	_tm().set("current_year", 1942)
+	var old_tech_year: int = int(tech.call("get_current_year")) if tech.has_method("get_current_year") else 1936
+	if tech.has_method("set_current_year"):
+		tech.call("set_current_year", 1942)
+	template.set("base_production_days", 1.0)
+	_pm().call("set_country_equipment_stockpile", AI, {})
+	var fid: int = _make_factory(AI, 910880)
+	var line_id := "research_fighter_infantry_busy"
+	var disabled_idle: Array = []
+	p.set("initial_done", true)
+	p.set("debug_candidate_ids", [])
+	p.call("debug_clear_commands")
+	if fid >= 0:
+		_boot_line(line_id, infantry, fid)
+	for item in p.call("_factories", _pm(), AI):
+		var existing: Object = item as Object
+		if existing != null and int(existing.get("factory_id")) != fid:
+			disabled_idle.append({"factory": existing, "seized": bool(existing.get("is_seized"))})
+			existing.set("is_seized", true)
+	if fid < 0 or _pm().call("get_line", line_id) == null:
+		_fail("research retool fixture failed")
+	else:
+		_set_elapsed(120)
+		_tm().set("current_month", 5)
+		_tm().set("current_day", 1)
+		_set_days(line_id, 120.0)
+		_set_progress(line_id, 0.0)
+		var before_candidates: Array[String] = [infantry]
+		p.set("debug_candidate_ids", before_candidates)
+		# Match the campaign case: a stockpile makes the old planner treat this
+		# line as a donor, while one infantry line still produces less than demand.
+		_pm().call("set_country_equipment_stockpile", AI, {infantry: 80, FIGHTER: 0})
+		p.call("collect_and_plan", _pm())
+		p.call("debug_clear_commands")
+		var infantry_template: Object = gd.design_data.get_template(infantry) as Object
+		var line: Object = _pm().call("get_line", line_id) as Object
+		var daily_output: float = float(line.call("get_effective_daily_rate", line.call("get_output_multiplier"))) / maxf(float(line.call("get_days_per_unit")), 1.0)
+		var demand: float = float(p.call("_demand", _pm(), AI, infantry))
+		var fighter: Object = template
+		var fixture_ok: bool = (
+			infantry_template != null
+			and str(p.call("_bucket", infantry_template)) == "infantry_equipment"
+			and str(p.call("_role", fighter, p.call("_bucket", fighter))) == "air:fighter"
+			and daily_output > 0.0 and daily_output < demand
+			and not bool(p.call("hold_blocks", _pm(), AI, fid))
+		)
+		var bad: Array[String] = []
+		var unlocked_legal := false
+		for step in range(1, 5):
+			_set_elapsed(120 + step)
+			_tm().set("current_day", 1 + step)
+			if step == 1:
+				state["unlocked_unit_designs"] = [FIGHTER]
+				var cats_v: Variant = state.get("unlocked_production_categories", {})
+				var cats: Dictionary = cats_v if cats_v is Dictionary else {}
+				cats["fighter"] = {"min_factory_type": "", "source_tech": "german_aircraft"}
+				cats["aircraft"] = {"min_factory_type": "", "source_tech": "german_aircraft"}
+				state["unlocked_production_categories"] = cats
+				var after_candidates: Array[String] = [infantry, FIGHTER]
+				p.set("debug_candidate_ids", after_candidates)
+				unlocked_legal = bool(p.call("_factory_design_ok", AI, FIGHTER, _fm().call("get_factory", fid)))
+			elif step == 3:
+				p.call("note_trigger", AI, "monthly")
+			if step == 1 or step == 3:
+				p.call("collect_and_plan", _pm())
+				for item in _pending(p):
+					if item is Dictionary:
+						var row: Dictionary = item
+						var targets: Dictionary = row.get("targets", {})
+						if str(row.get("who", "")) == AI and str(row.get("action", "")) == "retool" and int(targets.get("factory_id", -1)) == fid:
+							bad.append("step %d queued %s" % [step, str(targets.get("design_id", ""))])
+			else:
+				var own: Array = []
+				for item in _pending(p):
+					if item is Dictionary:
+						var targets: Dictionary = (item as Dictionary).get("targets", {})
+						if int(targets.get("factory_id", -1)) == fid:
+							own.append(item)
+				p.set("commands", own)
+				p.call("apply_pending", _pm())
+			if _design_of(fid) != infantry:
+				bad.append("step %d producing %s" % [step, _design_of(fid)])
+		print("  [INFO] HeadlessAiProduction1Test: fighter research with infantry output=", daily_output, " demand=", demand, " legal=", unlocked_legal, " changes=", bad)
+		if not fixture_ok or not unlocked_legal:
+			_fail("fighter research infantry fixture invalid (output=%.3f demand=%.3f legal=%s)" % [daily_output, demand, str(unlocked_legal)])
+		elif not bad.is_empty():
+			_fail("research unlocking a fighter retooled an infantry line while infantry demand was unmet: %s" % str(bad))
+		else:
+			_pass("research unlocking a fighter keeps an infantry line while infantry demand is unmet")
 	country_state[AI] = saved_state
 	_tm().set("current_year", old_year)
 	_tm().set("current_month", old_month)

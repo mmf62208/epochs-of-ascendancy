@@ -15,6 +15,7 @@ extends RefCounted
 const HORIZON := 180.0
 const HOLD_LAND := 60
 const HOLD_SHIP := 180
+const CROSS_ROLE_SHORTAGE := 0.6
 const SAME_FAMILY_KEEP := 0.70
 const SAME_FAMILY_TOOLING := 0.80
 const RETOOL_GAIN_RATIO := 1.25
@@ -424,6 +425,8 @@ func _plan_nation(pm: Node, tag: String, today: int, month_key: int) -> void:
 				continue
 			if _obsolete_for_role(tag, did, factory, info):
 				continue
+			if not _role_retool_ok(pm, tag, factory, current2, did, _research_triggered(tag)):
+				continue
 			if not _retool_profitable(pm, tag, factory, line2, current2, did, info):
 				continue
 			var score: float = _design_score(info, did)
@@ -437,6 +440,7 @@ func _plan_nation(pm: Node, tag: String, today: int, month_key: int) -> void:
 				best_score = score
 	if best_factory != null and not best_design.is_empty():
 		_queue(tag, "retool", best_factory.factory_id, best_design)
+		(commands[-1] as Dictionary)["research_retool"] = _research_triggered(tag)
 
 
 func _best_design(tag: String, factory: Factory, info: Dictionary, virtual: Dictionary, at_war: bool) -> String:
@@ -781,6 +785,9 @@ func _apply_one(pm: Node, cmd: Dictionary, today: int, month_key: int) -> bool:
 			return false
 		var line: ProductionLine = _line_for(pm, factory)
 		if _hold_blocks(_nation(who), factory, line, today):
+			return false
+		if not _role_retool_ok(pm, who, factory, current, design_id, bool(cmd.get("research_retool", false))):
+			_note_gap("dropped retool no longer justified by role demand")
 			return false
 		if not _cap_ok(who, _factories(pm, who), today, month_key):
 			return false
@@ -1352,6 +1359,135 @@ func _has_newer_role_target(tag: String, current_id: String, factory: Factory, i
 		if _factory_design_ok(tag, design_id, factory):
 			return true
 	return false
+
+
+func _design_role(design_id: String) -> String:
+	var t: UnitTemplate = _template(design_id)
+	if t == null:
+		return ""
+	return _role(t, _bucket(t))
+
+
+func _balance_group(design_id: String) -> String:
+	var t: UnitTemplate = _template(design_id)
+	if t == null:
+		return ""
+	if _bucket(t) == "infantry_equipment":
+		return "land:infantry_equipment"
+	return _role(t, _bucket(t))
+
+
+func _research_triggered(tag: String) -> bool:
+	for reason in ["tech", "design", "research", "research_completed", "technology_unlocked"]:
+		if _has_trigger_reason(tag, reason):
+			return true
+	return false
+
+
+func _line_daily_output(pm: Node, line: ProductionLine, design_id: String) -> float:
+	var t: UnitTemplate = _template(design_id)
+	if t == null:
+		return 0.0
+	var units: float = 1.0
+	if pm != null and pm.has_method("resolve_stock_units_on_complete"):
+		units = float(maxi(int(pm.call("resolve_stock_units_on_complete", design_id, 1)), 0))
+	var days: float = maxf(float(t.base_production_days), 1.0)
+	if line == null:
+		return units / days
+	var current: String = str(line.current_template_id)
+	if current == design_id:
+		if line.retooling_days_remaining > 0.0:
+			return 0.0
+		days = maxf(float(line.get_days_per_unit()), 1.0)
+		return units * float(line.get_effective_daily_rate(line.get_output_multiplier())) / days
+	return units * float(line.get_effective_daily_rate(1.0)) / days
+
+
+# Aggregate a whole role so unlocking another design with zero stock does not
+# create a new shortage. The fallback demand applies once to the role.
+func role_balance(pm: Node, tag: String, group: String, changed_factory: int = -1, replacement: String = "") -> Dictionary:
+	var designs: Dictionary = {}
+	var bag: Dictionary = _stock_bag(pm, tag)
+	for key in bag.keys():
+		designs[str(key)] = true
+	var output: float = 0.0
+	var before: float = 0.0
+	for item in _factories(pm, tag):
+		var f: Factory = item as Factory
+		var current: String = f.current_production_design.strip_edges()
+		if f.is_seized or current.is_empty():
+			continue
+		var lines: Array = []
+		for lid in f.assigned_lines:
+			var line_v: Variant = pm.call("get_line", str(lid))
+			if line_v is ProductionLine:
+				lines.append(line_v)
+		if lines.is_empty():
+			lines.append(null)
+		for line in lines:
+			var did: String = current
+			if line != null and not str((line as ProductionLine).current_template_id).is_empty():
+				did = str((line as ProductionLine).current_template_id)
+			designs[did] = true
+			if _balance_group(did) == group:
+				before += _line_daily_output(pm, line as ProductionLine, did)
+			var final_design: String = did
+			if f.factory_id == changed_factory:
+				final_design = replacement
+			if _balance_group(final_design) == group:
+				output += _line_daily_output(pm, line as ProductionLine, final_design)
+	var stock: float = 0.0
+	var explicit_demand: float = 0.0
+	for key in designs.keys():
+		var did: String = str(key)
+		if _balance_group(did) != group:
+			continue
+		stock += maxf(float(bag.get(did, 0)), 0.0)
+		if pm != null and pm.has_method("_equipment_daily_demand"):
+			explicit_demand += maxf(float(pm.call("_equipment_daily_demand", tag, did)), 0.0)
+	var demand: float = explicit_demand
+	if demand <= 0.0:
+		demand = 1.0
+	return {"output": output, "before": before, "stock": stock, "demand": demand}
+
+
+func _role_retool_ok(pm: Node, tag: String, factory: Factory, current: String, target: String, research: bool) -> bool:
+	var from_role: String = _design_role(current)
+	var to_role: String = _design_role(target)
+	if to_role.is_empty():
+		return false
+	var same: bool = from_role == to_role
+	var newer: bool = _design_year(target, _template(target)) > _design_year(current, _template(current))
+	if research and (not same or not newer):
+		return false
+
+	var infantry: String = "land:infantry_equipment"
+	if _balance_group(current) == infantry:
+		var inf: Dictionary = role_balance(pm, tag, infantry, factory.factory_id, target)
+		var remaining: float = float(inf["output"])
+		if remaining + 0.000001 < float(inf["demand"]):
+			if not same or remaining + 0.000001 < float(inf["before"]):
+				return false
+	if same:
+		return true
+
+	# A cross-role switch requires a surplus donor and a clear shortage across
+	# the target role, counting both existing stock and existing production.
+	var bag: Dictionary = _stock_bag(pm, tag)
+	var at_war: bool = bool(_nation(tag).get("at_war", false))
+	var horizon: float = 60.0 if at_war else 30.0
+	var target_balance: Dictionary = role_balance(pm, tag, _balance_group(target))
+	var target_demand: float = float(target_balance["demand"])
+	var target_stock: float = float(target_balance["stock"])
+	var projected: float = target_stock + float(target_balance["output"]) * horizon
+	if projected >= CROSS_ROLE_SHORTAGE * target_demand * horizon:
+		return false
+	var current_group: String = _balance_group(current)
+	var source: Dictionary = role_balance(pm, tag, current_group)
+	var source_need: float = float(source["demand"]) * horizon
+	if source_need > 0.001 and float(source["stock"]) / source_need < 1.2:
+		return false
+	return true
 
 
 func _personality(tag: String, bucket: String) -> float:
