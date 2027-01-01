@@ -3067,7 +3067,9 @@ func _run_oob_production_evidence_advance() -> void:
 		# Allow up to 120d for major #27 medium-tank honesty windows (60/80/100).
 		days = clampi(int(env_days), 1, 120)
 	# Real daily path: same function TimeManager day advance invokes via _on_game_day_advanced.
-	if ProductionManager.has_method("daily_production_tick"):
+	if ProductionManager.has_method("run_distinct_daily_production_ticks"):
+		ProductionManager.run_distinct_daily_production_ticks(days)
+	elif ProductionManager.has_method("daily_production_tick"):
 		for _i in days:
 			ProductionManager.daily_production_tick()
 	elif ProductionManager.has_method("advance_days"):
@@ -3229,8 +3231,11 @@ func _run_medium_complete_window_evidence(already_days: int) -> void:
 		print("ScenarioLoader: Medium complete window — already at %dd (target %dd)" % [already_days, target])
 		_print_medium_tank_line_progress_evidence(target)
 		return
-	for _i in extra:
-		ProductionManager.daily_production_tick()
+	if ProductionManager.has_method("run_distinct_daily_production_ticks"):
+		ProductionManager.run_distinct_daily_production_ticks(extra)
+	else:
+		for _i in extra:
+			ProductionManager.daily_production_tick()
 	print(
 		"ScenarioLoader: Medium complete window advanced +%dd → %dd total (EOA_MEDIUM_OOB_EVIDENCE_DAYS)"
 		% [extra, target]

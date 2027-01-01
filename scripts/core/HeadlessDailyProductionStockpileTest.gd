@@ -9,7 +9,7 @@ extends SceneTree
 ## 2) factory-assigned bootstrap line: N× daily_production_tick increases country stockpile
 
 const TAG := "GER"
-const DESIGN := "cv33_tankette"
+const DESIGN := "ger_armor_1936"
 const LINE_ID := "daily_tick_test_oob_ger_cv33"
 const EMPTY_LINE_ID := "daily_tick_test_empty_unassigned"
 const PROVINCE_ID := 887767
@@ -121,7 +121,11 @@ func _test_daily_tick_fills_stockpile() -> void:
 	var before: Dictionary = _pm.get_country_equipment_stockpile(TAG)
 	var before_amt := int(before.get(DESIGN, 0))
 
-	for _i in DAILY_TICKS:
+	# One line advance per elapsed day. Each tick is its own calendar day.
+	var tm := _autoload("TimeManager")
+	for i in DAILY_TICKS:
+		if tm != null and "total_days_elapsed" in tm:
+			tm.set("total_days_elapsed", 5000 + i)
 		_pm.daily_production_tick()
 
 	var after: Dictionary = _pm.get_country_equipment_stockpile(TAG)
