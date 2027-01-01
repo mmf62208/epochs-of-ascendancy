@@ -272,3 +272,17 @@ Fuel stays separate from sustainment (**confirmed**). The rows below are **propo
 - **Energy + Fuel** split: industry can run on coal-heavy Energy while Fuel stays oil-short (historical Axis problem).  
 - **Critical:** electronics, rubber, specials, fissiles (when unlocked).  
 - Soft floor ~55% production speed under empty stockpile keeps agency mid-war.
+
+## 12. AI production planner (AI-PRODUCTION-1)
+
+`EOA_AI_PRODUCTION` defaults off. Unset, empty, and `0` leave production, factory timers, retooling, and save bytes on the AI-ECON-1 path. `EOA_AI_PRODUCTION=1` builds an event-driven planner. It does not add a production tick and it does not run from the multi-AI decision seed.
+
+The planner queues `{who, action, targets}` and the simulation applies them at the next production-tick boundary. It rechecks owner, eligibility, design, hold, and cap at apply time. It plans one nation only when that nation has a trigger: a new unlocked design, a free or new factory, war or peace, a stock that crosses below 60% of need (re-armed only after recovery to 100%), or that nation's staggered monthly day. The first tick of a new campaign may plan once. Several triggers on the same day are one plan.
+
+Idle and new factories are filled before any retool. A retool must beat 180 days of loss by 25%, including downtime and lost progress. A same-role upgrade to a newer design with equal or better combat stats or infantry generation can also qualify when the newer design is slower to build, provided downtime and lost progress leave time within that horizon. Same-family switches keep 70% of the line and factory time and 80% of tooling, and that discount is applied only on this AI step. The player retool path is unchanged. Lines hold 60 days and ships hold 180; a hull already in progress is not interrupted. Caps are 4 retools per rolling year, 2 when the nation has 1–4 lines, and 1 per month. Queued retools count. The human player's factories are never assigned or retooled.
+
+A plan triggered by research or a newly unlocked design only retools a line from an older design to a newer design in the same role. A cross-role retool requires a surplus source role and a target role whose combined stock and projected existing output are below 60% of that role's need; the fallback demand is counted once per role. A cross-role retool may not move a line away from infantry if the nation's remaining infantry output would be below its infantry demand. These rules are rechecked when the command is applied.
+
+Need is daily demand times 30 days, or 60 days at war. The shortage tracker has no per-design demand, so demand falls back to 1 unit per day. Fuel, manpower, refineries, and new shipyard construction have no paid tick-boundary command, so the planner records those gaps and does not write them. TECH-NATION-1 is not in this tree. Nation and year checks use `country_may_use_design` and `get_unlock_year` before `get_design_availability`, because the starting-recipe bypass returns available before the year check.
+
+Factory retool timers advance once per production day, for AI-owned factories only, and only while the switch is on. Line timers were already advancing. With the switch on, a null scenario loader can place one shipyard on the lowest owned economy port. With the switch off, that loader still returns no shipyards.

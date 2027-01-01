@@ -26,6 +26,8 @@ const EQUIP_FLOW_CALC_PATH := "res://scripts/production/EquipmentFlowCalculator.
 const REINF_LOG_CALC_PATH := "res://scripts/production/ReinforcementLogisticsCalculator.gd"
 const STANCE_TAG := "stance"
 const RETOOLING_RULES_PATH := "res://data/production/retooling_similarity.json"
+const AI_PRODUCTION_ENV := "EOA_AI_PRODUCTION"
+const AI_PRODUCTION_SCRIPT := preload("res://scripts/ai/AiProductionPlanner.gd")
 
 var production_stance: String = "balanced"
 ## Last factory→stockpile→TOE beat (unit card / toast).
@@ -4960,7 +4962,7 @@ func get_save_data() -> Dictionary:
 			"custom_module_loadout": line.custom_module_loadout.duplicate(true),
 		}
 
-	return {
+	var data: Dictionary = {
 		"production_stance": production_stance,
 		"national_stockpile": national_stockpile.duplicate(true),
 		"national_equipment_stockpile": national_equipment_stockpile.duplicate(true),
@@ -4973,6 +4975,9 @@ func get_save_data() -> Dictionary:
 		"civil_works": _serialize_civil_works(),
 		"last_calendar_production_elapsed": _last_calendar_production_elapsed,
 	}
+	if _ai_production_enabled() and _ai_production_planner != null:
+		data["ai_production"] = _ai_production_planner.to_save_dict()
+	return data
 
 
 func _serialize_civil_works() -> Dictionary:
@@ -5127,6 +5132,13 @@ func apply_save_data(data: Dictionary) -> void:
 				if ld.has("custom_module_loadout") and ld["custom_module_loadout"] is Dictionary:
 					line.custom_module_loadout = (ld["custom_module_loadout"] as Dictionary).duplicate(true)
 
+	if _ai_production_enabled():
+		if data.has("ai_production") and data["ai_production"] is Dictionary:
+			var planner: AiProductionPlanner = _ai_production_planner_node()
+			if planner != null:
+				planner.apply_save_dict(data["ai_production"])
+		elif _ai_production_planner != null:
+			_ai_production_planner.clear_runtime_state()
 	clear_all_caches()
 	print("ProductionManager: Save data applied (%d lines)" % (data.get("lines", {}).size() if data.has("lines") else 0))
 
@@ -5138,8 +5150,13 @@ func apply_save_data(data: Dictionary) -> void:
 func daily_production_tick() -> void:
 	daily_resource_harvest_tick(1.0)
 	if not _production_day_already_ticked():
+		var ai_on := _ai_production_begin()
+		if ai_on:
+			_ai_production_apply_pending()
 		_mark_production_day_ticked()
 		_advance_days_once_per_line()
+		if ai_on:
+			_ai_production_after_advance()
 	_reconcile_all_civil_works()
 
 
@@ -5423,6 +5440,8 @@ func _harvest_unlocks_for_tag(tag: String) -> Dictionary:
 ## Listener for central TimeManager daily tick (wired in _ready).
 ## Keeps production in sync with the rest of the daily simulation loop (Supply/Agents/Repair).
 var _last_calendar_production_elapsed: int = -1
+## Built only when EOA_AI_PRODUCTION=1. Switch off never constructs it.
+var _ai_production_planner: AiProductionPlanner = null
 ## Per-line stamp: line id → elapsed day on which that line last advanced through
 ## a daily path (global daily advance or a one-day per-country advance).
 ## Not saved, like the country map it replaces. After a load, the saved global
@@ -5446,6 +5465,11 @@ func _calendar_production_day() -> int:
 func reset_production_day_guard_for_new_campaign() -> void:
 	_last_calendar_production_elapsed = -1
 	_line_production_day.clear()
+	# A planner left over from the previous campaign would keep initial_done,
+	# holds, retool history and queued commands. Drop it so the new campaign
+	# starts clean. Switch off never builds a planner, so this is a no-op there.
+	if _ai_production_planner != null:
+		_ai_production_planner.clear_runtime_state()
 
 
 func _production_day_already_ticked() -> bool:
@@ -5487,14 +5511,97 @@ func _stamp_line_advanced_today(line_id: String) -> void:
 		_line_production_day[line_id] = day_n
 
 
+func _ai_production_enabled() -> bool:
+	return OS.get_environment(AI_PRODUCTION_ENV).strip_edges() == "1"
+
+
+func _ai_production_planner_node() -> AiProductionPlanner:
+	if not _ai_production_enabled():
+		return null
+	if _ai_production_planner == null:
+		_ai_production_planner = AI_PRODUCTION_SCRIPT.new() as AiProductionPlanner
+	return _ai_production_planner
+
+
+func _ai_production_begin() -> bool:
+	if not _ai_production_enabled():
+		return false
+	var planner: AiProductionPlanner = _ai_production_planner_node()
+	if planner == null:
+		return false
+	return planner.begin_tick(_calendar_production_day())
+
+
+func _ai_production_apply_pending() -> void:
+	if _ai_production_planner == null:
+		return
+	_ai_production_planner.apply_pending(self)
+
+
+func _ai_production_after_advance() -> void:
+	if _ai_production_planner == null:
+		return
+	_ai_production_planner.after_line_advance(self)
+
+
+func ai_production_enabled() -> bool:
+	return _ai_production_enabled()
+
+
+func ai_production_planner() -> AiProductionPlanner:
+	if not _ai_production_enabled():
+		return null
+	return _ai_production_planner_node()
+
+
+func ai_production_note(tag: String, reason: String) -> void:
+	if not _ai_production_enabled():
+		return
+	var planner: AiProductionPlanner = _ai_production_planner_node()
+	if planner != null:
+		planner.note_trigger(tag, reason)
+
+
+func ai_production_plan() -> int:
+	if not _ai_production_enabled():
+		return 0
+	var planner: AiProductionPlanner = _ai_production_planner_node()
+	if planner == null:
+		return 0
+	return planner.collect_and_plan(self)
+
+
+func ai_production_pending() -> Array:
+	if not _ai_production_enabled():
+		return []
+	var planner: AiProductionPlanner = _ai_production_planner_node()
+	if planner == null:
+		return []
+	return planner.pending_commands()
+
+
+func ai_production_apply() -> int:
+	if not _ai_production_enabled():
+		return 0
+	var planner: AiProductionPlanner = _ai_production_planner_node()
+	if planner == null:
+		return 0
+	return planner.apply_pending(self)
+
+
 ## T0-1: live light path ticks production lines on the calendar roll so factories
 ## and shipyards keep advancing when stay-alive drops the queued day_emit.
 ## One global line advance per elapsed day. A repeat the same day returns.
 func tick_live_calendar_production() -> void:
 	if _production_day_already_ticked():
 		return
+	var ai_on := _ai_production_begin()
+	if ai_on:
+		_ai_production_apply_pending()
 	_mark_production_day_ticked()
 	_advance_days_once_per_line()
+	if ai_on:
+		_ai_production_after_advance()
 
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
@@ -5514,8 +5621,13 @@ func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
 	# Live F5: same cadence, but reinforce stays player-capped (day +5 hitch).
 	if light:
 		if not _production_day_already_ticked():
+			var ai_on := _ai_production_begin()
+			if ai_on:
+				_ai_production_apply_pending()
 			_mark_production_day_ticked()
 			_advance_days_once_per_line()
+			if ai_on:
+				_ai_production_after_advance()
 		# PERF-6: same 5-day cadence, split so one 1x day never runs both.
 		var do_harvest := day_n % 5 == 0
 		var do_reinforce := day_n % 5 == 2
