@@ -1093,6 +1093,15 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 		var rot := int(day_index) % candidates.size()
 		candidates = candidates.slice(rot) + candidates.slice(0, rot)
 	var scan_n := mini(int(LandBattleAi.SCAN_TAGS_PER_DAY), candidates.size())
+	if _offense_enabled() and typeof(LandBattleAi) != TYPE_NIL:
+		var chi_at_war := true
+		if typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.loop_enabled():
+			chi_at_war = not WarStateDomain.enemies_of("CHI").is_empty()
+		var scan_player := player_tag
+		if _offense_is_human("CHI"):
+			scan_player = "CHI"
+		candidates = LandBattleAi.offense_daily_scan_tags(candidates, scan_n, scan_player, chi_at_war)
+		scan_n = candidates.size()
 
 	var open_hexes: Array = []
 	var open_per_tag: Dictionary = {}

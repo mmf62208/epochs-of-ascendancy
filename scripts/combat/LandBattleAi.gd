@@ -156,6 +156,24 @@ static func offense_ratio_for_stall_days(days: int) -> float:
 	return 1.5
 
 
+static func offense_daily_scan_tags(candidates: Array, scan_n: int, player_tag: String, chi_at_war: bool) -> Array:
+	var out: Array = []
+	var limit := maxi(0, int(scan_n))
+	var i := 0
+	while out.size() < limit and i < candidates.size():
+		out.append(candidates[i])
+		i += 1
+	var player := player_tag.strip_edges().to_upper()
+	var seen := false
+	for tag_v in out:
+		if str(tag_v).strip_edges().to_upper() == "CHI":
+			seen = true
+			break
+	if chi_at_war and player != "CHI" and not seen:
+		out.append("CHI")
+	return out
+
+
 static func personality_aggression(tag: String) -> float:
 	var t := tag.strip_edges().to_upper()
 	if PERSONALITY_AGGRESSION.has(t):
