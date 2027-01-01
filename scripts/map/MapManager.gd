@@ -2285,7 +2285,10 @@ func _load_naval_chokepoints() -> void:
 		for k_v in (raw_anchors as Dictionary).keys():
 			var arr_v: Variant = (raw_anchors as Dictionary)[k_v]
 			if arr_v is Array and (arr_v as Array).size() >= 2:
-				_naval_chokepoint_anchors[int(str(k_v))] = Vector2(float((arr_v as Array)[0]), float((arr_v as Array)[1]))
+				# RIVER-ICON-1: anchors are stored in 8192-canvas units; province geometry,
+				# centroids and rivers are drawn × THEATER_SCALE (1.728). Scale once here so
+				# strait symbols sit on the same canvas as the water they mark.
+				_naval_chokepoint_anchors[int(str(k_v))] = MapCanvasConfig.scale_point(Vector2(float((arr_v as Array)[0]), float((arr_v as Array)[1])))
 	for mid_v in parsed.get("strait_marker_province_ids", []):
 		_strait_marker_ids[int(mid_v)] = true
 	print("MapManager: loaded %d data-driven naval chokepoint provinces (dir=%s, water_anchors=%d, strait_markers=%d)" % [_naval_chokepoint_ids.size(), data_dir, _naval_chokepoint_anchors.size(), _strait_marker_ids.size()])
