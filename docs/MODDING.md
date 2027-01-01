@@ -57,9 +57,9 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 - Folders not listed are disabled.
 - `"enabled": false` skips that mod.
 - Listed order is priority: top of the list wins a same-field clash. Non-overlapping fields from several mods **merge** (both apply). `load_after` / `dependencies` do not reorder the list.
-- Duplicate `id` values across folders, or the same id listed twice in `load_order.json`, skip that id with a clear error.
+- Duplicate `id` values across folders skip that id with a clear error.
+- A `load_order.json` row with a malformed `enabled` (not a boolean) or a duplicate `id` is skipped, and that whole mod id is skipped for that load (other rows still load).
 - Folder scan order is sorted. Symlinks under `user://mods/` that resolve outside that directory are refused (`DirAccess.is_link` / `read_link`; no `realpath` / `OS.execute`). A mod folder that is itself a symlink (including to another mod) is skipped. A `data/` folder that is a symlink is jailed the same way. Broken symlinks are reported as broken, not as "outside".
-- `"enabled"` in `load_order.json` must be a boolean; any other type skips that entry.
 - Invalid JSON in any overlay file skips the **whole** mod (not just that file).
 
 Startup prints `ModManager: no mods enabled (default)` or `ModManager: loaded N mod(s) in order: ...`.
