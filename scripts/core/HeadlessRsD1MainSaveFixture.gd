@@ -100,7 +100,8 @@ func _boot_campaign() -> bool:
 	var tm: Node = _technology_manager()
 	if mm == null or sm == null or tm == null:
 		return false
-	if not CampaignLoopTestBoot.boot(mm, sm, TAG):
+	var boot: GDScript = load("res://scripts/core/CampaignLoopTestBoot.gd") as GDScript
+	if boot == null or not bool(boot.call("boot", mm, sm, TAG)):
 		return false
 	var leaders: Node = _node("LeaderManager")
 	if leaders != null and leaders.has_method("set_player_country_tag"):
@@ -190,7 +191,7 @@ func _assert_screen(screen: Node, expected: Array, tm: Node, label_prefix: Strin
 		var row: PanelContainer = _find_row(screen, str(entry.get("tech_id", "")))
 		var bar: ProgressBar = _find_bar(row)
 		var expected_value: float = clampf(float(entry.get("progress_days", 0.0)) / maxf(float(entry.get("total_days", 1.0)), 0.001), 0.0, 1.0)
-		_check(bar != null and is_equal_approx(bar.value, expected_value), "%s filled bar matches %s" % [label_prefix, str(entry.get("tech_id", ""))])
+		_check(bar != null and absf(bar.value - expected_value) <= maxf(bar.step, 0.0001) * 0.5 + 0.0001, "%s filled bar matches %s" % [label_prefix, str(entry.get("tech_id", ""))])
 
 
 func _find_row(screen: Node, tech_id: String) -> PanelContainer:

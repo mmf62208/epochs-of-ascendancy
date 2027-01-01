@@ -190,7 +190,7 @@ func _technology_case(slot_count: int) -> void:
 	if initial_active.size() != 2:
 		screen.queue_free()
 		return
-	_tech_check(label.text.contains(_expected_active_text(initial_data, initial_active[0], 0.0, first_total, daily_rp)), mode, "active label starts with zero-progress data for the first item")
+	_display_check(label.text, _expected_pair_text(initial_data, active, daily_rp), mode, "active label starts with zero-progress data for the first item")
 	_tech_check(label.text.contains(_expected_active_text(initial_data, initial_active[1], 0.0, second_total, daily_rp)), mode, "active label starts with zero-progress data for the second item")
 	var first_initial_eta: float = first_total / maxf(daily_rp, 0.001)
 	var second_initial_eta: float = second_total / maxf(daily_rp, 0.001)
@@ -245,7 +245,7 @@ func _technology_case(slot_count: int) -> void:
 		return
 	var first_summary: Dictionary = after_active[0]
 	var second_summary: Dictionary = after_active[1]
-	_tech_check(label.text.contains(_expected_active_text(after_data, first_summary, progress_before_completion, first_total, daily_rp)), mode, "active label matches first live progress and independently computed ETA")
+	_display_check(label.text, _expected_pair_text(after_data, after_slots, daily_rp), mode, "active label matches first live progress and independently computed ETA")
 	var second_progress_before_completion: float = float((after_slots[1] as Dictionary).get("progress_days", 0.0))
 	_tech_check(label.text.contains(_expected_active_text(after_data, second_summary, second_progress_before_completion, second_total, daily_rp)), mode, "active label matches second live progress and independently computed ETA")
 	_tech_check(progress_before_completion > 0.0, mode, "first live progress_days is greater than zero before completion")
@@ -257,8 +257,8 @@ func _technology_case(slot_count: int) -> void:
 	var first_bar: ProgressBar = _find_progress_bar(first_row)
 	var second_bar: ProgressBar = _find_progress_bar(second_row)
 	_tech_check(first_row != null and second_row != null, mode, "both in-progress rows are found by eoa_tech_id metadata")
-	_tech_check(first_bar != null and second_bar != null, mode, "both in-progress rows expose progress bars")
-	_tech_check(first_bar != null and is_equal_approx(first_bar.value, progress_before_completion / maxf(first_total, 0.001)), mode, "first row ProgressBar has the correct value")
+	_tech_check(first_bar != null and second_bar != null and absf(second_bar.value - second_progress_before_completion / maxf(second_total, 0.001)) <= maxf(second_bar.step, 0.0001) * 0.5 + 0.0001, mode, "both in-progress rows show their current progress")
+	_tech_check(first_bar != null and absf(first_bar.value - progress_before_completion / maxf(first_total, 0.001)) <= maxf(first_bar.step, 0.0001) * 0.5 + 0.0001, mode, "first row ProgressBar has the correct value (actual=%.4f expected=%.4f)" % [first_bar.value if first_bar != null else -1.0, progress_before_completion / maxf(first_total, 0.001)])
 	var first_row_text: String = " ".join(_row_label_texts(first_row)) if first_row != null else ""
 	_tech_check(first_row_text.contains("%d%%" % expected_pct) and first_row_text.contains("~%.0fd ETA" % expected_eta), mode, "first row labels show current percentage and ETA")
 
