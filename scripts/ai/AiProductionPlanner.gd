@@ -13,7 +13,7 @@ extends RefCounted
 ## get_design_availability's starting-recipe bypass is not trusted for the year.
 
 const HORIZON := 180.0
-const HOLD_LAND := 120
+const HOLD_LAND := 60
 const HOLD_SHIP := 180
 const SAME_FAMILY_KEEP := 0.70
 const SAME_FAMILY_TOOLING := 0.80
