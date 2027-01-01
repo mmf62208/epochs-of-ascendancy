@@ -175,12 +175,13 @@ func _case_overlay_loader() -> void:
 	var conflict := ResearchRules.rules()
 	if float(conflict["early"]["extra_cost_by_year"]["1"]) != 0.9:
 		_fail("same-field conflict did not follow later loader priority")
-	_write_mod("rsd1_combo_a", {"early": {"max_years": 1, "extra_cost_by_year": {"1": 0.5}}})
-	_write_mod("rsd1_combo_b", {"early": {"category_extra_cost_by_year": {"armor": {"2": 0.1}}}})
+	# Each overlay is valid against the base; together they reverse the thresholds.
+	_write_mod("rsd1_combo_a", {"discounts": {"diffusion": {"high_adoption": 3}}})
+	_write_mod("rsd1_combo_b", {"discounts": {"diffusion": {"min_completers": 4}}})
 	_write_json("user://mods/load_order.json", {"mods": [{"id": "rsd1_combo_a", "enabled": true}, {"id": "rsd1_combo_b", "enabled": true}]})
 	_reset(); OS.set_environment("EOA_RESEARCH_SLOTS", "1")
 	var combo := ResearchRules.rules()
-	if int(combo["early"]["max_years"]) != 1 or not ModManager.skipped_mods().has("rsd1_combo_b"):
+	if int(combo.get("discounts", {}).get("diffusion", {}).get("high_adoption", -1)) != 3 or int(combo.get("discounts", {}).get("diffusion", {}).get("min_completers", -1)) != 3 or ModManager.skipped_mods().has("rsd1_combo_a") or not ModManager.skipped_mods().has("rsd1_combo_b"):
 		_fail("invalid cumulative combination did not skip later mod and preserve previous result")
 	else:
 		_pass("invalid cumulative combination skips only offending later mod")
