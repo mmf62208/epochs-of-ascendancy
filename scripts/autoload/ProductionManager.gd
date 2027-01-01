@@ -5440,6 +5440,14 @@ func _calendar_production_day() -> int:
 	return -1
 
 
+## A new campaign or scenario starts its clock at elapsed day 0. Drop the
+## previous campaign's day guard and per-line stamps. Loading a save restores
+## the saved guard afterwards through apply_save_data.
+func reset_production_day_guard_for_new_campaign() -> void:
+	_last_calendar_production_elapsed = -1
+	_line_production_day.clear()
+
+
 func _production_day_already_ticked() -> bool:
 	var day_n := _calendar_production_day()
 	return day_n >= 0 and day_n == _last_calendar_production_elapsed

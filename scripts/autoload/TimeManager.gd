@@ -309,6 +309,10 @@ func initialize_from_scenario_start_date(start_date_str: String) -> void:
 	current_hour = 0
 	_accumulated_game_hours = 0.0
 	total_days_elapsed = 0
+	# Every scenario load and new-campaign pick resets the clock here.
+	# Saves restore time directly and then restore their own production guard.
+	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("reset_production_day_guard_for_new_campaign"):
+		ProductionManager.call("reset_production_day_guard_for_new_campaign")
 	_smoke_chunk_stepping = false
 	_smoke_chunk_i = 0
 	_smoke_chunk_start_elapsed = 0
