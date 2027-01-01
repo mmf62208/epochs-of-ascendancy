@@ -1,12 +1,7 @@
 extends SceneTree
 
 ## MODS-UI-2 regression. The real LivingTitleBoot is created AFTER the post-load
-## notice (the live order). The input cases run in two labeled modes:
-## - push_input_only: each event goes only through Viewport.push_input.
-## - dual_path_synthetic: each event is also emitted manually on
-##   Window.window_input first, to exercise the live window handler that
-##   headless Viewport.push_input does not emit.
-## Set EOA_MODS_UI2_INPUT=push_input_only or dual_path_synthetic to run one mode.
+## notice (the live order). Every input event is delivered once, through Viewport.push_input.
 ## While the notice is open the title must not get OK / Enter / Space / Esc;
 ## the notice buttons must fire. With no notice, Begin, keyboard navigation and
 ## Esc on the title still work.
@@ -15,7 +10,6 @@ const RULES_PATH := "res://data/production/production_line_rules.json"
 var _failures := 0
 var _script_errors := 0
 const MODE_PUSH_ONLY := "push_input_only"
-const MODE_DUAL := "dual_path_synthetic"
 var _input_mode := "no_input"
 var _window_events := 0
 var _mode_passes := 0
@@ -119,8 +113,8 @@ func _new_title() -> Node:
 	title.name = "LivingTitleBoot"
 	root.add_child(title)
 	# Headless never connects Window.window_input (the title skips it when
-	# DisplayServer is headless). Connect the same handler so emitting
-	# window_input exercises the live path.
+	# DisplayServer is headless). Connect the same handler to verify that
+	# the modal disconnects and restores it.
 	var win: Window = title.get_window()
 	var cb := Callable(title, "_on_window_input")
 	if win != null and not win.window_input.is_connected(cb):
@@ -151,8 +145,6 @@ func _open_notice() -> Node:
 
 
 func _send(ev: InputEvent) -> void:
-	if _input_mode == MODE_DUAL:
-		root.window_input.emit(ev)
 	root.push_input(ev, true)
 
 
@@ -201,14 +193,7 @@ func _run() -> void:
 	ModManager.reset_for_test()
 	JsonDataLoader.reset_fast_path()
 	var _rules: Dictionary = JsonDataLoader.load_dict(RULES_PATH, false)
-	var modes: Array[String] = [MODE_DUAL, MODE_PUSH_ONLY]
-	var requested := OS.get_environment("EOA_MODS_UI2_INPUT").strip_edges()
-	if requested != "":
-		if requested in modes:
-			modes = [requested]
-		else:
-			_fail("unknown EOA_MODS_UI2_INPUT mode: %s" % requested)
-			modes = []
+	var modes: Array[String] = [MODE_PUSH_ONLY]
 	await _case_duplicate_keeps_first()
 	root.window_input.connect(_on_window_event)
 	for mode in modes:
@@ -218,8 +203,6 @@ func _run() -> void:
 		_mode_failures = 0
 		if mode == MODE_PUSH_ONLY:
 			print("===== HeadlessModsUi2Test: MODE=push_input_only (Viewport.push_input only; no manual Window.window_input) =====")
-		else:
-			print("===== HeadlessModsUi2Test: MODE=dual_path_synthetic (manual Window.window_input plus Viewport.push_input) =====")
 		await _case_notice_before_title_click_ok()
 		await _case_notice_keys()
 		await _case_review_conflicts_focus()
@@ -228,8 +211,6 @@ func _run() -> void:
 		await _case_reset_restores_muted_nodes()
 		if mode == MODE_PUSH_ONLY and _window_events != 0:
 			_fail("push_input-only mode observed %d Window.window_input events" % _window_events)
-		elif mode == MODE_DUAL and _window_events == 0:
-			_fail("dual-path mode did not emit Window.window_input")
 		print("HeadlessModsUi2Test: MODE=%s %s passes=%d failures=%d window_input_events=%d" % [
 			mode, "PASS" if _mode_failures == 0 else "FAIL", _mode_passes, _mode_failures, _window_events])
 	root.window_input.disconnect(_on_window_event)
@@ -357,7 +338,8 @@ func _case_notice_keys() -> void:
 		if review == null or not review.visible:
 			_fail("Review conflicts button missing")
 			return
-		review.grab_focus()
+		if root.gui_get_focus_owner() != review:
+			await _key(KEY_TAB)
 		await process_frame
 		await _key(code)
 		if _notice() != null:

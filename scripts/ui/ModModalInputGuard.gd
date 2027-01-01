@@ -13,6 +13,8 @@ static var _node_added_cb: Callable = Callable()
 static var _muted_boots: Array[Node] = []
 static var _muted_game: Array = []
 static var _released_frame: int = -100
+static var _window: Window = null
+static var _game_restore_pending := false
 const GAME_META := "eoa_mod_modal_saved_game_input"
 const GAME_GROUPS := ["map_renderer", "camera_controller", "top_info_bar"]
 const GAME_SCRIPTS := [
@@ -23,22 +25,43 @@ const GAME_SCRIPTS := [
 
 
 static func acquire(from: Node) -> void:
+	if _holds == 0 and _game_restore_pending:
+		# Keep the existing mute when another modal opens immediately.
+		_game_restore_pending = false
 	_holds += 1
 	if _holds == 1:
 		_tree = from.get_tree() if from != null and is_instance_valid(from) else null
 		_node_added_cb = Callable(ModModalInputGuard, "_on_node_added")
 		if _tree != null and not _tree.node_added.is_connected(_node_added_cb):
 			_tree.node_added.connect(_node_added_cb)
+		if _tree != null:
+			var frame_cb := Callable(ModModalInputGuard, "_on_process_frame")
+			if not _tree.process_frame.is_connected(frame_cb):
+				_tree.process_frame.connect(frame_cb)
+			_window = from.get_window() if from != null and is_instance_valid(from) else null
+			if _window == null:
+				_window = _tree.root
+			var input_cb := Callable(ModModalInputGuard, "_on_window_input")
+			if not _window.window_input.is_connected(input_cb):
+				_window.window_input.connect(input_cb)
 		_apply(from)
 
 
 static func release(from: Node) -> void:
 	if _holds <= 0:
 		return
+	# Capture any input that other code re-enabled just before the last close.
+	if _holds == 1:
+		reassert()
 	_holds -= 1
 	if _holds == 0:
 		_released_frame = int(Engine.get_process_frames())
+		# The closing release can still be travelling from the GUI to unhandled
+		# input. Restore the game only after that event finishes dispatching.
+		_game_restore_pending = true
+		Callable(ModModalInputGuard, "_finish_deferred_game_restore").call_deferred()
 		_restore(from)
+		_disconnect_watchers()
 		if _tree != null and _node_added_cb.is_valid() and _tree.node_added.is_connected(_node_added_cb):
 			_tree.node_added.disconnect(_node_added_cb)
 		_tree = null
@@ -48,7 +71,9 @@ static func release(from: Node) -> void:
 
 static func reset_for_test() -> void:
 	# Restore every muted title and game node before dropping the saved state.
+	_game_restore_pending = false
 	_restore(null)
+	_disconnect_watchers()
 	_released_frame = -100
 	if _tree != null and _node_added_cb.is_valid() and _tree.node_added.is_connected(_node_added_cb):
 		_tree.node_added.disconnect(_node_added_cb)
@@ -56,6 +81,52 @@ static func reset_for_test() -> void:
 	_tree = null
 	_node_added_cb = Callable()
 	_muted_boots.clear()
+
+
+## Other game code (notably TestRunner._ensure_game_interactive) can turn map,
+## camera and top-bar input back on while a modal is open. Re-apply the mute
+## before live events and every frame. This never marks an event as handled:
+## the modal's own controls still receive the event through the GUI.
+static func reassert() -> void:
+	if _holds <= 0 or _tree == null or not is_instance_valid(_tree):
+		return
+	for group_name in GAME_GROUPS:
+		for n in _tree.get_nodes_in_group(group_name):
+			_mute_game(n)
+	for node in _muted_game:
+		if not is_instance_valid(node) or not node.has_meta(GAME_META):
+			continue
+		var saved: Dictionary = node.get_meta(GAME_META)
+		if node.is_processing_input():
+			saved["input"] = true
+			node.set_process_input(false)
+		if node.is_processing_unhandled_input():
+			saved["unhandled"] = true
+			node.set_process_unhandled_input(false)
+		if node.is_processing_unhandled_key_input():
+			saved["unhandled_key"] = true
+			node.set_process_unhandled_key_input(false)
+		if node.is_processing_shortcut_input():
+			saved["shortcut"] = true
+			node.set_process_shortcut_input(false)
+
+
+static func _on_process_frame() -> void:
+	reassert()
+
+
+static func _on_window_input(_event: InputEvent) -> void:
+	reassert()
+
+
+static func _disconnect_watchers() -> void:
+	var frame_cb := Callable(ModModalInputGuard, "_on_process_frame")
+	if _tree != null and is_instance_valid(_tree) and _tree.process_frame.is_connected(frame_cb):
+		_tree.process_frame.disconnect(frame_cb)
+	var input_cb := Callable(ModModalInputGuard, "_on_window_input")
+	if _window != null and is_instance_valid(_window) and _window.window_input.is_connected(input_cb):
+		_window.window_input.disconnect(input_cb)
+	_window = null
 
 
 static func is_held() -> bool:
@@ -213,8 +284,15 @@ static func _prime_closing_latches(boot: Node) -> void:
 			parent.set_meta("eoa_title_ptr_held", true)
 
 
+static func _finish_deferred_game_restore() -> void:
+	if _game_restore_pending and _holds == 0:
+		_game_restore_pending = false
+		_restore_game()
+
+
 static func _restore(from: Node) -> void:
-	_restore_game()
+	if not _game_restore_pending:
+		_restore_game()
 	for boot in _muted_boots:
 		if not is_instance_valid(boot) or not boot.has_meta(META):
 			continue

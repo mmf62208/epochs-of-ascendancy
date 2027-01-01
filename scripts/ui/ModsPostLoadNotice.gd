@@ -375,6 +375,7 @@ func _mark_handled() -> void:
 func _input(event: InputEvent) -> void:
 	if not visible or is_queued_for_deletion():
 		return
+	ModModalInputGuard.reassert()
 	if _is_escape(event):
 		_mark_handled()
 		dismiss()

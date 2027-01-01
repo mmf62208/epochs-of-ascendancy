@@ -103,13 +103,27 @@ func _mark_handled() -> void:
 func _input(event: InputEvent) -> void:
 	if not visible or is_queued_for_deletion():
 		return
+	ModModalInputGuard.reassert()
 	if _is_escape(event):
 		_mark_handled()
 		close_screen()
 		return
-	if _is_focus_nav(event) or _is_pointer_event(event):
+	# Let the focused control inside this screen handle Enter and Space.
+	if _is_focus_nav(event) or _is_pointer_event(event) or _is_accept_for_own_control(event):
 		return
 	_mark_handled()
+
+
+func _is_accept_for_own_control(event: InputEvent) -> bool:
+	var accept := event.is_action("ui_accept")
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		accept = accept or key.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] or key.physical_keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]
+	if not accept:
+		return false
+	var vp := get_viewport()
+	var owner: Control = vp.gui_get_focus_owner() if vp != null else null
+	return owner != null and is_ancestor_of(owner)
 
 
 func _unhandled_input(event: InputEvent) -> void:
