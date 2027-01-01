@@ -38,7 +38,7 @@ Keys that start with `_` are treated as metadata (except as op-dict **values**).
 
 Not covered (same list as `docs/MODDING.md`): focus trees, campaign Ink, settings, tutorial, briefing, map geometry loaders, PCK / script hooks / Workshop.
 
-Research-rules overlays are partial patches, but the merged result is validated. When `EOA_RESEARCH_SLOTS=1`, each cumulative candidate is checked after earlier mods have been merged; a later invalid candidate skips that whole mod. The usual listed load order remains authoritative, so the last valid same-field overlay wins. New technology-tree checks are selected only while the switch is enabled; legacy validation remains unchanged when it is off.
+Research-rules overlays are partial patches, but the merged result is validated. When `EOA_RESEARCH_SLOTS=1`, each cumulative candidate is checked after earlier mods have been merged; a later invalid candidate skips that whole mod. The usual listed load order remains authoritative, so the first valid same-field overlay wins. New technology-tree checks are selected only while the switch is enabled; legacy validation remains unchanged when it is off.
 
 ## Errors the loader reports
 

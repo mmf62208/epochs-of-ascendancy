@@ -18,6 +18,10 @@ static func reset_for_test() -> void:
 	_technology_index.clear()
 
 
+static func loaded_schemas_for_test() -> Array:
+	return _cache.keys()
+
+
 static func bind_to_mod_manager() -> void:
 	ModManager.overlay_check = Callable(ModSchema, "check_overlay")
 	ModManager.skip_mod_on_overlay_error = true

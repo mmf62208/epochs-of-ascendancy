@@ -4,7 +4,7 @@
 #
 # Usage (from repo root):
 #   tools/eoa_full_test_gates.sh
-#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout, dr4 nation hints, dr4 focus tidy, dad build, jap guide, ita guide, history briefing, opening decisions 4b, 4c walkthrough, b4 dark gaps, notification log, province construction, province build/alerts/posture UX, m1 rc2 ui polish, t0-4 agents/province panel, t0-3 map render clamp, t1-4 global ui polish, t0-2 ui input z-order, t0-5 unit cards / march / supply, t1-2 production/shipyard ui, t1-3 alerts/tech/diplo, t1-5 agents caps/tech missions, t1-1 starting ports/airfields, ui scale/readability, national meters (Stab/War/Asc/Mandate), rc5 panel tooltip ux, forge wave1 4k ui polish, pause esc edge-pan, forge wave2 production logistics, forge wave3 leaders/tech/agents/diplomacy, mods loader 1, mods schema 1
+#   tools/eoa_full_test_gates.sh --quick      # pure python, plus garrison, ink, campaign save, autosave, orders-perf1 (a–f one boot, g own boot), audio, stability, victory, settings, first20-p2 strip press, ai-prod1, dr1 menu-load, dr1 esc, dr1 title, dr2 attack readout, dr3 supply readout, dr4 nation hints, dr4 focus tidy, dad build, jap guide, ita guide, history briefing, opening decisions 4b, 4c walkthrough, b4 dark gaps, notification log, province construction, province build/alerts/posture UX, m1 rc2 ui polish, t0-4 agents/province panel, t0-3 map render clamp, t1-4 global ui polish, t0-2 ui input z-order, t0-5 unit cards / march / supply, t1-2 production/shipyard ui, t1-3 alerts/tech/diplo, research rules D1, t1-5 agents caps/tech missions, t1-1 starting ports/airfields, ui scale/readability, national meters (Stab/War/Asc/Mandate), rc5 panel tooltip ux, forge wave1 4k ui polish, pause esc edge-pan, forge wave2 production logistics, forge wave3 leaders/tech/agents/diplomacy, mods loader 1, mods schema 1
 #   tools/eoa_full_test_gates.sh --with-perf  # also map-tick perf sample
 #   tools/eoa_full_test_gates.sh --log DIR    # write logs under DIR (plus eoa-gates-step-timings.json)
 #
@@ -1590,6 +1590,24 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_research_rules_d1 bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessResearchRulesD1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_research_rules_d1 SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessResearchRulesD1Test: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_research_rules_d1 missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
+
     run_step headless_production_once1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
@@ -2770,6 +2788,25 @@ else
     fi
     if ! grep -q "HeadlessAiResearch1Test: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_ai_research1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_research_rules_d1 bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessResearchRulesD1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_research_rules_d1 SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessResearchRulesD1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_research_rules_d1 missing RESULT=PASS"
       exit 1
     fi
     exit "$code"

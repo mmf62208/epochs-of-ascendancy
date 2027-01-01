@@ -52,6 +52,7 @@ func _run() -> void:
 
 
 func _run_body() -> void:
+	_case_switch_off_schema_guard()
 	OS.set_environment("EOA_RESEARCH_SLOTS", "")
 	_write_json("user://mods/load_order.json", {"mods": []})
 	_reset()
@@ -69,6 +70,55 @@ func _run_body() -> void:
 	_case_overlay_loader()
 	_case_legacy_differential()
 	_case_tree_schema()
+
+
+func _case_switch_off_schema_guard() -> void:
+	var tree: Variant = _raw(TREE_PATH)
+	var valid_overlay := {"legacy_node": {"requirements": "legacy metadata", "unlocks": ["legacy unlock"]}}
+	var invalid_overlay := {"bad_node": {"requirements": [], "unlocks": "wrong"}}
+	for switch_value in ["__unset__", "0"]:
+		if switch_value == "__unset__":
+			OS.unset_environment("EOA_RESEARCH_SLOTS")
+		else:
+			OS.set_environment("EOA_RESEARCH_SLOTS", switch_value)
+		_reset()
+		_write_tree_mod("rsd1_off_valid_%s" % switch_value, valid_overlay)
+		_write_tree_mod("rsd1_off_invalid_%s" % switch_value, invalid_overlay)
+		_write_json("user://mods/load_order.json", {"mods": [
+			{"id": "rsd1_off_valid_%s" % switch_value, "enabled": true},
+			{"id": "rsd1_off_invalid_%s" % switch_value, "enabled": true},
+		]})
+
+		var direct_error := ModSchema.validate_base(TREE_PATH, tree)
+		var overlay_error := ModSchema.check_overlay("rsd1_off_direct", TREE_PATH, valid_overlay)
+		var loaded: Dictionary = JsonDataLoader.load_dict(TREE_PATH, false)
+		var rules: Dictionary = ResearchRules.rules()
+		var applied: Variant = ModManager.apply_to_path(TREE_PATH, tree)
+		var trace := ModSchema.loaded_schemas_for_test()
+		if not direct_error.is_empty() or not overlay_error.is_empty():
+			_fail("switch-off %s rejected legacy tree in direct validation" % switch_value)
+		if not loaded.has("legacy_node") or typeof(applied) != TYPE_DICTIONARY or not (applied as Dictionary).has("legacy_node"):
+			_fail("switch-off %s did not apply valid legacy tree overlay through loaders" % switch_value)
+		if not ModManager.skipped_mods().has("rsd1_off_invalid_%s" % switch_value):
+			_fail("switch-off %s did not reject invalid legacy tree overlay" % switch_value)
+		if not rules.is_empty():
+			_fail("switch-off %s loaded research rules" % switch_value)
+		if not trace.has("technology_tree"):
+			_fail("switch-off %s did not load the legacy technology_tree schema" % switch_value)
+		if trace.has("technology_tree_research_slots"):
+			_fail("switch-off %s opened technology_tree_research_slots.json" % switch_value)
+		else:
+			_pass("switch-off %s never opens research-slots schema" % switch_value)
+
+	OS.set_environment("EOA_RESEARCH_SLOTS", "1")
+	_reset()
+	if not ModSchema.validate_base(TREE_PATH, tree).is_empty():
+		_fail("positive control rejected technology tree")
+	var enabled_trace := ModSchema.loaded_schemas_for_test()
+	if not enabled_trace.has("technology_tree_research_slots"):
+		_fail("positive control did not open technology_tree_research_slots.json")
+	else:
+		_pass("switch-on positive control observes research-slots schema")
 
 
 func _reset() -> void:
