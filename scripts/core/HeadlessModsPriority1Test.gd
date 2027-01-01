@@ -673,6 +673,11 @@ func _case_malformed_mixed_junk() -> void:
 		if not seen_idx.has(want_i):
 			_fail("mixed junk: missing issue for row %d" % want_i)
 			return
+	for i in range(issues.size()):
+		var ordered: Dictionary = issues[i]
+		if int(ordered.get("index", -1)) != i + 1:
+			_fail("mixed junk: load_order_issues not in row order at slot %d, got %s" % [i, str(issues)])
+			return
 	var row1 := str((issues[0] as Dictionary).get("reason", ""))
 	if int((issues[0] as Dictionary).get("index", -1)) != 1 or row1.findn("object") < 0:
 		_fail("mixed junk: row 1 should skip the number as non-object, got %s" % row1)
