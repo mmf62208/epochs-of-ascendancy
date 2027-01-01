@@ -1,15 +1,25 @@
 extends SceneTree
 
 ## MODS-UI-2 regression. The real LivingTitleBoot is created AFTER the post-load
-## notice (the live order), and real InputEvents go through the viewport
-## (Viewport.push_input) and through Window.window_input (the live path that
-## runs before GUI delivery). While the notice is open the title must not get
-## OK / Enter / Space / Esc; the notice buttons must fire. With no notice,
-## Begin, keyboard navigation and Esc on the title still work.
+## notice (the live order). The input cases run in two labeled modes:
+## - push_input_only: each event goes only through Viewport.push_input.
+## - dual_path_synthetic: each event is also emitted manually on
+##   Window.window_input first, to exercise the live window handler that
+##   headless Viewport.push_input does not emit.
+## Set EOA_MODS_UI2_INPUT=push_input_only or dual_path_synthetic to run one mode.
+## While the notice is open the title must not get OK / Enter / Space / Esc;
+## the notice buttons must fire. With no notice, Begin, keyboard navigation and
+## Esc on the title still work.
 
 const RULES_PATH := "res://data/production/production_line_rules.json"
 var _failures := 0
 var _script_errors := 0
+const MODE_PUSH_ONLY := "push_input_only"
+const MODE_DUAL := "dual_path_synthetic"
+var _input_mode := "no_input"
+var _window_events := 0
+var _mode_passes := 0
+var _mode_failures := 0
 
 
 func _init() -> void:
@@ -18,11 +28,13 @@ func _init() -> void:
 
 func _fail(msg: String) -> void:
 	_failures += 1
-	print("  [FAIL] HeadlessModsUi2Test: ", msg)
+	_mode_failures += 1
+	print("  [FAIL] HeadlessModsUi2Test: [%s] %s" % [_input_mode, msg])
 
 
 func _pass(msg: String) -> void:
-	print("  [PASS] HeadlessModsUi2Test: ", msg)
+	_mode_passes += 1
+	print("  [PASS] HeadlessModsUi2Test: [%s] %s" % [_input_mode, msg])
 
 
 func _frames(n: int) -> void:
@@ -138,6 +150,16 @@ func _open_notice() -> Node:
 	return notice
 
 
+func _send(ev: InputEvent) -> void:
+	if _input_mode == MODE_DUAL:
+		root.window_input.emit(ev)
+	root.push_input(ev, true)
+
+
+func _on_window_event(_ev: InputEvent) -> void:
+	_window_events += 1
+
+
 func _click(pos: Vector2) -> void:
 	for pressed in [true, false]:
 		var ev := InputEventMouseButton.new()
@@ -145,8 +167,7 @@ func _click(pos: Vector2) -> void:
 		ev.pressed = pressed
 		ev.position = pos
 		ev.global_position = pos
-		root.window_input.emit(ev)
-		root.push_input(ev, true)
+		_send(ev)
 		await process_frame
 
 
@@ -156,15 +177,13 @@ func _key(code: Key, hold_frames: int = 1) -> void:
 	ev.physical_keycode = code
 	ev.pressed = true
 	ev.echo = false
-	root.window_input.emit(ev)
-	root.push_input(ev, true)
+	_send(ev)
 	await _frames(hold_frames)
 	var up := InputEventKey.new()
 	up.keycode = code
 	up.physical_keycode = code
 	up.pressed = false
-	root.window_input.emit(up)
-	root.push_input(up, true)
+	_send(up)
 	await _frames(2)
 
 
@@ -182,12 +201,38 @@ func _run() -> void:
 	ModManager.reset_for_test()
 	JsonDataLoader.reset_fast_path()
 	var _rules: Dictionary = JsonDataLoader.load_dict(RULES_PATH, false)
+	var modes: Array[String] = [MODE_DUAL, MODE_PUSH_ONLY]
+	var requested := OS.get_environment("EOA_MODS_UI2_INPUT").strip_edges()
+	if requested != "":
+		if requested in modes:
+			modes = [requested]
+		else:
+			_fail("unknown EOA_MODS_UI2_INPUT mode: %s" % requested)
+			modes = []
 	await _case_duplicate_keeps_first()
-	await _case_notice_before_title_click_ok()
-	await _case_notice_keys()
-	await _case_review_conflicts_focus()
-	await _case_backup_poll_and_game_input()
-	await _case_title_without_notice()
+	root.window_input.connect(_on_window_event)
+	for mode in modes:
+		_input_mode = mode
+		_window_events = 0
+		_mode_passes = 0
+		_mode_failures = 0
+		if mode == MODE_PUSH_ONLY:
+			print("===== HeadlessModsUi2Test: MODE=push_input_only (Viewport.push_input only; no manual Window.window_input) =====")
+		else:
+			print("===== HeadlessModsUi2Test: MODE=dual_path_synthetic (manual Window.window_input plus Viewport.push_input) =====")
+		await _case_notice_before_title_click_ok()
+		await _case_notice_keys()
+		await _case_review_conflicts_focus()
+		await _case_backup_poll_and_game_input()
+		await _case_title_without_notice()
+		await _case_reset_restores_muted_nodes()
+		if mode == MODE_PUSH_ONLY and _window_events != 0:
+			_fail("push_input-only mode observed %d Window.window_input events" % _window_events)
+		elif mode == MODE_DUAL and _window_events == 0:
+			_fail("dual-path mode did not emit Window.window_input")
+		print("HeadlessModsUi2Test: MODE=%s %s passes=%d failures=%d window_input_events=%d" % [
+			mode, "PASS" if _mode_failures == 0 else "FAIL", _mode_passes, _mode_failures, _window_events])
+	root.window_input.disconnect(_on_window_event)
 	if _failures == 0:
 		print("HeadlessModsUi2Test: RESULT=PASS")
 		quit(0)
@@ -500,3 +545,43 @@ func _write_json(path: String, data: Variant) -> void:
 func _write_mod(mod_id: String, mod_name: String, overlay: Dictionary) -> void:
 	_write_json("user://mods/%s/mod.json" % mod_id, {"id": mod_id, "name": mod_name, "version": "1.0.0"})
 	_write_json("user://mods/%s/data/production/production_line_rules.json" % mod_id, overlay)
+
+
+func _case_reset_restores_muted_nodes() -> void:
+	await _clear_modals()
+	await _clear_titles()
+	# Hold the guard directly with two nested holds, without an open notice.
+	var holder := Node.new()
+	root.add_child(holder)
+	var game := Node.new()
+	game.name = "ModsUi2Stub_reset"
+	root.add_child(game)
+	game.add_to_group("map_renderer")
+	game.set_process_input(true)
+	game.set_process_unhandled_input(true)
+	var title := _new_title()
+	await _frames(4)
+	var saved_mode: int = title.process_mode
+	var before := _failures
+	ModModalInputGuard.acquire(holder)
+	ModModalInputGuard.acquire(holder)
+	_assert_muted(title, "before test reset")
+	if game.is_processing_input():
+		_fail("before test reset: game input not muted")
+	ModModalInputGuard.reset_for_test()
+	if ModModalInputGuard.is_held() or ModModalInputGuard.blocks_title_input():
+		_fail("test reset left the modal guard active")
+	_assert_restored(title, "after test reset")
+	if title.process_mode != saved_mode or title.has_meta(ModModalInputGuard.META):
+		_fail("test reset did not restore the title process mode and clear saved state")
+	if not game.is_processing_input() or not game.is_processing_unhandled_input() or game.has_meta(ModModalInputGuard.GAME_META):
+		_fail("test reset did not restore game input")
+	# A second reset must be harmless.
+	ModModalInputGuard.reset_for_test()
+	_assert_restored(title, "after repeated test reset")
+	await _frames(1)
+	if _failures == before:
+		_pass("test reset restores muted title and game input")
+	_drop(game)
+	_drop(holder)
+	await _clear_titles()

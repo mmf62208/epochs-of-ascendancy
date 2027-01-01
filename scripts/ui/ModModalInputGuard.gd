@@ -47,6 +47,8 @@ static func release(from: Node) -> void:
 
 
 static func reset_for_test() -> void:
+	# Restore every muted title and game node before dropping the saved state.
+	_restore(null)
 	_released_frame = -100
 	if _tree != null and _node_added_cb.is_valid() and _tree.node_added.is_connected(_node_added_cb):
 		_tree.node_added.disconnect(_node_added_cb)
