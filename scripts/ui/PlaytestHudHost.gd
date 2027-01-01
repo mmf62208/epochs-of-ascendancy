@@ -6,9 +6,11 @@ extends Node
 
 const HINT_PERIOD_SEC := 0.12
 const MODS_NOTICE_SCRIPT := "res://scripts/ui/ModsPostLoadNotice.gd"
+const WINDOW_SYNC_PERIOD_SEC := 0.2
 
 var log_panel: Node
 var _hint_accum: float = 0.0
+var _window_sync_last_ms: int = -1
 var _scale_connected: bool = false
 var _mods_notice_tried: bool = false
 
@@ -175,7 +177,22 @@ func _find_map_search() -> Node:
 	return tree.root.find_child("SearchLineEdit", true, false)
 
 
+## Poll about five times a second. Use wall clock: Godot shortens _process delta
+## when frames are slow and exceed the maximum number of physics steps.
+func advance_window_sync_timer(_delta: float = 0.0, now_ms: int = -1) -> bool:
+	var now := Time.get_ticks_msec() if now_ms < 0 else now_ms
+	if _window_sync_last_ms < 0:
+		_window_sync_last_ms = now
+		return false
+	if now - _window_sync_last_ms < int(WINDOW_SYNC_PERIOD_SEC * 1000.0):
+		return false
+	_window_sync_last_ms = now
+	return true
+
+
 func _process(delta: float) -> void:
+	if DisplayServer.get_name() != "headless" and advance_window_sync_timer(delta):
+		UiScaleSettings.sync_window_to_display(get_tree().root as Window)
 	_hint_accum += delta
 	if not _mods_notice_tried:
 		_try_mods_post_load_notice()
