@@ -691,6 +691,8 @@ func _ensure_game_interactive() -> void:
 					top_bar.call("_sync_time_manager_controls")
 				elif top_bar.has_method("_update_speed_buttons"):
 					top_bar._update_speed_buttons()
+	if ModModalInputGuard.is_held():
+		ModModalInputGuard.reassert()
 	print("TestRunner: _ensure_game_interactive() — blockers cleared; camera/map/UI always-on; clock owned by player/Begin after title (no deferred re-pause).")
 	# Automated UI smoke: EOA_UI_SMOKE=1 godot --headless res://scenes/TestScenario.tscn
 	if not has_meta("eoa_main_fix1_hooks_ran"):
