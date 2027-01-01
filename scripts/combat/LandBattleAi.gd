@@ -181,8 +181,10 @@ static func score_opportunity(opp: Dictionary, player_tag: String = "") -> float
 	elif dfn <= 75.0:
 		score += 0.8
 	# SIM-1104-B: a fair fight outranks the empty-hex walk when both exist.
+	# A supplied empty capture keeps the penalty unless EOA_AI_OFFENSE=1.
 	if bool(opp.get("empty_hex", false)):
-		score -= 4.0
+		if not (offense_enabled() and bool(opp.get("supplied_capture", false))):
+			score -= 4.0
 	elif attack_ratio_ok(opp) and opp.has("attacker_power"):
 		score += 5.0
 	return score
@@ -283,17 +285,29 @@ static func plan_day(
 			row["min_ratio"] = float(src.get("min_ratio", MIN_ATTACK_STRENGTH_RATIO))
 		elif stall_fix_enabled() and src.has("min_ratio"):
 			row["min_ratio"] = float(src.get("min_ratio", MIN_ATTACK_STRENGTH_RATIO))
+		if offense_enabled() and bool(src.get("supplied_capture", false)):
+			row["supplied_capture"] = true
 		row["score"] = score_opportunity(row, player)
 		var already := int(open_per_tag.get(tag, 0))
 		if not should_initiate(row, player, already):
 			continue
 		scored.append(row)
-	scored.sort_custom(func(a, b):
-		var ds := float(b.get("score", 0.0)) - float(a.get("score", 0.0))
-		if absf(ds) > 0.0001:
-			return ds > 0.0
-		return str(a.get("tag", "")) < str(b.get("tag", ""))
-	)
+	# Switch off keeps the historical comparator. With the switch on, a higher
+	# score is the attack to open, so a fair fight stays ahead of an empty capture.
+	if offense_enabled():
+		scored.sort_custom(func(a, b):
+			var ds := float(a.get("score", 0.0)) - float(b.get("score", 0.0))
+			if absf(ds) > 0.0001:
+				return ds > 0.0
+			return str(a.get("tag", "")) < str(b.get("tag", ""))
+		)
+	else:
+		scored.sort_custom(func(a, b):
+			var ds := float(b.get("score", 0.0)) - float(a.get("score", 0.0))
+			if absf(ds) > 0.0001:
+				return ds > 0.0
+			return str(a.get("tag", "")) < str(b.get("tag", ""))
+		)
 	if scored.size() > 1:
 		var top := float((scored[0] as Dictionary).get("score", 0.0))
 		var ties: Array = []

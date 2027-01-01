@@ -1244,7 +1244,7 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 						"reason": shown_reason,
 					})
 				if ratio_ok:
-					opportunities.append({
+					var opp_row := {
 						"tag": tag2,
 						"from_id": power_from,
 						"to_id": to_id,
@@ -1255,7 +1255,12 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 						"attacker_power": att_p,
 						"empty_hex": empty_hex,
 						"min_ratio": need,
-					})
+					}
+					if _offense_enabled() and empty_hex:
+						var supply_ok: Dictionary = light_capture_allowed(tag2, power_from, to_id, fid)
+						if bool(supply_ok.get("ok", false)):
+							opp_row["supplied_capture"] = true
+					opportunities.append(opp_row)
 					continue
 				# Defended but under ratio — stack an adjacent spare onto from_id.
 				_collect_adjacent_stack_march(
@@ -1534,6 +1539,8 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 		print("BattleManager: AI marched %d spare(s) toward front (enqueue_own_land_march, day=%d)" % [marched.size(), int(day_index)])
 
 	var follow: Dictionary = try_ai_follow_on_after_win(plan_player)
+	if _offense_enabled():
+		_offense_rescue_blocked_follow(follow, plan_player)
 	return {
 		"ok": true,
 		"started_n": started.size(),
@@ -1605,6 +1612,15 @@ func try_ai_follow_on_after_win(player_tag: String = "") -> Dictionary:
 		str(pick.get("formation_id", "")),
 	)
 	if bool(opened.get("success", false)):
+		if _offense_enabled():
+			offense_note_follow_on(
+				follow_tag,
+				int(pick.get("from_id", held_pid)),
+				int(pick.get("to_id", -1)),
+				follow_fid,
+				_tag_up(str(pick.get("defender_tag", aar.get("defender_tag", "")))),
+				_ai_day(),
+			)
 		clear_last_land_aar()
 		print("BattleManager: AI follow-on start_land_battle to=%d" % int(pick.get("to_id", -1)))
 		return {
@@ -3560,6 +3576,136 @@ func _offense_fid_in_other_battle(fid: String, skip_id: String) -> bool:
 		if _fid_list(battle, "att_fids", "att_fid").has(fid) or _fid_list(battle, "def_fids", "def_fid").has(fid):
 			return true
 	return false
+
+
+
+func offense_note_follow_on(tag: String, from_pid: int, to_pid: int, fid: String, foe: String, day: int) -> void:
+	if not _offense_enabled():
+		return
+	var rows: Array = _offense_follow_rows()
+	rows.append({
+		"tag": _tag_up(tag),
+		"from_id": int(from_pid),
+		"to_id": int(to_pid),
+		"fid": fid.strip_edges(),
+		"foe": _tag_up(foe),
+		"day": int(day),
+	})
+	_ai_offense["follow_ons"] = rows
+
+
+func offense_active_follow_ons(day: int) -> Array:
+	var rows: Array = _offense_follow_rows()
+	var live: Array = []
+	for raw in rows:
+		if not (raw is Dictionary):
+			continue
+		var row: Dictionary = raw
+		if int(day) - int(row.get("day", day)) > 4:
+			continue
+		live.append(row.duplicate(true))
+	_ai_offense["follow_ons"] = live
+	return live
+
+
+func _offense_follow_rows() -> Array:
+	var raw: Variant = _ai_offense.get("follow_ons", [])
+	if raw is Array:
+		return (raw as Array).duplicate(true)
+	return []
+
+
+func _offense_rescue_blocked_follow(follow: Dictionary, player_tag: String) -> void:
+	if not _offense_enabled() or typeof(LandBattleAi) == TYPE_NIL:
+		return
+	if int(follow.get("started_n", 0)) > 0:
+		return
+	if str(follow.get("reason", "")) != "garrison":
+		return
+	var aar: Dictionary = peek_last_land_aar()
+	if aar.is_empty():
+		return
+	var tag := _tag_up(str(aar.get("tag", aar.get("att_tag", ""))))
+	if tag.is_empty() or tag == _tag_up(player_tag) or _offense_is_human(tag):
+		return
+	var held := int(aar.get("from_id", aar.get("stage", 0)))
+	var next_pid := int(aar.get("next_pid", 0))
+	var follow_fid := str(aar.get("fid", aar.get("formation_id", aar.get("att_fid", "")))).strip_edges()
+	var foe := _tag_up(str(aar.get("defender_tag", aar.get("def_tag", ""))))
+	var day := _ai_day()
+	if next_pid > 0 and not _offense_is_sea(next_pid) and typeof(LeaderManager) != TYPE_NIL and LeaderManager.has_method("get_formations_for_country"):
+		var staged: Array[String] = []
+		for form in LeaderManager.get_formations_for_country(tag):
+			if form == null:
+				continue
+			var fid := str(form.formation_id) if "formation_id" in form else ""
+			var ftype := str(form.formation_type) if "formation_type" in form else ""
+			if fid.is_empty() or fid == follow_fid or ftype != Formation.TYPE_DIVISION:
+				continue
+			var station := int(form.stationed_province_id) if "stationed_province_id" in form else -1
+			if station <= 0 or not _provinces_adjacent(station, next_pid):
+				continue
+			staged.append(fid)
+		staged.sort()
+		var need: float = offense_front_ratio(tag, foe)
+		for alt in staged:
+			var form_alt: Formation = LeaderManager.get_formation(alt)
+			if form_alt == null:
+				continue
+			var station_alt := int(form_alt.stationed_province_id) if "stationed_province_id" in form_alt else -1
+			var ctx: Dictionary = _offense_pull_context(tag, alt, station_alt, "")
+			if not LandBattleAi.offense_may_pull_unit(ctx):
+				continue
+			var side: Dictionary = _ai_front_powers(tag, station_alt, foe, next_pid)
+			var empty_hex := bool(side.get("empty_hex", false))
+			var att := float(side.get("attacker_power", 0.0))
+			var def_p := float(side.get("defender_power", 0.0))
+			var ratio_ok := empty_hex or def_p <= 1.0 or att + 0.0001 >= def_p * maxf(need, 1.0)
+			if not ratio_ok:
+				continue
+			if empty_hex and not bool(light_capture_allowed(tag, station_alt, next_pid, alt).get("ok", false)):
+				continue
+			var opened: Dictionary = apply_ai_offense_command({
+				"who": tag,
+				"action": "attack",
+				"targets": {"tag": tag, "to_id": next_pid, "from_id": station_alt, "formation_id": alt},
+				"day": day,
+			})
+			if bool(opened.get("ok", false)):
+				offense_note_follow_on(tag, station_alt, next_pid, alt, foe, day)
+				return
+	if held <= 0 or typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formations_for_country"):
+		return
+	var reserves: Array[String] = []
+	for form2 in LeaderManager.get_formations_for_country(tag):
+		if form2 == null:
+			continue
+		var rid := str(form2.formation_id) if "formation_id" in form2 else ""
+		var rtype := str(form2.formation_type) if "formation_type" in form2 else ""
+		if rid.is_empty() or rid == follow_fid or rtype != Formation.TYPE_DIVISION:
+			continue
+		var rstation := int(form2.stationed_province_id) if "stationed_province_id" in form2 else -1
+		if rstation <= 0 or rstation == held or not _provinces_adjacent(rstation, held):
+			continue
+		reserves.append(rid)
+	reserves.sort()
+	for reserve_fid in reserves:
+		var reserve: Formation = LeaderManager.get_formation(reserve_fid)
+		if reserve == null:
+			continue
+		var from_station := int(reserve.stationed_province_id) if "stationed_province_id" in reserve else -1
+		var pull: Dictionary = _offense_pull_context(tag, reserve_fid, from_station, "")
+		if not LandBattleAi.offense_may_pull_unit(pull):
+			continue
+		var moved: Dictionary = apply_ai_offense_command({
+			"who": tag,
+			"action": "march",
+			"targets": {"tag": tag, "formation_id": reserve_fid, "dest_id": held},
+			"day": day,
+		})
+		if bool(moved.get("ok", false)):
+			offense_note_follow_on(tag, from_station, held, reserve_fid, foe, day)
+			return
 
 
 func _offense_release_capture(to_id: int, from_id: int) -> void:
