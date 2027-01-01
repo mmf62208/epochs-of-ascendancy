@@ -466,13 +466,26 @@ func _case_duplicate_load_order() -> void:
 		{"id": "once", "enabled": true},
 	])
 	_reset()
-	if not _assert_identity(RULES_PATH, "duplicate load-order"):
+	# MODS-UI-2: a duplicate load-order row is skipped with a warning, and the
+	# first entry is kept, so the mod stays enabled and its overlay applies.
+	var loaded: Variant = JsonDataLoader.load_variant(RULES_PATH, false)
+	var got := -1
+	if typeof(loaded) == TYPE_DICTIONARY and typeof((loaded as Dictionary).get("tooling")) == TYPE_DICTIONARY:
+		got = int(((loaded as Dictionary)["tooling"] as Dictionary).get("max_efficiency", -1))
+	if got != 77:
+		_fail("duplicate load-order: first entry should stay applied (max_efficiency=77), got %d" % got)
 		return
-	var reason := _skipped_reason("once")
-	if not reason.contains("duplicate load-order"):
-		_fail("duplicate load-order skip reason missing: '%s'" % reason)
+	if ModManager.enabled_mod_ids().find("once") < 0 or ModManager.skipped_mods().has("once"):
+		_fail("duplicate load-order row disabled the mod: enabled=%s skipped=%s" % [str(ModManager.enabled_mod_ids()), str(ModManager.skipped_mods())])
 		return
-	_pass("duplicate load-order entry rejected")
+	var warned := false
+	for issue in ModManager.load_order_issues():
+		if typeof(issue) == TYPE_DICTIONARY and str((issue as Dictionary).get("reason", "")).contains("duplicate load-order"):
+			warned = true
+	if not warned:
+		_fail("duplicate load-order warning missing: %s" % str(ModManager.load_order_issues()))
+		return
+	_pass("duplicate load-order row skipped with a warning; first entry kept")
 
 
 func _case_symlink_jail() -> void:
