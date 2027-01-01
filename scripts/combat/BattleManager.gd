@@ -1187,6 +1187,8 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 				var att_p := float(powers.get("attacker_power", 0.0))
 				var def_p := float(powers.get("defender_power", 80.0))
 				var need := _ai_min_attack_ratio(tag2)
+				if _offense_enabled():
+					need = offense_front_ratio(tag2, def_tag2)
 				var ratio_ok := empty_hex or att_p + 0.0001 >= def_p * need
 				if not ratio_ok:
 					_bump_attack_reject("ratio")
@@ -3116,14 +3118,10 @@ func offense_front_stall_days(tag: String, foe: String) -> int:
 	return maxi(0, _ai_day() - int(row.get("last_progress_day", _ai_day())))
 
 
-## Inline ladder until LandBattleAi.offense_ratio_for_stall_days exists.
 func offense_front_ratio(tag: String, foe: String) -> float:
-	var days := offense_front_stall_days(tag, foe)
-	if days >= 20:
-		return 1.0
-	if days >= 10:
-		return 1.2
-	return 1.5
+	if typeof(LandBattleAi) == TYPE_NIL:
+		return 1.5
+	return LandBattleAi.offense_ratio_for_stall_days(offense_front_stall_days(tag, foe))
 
 
 func offense_note_control(winner: String, loser: String) -> void:
@@ -3136,9 +3134,9 @@ func offense_note_control(winner: String, loser: String) -> void:
 	var day := _ai_day()
 	var fronts: Dictionary = _offense_bucket("fronts")
 	for key in [_offense_key(a, b), _offense_key(b, a)]:
-		if not fronts.has(key) or not (fronts[key] is Dictionary):
-			continue
-		var row: Dictionary = fronts[key]
+		var row: Dictionary = {}
+		if fronts.has(key) and fronts[key] is Dictionary:
+			row = fronts[key]
 		row["last_progress_day"] = day
 		fronts[key] = row
 
@@ -4165,6 +4163,11 @@ func _apply_attacker_win_capture_light(att_tag: String, to_id: int, from_id: int
 	if attacker_holds and (owner_flipped or ctrl_flipped):
 		_set_retake_cooldown(to_id, previous_owner, previous_controller)
 		_ai_drop_commit_if_hex_lost(to_id, tag)
+		if _offense_enabled():
+			if owner_flipped and not previous_owner.is_empty() and previous_owner != owner_now:
+				offense_note_control(owner_now, previous_owner)
+			if ctrl_flipped and not previous_controller.is_empty() and previous_controller != ctrl_now and previous_controller != previous_owner:
+				offense_note_control(ctrl_now, previous_controller)
 	var liberation := previous_owner == tag and previous_controller != "" and previous_controller != tag and ctrl_now == tag
 	print(
 		"MAIN_FIX1_CAPTURE_SRC who=BattleManager._apply_attacker_win_capture_light pid=%d name=%s attacker=%s prev_owner=%s prev_ctrl=%s now_owner=%s now_ctrl=%s owner_flip=%s ctrl_flip=%s"
@@ -5070,6 +5073,11 @@ func apply_combat_outcome(
 			"MAIN_FIX1_CAPTURE_SRC who=BattleManager.apply_combat_outcome pid=%d attacker=%s prev_owner=%s prev_ctrl=%s now_owner=%s now_ctrl=%s"
 			% [target_pid, attacker_tag, previous_owner, previous_controller, owner_now, ctrl_now]
 		)
+		if _offense_enabled() and (previous_owner != owner_now or previous_controller != ctrl_now):
+			if previous_owner != owner_now and not previous_owner.is_empty():
+				offense_note_control(owner_now, previous_owner)
+			if previous_controller != ctrl_now and not previous_controller.is_empty() and previous_controller != previous_owner:
+				offense_note_control(ctrl_now, previous_controller)
 		# Capture advances the attacker's land station onto the taken province so OOB /
 		# can_assault / get_land_divisions see them on the new border (not still on from_pid).
 		_station_attacker_on_captured_province(attacker_formation_id, target_pid, attacker_tag)

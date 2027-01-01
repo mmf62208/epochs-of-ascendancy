@@ -147,6 +147,15 @@ static func offense_may_pull_unit(ctx: Dictionary) -> bool:
 	return true
 
 
+static func offense_ratio_for_stall_days(days: int) -> float:
+	var d := maxi(0, int(days))
+	if d >= 20:
+		return 1.0
+	if d >= 10:
+		return 1.2
+	return 1.5
+
+
 static func personality_aggression(tag: String) -> float:
 	var t := tag.strip_edges().to_upper()
 	if PERSONALITY_AGGRESSION.has(t):
@@ -269,7 +278,10 @@ static func plan_day(
 		if src.has("attacker_power"):
 			row["attacker_power"] = float(src.get("attacker_power", 0.0))
 		# Switch off: leave min_ratio unset so attack_ratio_ok stays at 1.5.
-		if stall_fix_enabled() and src.has("min_ratio"):
+		# Offense uses the per-front ladder. Stall-fix stays the other switch.
+		if offense_enabled() and src.has("min_ratio"):
+			row["min_ratio"] = float(src.get("min_ratio", MIN_ATTACK_STRENGTH_RATIO))
+		elif stall_fix_enabled() and src.has("min_ratio"):
 			row["min_ratio"] = float(src.get("min_ratio", MIN_ATTACK_STRENGTH_RATIO))
 		row["score"] = score_opportunity(row, player)
 		var already := int(open_per_tag.get(tag, 0))
