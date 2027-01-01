@@ -62,12 +62,19 @@ func _run() -> void:
 	_case_notice()
 	_case_toast_gone()
 	_case_notice_retry_flag()
+	await _case_notice_blocks_begin(1.0)
+	await _case_notice_blocks_begin(1.65)
+	await _case_review_from_notice_focus()
+	_case_readable_labels()
+	_case_title_insets()
+	_case_notice_lists_load_order_issues()
 	call_deferred("_capture_and_finish")
 
 
 func _reset() -> void:
 	ModManager.reset_for_test()
 	JsonDataLoader.reset_fast_path()
+	ModModalInputGuard.reset_for_test()
 
 
 func _wipe_mods() -> void:
@@ -377,22 +384,462 @@ func _case_notice_retry_flag() -> void:
 	_pass("failed notice load leaves tried unset; retry creates the notice")
 
 
+class _TitleBootStub extends Node:
+	var campaign: int = 0
+	var begin_rect: Rect2 = Rect2()
+	var _closed: bool = true
+
+	func _ready() -> void:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		set_process_input(true)
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and begin_rect.has_point(mb.position):
+				campaign += 1
+		if event is InputEventKey:
+			var key := event as InputEventKey
+			if key.pressed and not key.echo and (key.keycode == KEY_ENTER or key.keycode == KEY_SPACE or key.physical_keycode == KEY_ENTER or key.physical_keycode == KEY_SPACE):
+				campaign += 1
+
+
+func _apply_ui_scale(factor: float) -> void:
+	var win := root as Window
+	if win == null:
+		return
+	win.size = Vector2i(1280, 800)
+	if is_equal_approx(factor, 1.0):
+		win.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
+		win.content_scale_factor = 1.0
+		win.content_scale_size = Vector2i(0, 0)
+		return
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+	win.content_scale_factor = 1.0
+	win.content_scale_size = Vector2i(maxi(1, int(round(1280.0 / factor))), maxi(1, int(round(800.0 / factor))))
+
+
+func _click_at(pos: Vector2) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = pos
+	ev.global_position = pos
+	root.push_input(ev, true)
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	up.position = pos
+	up.global_position = pos
+	root.push_input(up, true)
+
+
+func _push_key(code: Key) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.physical_keycode = code
+	ev.pressed = true
+	ev.echo = false
+	root.push_input(ev, true)
+
+
+func _free_named(nm: String) -> void:
+	var n := root.get_node_or_null(nm)
+	if n == null:
+		return
+	var p := n.get_parent()
+	if p != null:
+		p.remove_child(n)
+	n.queue_free()
+
+
+func _case_notice_blocks_begin(scale: float) -> void:
+	ModModalInputGuard.reset_for_test()
+	_apply_ui_scale(scale)
+	_free_named("ModsPostLoadNotice")
+	_free_named("LivingTitleBoot")
+	_free_named("TitleBeginLayer")
+	var title_layer := CanvasLayer.new()
+	title_layer.name = "TitleBeginLayer"
+	title_layer.layer = 120
+	root.add_child(title_layer)
+	var begin := Button.new()
+	begin.name = "Begin"
+	begin.text = "Begin · Germany · 1936"
+	begin.focus_mode = Control.FOCUS_ALL
+	begin.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	begin.anchor_top = 1.0
+	begin.anchor_bottom = 1.0
+	begin.offset_left = 36.0
+	begin.offset_right = 420.0
+	begin.offset_top = -150.0
+	begin.offset_bottom = -86.0
+	var begin_fired: Array = [0]
+	begin.pressed.connect(func() -> void:
+		begin_fired[0] = int(begin_fired[0]) + 1
+	)
+	title_layer.add_child(begin)
+	var boot := _TitleBootStub.new()
+	boot.name = "LivingTitleBoot"
+	root.add_child(boot)
+	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	var notice: CanvasLayer = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	await process_frame
+	await process_frame
+	if notice.has_method("_layout_panel"):
+		notice.call("_layout_panel")
+	await process_frame
+	boot.begin_rect = begin.get_global_rect()
+	var dim := notice.find_child("Dim", true, false) as Control
+	if dim == null or dim.mouse_filter != Control.MOUSE_FILTER_STOP:
+		_fail("notice Dim must MOUSE_FILTER_STOP the full rect (scale=%s)" % str(scale))
+		_apply_ui_scale(1.0)
+		return
+	var panel := notice.find_child("Panel", true, false) as Control
+	if panel == null:
+		_fail("notice panel missing (scale=%s)" % str(scale))
+		_apply_ui_scale(1.0)
+		return
+	# Top-center: sit below the top bar, not over Begin at the bottom of the card.
+	if panel.offset_top > 200.0:
+		_fail("notice should sit top-center below the top bar, offset_top=%s (scale=%s)" % [str(panel.offset_top), str(scale)])
+		_apply_ui_scale(1.0)
+		return
+	var review := notice.find_child("ReviewConflicts", true, false) as Control
+	var ok := notice.find_child("Dismiss", true, false) as Control
+	if review == null or ok == null:
+		_fail("notice buttons missing (scale=%s)" % str(scale))
+		_apply_ui_scale(1.0)
+		return
+	var before := int(begin_fired[0])
+	var camp_before := boot.campaign
+	_click_at(review.get_global_rect().get_center())
+	await process_frame
+	# Review closes the notice; recapture a fresh one for the remaining clicks.
+	if int(begin_fired[0]) != before or boot.campaign != camp_before:
+		_fail("clicking Review conflicts started Begin/campaign (scale=%s fired=%s camp=%s)" % [str(scale), str(begin_fired[0]), str(boot.campaign)])
+		_apply_ui_scale(1.0)
+		return
+	# Rebuild notice for OK / overlap / keys (Review already dismissed it).
+	_free_named("ModConflictScreen")
+	_free_named("ModsPostLoadNotice")
+	ModModalInputGuard.reset_for_test()
+	notice = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	await process_frame
+	await process_frame
+	ok = notice.find_child("Dismiss", true, false) as Control
+	review = notice.find_child("ReviewConflicts", true, false) as Control
+	before = int(begin_fired[0])
+	camp_before = boot.campaign
+	_click_at(ok.get_global_rect().get_center())
+	await process_frame
+	if int(begin_fired[0]) != before or boot.campaign != camp_before:
+		_fail("clicking OK started Begin/campaign (scale=%s)" % str(scale))
+		_apply_ui_scale(1.0)
+		return
+	_free_named("ModsPostLoadNotice")
+	ModModalInputGuard.reset_for_test()
+	notice = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	await process_frame
+	await process_frame
+	before = int(begin_fired[0])
+	camp_before = boot.campaign
+	_click_at(begin.get_global_rect().get_center())
+	await process_frame
+	_push_key(KEY_ENTER)
+	_push_key(KEY_SPACE)
+	await process_frame
+	if int(begin_fired[0]) != before:
+		_fail("Begin.pressed fired through the notice modal (scale=%s count=%s)" % [str(scale), str(begin_fired[0])])
+		_apply_ui_scale(1.0)
+		return
+	if boot.campaign != camp_before:
+		_fail("campaign started through the notice modal (scale=%s camp=%s)" % [str(scale), str(boot.campaign)])
+		_apply_ui_scale(1.0)
+		return
+	_pass("notice modal blocks Begin click-through and keys (scale=%s)" % str(scale))
+	_free_named("ModsPostLoadNotice")
+	_free_named("LivingTitleBoot")
+	_free_named("TitleBeginLayer")
+	_apply_ui_scale(1.0)
+	ModModalInputGuard.reset_for_test()
+
+
+func _case_review_from_notice_focus() -> void:
+	ModModalInputGuard.reset_for_test()
+	_free_named("ModsPostLoadNotice")
+	_free_named("ModConflictScreen")
+	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	var notice: CanvasLayer = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	await process_frame
+	await process_frame
+	var review := notice.find_child("ReviewConflicts", true, false) as Button
+	if review == null:
+		_fail("review-from-notice: Review button missing")
+		return
+	review.emit_signal("pressed")
+	await process_frame
+	await process_frame
+	var leftover := root.get_node_or_null("ModsPostLoadNotice")
+	if leftover != null and is_instance_valid(leftover) and not leftover.is_queued_for_deletion() and leftover.visible:
+		_fail("review-from-notice: notice still visible over the conflict screen")
+		return
+	var screen := root.get_node_or_null("ModConflictScreen") as CanvasLayer
+	if screen == null or not is_instance_valid(screen) or screen.is_queued_for_deletion():
+		_fail("review-from-notice: conflict screen missing")
+		return
+	var focused: Control = root.gui_get_focus_owner()
+	if focused == null or not screen.is_ancestor_of(focused):
+		_fail("review-from-notice: conflict screen did not grab_focus (owner=%s)" % str(focused))
+		return
+	_pass("Review conflicts from notice focuses the conflict screen and closes the notice")
+
+
+func _case_readable_labels() -> void:
+	var leftover := root.get_node_or_null("ModConflictScreen")
+	if leftover != null and leftover.has_method("close_screen"):
+		leftover.call("close_screen")
+	var screen_script: GDScript = load("res://scripts/ui/ModConflictScreen.gd") as GDScript
+	var screen: CanvasLayer = screen_script.new() as CanvasLayer
+	screen.name = "ModConflictScreen"
+	root.add_child(screen)
+	var list := screen.find_child("ConflictList", true, false) as VBoxContainer
+	if list == null or list.get_child_count() < 1:
+		_fail("readable labels: conflict list empty")
+		return
+	var blob := ""
+	var tip := ""
+	for child in list.get_children():
+		for lab in child.find_children("*", "Label", true, false):
+			blob += str((lab as Label).text) + "\n"
+			if not str((lab as Label).tooltip_text).is_empty():
+				tip = str((lab as Label).tooltip_text)
+	if blob.findn("Tooling: max efficiency") < 0:
+		_fail("readable labels missing 'Tooling: max efficiency': %s" % blob)
+		return
+	if blob.findn("Production line rules") < 0:
+		_fail("readable labels missing friendly file name: %s" % blob)
+		return
+	if tip.find("production_line_rules.json") < 0 and tip.find("tooling.max_efficiency") < 0:
+		_fail("raw file|record|path tooltip missing: '%s'" % tip)
+		return
+	_pass("conflict labels are readable with raw key tooltip")
+
+
+func _case_title_insets() -> void:
+	var notice := root.get_node_or_null("ModsPostLoadNotice") as CanvasLayer
+	if notice == null or not is_instance_valid(notice):
+		var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+		notice = notice_script.new() as CanvasLayer
+		notice.name = "ModsPostLoadNotice"
+		root.add_child(notice)
+	var n_pad := notice.find_child("FramePad", true, false) as MarginContainer
+	if n_pad == null or n_pad.get_theme_constant("margin_top") < 32 or n_pad.get_theme_constant("margin_left") < 32:
+		_fail("notice title pad too small for corner art")
+		return
+	var screen := root.get_node_or_null("ModConflictScreen") as CanvasLayer
+	if screen == null:
+		_fail("title insets: conflict screen missing")
+		return
+	var c_pad := screen.find_child("FramePad", true, false) as MarginContainer
+	if c_pad == null or c_pad.get_theme_constant("margin_top") < 32 or c_pad.get_theme_constant("margin_left") < 32:
+		_fail("conflict title pad too small for corner art")
+		return
+	var pin := root.get_node_or_null("SettingsPin") as Control
+	if pin == null:
+		pin = root.find_child("SettingsPin", true, false) as Control
+	if pin == null:
+		_fail("title insets: SettingsPin missing")
+		return
+	var hdr_pad := pin.find_child("ModsSettingsHeaderPad", true, false) as MarginContainer
+	if hdr_pad == null or hdr_pad.get_theme_constant("margin_top") < 8 or hdr_pad.get_theme_constant("margin_left") < 8:
+		_fail("Settings Mods title pad too small")
+		return
+	_pass("panel titles sit inside the decorative corners")
+
+
+func _case_notice_lists_load_order_issues() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("mod_first", "First", {"tooling": {"max_efficiency": 77}})
+	_write_mod("mod_second", "Second", {"tooling": {"max_efficiency": 88}})
+	_write_mod("mod_broken", "Broken", {"tooling": {"max_efficiency": "hot"}})
+	_write_json("user://mods/load_order.json", {
+		"mods": [
+			{"id": "mod_first", "enabled": true},
+			123,
+			{"id": "mod_second", "enabled": true},
+			{"id": "mod_broken", "enabled": true},
+		],
+	})
+	_reset()
+	var _loaded: Dictionary = JsonDataLoader.load_dict(RULES_PATH, false)
+	var issues: Array = ModManager.load_order_issues()
+	if issues.is_empty():
+		_fail("notice load-order issues: engine list empty")
+		return
+	_free_named("ModsPostLoadNotice")
+	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	var notice: CanvasLayer = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	var summary := notice.find_child("Summary", true, false) as Label
+	if summary == null or summary.text.findn("Load-order row") < 0:
+		_fail("notice omitted load-order row reasons: %s" % (summary.text if summary != null else "null"))
+		return
+	if summary.text.find("1") < 0:
+		_fail("notice omitted row index: %s" % summary.text)
+		return
+	_pass("notice lists skipped load-order rows with index + reason")
+
+
 func _capture_and_finish() -> void:
 	if DisplayServer.get_name() == "headless":
 		print("HeadlessModsPriority1bTest: skip screenshots (headless dummy renderer)")
 		_finish()
 		return
+	_wipe_mods()
+	_reset()
+	_write_mod("mod_first", "First", {"tooling": {"max_efficiency": 77}})
+	_write_mod("mod_second", "Second", {"tooling": {"max_efficiency": 88}})
+	_write_mod("mod_broken", "Broken", {"tooling": {"max_efficiency": "hot"}})
+	_write_json("user://mods/load_order.json", {
+		"mods": [
+			{"id": "mod_first", "enabled": true},
+			123,
+			{"id": "mod_second", "enabled": true},
+			{"id": "mod_broken", "enabled": true},
+		],
+	})
+	_reset()
+	var _loaded: Dictionary = JsonDataLoader.load_dict(RULES_PATH, false)
+	_free_named("ModsPostLoadNotice")
+	_free_named("ModConflictScreen")
+	_hide_root_ui()
+	_apply_ui_scale(1.0)
+	var win := root as Window
+	if win != null:
+		win.size = Vector2i(1280, 800)
+	_build_country_select_mock()
+	var notice_script: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	var notice: CanvasLayer = notice_script.new() as CanvasLayer
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
 	await process_frame
+	await process_frame
+	if notice.has_method("_layout_panel"):
+		notice.call("_layout_panel")
 	await process_frame
 	if RenderingServer.has_method("force_draw"):
 		RenderingServer.call("force_draw")
 	var abs_dir := ProjectSettings.globalize_path(SHOT_DIR)
 	DirAccess.make_dir_recursive_absolute(abs_dir)
+	_shot_named("post_load_notice", notice)
+	var review := notice.find_child("ReviewConflicts", true, false) as Button
+	if review != null:
+		review.emit_signal("pressed")
+	await process_frame
+	await process_frame
+	if RenderingServer.has_method("force_draw"):
+		RenderingServer.call("force_draw")
 	_shot_named("conflict_screen", root.get_node_or_null("ModConflictScreen"))
-	_shot_named("post_load_notice", root.get_node_or_null("ModsPostLoadNotice"))
-	var pin := root.get_node_or_null("SettingsPin") as Control
-	_shot_named("mods_settings", pin)
+	_free_named("ModConflictScreen")
+	_free_named("ModsPostLoadNotice")
+	_free_named("CountrySelectMock")
+	_free_named("SettingsPin")
+	var pause := CanvasLayer.new()
+	pause.name = "SettingsShot"
+	pause.layer = 130
+	root.add_child(pause)
+	var frame := PanelContainer.new()
+	frame.name = "PauseFrame"
+	frame.set_anchors_preset(Control.PRESET_CENTER)
+	frame.offset_left = -280.0
+	frame.offset_top = -260.0
+	frame.offset_right = 280.0
+	frame.offset_bottom = 260.0
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_detail_panel(frame)
+	pause.add_child(frame)
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 28)
+	pad.add_theme_constant_override("margin_right", 28)
+	pad.add_theme_constant_override("margin_top", 36)
+	pad.add_theme_constant_override("margin_bottom", 20)
+	frame.add_child(pad)
+	var pin := VBoxContainer.new()
+	pin.name = "SettingsPin"
+	pad.add_child(pin)
+	var mount_script: GDScript = load("res://scripts/ui/ModsSettingsMount.gd") as GDScript
+	if mount_script != null:
+		var mount: RefCounted = mount_script.new()
+		mount.call("fill_into", pin)
+	await process_frame
+	await process_frame
+	if RenderingServer.has_method("force_draw"):
+		RenderingServer.call("force_draw")
+	_shot_named("mods_settings", frame)
 	_finish()
+
+
+func _hide_root_ui() -> void:
+	for child in root.get_children():
+		if child is CanvasItem:
+			(child as CanvasItem).visible = false
+		elif child is CanvasLayer:
+			(child as CanvasLayer).visible = false
+
+
+func _build_country_select_mock() -> void:
+	_free_named("CountrySelectMock")
+	var layer := CanvasLayer.new()
+	layer.name = "CountrySelectMock"
+	layer.layer = 120
+	root.add_child(layer)
+	var card := PanelContainer.new()
+	card.name = "Card"
+	card.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	card.offset_left = 16.0
+	card.offset_top = 56.0
+	card.offset_right = 420.0
+	card.offset_bottom = 760.0
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_detail_panel(card)
+	layer.add_child(card)
+	var pad := MarginContainer.new()
+	pad.add_theme_constant_override("margin_left", 28)
+	pad.add_theme_constant_override("margin_right", 28)
+	pad.add_theme_constant_override("margin_top", 36)
+	pad.add_theme_constant_override("margin_bottom", 20)
+	card.add_child(pad)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	pad.add_child(col)
+	var title := Label.new()
+	title.text = "Epochs of Ascendancy"
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_column_header(title)
+	col.add_child(title)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(spacer)
+	var begin := Button.new()
+	begin.name = "Begin"
+	begin.text = "Begin · Germany · 1936"
+	begin.custom_minimum_size = Vector2(0, 40)
+	if typeof(RetrowaveTheme) != TYPE_NIL:
+		RetrowaveTheme.style_primary_button(begin)
+	col.add_child(begin)
 
 
 func _shot_named(stem: String, node: Node) -> void:

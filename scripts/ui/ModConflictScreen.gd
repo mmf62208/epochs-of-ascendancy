@@ -19,6 +19,7 @@ func _ready() -> void:
 	add_to_group("away_overlay")
 	_build()
 	refresh()
+	ModModalInputGuard.acquire(self)
 	call_deferred("_take_focus")
 
 
@@ -28,6 +29,10 @@ func present() -> void:
 		get_parent().move_child(self, -1)
 	refresh()
 	call_deferred("_take_focus")
+
+
+func _exit_tree() -> void:
+	ModModalInputGuard.release(self)
 
 
 func _take_focus() -> void:
@@ -128,6 +133,7 @@ func _build() -> void:
 
 	var panel := PanelContainer.new()
 	panel.name = PANEL_NAME
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.offset_left = -340.0
 	panel.offset_top = -240.0
@@ -138,11 +144,14 @@ func _build() -> void:
 	add_child(panel)
 
 	var margin := MarginContainer.new()
+	margin.name = "FramePad"
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 12)
-	margin.add_theme_constant_override("margin_bottom", 12)
+	margin.mouse_filter = Control.MOUSE_FILTER_PASS
+	# 9-slice corner ornaments are ~48px; keep the title inside the art.
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 36)
+	margin.add_theme_constant_override("margin_top", 36)
+	margin.add_theme_constant_override("margin_bottom", 20)
 	panel.add_child(margin)
 
 	var col := VBoxContainer.new()
@@ -151,7 +160,9 @@ func _build() -> void:
 	margin.add_child(col)
 
 	var title := Label.new()
+	title.name = "Title"
 	title.text = "Mod conflicts"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_column_header(title)
 	col.add_child(title)
@@ -221,14 +232,19 @@ func _row_for(rec: Dictionary) -> Control:
 	box.add_theme_constant_override("separation", 4)
 	var label := Label.new()
 	var winner := str(rec.get("winner", ""))
-	label.text = "%s  ·  now: %s" % [str(rec.get("label", rec.get("key", ""))), winner]
+	var key := str(rec.get("key", ""))
+	var player := ModUiCopy.player_label_from_key(key)
+	if player.is_empty():
+		player = str(rec.get("label", key))
+	label.text = "%s  ·  now: %s" % [player, winner]
+	label.tooltip_text = key
+	label.mouse_filter = Control.MOUSE_FILTER_STOP
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_row_label(label)
 	box.add_child(label)
 	var mods: PackedStringArray = rec.get("mods", PackedStringArray())
 	var values: Dictionary = rec.get("values", {})
-	var key := str(rec.get("key", ""))
 	var picks := HBoxContainer.new()
 	picks.add_theme_constant_override("separation", 6)
 	box.add_child(picks)

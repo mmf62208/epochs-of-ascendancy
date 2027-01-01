@@ -34,12 +34,19 @@ func fill_into(parent: Node) -> Control:
 	block.add_theme_constant_override("separation", 6)
 	parent.add_child(block)
 
+	var hdr_pad := MarginContainer.new()
+	hdr_pad.name = "ModsSettingsHeaderPad"
+	hdr_pad.add_theme_constant_override("margin_left", 12)
+	hdr_pad.add_theme_constant_override("margin_right", 12)
+	hdr_pad.add_theme_constant_override("margin_top", 10)
+	hdr_pad.add_theme_constant_override("margin_bottom", 4)
 	var hdr := Label.new()
 	hdr.name = "ModsSettingsHeader"
 	hdr.text = "MODS"
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_column_header(hdr)
-	block.add_child(hdr)
+	hdr_pad.add_child(hdr)
+	block.add_child(hdr_pad)
 
 	var hint := Label.new()
 	hint.name = "ModsSettingsHint"
