@@ -62,8 +62,9 @@ func _run() -> void:
 	_case_notice()
 	_case_toast_gone()
 	_case_notice_retry_flag()
-	await _case_notice_blocks_begin(1.0)
-	await _case_notice_blocks_begin(1.65)
+	await _case_notice_blocks_begin(Vector2i(1280, 800), 1.0)
+	await _case_notice_blocks_begin(Vector2i(1280, 800), 1.65)
+	await _case_notice_blocks_begin(Vector2i(1024, 768), 1.0)
 	await _case_review_from_notice_focus()
 	_case_readable_labels()
 	_case_title_insets()
@@ -405,11 +406,15 @@ class _TitleBootStub extends Node:
 
 
 func _apply_ui_scale(factor: float) -> void:
+	_apply_window(Vector2i(1280, 800), factor)
+
+
+func _apply_window(size: Vector2i, scale: float) -> void:
 	var win := root as Window
 	if win == null:
 		return
-	win.size = Vector2i(1280, 800)
-	if is_equal_approx(factor, 1.0):
+	win.size = size
+	if is_equal_approx(scale, 1.0):
 		win.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 		win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
 		win.content_scale_factor = 1.0
@@ -418,7 +423,10 @@ func _apply_ui_scale(factor: float) -> void:
 	win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	win.content_scale_factor = 1.0
-	win.content_scale_size = Vector2i(maxi(1, int(round(1280.0 / factor))), maxi(1, int(round(800.0 / factor))))
+	win.content_scale_size = Vector2i(
+		maxi(1, int(round(float(size.x) / scale))),
+		maxi(1, int(round(float(size.y) / scale)))
+	)
 
 
 func _click_at(pos: Vector2) -> void:
@@ -455,9 +463,10 @@ func _free_named(nm: String) -> void:
 	n.queue_free()
 
 
-func _case_notice_blocks_begin(scale: float) -> void:
+func _case_notice_blocks_begin(win_size: Vector2i, scale: float) -> void:
+	var tag := "%dx%d scale=%s" % [win_size.x, win_size.y, str(scale)]
 	ModModalInputGuard.reset_for_test()
-	_apply_ui_scale(scale)
+	_apply_window(win_size, scale)
 	_free_named("ModsPostLoadNotice")
 	_free_named("LivingTitleBoot")
 	_free_named("TitleBeginLayer")
@@ -496,23 +505,33 @@ func _case_notice_blocks_begin(scale: float) -> void:
 	boot.begin_rect = begin.get_global_rect()
 	var dim := notice.find_child("Dim", true, false) as Control
 	if dim == null or dim.mouse_filter != Control.MOUSE_FILTER_STOP:
-		_fail("notice Dim must MOUSE_FILTER_STOP the full rect (scale=%s)" % str(scale))
+		_fail("notice Dim must MOUSE_FILTER_STOP the full rect (%s)" % tag)
 		_apply_ui_scale(1.0)
 		return
 	var panel := notice.find_child("Panel", true, false) as Control
 	if panel == null:
-		_fail("notice panel missing (scale=%s)" % str(scale))
+		_fail("notice panel missing (%s)" % tag)
 		_apply_ui_scale(1.0)
 		return
 	# Top-center: sit below the top bar, not over Begin at the bottom of the card.
 	if panel.offset_top > 200.0:
-		_fail("notice should sit top-center below the top bar, offset_top=%s (scale=%s)" % [str(panel.offset_top), str(scale)])
+		_fail("notice should sit top-center below the top bar, offset_top=%s (%s)" % [str(panel.offset_top), tag])
+		_apply_ui_scale(1.0)
+		return
+	var begin_r := begin.get_global_rect()
+	var panel_r := panel.get_global_rect()
+	if panel_r.intersects(begin_r):
+		_fail("notice panel overlaps Begin rect panel=%s begin=%s (%s)" % [str(panel_r), str(begin_r), tag])
 		_apply_ui_scale(1.0)
 		return
 	var review := notice.find_child("ReviewConflicts", true, false) as Control
 	var ok := notice.find_child("Dismiss", true, false) as Control
 	if review == null or ok == null:
-		_fail("notice buttons missing (scale=%s)" % str(scale))
+		_fail("notice buttons missing (%s)" % tag)
+		_apply_ui_scale(1.0)
+		return
+	if review.get_global_rect().intersects(begin_r) or ok.get_global_rect().intersects(begin_r):
+		_fail("notice buttons overlap Begin rect (%s)" % tag)
 		_apply_ui_scale(1.0)
 		return
 	var before := int(begin_fired[0])
@@ -521,7 +540,7 @@ func _case_notice_blocks_begin(scale: float) -> void:
 	await process_frame
 	# Review closes the notice; recapture a fresh one for the remaining clicks.
 	if int(begin_fired[0]) != before or boot.campaign != camp_before:
-		_fail("clicking Review conflicts started Begin/campaign (scale=%s fired=%s camp=%s)" % [str(scale), str(begin_fired[0]), str(boot.campaign)])
+		_fail("clicking Review conflicts started Begin/campaign (%s fired=%s camp=%s)" % [tag, str(begin_fired[0]), str(boot.campaign)])
 		_apply_ui_scale(1.0)
 		return
 	# Rebuild notice for OK / overlap / keys (Review already dismissed it).
@@ -533,14 +552,27 @@ func _case_notice_blocks_begin(scale: float) -> void:
 	root.add_child(notice)
 	await process_frame
 	await process_frame
+	if notice.has_method("_layout_panel"):
+		notice.call("_layout_panel")
+	await process_frame
 	ok = notice.find_child("Dismiss", true, false) as Control
 	review = notice.find_child("ReviewConflicts", true, false) as Control
+	panel = notice.find_child("Panel", true, false) as Control
+	if panel == null or ok == null or review == null:
+		_fail("rebuilt notice missing panel/buttons (%s)" % tag)
+		_apply_ui_scale(1.0)
+		return
+	begin_r = begin.get_global_rect()
+	if panel.get_global_rect().intersects(begin_r):
+		_fail("rebuilt notice panel overlaps Begin rect (%s)" % tag)
+		_apply_ui_scale(1.0)
+		return
 	before = int(begin_fired[0])
 	camp_before = boot.campaign
 	_click_at(ok.get_global_rect().get_center())
 	await process_frame
 	if int(begin_fired[0]) != before or boot.campaign != camp_before:
-		_fail("clicking OK started Begin/campaign (scale=%s)" % str(scale))
+		_fail("clicking OK started Begin/campaign (%s)" % tag)
 		_apply_ui_scale(1.0)
 		return
 	_free_named("ModsPostLoadNotice")
@@ -558,14 +590,14 @@ func _case_notice_blocks_begin(scale: float) -> void:
 	_push_key(KEY_SPACE)
 	await process_frame
 	if int(begin_fired[0]) != before:
-		_fail("Begin.pressed fired through the notice modal (scale=%s count=%s)" % [str(scale), str(begin_fired[0])])
+		_fail("Begin.pressed fired through the notice modal (%s count=%s)" % [tag, str(begin_fired[0])])
 		_apply_ui_scale(1.0)
 		return
 	if boot.campaign != camp_before:
-		_fail("campaign started through the notice modal (scale=%s camp=%s)" % [str(scale), str(boot.campaign)])
+		_fail("campaign started through the notice modal (%s camp=%s)" % [tag, str(boot.campaign)])
 		_apply_ui_scale(1.0)
 		return
-	_pass("notice modal blocks Begin click-through and keys (scale=%s)" % str(scale))
+	_pass("notice modal does not overlap Begin and blocks click-through (%s)" % tag)
 	_free_named("ModsPostLoadNotice")
 	_free_named("LivingTitleBoot")
 	_free_named("TitleBeginLayer")
