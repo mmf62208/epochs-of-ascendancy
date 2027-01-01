@@ -201,7 +201,7 @@ class FakeStraitMap extends Node:
 	func get_chokepoint_contest_state(_pid: int) -> Dictionary:
 		return contest
 
-	func get_province(_pid: int) -> Province:
+	func get_province(_pid: int) -> Object:
 		return null
 
 
