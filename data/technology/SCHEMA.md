@@ -2,6 +2,8 @@
 
 See [docs/TECHNOLOGY_SYSTEM_DESIGN.md](../../docs/TECHNOLOGY_SYSTEM_DESIGN.md) for full system design.
 
+`data/technology/research_rules.json` is the RS-D1 research-rules family. It is loaded by `ResearchRules` only when `EOA_RESEARCH_SLOTS=1` and is otherwise ignored. Mod overlays use the normal `JsonDataLoader` priority. Early-cost precedence is node override, category override, then global year band. The two-year early window and 15% agent cap are Mike-decided; remaining tuning is proposal data.
+
 ## Required fields
 
 | Field | Type | Description |

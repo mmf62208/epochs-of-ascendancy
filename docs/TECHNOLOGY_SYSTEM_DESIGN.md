@@ -265,7 +265,8 @@ Doctrine research can occupy a slot OR run in parallel on slower “doctrine XP�
 
 ### 5.3 Ahead-of-time & backlog
 
-- Researching before `era_min`: apply `ahead_of_time_penalty_per_year` to effective cost (HOI4 model).
+- With `EOA_RESEARCH_SLOTS=1`, use the banded values in `data/technology/research_rules.json` for early research: +50% cost at 1 year early, +150% at 2 years early, and locked and hidden beyond 2 years. RS-D1 supplies the data; the engine applies it in RS-E1. `research.ahead_of_time_penalty_per_year` is deprecated, remains readable for compatibility, and is ignored by the new rules. With the switch off, legacy behavior remains.
+- Reverse engineering is 50% under the new data, within the combined 60% discount cap.
 - **Captured tech**: Copy enemy completed nodes as “reverse engineered” (50–80% cost reduction)—agent missions can grant partial progress.
 - **Queue**: Second choice waits; UI shows queue order.
 

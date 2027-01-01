@@ -184,11 +184,28 @@ static func apply_to_path(res_path: String, base: Variant) -> Variant:
 			var warn_msg := "ModManager: mod '%s' file '%s': %s" % [mod_id, key, w]
 			_note(warn_msg)
 			push_warning(warn_msg)
+		if key == "res://data/technology/research_rules.json" and OS.get_environment("EOA_RESEARCH_SLOTS").strip_edges() == "1":
+			var cumulative_err := ModSchema.validate_base(key, candidate)
+			if not cumulative_err.is_empty():
+				_skip_mod(mod_id, "mod '%s' file '%s': %s" % [mod_id, key, cumulative_err])
+				continue
 		merged = candidate
 		applied.append(mod_id)
 	if not applied.is_empty():
 		_file_touches[key] = applied
 	return merged
+
+
+static func technology_tree_mod_overlays() -> Array:
+	ensure_scanned()
+	var out: Array = []
+	for path in _overlays.keys():
+		if str(path).begins_with(DATA_PREFIX + "technology/trees/"):
+			for layer in _overlays[path] as Array:
+				var mod_id := str((layer as Dictionary).get("mod_id", ""))
+				if not _skipped.has(mod_id):
+					out.append({"mod_id": mod_id, "file_path": str((layer as Dictionary).get("file_path", ""))})
+	return out
 
 
 static func _scan_and_resolve() -> void:

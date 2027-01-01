@@ -13,6 +13,7 @@ extends SceneTree
 
 const RULES_PATH := "res://data/production/production_line_rules.json"
 const NATIONS_PATH := "res://data/nations/nation_tags1.json"
+const RESEARCH_RULES_PATH := "res://data/technology/research_rules.json"
 
 var _failures: int = 0
 
@@ -47,6 +48,7 @@ func _run() -> void:
 	_case_patch_validation_error()
 	_case_ambiguous_patch_error()
 	_case_enabled_not_bool()
+	_case_research_rules_base()
 	_finish(t0)
 
 
@@ -127,6 +129,21 @@ func _case_valid_overlay() -> void:
 		_fail("valid mod skipped: %s" % _skip_reason("schema_ok"))
 		return
 	_pass("valid mod overlay applies")
+
+
+func _case_research_rules_base() -> void:
+	var raw := _raw_parse(RESEARCH_RULES_PATH)
+	if typeof(raw) != TYPE_DICTIONARY:
+		_fail("research rules base did not parse")
+		return
+	var err := ModSchema.validate_base(RESEARCH_RULES_PATH, raw)
+	if not err.is_empty():
+		_fail("research rules base schema/semantic validation failed: %s" % err)
+		return
+	if ModSchema.schema_id_for_path(RESEARCH_RULES_PATH) != "technology_research_rules":
+		_fail("research rules path did not map to technology_research_rules")
+		return
+	_pass("research rules base schema and semantic validation")
 
 
 func _case_bad_json() -> void:
