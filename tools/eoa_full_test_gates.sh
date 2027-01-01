@@ -101,9 +101,234 @@ emit_timing_report() {
   rm -f "$TIMING_FILE"
 }
 
+# BEGIN quick engine lock wait
+# Each --quick engine step holds one exclusive lock from acquisition through
+# the end of that step. The inner step commands do not take the lock again.
+QUICK_LOCK_STOPPED=0
+QUICK_LOCK_REASON=""
+QUICK_LOCK_FD=""
+unset EOA_QUICK_GATE_LOCK_FD
+
+quick_now_ms() { date +%s%3N; }
+
+quick_release_lock() {
+  local rc=0
+  if [[ -n "$QUICK_LOCK_FD" ]]; then
+    flock -u "$QUICK_LOCK_FD" || rc=$?
+    exec {QUICK_LOCK_FD}>&-
+    QUICK_LOCK_FD=""
+  fi
+  unset EOA_QUICK_GATE_LOCK_FD
+  return "$rc"
+}
+
+# Exact executable or argv[0] basenames only. /proc preserves names longer
+# than the 15-character limit of pgrep's process-name matching.
+quick_external_engines() {
+  "$PYTHON" - eoa-process-scan "$$" <<'PY'
+import os, sys
+
+home = os.environ.get("HOME", "")
+candidates = [
+    "Applications/Godot-4.7.1/Godot_v4.7.1-rc2_linux.x86_64",
+    "Applications/Godot-4.7.1/godot",
+    "Applications/godot-latest",
+    "Applications/Godot-4.7/Godot_v4.7-stable_linux.x86_64",
+]
+names = {
+    "godot", "Godot", "godot-latest",
+    "Godot_v4.7.1-rc2_linux.x86_64",
+    "Godot_v4.7.1-stable_linux.x86_64",
+    "Godot_v4.7-stable_linux.x86_64",
+    "EpochsOfAscendancy", "EpochsOfAscendancy.x86_64",
+    "EpochsOfAscendancy.exe", "EpochsOfAscendancy.console.exe",
+}
+for candidate in candidates:
+    path = os.path.join(home, candidate)
+    names.add(os.path.basename(path))
+    if os.path.exists(path):
+        names.add(os.path.basename(os.path.realpath(path)))
+
+gate = int(sys.argv[2])
+parents, zombies = {}, set()
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    pid = int(entry)
+    try:
+        with open("/proc/%d/stat" % pid, "rb") as f:
+            data = f.read()
+        fields = data[data.rfind(b")") + 2:].split()
+        parents[pid] = int(fields[1])
+        if fields[0] in (b"Z", b"X"):
+            zombies.add(pid)
+    except (FileNotFoundError, ProcessLookupError):
+        continue
+
+def owned(pid):
+    seen = set()
+    while pid and pid not in seen:
+        if pid == gate:
+            return True
+        seen.add(pid)
+        pid = parents.get(pid, 0)
+    return False
+
+found = []
+for pid in sorted(parents):
+    if pid in zombies or owned(pid):
+        continue
+    observed = set()
+    try:
+        exe = os.readlink("/proc/%d/exe" % pid)
+        if exe.endswith(" (deleted)"):
+            exe = exe[:-len(" (deleted)")]
+        observed.add(os.path.basename(exe))
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        pass
+    try:
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            argv0 = os.fsdecode(f.read().split(b"\0", 1)[0])
+        observed.add(os.path.basename(argv0))
+        # Wine may store a Windows path in argv[0].
+        if argv0.lower().endswith(".exe") and "\\" in argv0:
+            observed.add(argv0.rsplit("\\", 1)[1])
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        pass
+    match = sorted(observed & names)
+    if match:
+        found.append("%d:%s" % (pid, match[0]))
+print(" ".join(found))
+PY
+}
+
+quick_lock_fail() {
+  QUICK_LOCK_REASON="$2"
+  quick_release_lock >/dev/null 2>&1 || true
+  return 1
+}
+
+acquire_quick_engine_lock() {
+  local step="$1"
+  local limit="${EOA_GATES_LOCK_TIMEOUT:-1800}"
+  local lock_file="${HOME}/.eoa_godot.lock"
+  local start elapsed_ms waited rc announced=0 remaining_ms wait_time engines scan_rc
+  QUICK_LOCK_REASON=""
+  if [[ ! "$limit" =~ ^[0-9]{1,9}$ ]]; then
+    log "FAIL $step LOCK_CONFIG_ERROR: invalid EOA_GATES_LOCK_TIMEOUT='$limit' (expected a non-negative integer number of seconds)"
+    quick_lock_fail "$step" LOCK_CONFIG_ERROR
+    return 1
+  fi
+  limit=$((10#$limit))
+  if ! command -v flock >/dev/null 2>&1; then
+    log "FAIL $step LOCK_TOOL_ERROR: flock command not found; install util-linux"
+    QUICK_LOCK_REASON=LOCK_TOOL_ERROR
+    return 1
+  fi
+  start=$(quick_now_ms)
+  while true; do
+    if ! { exec {QUICK_LOCK_FD}>>"$lock_file"; }; then
+      QUICK_LOCK_FD=""
+      log "FAIL $step LOCK_TOOL_ERROR: could not open engine lock $lock_file"
+      QUICK_LOCK_REASON=LOCK_TOOL_ERROR
+      return 1
+    fi
+    elapsed_ms=$(( $(quick_now_ms) - start ))
+    remaining_ms=$(( limit * 1000 - elapsed_ms ))
+    (( remaining_ms >= 0 )) || remaining_ms=0
+    printf -v wait_time '%d.%03d' $((remaining_ms / 1000)) $((remaining_ms % 1000))
+
+    # Announce contention without releasing a successfully acquired lock.
+    rc=0
+    flock -w 0 -E 75 "$QUICK_LOCK_FD" || rc=$?
+    if [[ "$rc" -eq 75 && "$remaining_ms" -gt 0 ]]; then
+      if [[ "$announced" -eq 0 ]]; then
+        log "LOCK $step waiting for $lock_file (timeout ${limit}s)"
+        announced=1
+      fi
+      rc=0
+      flock -w "$wait_time" -E 75 "$QUICK_LOCK_FD" || rc=$?
+    fi
+    waited=$(( ($(quick_now_ms) - start) / 1000 ))
+    if [[ "$rc" -eq 75 ]]; then
+      log "LOCK $step timed out after waiting ${waited}s (EOA_GATES_LOCK_TIMEOUT=${limit}s): $lock_file is still busy; failing as GODOT_BUSY"
+      quick_lock_fail "$step" GODOT_BUSY
+      return 1
+    elif [[ "$rc" -ne 0 ]]; then
+      log "FAIL $step LOCK_TOOL_ERROR: flock failed on $lock_file (exit $rc)"
+      quick_lock_fail "$step" LOCK_TOOL_ERROR
+      return 1
+    fi
+
+    while true; do
+      scan_rc=0
+      engines=$(quick_external_engines) || scan_rc=$?
+      waited=$(( ($(quick_now_ms) - start) / 1000 ))
+      if [[ "$scan_rc" -ne 0 ]]; then
+        log "FAIL $step PROCESS_CHECK_ERROR: could not scan running engine processes (exit $scan_rc)"
+        quick_lock_fail "$step" PROCESS_CHECK_ERROR
+        return 1
+      fi
+      if [[ -z "$engines" ]]; then
+        # The fd remains open and locked throughout the engine step.
+        export EOA_QUICK_GATE_LOCK_FD="$QUICK_LOCK_FD"
+        if [[ "$announced" -eq 1 || "$step" == "headless_garrison1" ]]; then
+          log "LOCK $step waited ${waited}s; holding $lock_file for this step, proceeding"
+        fi
+        return 0
+      fi
+
+      elapsed_ms=$(( $(quick_now_ms) - start ))
+      if (( elapsed_ms >= limit * 1000 )); then
+        log "LOCK $step timed out after waiting ${waited}s (EOA_GATES_LOCK_TIMEOUT=${limit}s): engine process still running ($engines); failing as GODOT_BUSY"
+        quick_lock_fail "$step" GODOT_BUSY
+        return 1
+      fi
+      log "LOCK $step waiting for engine process ($engines) (timeout ${limit}s)"
+      announced=1
+      # Do not block other lock users while an independent game is running.
+      if ! quick_release_lock; then
+        log "FAIL $step LOCK_TOOL_ERROR: could not release engine lock $lock_file"
+        QUICK_LOCK_REASON=LOCK_TOOL_ERROR
+        return 1
+      fi
+      while true; do
+        sleep 0.2
+        scan_rc=0
+        engines=$(quick_external_engines) || scan_rc=$?
+        if [[ "$scan_rc" -ne 0 || -z "$engines" ]]; then
+          break
+        fi
+        elapsed_ms=$(( $(quick_now_ms) - start ))
+        if (( elapsed_ms >= limit * 1000 )); then
+          waited=$((elapsed_ms / 1000))
+          log "LOCK $step timed out after waiting ${waited}s (EOA_GATES_LOCK_TIMEOUT=${limit}s): engine process still running ($engines); failing as GODOT_BUSY"
+          QUICK_LOCK_REASON=GODOT_BUSY
+          return 1
+        fi
+      done
+      break
+    done
+  done
+}
+# END quick engine lock wait
+
 run_step() {
   local name="$1"
   shift
+  local quick_held=0
+  if [[ "$QUICK" -eq 1 && "$name" == headless_* ]]; then
+    if [[ "$QUICK_LOCK_STOPPED" -eq 1 ]]; then
+      log "FAIL $name $QUICK_LOCK_REASON (previous engine lock or process check failed; not starting this step)"
+      return 1
+    fi
+    if ! acquire_quick_engine_lock "$name"; then
+      QUICK_LOCK_STOPPED=1
+      log "FAIL $name $QUICK_LOCK_REASON"
+      return 1
+    fi
+    quick_held=1
+  fi
   log "STEP $name"
   local start_ts end_ts elapsed rc passed
   start_ts="$(_timing_now)"
@@ -116,6 +341,14 @@ run_step() {
     rc=$?
   fi
   set -e
+  if [[ "$quick_held" -eq 1 ]]; then
+    if ! quick_release_lock; then
+      log "FAIL $name LOCK_TOOL_ERROR: could not release engine lock"
+      QUICK_LOCK_STOPPED=1
+      QUICK_LOCK_REASON=LOCK_TOOL_ERROR
+      rc=1
+    fi
+  fi
   end_ts="$(_timing_now)"
   elapsed="$(_timing_elapsed "$start_ts" "$end_ts")"
   if [[ "$rc" -eq 0 ]]; then
@@ -276,65 +509,13 @@ run_step t11_starting_ports_airfields \
   "$PYTHON" -m unittest tools.map_generation.tests.test_t11_starting_ports_airfields -v || fail
 
 if [[ "$QUICK" -eq 1 ]]; then
-  if pgrep -af '[g]odot|[G]odot|[g]amescope' >/dev/null; then
-    log "FAIL headless_garrison1 GODOT_BUSY"
-    log "FAIL headless_ai_war1 GODOT_BUSY"
-    log "FAIL headless_cl1_siege_hold1 GODOT_BUSY"
-    log "FAIL headless_ink_tooltips0 GODOT_BUSY"
-    log "FAIL headless_campaign_save1 GODOT_BUSY"
-    log "FAIL headless_autosave1 GODOT_BUSY"
-    log "FAIL headless_rtt_smallfix1 GODOT_BUSY"
-    log "FAIL headless_rtt_reset2 GODOT_BUSY"
-    log "FAIL headless_rtt_input_lockup1 GODOT_BUSY"
-    log "FAIL headless_audio1 GODOT_BUSY"
-    log "FAIL headless_audio2 GODOT_BUSY"
-    log "FAIL headless_stability_justice1 GODOT_BUSY"
-    log "FAIL headless_victory_paths1 GODOT_BUSY"
-    log "FAIL headless_settings_toggles1 GODOT_BUSY"
-    log "FAIL headless_first20_p2_strip_press GODOT_BUSY"
-    log "FAIL headless_first20_ux_war_open_fight GODOT_BUSY"
-    log "FAIL headless_first20_ux_war_justify GODOT_BUSY"
-    log "FAIL headless_first20_ux_war_march GODOT_BUSY"
-    log "FAIL headless_search_hotkey1 GODOT_BUSY"
-    log "FAIL headless_tutorial1 GODOT_BUSY"
-    log "FAIL headless_input_polish1 GODOT_BUSY"
-    log "FAIL headless_dr1_menu_load GODOT_BUSY"
-    log "FAIL headless_dr1_esc GODOT_BUSY"
-    log "FAIL headless_dr1_title GODOT_BUSY"
-    log "FAIL headless_dr2_attack_readout GODOT_BUSY"
-    log "FAIL headless_dr4_nation_hints GODOT_BUSY"
-    log "FAIL headless_dr4_focus_tidy GODOT_BUSY"
-    log "FAIL headless_dad_build1 GODOT_BUSY"
-    log "FAIL headless_jap_guide1 GODOT_BUSY"
-    log "FAIL headless_ita_guide1 GODOT_BUSY"
-    log "FAIL headless_history_briefing1 GODOT_BUSY"
-    log "FAIL headless_opening_decisions4b GODOT_BUSY"
-    log "FAIL headless_first_session_walkthrough_4c GODOT_BUSY"
-    log "FAIL headless_b4_dark_gaps1 GODOT_BUSY"
-    log "FAIL headless_m1_rc2_ui_polish GODOT_BUSY"
-    log "FAIL headless_t04_agents_province_panel GODOT_BUSY"
-    log "FAIL headless_t14_global_ui_polish GODOT_BUSY"
-    log "FAIL headless_t02_ui_input_z_order GODOT_BUSY"
-    log "FAIL headless_t0_3_map_render_clamp GODOT_BUSY"
-    log "FAIL headless_t05_unit_card_march_supply GODOT_BUSY"
-    log "FAIL headless_t12_production_shipyard_ui GODOT_BUSY"
-    log "FAIL headless_t13_alerts_tech_diplo GODOT_BUSY"
-    log "FAIL headless_t15_agents_caps_tech_missions GODOT_BUSY"
-    log "FAIL headless_t11_starting_ports_airfields GODOT_BUSY"
-    log "FAIL headless_ui_scale_readability GODOT_BUSY"
-    log "FAIL headless_mods_loader1 GODOT_BUSY"
-    log "FAIL headless_mods_schema1 GODOT_BUSY"
-    log "FAIL headless_mods_priority1 GODOT_BUSY"
-    FAILED=1
-  else
     run_step headless_garrison1 env \
       XDG_DATA_HOME="$(mktemp -d)" \
-      flock -n "${HOME}/.eoa_godot.lock" \
       tools/run_godot.sh --headless --path . \
       -s res://scripts/core/HeadlessGarrison1Test.gd || fail
     run_step headless_ai_war1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessAiWar1Test.gd >"$log" 2>&1
       code=$?
@@ -351,7 +532,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_cl1_siege_hold1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessCl1SiegeHold1Test.gd >"$log" 2>&1
       code=$?
@@ -368,12 +549,11 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_ink_tooltips0 env \
       XDG_DATA_HOME="$(mktemp -d)" \
-      flock -n "${HOME}/.eoa_godot.lock" \
       tools/run_godot.sh --headless --path . \
       -s res://scripts/core/HeadlessInkTooltips0Test.gd || fail
     run_step headless_campaign_save1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessCampaignSave1Test.gd >"$log" 2>&1
       code=$?
@@ -390,7 +570,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_autosave1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessAutosave1Test.gd >"$log" 2>&1
       code=$?
@@ -413,8 +593,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     # Batch cap 240s; g cap 400s; --kill-after=10 SIGKILL backstop.
     # In-test watchdog still hard-kills a hung step at 120s (300s for g revoke).
     run_step headless_orders_perf1 bash -c '
-      exec 9>"${HOME}/.eoa_godot.lock"
-      flock -n 9 || exit 1
+      [[ -n "${EOA_QUICK_GATE_LOCK_FD:-}" && -e "/proc/self/fd/${EOA_QUICK_GATE_LOCK_FD:-none}" ]] || exit 1
       nfail=0
       failed_cases=""
       leftover_godot() {
@@ -475,7 +654,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_rtt_smallfix1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessRttSmallfix1Test.gd >"$log" 2>&1
       code=$?
@@ -492,7 +671,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_rtt_reset2 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessRttReset2Test.gd >"$log" 2>&1
       code=$?
@@ -510,7 +689,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_rtt_input_lockup1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessRttInputLockup1Test.gd >"$log" 2>&1
       code=$?
@@ -527,7 +705,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_audio1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessAudio1Test.gd >"$log" 2>&1
       code=$?
@@ -540,7 +718,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_audio2 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --audio-driver Dummy --path . \
         -s res://scripts/core/HeadlessAudio2Test.gd >"$log" 2>&1
       code=$?
@@ -557,7 +735,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_stability_justice1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessStabilityJustice1Test.gd >"$log" 2>&1
       code=$?
@@ -574,7 +752,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_victory_paths1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessVictoryPaths1Test.gd >"$log" 2>&1
       code=$?
@@ -591,7 +769,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_settings_toggles1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessSettingsToggles1Test.gd >"$log" 2>&1
       code=$?
@@ -608,7 +786,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_first20_p2_strip_press bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . --resolution 1024x720 \
         -s res://scripts/core/HeadlessFirst20P2StripPressTest.gd >"$log" 2>&1
       code=$?
@@ -629,7 +807,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_first20_ux_war_open_fight bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessFirst20UxWarOpenFightTargetTest.gd >"$log" 2>&1
       code=$?
@@ -646,7 +824,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_first20_ux_war_justify bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessFirst20UxWarJustifyVisibilityTest.gd >"$log" 2>&1
       code=$?
@@ -663,7 +841,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_first20_ux_war_march bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessFirst20UxWarMarchArmTest.gd >"$log" 2>&1
       code=$?
@@ -680,7 +858,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_search_hotkey1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessSearchHotkey1Test.gd >"$log" 2>&1
       code=$?
@@ -697,7 +875,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_tutorial1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessTutorial1Test.gd >"$log" 2>&1
       code=$?
@@ -714,7 +892,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_input_polish1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessInputPolish1Test.gd >"$log" 2>&1
       code=$?
@@ -731,7 +909,7 @@ if [[ "$QUICK" -eq 1 ]]; then
     ' || fail
     run_step headless_ai_prod1 bash -c '
       log=$(mktemp)
-      XDG_DATA_HOME="$(mktemp -d)" flock -n "${HOME}/.eoa_godot.lock" \
+      XDG_DATA_HOME="$(mktemp -d)" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessAiProd1Test.gd >"$log" 2>&1
       code=$?
@@ -749,7 +927,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dr1_menu_load bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessDr1MenuLoadTest.gd >"$log" 2>&1
       code=$?
@@ -767,7 +944,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dr1_esc bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessDr1EscTest.gd >"$log" 2>&1
       code=$?
@@ -785,7 +961,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dr1_title bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessDr1TitleTest.gd >"$log" 2>&1
       code=$?
@@ -803,7 +978,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dr2_attack_readout bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessDr2AttackReadoutTest.gd >"$log" 2>&1
       code=$?
@@ -821,7 +995,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dr3_supply_readout bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessDr3SupplyReadoutTest.gd >"$log" 2>&1
       code=$?
@@ -839,7 +1012,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dr4_nation_hints bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessDr4NationHintsTest.gd >"$log" 2>&1
       code=$?
@@ -857,7 +1029,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dr4_focus_tidy bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessDr4FocusTidyTest.gd >"$log" 2>&1
       code=$?
@@ -875,7 +1046,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_dad_build1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessDadBuild1Test.gd >"$log" 2>&1
       code=$?
@@ -893,7 +1063,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_jap_guide1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessJapGuide1Test.gd >"$log" 2>&1
       code=$?
@@ -911,7 +1080,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_ita_guide1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessItaGuide1Test.gd >"$log" 2>&1
       code=$?
@@ -929,7 +1097,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_history_briefing1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessHistoryBriefing1Test.gd >"$log" 2>&1
       code=$?
@@ -947,7 +1114,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_opening_decisions4b bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessOpeningDecisions4bTest.gd >"$log" 2>&1
       code=$?
@@ -965,7 +1131,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_first_session_walkthrough_4c bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessFirstSessionWalkthrough4cTest.gd >"$log" 2>&1
       code=$?
@@ -983,7 +1148,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_b4_dark_gaps1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessB4DarkGaps1Test.gd >"$log" 2>&1
       code=$?
@@ -1001,7 +1165,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_notification_log1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessNotificationLog1Test.gd >"$log" 2>&1
       code=$?
@@ -1019,7 +1182,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_province_construction1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessProvinceConstruction1Test.gd >"$log" 2>&1
       code=$?
@@ -1037,7 +1199,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_province_build_alerts_posture_ux bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessProvinceBuildAlertsPostureUxTest.gd >"$log" 2>&1
       code=$?
@@ -1055,7 +1216,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_m1_rc2_ui_polish bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessM1Rc2UiPolishTest.gd >"$log" 2>&1
       code=$?
@@ -1073,7 +1233,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t04_agents_province_panel bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessT04AgentsProvincePanelTest.gd >"$log" 2>&1
       code=$?
@@ -1091,7 +1250,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t0_3_map_render_clamp bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessT03MapRenderClampTest.gd >"$log" 2>&1
       code=$?
@@ -1109,7 +1267,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t14_global_ui_polish bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessT14GlobalUiPolishTest.gd >"$log" 2>&1
       code=$?
@@ -1127,7 +1284,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t02_ui_input_z_order bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessT02UiInputZOrderTest.gd >"$log" 2>&1
       code=$?
@@ -1145,7 +1301,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t05_unit_card_march_supply bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessT05UnitCardMarchSupplyTest.gd >"$log" 2>&1
       code=$?
@@ -1163,7 +1318,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t12_production_shipyard_ui bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessT12ProductionShipyardUiTest.gd >"$log" 2>&1
       code=$?
@@ -1181,7 +1335,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t13_alerts_tech_diplo bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessT13AlertsTechDiploTest.gd >"$log" 2>&1
       code=$?
@@ -1199,7 +1352,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_research_completion_ux bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessResearchCompletionUxTest.gd >"$log" 2>&1
       code=$?
@@ -1217,7 +1369,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_naval_air_card_advisor_polish bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessNavalAirCardAndAdvisorPolishTest.gd >"$log" 2>&1
       code=$?
@@ -1235,7 +1386,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_wave1_4k_ui_polish bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessWave1FourKUiPolishTest.gd >"$log" 2>&1
       code=$?
@@ -1253,7 +1403,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_pause_menu_edge_pan bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessPauseMenuEdgePanTest.gd >"$log" 2>&1
       code=$?
@@ -1271,7 +1420,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_wave2_production_logistics bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessWave2ProductionLogisticsTest.gd >"$log" 2>&1
       code=$?
@@ -1289,7 +1437,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_wave3_leaders_tech_agents_diplomacy bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessWave3LeadersTechAgentsDiplomacyTest.gd >"$log" 2>&1
       code=$?
@@ -1307,7 +1454,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t15_agents_caps_tech_missions bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessT15AgentsCapsTechMissionsTest.gd >"$log" 2>&1
       code=$?
@@ -1325,7 +1471,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_t11_starting_ports_airfields bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessT11StartingPortsAirfieldsTest.gd >"$log" 2>&1
       code=$?
@@ -1343,7 +1488,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_ui_scale_readability bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessUiScaleReadabilityTest.gd >"$log" 2>&1
       code=$?
@@ -1361,7 +1505,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_national_meters_1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessNationalMeters1Test.gd >"$log" 2>&1
       code=$?
@@ -1379,7 +1522,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_rc5_panel_tooltip_ux bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . --resolution 1280x800 \
         -s res://scripts/core/HeadlessRc5PanelTooltipUxTest.gd >"$log" 2>&1
       code=$?
@@ -1397,7 +1539,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_mods_loader1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessModsLoader1Test.gd >"$log" 2>&1
       code=$?
@@ -1415,7 +1556,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_mods_schema1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessModsSchema1Test.gd >"$log" 2>&1
       code=$?
@@ -1433,7 +1573,6 @@ if [[ "$QUICK" -eq 1 ]]; then
     run_step headless_mods_priority1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
-        flock -n "${HOME}/.eoa_godot.lock" \
         tools/run_godot.sh --headless --path . \
         -s res://scripts/core/HeadlessModsPriority1Test.gd >"$log" 2>&1
       code=$?
@@ -1448,7 +1587,6 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
-  fi
   if [[ "$FAILED" -eq 0 ]]; then
     log "ALL PASSED (quick)"
     emit_timing_report
