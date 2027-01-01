@@ -1306,10 +1306,9 @@ func _design_year(design_id: String, template: UnitTemplate = null) -> int:
 		var part: String = parts[i]
 		if part.length() == 4 and part.is_valid_int():
 			return int(part)
-	var dm: Node = _root_node("DesignManager")
-	if dm != null and dm.has_method("get_unlock_year"):
-		var year_v: Variant = dm.call("get_unlock_year", design_id)
-		return int(year_v)
+	# Do not fall back to DesignManager.get_unlock_year. It reports 1936 for
+	# designs with no era, including basic_sustainment, which then looks newer
+	# than infantry whose unlock_year is 1903 and gets retooled onto infantry lines.
 	return 0
 
 
