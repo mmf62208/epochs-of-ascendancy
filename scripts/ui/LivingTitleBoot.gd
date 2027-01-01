@@ -1209,6 +1209,8 @@ static func consumes_live_action(action: String) -> bool:
 func handle_live_pointer(event: InputEvent) -> String:
 	if _closed:
 		return "closed"
+	if ModModalInputGuard.blocks_title_input():
+		return "mods_modal"
 	if event != null and not is_live_pointer_press(event):
 		return "ignore"
 	# The event path owns this press. Do not let the _process poll treat the
@@ -1655,6 +1657,8 @@ func _apply_pointer_hit(hit: String, pending_press: bool = false) -> String:
 
 
 func handle_live_begin() -> Dictionary:
+	if ModModalInputGuard.blocks_title_input():
+		return {"ok": false, "closed": _closed, "mode": "mods_modal", "player_tag": _tag, "year": _year}
 	# Begin dismisses the title without requiring Esc first (Play 2a4ed6b softpipe).
 	# A focused SystemToggle_* owns Space/Enter. Polls that call this with the
 	# key still down must flip the box, not start the campaign.
@@ -1717,6 +1721,8 @@ func note_title_esc_closed() -> void:
 
 func handle_live_escape() -> bool:
 	if _closed:
+		return false
+	if ModModalInputGuard.blocks_title_input():
 		return false
 	# One press, one step. The press that opened the Command Center must not
 	# also close it when MainMenu and the title both see that Esc.

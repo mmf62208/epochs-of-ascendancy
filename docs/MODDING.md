@@ -58,7 +58,7 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 - `"enabled": false` skips that mod.
 - Listed order is priority: top of the list wins a same-field clash. Non-overlapping fields from several mods **merge** (both apply). `load_after` / `dependencies` do not reorder the list.
 - Duplicate `id` values across folders skip that id with a clear error.
-- A `load_order.json` row with a malformed `enabled` (not a boolean) or a duplicate `id` is skipped, and that whole mod id is skipped for that load (other rows still load).
+- A `load_order.json` row with a malformed `enabled` (not a boolean) skips that whole mod id for the load. A duplicate `id` row is skipped with a warning and the first entry is kept, including its enabled state and priority.
 - Folder scan order is sorted. Symlinks under `user://mods/` that resolve outside that directory are refused (`DirAccess.is_link` / `read_link`; no `realpath` / `OS.execute`). A mod folder that is itself a symlink (including to another mod) is skipped. A `data/` folder that is a symlink is jailed the same way. Broken symlinks are reported as broken, not as "outside".
 - Invalid JSON in any overlay file skips the **whole** mod (not just that file).
 
@@ -113,6 +113,10 @@ Default winner is the top-of-list valid value (else the base game). A conflictin
 The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and effective choices **only when at least one mod is enabled**. Leftover choices with nothing enabled still omit the `mods` key, so a no-mods save is byte-identical to main. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). A malformed `mods` field is reported unreadable (one warning). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
 
 Mod ids (load_order rows, `mod.json` id, choice values, save rows, `set_mod_enabled`) must match `^[a-z0-9_\\-]{1,64}$`. `..`, `/`, `\\`, absolute paths, empty values, and non-strings are skipped before any path join. `enabled` must be a JSON boolean.
+
+## In-game UI (MODS-PRIORITY-1b)
+
+Pause / Command Center **Settings** (not the title Main Menu) has a **MODS** block: listed order, enabled/disabled, and a Conflicts button. The conflict screen lets you pick the winner; that writes `conflict_choices`. After the loading screen finishes (never during it), a short notice lists skipped broken mods **with the reason** (mod, file, path, expected vs found) and the conflict count, with a link to that screen. This replaces the old loading-screen toast.
 
 ## Covered data families
 

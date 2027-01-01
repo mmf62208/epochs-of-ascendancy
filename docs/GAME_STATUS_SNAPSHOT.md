@@ -26,6 +26,7 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
+| **MODS-PRIORITY-1b** | Draft HOLD **Fix R3**. Notice is a modal (STOP backdrop, top-center, no Begin click-through at 1280×800 / 1024×768 / 165%); Review conflicts deferred-focus; titles inside corner art; readable labels. Guard `HeadlessModsPriority1bTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-PRIORITY-1a** | Draft HOLD **Fix R3**. Per-row `load_order.json` (bad rows skip with `load_order_issues()`; valid rows still load). Whole-file reject only for unreadable JSON / wrong container, also player-facing. Guard `HeadlessModsPriority1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-SCHEMA-1** | Merged on main. Guard `HeadlessModsSchema1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-LOADER-1** | Merged on main. Guard `HeadlessModsLoader1Test`. Bundled `mods/` not loaded. No PCK / Workshop. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
