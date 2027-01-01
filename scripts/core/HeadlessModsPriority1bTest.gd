@@ -328,8 +328,10 @@ func _case_notice() -> void:
 		if not summary.text.contains("mod_broken"):
 			_fail("notice omitted skipped mod id: %s" % summary.text)
 			return
-	if not summary.text.contains("expected") and not summary.text.contains("hot") and not summary.text.contains("number"):
-		_fail("notice omitted skip reason: %s" % summary.text)
+	var skipped_rows := notice.find_child("SkippedRows", true, false) as VBoxContainer
+	var reason_label := skipped_rows.get_child(0) as Label if skipped_rows != null and skipped_rows.get_child_count() > 0 else null
+	if reason_label == null or not reason_label.text.contains("expected") or reason_label.text.contains("$."):
+		_fail("notice omitted readable skip reason: %s" % (reason_label.text if reason_label != null else "missing"))
 		return
 	if not summary.text.contains("conflict"):
 		_fail("notice omitted conflict count: %s" % summary.text)
@@ -588,7 +590,12 @@ func _case_notice_blocks_begin(win_size: Vector2i, scale: float) -> void:
 	_click_at(begin.get_global_rect().get_center())
 	await process_frame
 	_push_key(KEY_ENTER)
-	_push_key(KEY_SPACE)
+	await process_frame
+	# MODS-UI-2: the notice now focuses OK, so Enter activates OK and closes the
+	# notice. Only send Space while the notice is still open.
+	var still_open := root.get_node_or_null("ModsPostLoadNotice")
+	if still_open != null and is_instance_valid(still_open) and not still_open.is_queued_for_deletion():
+		_push_key(KEY_SPACE)
 	await process_frame
 	if int(begin_fired[0]) != before:
 		_fail("Begin.pressed fired through the notice modal (%s count=%s)" % [tag, str(begin_fired[0])])

@@ -71,3 +71,16 @@ static func load_order_issue_line(index: int, reason: String) -> String:
 	if index < 0:
 		return "Load-order file: %s" % why
 	return "Load-order row %d: %s" % [index, why]
+
+
+static func readable_skip_reason(reason: String) -> String:
+	var raw := reason.strip_edges()
+	var colon := raw.find(":")
+	if colon <= 0:
+		return raw
+	var path := raw.substr(0, colon).strip_edges()
+	if path.begins_with("$."):
+		path = path.substr(2)
+	elif path == "$":
+		return raw
+	return "%s — %s" % [humanize_path(path), raw.substr(colon + 1).strip_edges()]

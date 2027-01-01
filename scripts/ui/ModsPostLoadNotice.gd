@@ -94,7 +94,23 @@ func _build() -> void:
 	body.mouse_filter = Control.MOUSE_FILTER_STOP
 	if typeof(RetrowaveTheme) != TYPE_NIL:
 		RetrowaveTheme.style_row_label(body)
-	scroll.add_child(body)
+
+	# ScrollContainer lays out only its first child, so the summary and the
+	# per-mod skipped rows share one VBox.
+	var scroll_body := VBoxContainer.new()
+	scroll_body.name = "SummaryList"
+	scroll_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll_body.mouse_filter = Control.MOUSE_FILTER_PASS
+	scroll_body.add_theme_constant_override("separation", 4)
+	scroll.add_child(scroll_body)
+	scroll_body.add_child(body)
+
+	var skipped_rows := VBoxContainer.new()
+	skipped_rows.name = "SkippedRows"
+	skipped_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	skipped_rows.mouse_filter = Control.MOUSE_FILTER_PASS
+	skipped_rows.add_theme_constant_override("separation", 4)
+	scroll_body.add_child(skipped_rows)
 
 	var row := HBoxContainer.new()
 	row.name = "Buttons"
@@ -157,6 +173,7 @@ func refresh() -> void:
 	var summary := find_child("Summary", true, false) as Label
 	if summary != null:
 		summary.text = _summary_text()
+	_populate_skipped_rows()
 	var review := find_child("ReviewConflicts", true, false) as Button
 	if review != null:
 		var n := ModManager.get_conflicts().size()
@@ -172,17 +189,10 @@ func _summary_text() -> String:
 	var skipped: Dictionary = ModManager.skipped_mods()
 	var nskip := skipped.size()
 	if nskip > 0:
-		lines.append("Skipped %d broken mod%s:" % [nskip, "s" if nskip != 1 else ""])
-		var shown := 0
-		for k in skipped.keys():
-			if shown >= MAX_SKIP_LINES:
-				lines.append("...and %d more." % (nskip - shown))
-				break
-			var reason := str(skipped[k])
-			if reason.length() > 140:
-				reason = reason.substr(0, 137) + "..."
-			lines.append("• %s — %s" % [str(k), reason])
-			shown += 1
+		var ids := PackedStringArray()
+		for mod_id in skipped.keys():
+			ids.append(str(mod_id))
+		lines.append("Skipped %d broken mod%s: %s" % [nskip, "s" if nskip != 1 else "", ", ".join(ids)])
 	var issues: Array = ModManager.load_order_issues()
 	if not issues.is_empty():
 		lines.append("Skipped %d load-order row%s:" % [issues.size(), "s" if issues.size() != 1 else ""])
@@ -207,14 +217,37 @@ func _summary_text() -> String:
 	return "\n".join(lines)
 
 
+func _populate_skipped_rows() -> void:
+	var rows := find_child("SkippedRows", true, false) as VBoxContainer
+	if rows == null:
+		return
+	for child in rows.get_children():
+		rows.remove_child(child)
+		child.queue_free()
+	var skipped: Dictionary = ModManager.skipped_mods()
+	var shown := 0
+	for mod_id in skipped.keys():
+		if shown >= MAX_SKIP_LINES:
+			var more := Label.new()
+			more.text = "...and %d more." % (skipped.size() - shown)
+			rows.add_child(more)
+			break
+		var raw := str(skipped[mod_id])
+		var label := Label.new()
+		label.text = "• %s — %s" % [str(mod_id), ModUiCopy.readable_skip_reason(raw)]
+		label.tooltip_text = raw
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.mouse_filter = Control.MOUSE_FILTER_STOP
+		if typeof(RetrowaveTheme) != TYPE_NIL:
+			RetrowaveTheme.style_row_label(label)
+		rows.add_child(label)
+		shown += 1
+
+
 func _take_focus() -> void:
 	if not visible or is_queued_for_deletion() or not is_inside_tree():
 		return
 	if _conflict_screen_open():
-		return
-	var review := find_child("ReviewConflicts", true, false) as Button
-	if review != null and review.visible:
-		review.grab_focus()
 		return
 	var ok := find_child("Dismiss", true, false) as Button
 	if ok != null:
@@ -344,8 +377,18 @@ func _input(event: InputEvent) -> void:
 		dismiss()
 		return
 	# Pointer stays unhandled here so notice buttons receive GUI clicks.
-	# Dim STOP + mute LivingTitleBoot block Begin underneath.
 	if _is_pointer_event(event):
+		if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+			var point := (event as InputEventMouseButton).position
+			for button_name in ["Dismiss", "ReviewConflicts"]:
+				var button := find_child(button_name, true, false) as Button
+				if button != null and button.visible and button.get_global_rect().has_point(point):
+					_mark_handled()
+					if not button.disabled:
+						button.grab_focus()
+						button.pressed.emit()
+					return
+		# Dim STOP + mute LivingTitleBoot block Begin underneath.
 		return
 	if _is_notice_activate_key(event):
 		# Consume Enter/Space here (do not rely on the button to eat them)

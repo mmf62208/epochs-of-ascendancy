@@ -6,8 +6,15 @@ extends CanvasLayer
 const LAYER := 140
 const PANEL_NAME := "ModConflictPanel"
 
+var _previous_focus: Control = null
+var _focus_tree: SceneTree = null
+
 
 func _ready() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		_previous_focus = vp.gui_get_focus_owner()
+	_focus_tree = get_tree()
 	layer = LAYER
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process_input(true)
@@ -280,4 +287,16 @@ func close_screen() -> void:
 	var parent := get_parent()
 	if parent != null:
 		parent.remove_child(self)
+	_restore_focus_after_close()
 	queue_free()
+
+
+func _restore_focus_after_close() -> void:
+	if is_instance_valid(_previous_focus) and not _previous_focus.is_queued_for_deletion() and _previous_focus.is_inside_tree():
+		_previous_focus.grab_focus()
+		return
+	var tree := _focus_tree
+	if tree != null and tree.root != null:
+		var begin := tree.root.find_child("LivingTitleBegin", true, false) as Control
+		if begin != null and is_instance_valid(begin) and begin.is_inside_tree():
+			begin.grab_focus()

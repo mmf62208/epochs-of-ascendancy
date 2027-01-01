@@ -1,0 +1,456 @@
+extends SceneTree
+
+## MODS-UI-2 regression. The real LivingTitleBoot is created AFTER the post-load
+## notice (the live order), and real InputEvents go through the viewport
+## (Viewport.push_input) and through Window.window_input (the live path that
+## runs before GUI delivery). While the notice is open the title must not get
+## OK / Enter / Space / Esc; the notice buttons must fire. With no notice,
+## Begin, keyboard navigation and Esc on the title still work.
+
+const RULES_PATH := "res://data/production/production_line_rules.json"
+var _failures := 0
+var _script_errors := 0
+
+
+func _init() -> void:
+	call_deferred("_run")
+
+
+func _fail(msg: String) -> void:
+	_failures += 1
+	print("  [FAIL] HeadlessModsUi2Test: ", msg)
+
+
+func _pass(msg: String) -> void:
+	print("  [PASS] HeadlessModsUi2Test: ", msg)
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func _notice() -> Node:
+	var n := root.get_node_or_null("ModsPostLoadNotice")
+	if n != null and is_instance_valid(n) and not n.is_queued_for_deletion() and n.visible:
+		return n
+	return null
+
+
+func _conflict() -> Node:
+	var n := root.get_node_or_null("ModConflictScreen")
+	if n != null and is_instance_valid(n) and not n.is_queued_for_deletion():
+		return n
+	return null
+
+
+func _cc() -> Node:
+	var n := root.get_node_or_null("MainMenu")
+	if n != null and is_instance_valid(n) and not n.is_queued_for_deletion():
+		return n
+	return null
+
+
+func _title_alive(title: Variant) -> bool:
+	return title != null and is_instance_valid(title) and not title.is_queued_for_deletion() \
+		and title.is_inside_tree() and not bool(title.get("_closed"))
+
+
+func _window_hooked(title: Variant) -> bool:
+	if title == null or not is_instance_valid(title):
+		return false
+	var win: Window = title.get_window()
+	if win == null:
+		return false
+	for c in win.window_input.get_connections():
+		var cb: Callable = c["callable"]
+		if cb.get_object() == title:
+			return true
+	return false
+
+
+func _focus_name() -> String:
+	var fo := root.gui_get_focus_owner()
+	if fo == null:
+		return "none"
+	return str(fo.name)
+
+
+func _drop(n: Node) -> void:
+	if n == null or not is_instance_valid(n):
+		return
+	var p := n.get_parent()
+	if p != null:
+		p.remove_child(n)
+	n.queue_free()
+
+
+func _clear_modals() -> void:
+	for nm in ["ModsPostLoadNotice", "ModsPostLoadNotice_dying", "ModConflictScreen", "ModConflictScreen_dying", "MainMenu"]:
+		_drop(root.get_node_or_null(nm))
+	for n in root.find_children("@CanvasLayer@*", "", true, false):
+		var sc: Script = n.get_script()
+		if sc != null and str(sc.resource_path).ends_with("ModsPostLoadNotice.gd"):
+			_drop(n)
+	await _frames(2)
+
+
+func _clear_titles() -> void:
+	for n in root.find_children("LivingTitleBoot*", "", true, false):
+		_drop(n)
+	await _frames(2)
+
+
+func _new_title() -> Node:
+	var scr: GDScript = load("res://scripts/ui/LivingTitleBoot.gd") as GDScript
+	var title: Node = scr.new()
+	title.name = "LivingTitleBoot"
+	root.add_child(title)
+	# Headless never connects Window.window_input (the title skips it when
+	# DisplayServer is headless). Connect the same handler so emitting
+	# window_input exercises the live path.
+	var win: Window = title.get_window()
+	var cb := Callable(title, "_on_window_input")
+	if win != null and not win.window_input.is_connected(cb):
+		win.window_input.connect(cb)
+	return title
+
+
+func _open_notice() -> Node:
+	# LeaderEventUI's PlaytestHudHost opens the real notice by itself once mods
+	# need one. Use that live notice instead of stacking a second copy.
+	for i in 30:
+		var live := _notice()
+		if live != null:
+			if live.has_method("_layout_panel"):
+				live.call("_layout_panel")
+			await _frames(2)
+			return live
+		await process_frame
+	var scr: GDScript = load("res://scripts/ui/ModsPostLoadNotice.gd") as GDScript
+	var notice: Node = scr.new()
+	notice.name = "ModsPostLoadNotice"
+	root.add_child(notice)
+	await _frames(3)
+	if is_instance_valid(notice) and notice.has_method("_layout_panel"):
+		notice.call("_layout_panel")
+	await _frames(2)
+	return notice
+
+
+func _click(pos: Vector2) -> void:
+	for pressed in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = pressed
+		ev.position = pos
+		ev.global_position = pos
+		root.window_input.emit(ev)
+		root.push_input(ev, true)
+		await process_frame
+
+
+func _key(code: Key, hold_frames: int = 1) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.physical_keycode = code
+	ev.pressed = true
+	ev.echo = false
+	root.window_input.emit(ev)
+	root.push_input(ev, true)
+	await _frames(hold_frames)
+	var up := InputEventKey.new()
+	up.keycode = code
+	up.physical_keycode = code
+	up.pressed = false
+	root.window_input.emit(up)
+	root.push_input(up, true)
+	await _frames(2)
+
+
+func _run() -> void:
+	root.size = Vector2i(1280, 800)
+	_write_mod("mod_first", "First", {"tooling": {"max_efficiency": 77}})
+	_write_mod("mod_second", "Second", {"tooling": {"max_efficiency": 88}})
+	_write_mod("mod_broken", "Broken", {"tooling": {"max_efficiency": "hot"}})
+	_write_json("user://mods/load_order.json", {"mods": [
+		{"id": "mod_first", "enabled": true},
+		{"id": "mod_first", "enabled": false},
+		{"id": "mod_second", "enabled": true},
+		{"id": "mod_broken", "enabled": true},
+	]})
+	ModManager.reset_for_test()
+	JsonDataLoader.reset_fast_path()
+	var _rules: Dictionary = JsonDataLoader.load_dict(RULES_PATH, false)
+	await _case_duplicate_keeps_first()
+	await _case_notice_before_title_click_ok()
+	await _case_notice_keys()
+	await _case_review_conflicts_focus()
+	await _case_title_without_notice()
+	if _failures == 0:
+		print("HeadlessModsUi2Test: RESULT=PASS")
+		quit(0)
+	else:
+		print("HeadlessModsUi2Test: RESULT=FAIL failures=%d" % _failures)
+		quit(1)
+
+
+func _case_duplicate_keeps_first() -> void:
+	var before := _failures
+	var enabled := ModManager.enabled_mod_ids()
+	if enabled.find("mod_first") < 0 or enabled.find("mod_second") < 0:
+		_fail("duplicate load-order row did not keep the first enabled entry: %s" % str(enabled))
+	if enabled.size() > 0 and enabled[0] != "mod_first":
+		_fail("duplicate load-order row changed priority: %s" % str(enabled))
+	if ModManager.skipped_mods().has("mod_first"):
+		_fail("duplicate load-order row incorrectly skipped the mod id")
+	var duplicate_ok := false
+	for issue in ModManager.load_order_issues():
+		if str(issue.get("reason", "")).findn("duplicate") >= 0:
+			duplicate_ok = true
+	if not duplicate_ok:
+		_fail("duplicate row warning missing")
+	if _failures == before:
+		_pass("duplicate load-order row keeps the first entry and warns")
+
+
+func _assert_muted(title: Variant, tag: String) -> void:
+	if title == null or not is_instance_valid(title):
+		_fail("%s: title missing" % tag)
+		return
+	if title.is_processing_input() or title.is_processing_unhandled_input() or title.is_processing():
+		_fail("%s: title still processes input/polls (input=%s unhandled=%s process=%s)" % [tag, str(title.is_processing_input()), str(title.is_processing_unhandled_input()), str(title.is_processing())])
+	if _window_hooked(title):
+		_fail("%s: title still connected to Window.window_input" % tag)
+
+
+func _assert_restored(title: Variant, tag: String) -> void:
+	if not _title_alive(title):
+		_fail("%s: title not alive" % tag)
+		return
+	if not title.is_processing_input() or not title.is_processing() or not title.is_processing_unhandled_input():
+		_fail("%s: title input not restored (input=%s process=%s)" % [tag, str(title.is_processing_input()), str(title.is_processing())])
+	if not _window_hooked(title):
+		_fail("%s: title Window.window_input connection not restored" % tag)
+
+
+func _case_notice_before_title_click_ok() -> void:
+	var before := _failures
+	await _clear_modals()
+	await _clear_titles()
+	# Live order: the notice exists before LivingTitleBoot is added.
+	var notice := await _open_notice()
+	if _notice() == null:
+		_fail("notice did not open")
+		return
+	var title := _new_title()
+	await _frames(4)
+	_assert_muted(title, "title added after notice")
+	var ok := notice.find_child("Dismiss", true, false) as Button
+	if ok == null:
+		_fail("OK button missing")
+		return
+	var fo0 := root.gui_get_focus_owner()
+	if fo0 != ok:
+		_fail("focus is not on OK after the notice opened (focus=%s)" % _focus_name())
+	var skipped := notice.find_child("SkippedRows", true, false) as VBoxContainer
+	var broken := skipped.get_child(0) as Label if skipped != null and skipped.get_child_count() > 0 else null
+	if broken == null or not broken.is_visible_in_tree():
+		_fail("broken-mod row missing or not visible")
+	elif broken.text.findn("Tooling: max efficiency") < 0 or broken.text.contains("$."):
+		_fail("broken-mod row is not readable: %s" % broken.text)
+	elif broken.tooltip_text.find("$.tooling.max_efficiency") < 0:
+		_fail("broken-mod row lost its raw tooltip: %s" % broken.tooltip_text)
+	await _click(ok.get_global_rect().get_center())
+	await _frames(2)
+	if _notice() != null:
+		_fail("clicking OK did not close the notice")
+	if not _title_alive(title):
+		_fail("clicking OK reached the title and started the campaign")
+	if _cc() != null:
+		_fail("clicking OK opened the Command Center")
+	_assert_restored(title, "after OK")
+	if _failures == before:
+		_pass("notice before title: title muted, focus on OK, readable reason, OK click closes only the notice")
+	await _clear_titles()
+
+
+func _case_notice_keys() -> void:
+	for code in [KEY_ENTER, KEY_SPACE, KEY_ESCAPE]:
+		var before := _failures
+		var key_name: String = {KEY_ENTER: "Enter", KEY_SPACE: "Space", KEY_ESCAPE: "Esc"}[code]
+		await _clear_modals()
+		await _clear_titles()
+		var notice := await _open_notice()
+		var title := _new_title()
+		await _frames(4)
+		_assert_muted(title, "%s setup" % key_name)
+		var ok := notice.find_child("Dismiss", true, false) as Button
+		if ok != null and root.gui_get_focus_owner() != ok:
+			_fail("%s setup: focus not on OK (focus=%s)" % [key_name, _focus_name()])
+		await _key(code, 30 if code == KEY_SPACE else 1)
+		if _notice() != null:
+			_fail("%s on focused OK did not close the notice" % key_name)
+		if not _title_alive(title):
+			_fail("%s reached the title and started the campaign" % key_name)
+		if _cc() != null:
+			_fail("%s opened the Command Center behind the notice" % key_name)
+		_assert_restored(title, "after %s" % key_name)
+		if _failures == before:
+			_pass("%s with OK focused closes only the notice; title untouched" % key_name)
+	# Enter / Space with Review conflicts focused.
+	for code in [KEY_ENTER, KEY_SPACE]:
+		var before := _failures
+		var key_name := "Enter" if code == KEY_ENTER else "Space"
+		await _clear_modals()
+		await _clear_titles()
+		var notice := await _open_notice()
+		var title := _new_title()
+		await _frames(4)
+		var review := notice.find_child("ReviewConflicts", true, false) as Button
+		if review == null or not review.visible:
+			_fail("Review conflicts button missing")
+			return
+		review.grab_focus()
+		await process_frame
+		await _key(code)
+		if _notice() != null:
+			_fail("%s on Review did not close the notice" % key_name)
+		if _conflict() == null:
+			_fail("%s on focused Review did not open the conflict screen" % key_name)
+		if not _title_alive(title):
+			_fail("%s on Review reached the title" % key_name)
+		if _failures == before:
+			_pass("%s with Review focused opens the conflict screen" % key_name)
+		await _clear_modals()
+	await _clear_titles()
+
+
+func _case_review_conflicts_focus() -> void:
+	var before := _failures
+	await _clear_modals()
+	await _clear_titles()
+	var notice := await _open_notice()
+	var title := _new_title()
+	await _frames(4)
+	var review := notice.find_child("ReviewConflicts", true, false) as Button
+	if review == null or not review.visible:
+		_fail("Review conflicts button missing")
+		return
+	await _click(review.get_global_rect().get_center())
+	await _frames(3)
+	var conflict := _conflict()
+	if conflict == null:
+		_fail("clicking Review conflicts did not open the conflict screen")
+		return
+	if _notice() != null:
+		_fail("Review conflicts left the notice open")
+	if not _title_alive(title):
+		_fail("clicking Review conflicts reached the title")
+	_assert_muted(title, "conflict screen open")
+	if conflict.layer <= 135:
+		_fail("conflict screen layer %d is not above the notice" % conflict.layer)
+	var fo := root.gui_get_focus_owner()
+	if fo == null or not conflict.is_ancestor_of(fo):
+		_fail("conflict screen did not take focus (focus=%s)" % _focus_name())
+	# Esc closes only the conflict screen.
+	await _key(KEY_ESCAPE)
+	await _frames(2)
+	if _conflict() != null:
+		_fail("Esc did not close the conflict screen")
+	if _cc() != null:
+		_fail("Esc on the conflict screen opened the Command Center")
+	if not _title_alive(title):
+		_fail("Esc on the conflict screen reached the title")
+	_assert_restored(title, "after conflict close")
+	var begin := title.find_child("LivingTitleBegin", true, false) as Control
+	if begin == null or root.gui_get_focus_owner() != begin:
+		_fail("focus did not return to Begin after the conflict screen closed (focus=%s)" % _focus_name())
+	if _failures == before:
+		_pass("Review click opens the conflict screen above, Esc closes only it, focus returns to Begin")
+	await _clear_titles()
+
+
+func _case_title_without_notice() -> void:
+	# Begin by click.
+	var before := _failures
+	await _clear_modals()
+	await _clear_titles()
+	var title := _new_title()
+	await _frames(4)
+	if _notice() != null:
+		_fail("notice unexpectedly open")
+	var begin := title.find_child("LivingTitleBegin", true, false) as Button
+	if begin == null:
+		_fail("real title Begin button missing")
+		return
+	if root.gui_get_focus_owner() != begin:
+		begin.grab_focus()
+		await process_frame
+	# Keyboard navigation: ui_focus_next moves focus off Begin, ui_focus_prev back.
+	await _key(KEY_TAB)
+	var after_tab := root.gui_get_focus_owner()
+	if after_tab == begin:
+		# Fall back to arrow navigation if Tab is not bound.
+		await _key(KEY_DOWN)
+		after_tab = root.gui_get_focus_owner()
+	if after_tab == null or after_tab == begin:
+		_fail("keyboard navigation did not move focus off Begin (focus=%s)" % _focus_name())
+	if not _title_alive(title):
+		_fail("keyboard navigation started the campaign")
+	if _failures == before:
+		_pass("no notice: keyboard navigation moves focus on the title")
+
+	before = _failures
+	await _clear_modals()
+	await _clear_titles()
+	title = _new_title()
+	await _frames(4)
+	begin = title.find_child("LivingTitleBegin", true, false) as Button
+	await _click(begin.get_global_rect().get_center())
+	await _frames(3)
+	if _title_alive(title):
+		_fail("no notice: clicking Begin did not start the campaign")
+	if _failures == before:
+		_pass("no notice: Begin click starts the campaign")
+
+	for code in [KEY_ENTER, KEY_SPACE]:
+		before = _failures
+		var key_name := "Enter" if code == KEY_ENTER else "Space"
+		await _clear_modals()
+		await _clear_titles()
+		title = _new_title()
+		await _frames(4)
+		await _key(code)
+		await _frames(2)
+		if _title_alive(title):
+			_fail("no notice: %s did not start the campaign" % key_name)
+		if _failures == before:
+			_pass("no notice: %s on the title starts the campaign" % key_name)
+
+	before = _failures
+	await _clear_modals()
+	await _clear_titles()
+	title = _new_title()
+	await _frames(4)
+	await _key(KEY_ESCAPE)
+	await _frames(3)
+	if _cc() == null:
+		_fail("no notice: Esc on the title did not open the Command Center")
+	if _failures == before:
+		_pass("no notice: Esc on the title opens the Command Center")
+	await _clear_modals()
+	await _clear_titles()
+
+
+func _write_json(path: String, data: Variant) -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(data, "\t"))
+		f.close()
+
+
+func _write_mod(mod_id: String, mod_name: String, overlay: Dictionary) -> void:
+	_write_json("user://mods/%s/mod.json" % mod_id, {"id": mod_id, "name": mod_name, "version": "1.0.0"})
+	_write_json("user://mods/%s/data/production/production_line_rules.json" % mod_id, overlay)

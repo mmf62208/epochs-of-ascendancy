@@ -640,10 +640,8 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 			_skip_mod(mod_id, enabled_reason)
 			continue
 		if seen.has(mod_id):
-			var dup_reason := "duplicate load-order entry for '%s'" % mod_id
+			var dup_reason := "duplicate load-order entry for '%s' (kept the first entry)" % mod_id
 			_add_load_order_issue(i, dup_reason)
-			_skip_mod(mod_id, dup_reason)
-			enabled_set.erase(mod_id)
 			continue
 		seen[mod_id] = true
 		order_ids.append(mod_id)
