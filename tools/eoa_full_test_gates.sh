@@ -533,6 +533,45 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_ai_offense1_off bash -c '
+      log=$(mktemp)
+      env -u DISPLAY -u WAYLAND_DISPLAY -u EOA_AI_OFFENSE -u EOA_AI_STALL_FIX \
+        EOA_AI_OFFENSE_CASE=off \
+        XDG_DATA_HOME="$(mktemp -d)" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessAiOffense1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_ai_offense1_off SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_ai_offense1_off missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
+    run_step headless_ai_offense1_on bash -c '
+      log=$(mktemp)
+      env -u DISPLAY -u WAYLAND_DISPLAY -u EOA_AI_STALL_FIX \
+        EOA_AI_OFFENSE=1 \
+        EOA_AI_OFFENSE_CASE=on \
+        XDG_DATA_HOME="$(mktemp -d)" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessAiOffense1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_ai_offense1_on SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_ai_offense1_on missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
     run_step headless_cl1_siege_hold1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" \
