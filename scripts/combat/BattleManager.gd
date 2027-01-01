@@ -75,6 +75,9 @@ var _ai_stall: Dictionary = {}
 var _attack_reject: Dictionary = {}
 ## AI-STALL-1 R2 measurement only. Written when EOA_AI_STALL_FIX=1. Not saved.
 var _stall_fix_meas: Dictionary = {}
+## AI-OFFENSE-1 day cache. Written only when EOA_AI_OFFENSE=1. Not saved.
+var _offense_border_cache: Dictionary = {}
+var _offense_cache_day: int = -1
 const REJECT_LOG_ENV := "EOA_AI_REJECT_LOG"
 const AI_MASSING_MARCHES := 3
 const AI_MASSING_STACK := 3
@@ -1126,9 +1129,13 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 	var hop_left: Dictionary = {}
 	for i in range(scan_n):
 		var tag2 := str(candidates[i])
+		if _offense_enabled() and _offense_is_human(tag2):
+			continue
 		if not MapManager.has_method("collect_live_border_assault_targets"):
 			break
 		var targets: Array = _ai_border_targets(tag2)
+		if _offense_enabled():
+			targets = _offense_border_targets(tag2)
 		for raw_t in targets:
 			if typeof(raw_t) != TYPE_DICTIONARY:
 				continue
@@ -1156,8 +1163,22 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 			var preview: Dictionary = can_assault_province(tag2, to_id, from_id)
 			var fid := str(preview.get("formation_id", "")).strip_edges()
 			if bool(preview.get("ok", false)) and not fid.is_empty():
+				var src_id: int = from_id
+				if _offense_enabled():
+					src_id = offense_bind_source(preview, from_id)
+					if src_id != from_id and not get_land_battle_at(src_id).is_empty():
+						_bump_attack_reject("already_open")
+						if diag_on:
+							_ai_diag_candidate(true, {
+								"tag": tag2, "to": to_id, "from_orig": from_id, "from_actual": src_id,
+								"fids": [fid], "reason": "already_open",
+							})
+						continue
+				var power_from: int = from_id
+				if _offense_enabled():
+					power_from = src_id
 				var def_tag2 := str(t.get("defender_tag", preview.get("defender_tag", ""))).strip_edges().to_upper()
-				var powers: Dictionary = _ai_front_powers(tag2, from_id, def_tag2, to_id)
+				var powers: Dictionary = _ai_front_powers(tag2, power_from, def_tag2, to_id)
 				var empty_hex := bool(powers.get("empty_hex", false))
 				var att_p := float(powers.get("attacker_power", 0.0))
 				var def_p := float(powers.get("defender_power", 80.0))
@@ -1168,7 +1189,7 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 					if not empty_hex:
 						under_ratio_opps.append({
 							"tag": tag2,
-							"from_id": from_id,
+							"from_id": power_from,
 							"to_id": to_id,
 							"defender_tag": def_tag2,
 							"formation_id": fid,
@@ -1219,7 +1240,7 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 				if ratio_ok:
 					opportunities.append({
 						"tag": tag2,
-						"from_id": from_id,
+						"from_id": power_from,
 						"to_id": to_id,
 						"defender_tag": def_tag2,
 						"formation_id": fid,
@@ -1232,7 +1253,7 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 					continue
 				# Defended but under ratio — stack an adjacent spare onto from_id.
 				_collect_adjacent_stack_march(
-					tag2, from_id, to_id, def_tag2, marching_fids, combat_fids, march_opps, hop_left
+					tag2, power_from, to_id, def_tag2, marching_fids, combat_fids, march_opps, hop_left
 				)
 				continue
 			if fid.is_empty():
@@ -1392,12 +1413,32 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 		if typeof(raw_pick) != TYPE_DICTIONARY:
 			continue
 		var pick: Dictionary = raw_pick
-		var opened: Dictionary = start_land_battle(
-			str(pick.get("tag", "")),
-			int(pick.get("to_id", -1)),
-			int(pick.get("from_id", -1)),
-			str(pick.get("formation_id", "")),
-		)
+		var opened: Dictionary = {}
+		if _offense_enabled():
+			var cmd_res: Dictionary = apply_ai_offense_command({
+				"who": str(pick.get("tag", "")),
+				"action": "attack",
+				"targets": {
+					"tag": str(pick.get("tag", "")),
+					"to_id": int(pick.get("to_id", -1)),
+					"from_id": int(pick.get("from_id", -1)),
+					"formation_id": str(pick.get("formation_id", "")),
+				},
+				"day": int(day_index),
+			})
+			var result_v: Variant = cmd_res.get("result", {})
+			opened = result_v if result_v is Dictionary else {}
+			if not opened.has("success"):
+				opened["success"] = bool(cmd_res.get("success", false))
+			if not opened.has("opened"):
+				opened["opened"] = bool(cmd_res.get("opened", false))
+		else:
+			opened = start_land_battle(
+				str(pick.get("tag", "")),
+				int(pick.get("to_id", -1)),
+				int(pick.get("from_id", -1)),
+				str(pick.get("formation_id", "")),
+			)
 		if bool(opened.get("success", false)) and bool(opened.get("opened", false)):
 			started.append({
 				"tag": str(pick.get("tag", "")),
@@ -1442,11 +1483,28 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 			var mp: Dictionary = raw_mp
 			if typeof(FormationMovement) == TYPE_NIL:
 				break
-			var enq: Dictionary = FormationMovement.enqueue_own_land_march(
-				str(mp.get("formation_id", "")),
-				int(mp.get("dest_id", -1)),
-				str(mp.get("tag", "")),
-			)
+			var enq: Dictionary = {}
+			if _offense_enabled():
+				var march_cmd: Dictionary = apply_ai_offense_command({
+					"who": str(mp.get("tag", "")),
+					"action": "march",
+					"targets": {
+						"tag": str(mp.get("tag", "")),
+						"formation_id": str(mp.get("formation_id", "")),
+						"dest_id": int(mp.get("dest_id", -1)),
+					},
+					"day": int(day_index),
+				})
+				var march_v: Variant = march_cmd.get("result", {})
+				enq = march_v if march_v is Dictionary else {}
+				if not enq.has("ok"):
+					enq["ok"] = bool(march_cmd.get("ok", false))
+			else:
+				enq = FormationMovement.enqueue_own_land_march(
+					str(mp.get("formation_id", "")),
+					int(mp.get("dest_id", -1)),
+					str(mp.get("tag", "")),
+				)
 			if bool(enq.get("ok", false)):
 				marched.append({
 					"tag": str(mp.get("tag", "")),
@@ -2786,6 +2844,153 @@ func _load_retake_cooldown(data: Dictionary) -> void:
 	var blocked: Variant = data.get("retake_blocked", {})
 	if blocked is Dictionary:
 		_retake_blocked = (blocked as Dictionary).duplicate(true)
+
+
+func _offense_enabled() -> bool:
+	return typeof(LandBattleAi) != TYPE_NIL and LandBattleAi.offense_enabled()
+
+
+func offense_bind_source(preview: Dictionary, listed_from: int) -> int:
+	if not _offense_enabled():
+		return int(listed_from)
+	var actual: int = int(preview.get("from_province_id", listed_from))
+	if actual <= 0:
+		return int(listed_from)
+	return actual
+
+
+func _offense_is_human(tag: String) -> bool:
+	var t := _tag_up(tag)
+	if t.is_empty() or typeof(SessionPlayers) == TYPE_NIL:
+		return false
+	for slot in SessionPlayers.slots:
+		if not (slot is Dictionary):
+			continue
+		var row: Dictionary = slot
+		if str(row.get("control", "")).strip_edges().to_lower() != "human":
+			continue
+		if _tag_up(str(row.get("tag", ""))) == t:
+			return true
+	return false
+
+
+func _offense_is_sea(pid: int) -> bool:
+	if pid <= 0 or typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return false
+	var province: Province = MapManager.get_province(pid)
+	return province != null and bool(province.is_sea)
+
+
+func _offense_border_targets(tag: String) -> Array:
+	var day := _ai_day()
+	if _offense_cache_day != day:
+		_offense_border_cache = {}
+		_offense_cache_day = day
+	if _offense_border_cache.has(tag):
+		return _offense_border_cache[tag]
+	var by_foe: Dictionary = {}
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("collect_offense_border_by_foe"):
+		var collected: Variant = MapManager.collect_offense_border_by_foe(tag, 2400, 24)
+		if collected is Dictionary:
+			by_foe = collected
+	var prepared: Dictionary = {}
+	for foe_v in by_foe.keys():
+		var raw_rows: Variant = by_foe[foe_v]
+		if not (raw_rows is Array):
+			continue
+		var rows: Array = []
+		for row_v in raw_rows:
+			if not (row_v is Dictionary):
+				continue
+			var row: Dictionary = (row_v as Dictionary).duplicate()
+			var from_id := int(row.get("from_province_id", -1))
+			row["has_division"] = not get_divisions_at_province(from_id, tag).is_empty()
+			rows.append(row)
+		rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			var da: int = 1 if bool(a.get("has_division", false)) else 0
+			var db: int = 1 if bool(b.get("has_division", false)) else 0
+			if da != db:
+				return da > db
+			return int(a.get("province_id", 0)) < int(b.get("province_id", 0))
+		)
+		prepared[str(foe_v)] = rows
+	var live: Array = LandBattleAi.offense_rotate_rows(prepared, 64)
+	var seeds: Array = []
+	if live.is_empty():
+		seeds = _ai_border_targets(tag)
+	var merged: Array = LandBattleAi.offense_merge_seeds(live, seeds)
+	_offense_border_cache[tag] = merged
+	return merged
+
+
+func apply_ai_offense_command(cmd: Dictionary) -> Dictionary:
+	if not _offense_enabled():
+		return {"ok": false, "applied": false, "reason": "offense_off"}
+	var targets: Dictionary = {}
+	if cmd.get("targets") is Dictionary:
+		targets = cmd.get("targets")
+	var who := _tag_up(str(cmd.get("who", "")))
+	if who.is_empty():
+		who = _tag_up(str(targets.get("tag", "")))
+	if who.is_empty():
+		return {"ok": false, "applied": false, "reason": "no who"}
+	if _offense_is_human(who):
+		return {"ok": false, "applied": false, "reason": "human"}
+	var action := str(cmd.get("action", "")).strip_edges().to_lower()
+	if action == "march":
+		var dest := int(targets.get("dest_id", -1))
+		if _offense_is_sea(dest):
+			return {"ok": false, "applied": false, "reason": "sea"}
+		return _offense_apply_march(who, targets)
+	if action == "attack":
+		var to_id := int(targets.get("to_id", -1))
+		var from_id := int(targets.get("from_id", -1))
+		if _offense_is_sea(to_id) or _offense_is_sea(from_id):
+			return {"ok": false, "applied": false, "reason": "sea"}
+		var fid := str(targets.get("formation_id", "")).strip_edges()
+		var opened: Dictionary = start_land_battle(who, to_id, from_id, fid)
+		var siege_v: Variant = opened.get("siege", {})
+		var siege: Dictionary = siege_v if siege_v is Dictionary else {}
+		var success := bool(opened.get("success", false))
+		return {
+			"ok": success,
+			"applied": success,
+			"reason": str(opened.get("reason", "")),
+			"result": opened,
+			"siege": siege,
+			"captured": bool(siege.get("captured", false)) or bool(opened.get("light_capture", false)),
+			"success": success,
+			"opened": bool(opened.get("opened", false)),
+		}
+	return {"ok": false, "applied": false, "reason": "unknown"}
+
+
+func _offense_apply_march(actor: String, targets: Dictionary) -> Dictionary:
+	var fid := str(targets.get("formation_id", "")).strip_edges()
+	var dest := int(targets.get("dest_id", -1))
+	if fid.is_empty() or dest <= 0:
+		return {"ok": false, "applied": false, "reason": "bad target"}
+	if typeof(LeaderManager) == TYPE_NIL or not LeaderManager.has_method("get_formation"):
+		return {"ok": false, "applied": false, "reason": "no leaders"}
+	var form: Formation = LeaderManager.get_formation(fid)
+	if form == null:
+		return {"ok": false, "applied": false, "reason": "no formation"}
+	if _tag_up(str(form.country_tag)) != actor:
+		return {"ok": false, "applied": false, "reason": "owner"}
+	if "is_in_combat" in form and bool(form.is_in_combat):
+		return {"ok": false, "applied": false, "reason": "in combat"}
+	if typeof(MapManager) == TYPE_NIL or not MapManager.has_method("get_province"):
+		return {"ok": false, "applied": false, "reason": "no map"}
+	var dest_p: Province = MapManager.get_province(dest)
+	if dest_p == null or bool(dest_p.is_sea):
+		return {"ok": false, "applied": false, "reason": "sea"}
+	if _province_controller_tag(dest_p) != actor:
+		return {"ok": false, "applied": false, "reason": "not own land"}
+	if typeof(FormationMovement) == TYPE_NIL:
+		return {"ok": false, "applied": false, "reason": "no movement"}
+	var enq: Dictionary = FormationMovement.enqueue_own_land_march(fid, dest, actor)
+	var ok := bool(enq.get("ok", false))
+	return {"ok": ok, "applied": ok, "reason": str(enq.get("reason", "")), "result": enq}
 
 
 ## Prints only. Does not create a stall row and does not touch RNG.

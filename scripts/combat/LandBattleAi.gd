@@ -85,6 +85,43 @@ static func ai_candidate_diag_line(row: Dictionary) -> String:
 	]
 
 
+## Round-robin across foes. The caller sorts each bucket division-first, then province id.
+static func offense_rotate_rows(by_foe: Dictionary, cap: int) -> Array:
+	var foe_names: Array[String] = []
+	for key_v in by_foe.keys():
+		foe_names.append(str(key_v))
+	foe_names.sort()
+	var buckets: Array = []
+	for foe in foe_names:
+		var raw: Variant = by_foe.get(foe, [])
+		if raw is Array and not (raw as Array).is_empty():
+			buckets.append(raw)
+	var out: Array = []
+	var limit: int = maxi(int(cap), 0)
+	var idx: int = 0
+	var guard: int = 0
+	while out.size() < limit and guard < 10000:
+		guard += 1
+		var progressed: bool = false
+		for bucket_v in buckets:
+			var rows: Array = bucket_v
+			if idx < rows.size():
+				out.append(rows[idx])
+				progressed = true
+				if out.size() >= limit:
+					break
+		if not progressed:
+			break
+		idx += 1
+	return out
+
+
+static func offense_merge_seeds(live: Array, seeds: Array) -> Array:
+	if not live.is_empty():
+		return live
+	return seeds
+
+
 static func personality_aggression(tag: String) -> float:
 	var t := tag.strip_edges().to_upper()
 	if PERSONALITY_AGGRESSION.has(t):

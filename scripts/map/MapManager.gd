@@ -5118,6 +5118,69 @@ func war_economy_theater_day_for_tag(country_tag: String = "", province_id: int 
 	}
 
 
+## AI-OFFENSE-1 live border. No emergency seeds and no preferred-foe early stop.
+## Called only when EOA_AI_OFFENSE=1. The legacy collector is unchanged.
+func collect_offense_border_by_foe(country_tag: String, scan_budget: int = 2400, per_foe_cap: int = 24) -> Dictionary:
+	var tag := country_tag.strip_edges().to_upper()
+	if tag.is_empty():
+		tag = "GER"
+	var budget := maxi(int(scan_budget), 1)
+	var foe_cap := maxi(int(per_foe_cap), 1)
+	var by_foe: Dictionary = {}
+	var seen: Dictionary = {}
+	var scanned := 0
+	for pid in _provinces.keys():
+		if scanned >= budget:
+			break
+		var own_p: Province = _provinces[pid]
+		if own_p == null or bool(own_p.is_sea):
+			continue
+		if str(own_p.owner_tag).strip_edges().to_upper() != tag:
+			continue
+		var own_pid := int(pid)
+		if own_pid >= 900000 and tag != "JAP" and tag != "CHI":
+			continue
+		scanned += 1
+		var nbr: Array = []
+		if _adjacency != null and _adjacency.has_method("get_neighbors"):
+			nbr = _adjacency.get_neighbors(own_pid)
+		else:
+			nbr = get_adjacent_provinces(own_pid, false)
+		for apid in nbr:
+			var eid := int(apid)
+			if seen.has(eid):
+				continue
+			var ep: Province = get_province(eid)
+			if ep == null or bool(ep.is_sea):
+				continue
+			var ot := str(ep.owner_tag).strip_edges().to_upper()
+			if ot.is_empty() or ot == tag:
+				continue
+			if typeof(WarStateDomain) != TYPE_NIL and WarStateDomain.loop_enabled() and not WarStateDomain.is_at_war(tag, ot):
+				continue
+			seen[eid] = true
+			var dfn := 80.0
+			if ot == "FRA":
+				dfn = 70.0
+			elif ot == "POL":
+				dfn = 55.0
+			elif ot == "SOV":
+				dfn = 90.0
+			var existing: Variant = by_foe.get(ot, [])
+			var bucket: Array = existing if existing is Array else []
+			if bucket.size() >= foe_cap:
+				continue
+			bucket.append({
+				"province_id": eid,
+				"from_province_id": own_pid,
+				"defender_tag": ot,
+				"defender_power": dfn,
+				"name": str(ep.name),
+			})
+			by_foe[ot] = bucket
+	return by_foe
+
+
 func theater_day_cabinet_for_tag(country_tag: String = "", province_id: int = 1) -> Dictionary:
 	var precip := 0.0
 	var vis := 1.0
