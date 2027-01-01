@@ -116,7 +116,8 @@ func _all() -> void:
 		_fail("autoloads missing")
 		return
 	var ger_line := "order_ger_" + AI_DESIGN
-	var sov_line := "order_sov_" + AI_DESIGN
+	var ai2_design := "sov_armor_1936"
+	var sov_line := "order_sov_" + ai2_design
 	var ita_line := "order_ita_" + PLAYER_DESIGN
 	var ger_fac := _make_factory(fm, AI, 887911)
 	var sov_fac := _make_factory(fm, AI2, 887912)
@@ -125,7 +126,7 @@ func _all() -> void:
 		_fail("factory create failed")
 		return
 	if not bool(_pm().call("bootstrap_line_on_factory", ger_line, AI_DESIGN, ger_fac)) \
-			or not bool(_pm().call("bootstrap_line_on_factory", sov_line, AI_DESIGN, sov_fac)) \
+			or not bool(_pm().call("bootstrap_line_on_factory", sov_line, ai2_design, sov_fac)) \
 			or not bool(_pm().call("bootstrap_line_on_factory", ita_line, PLAYER_DESIGN, ita_fac)):
 		_fail("bootstrap failed")
 		return

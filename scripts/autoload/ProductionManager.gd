@@ -339,7 +339,7 @@ func advance_days(days: float) -> Dictionary:
 ## Global daily line advance. Each line moves at most once per elapsed day,
 ## whichever path (global or per-country) reaches it first. Explicit
 ## advance_days(n) stays the unguarded multi-day API.
-func _advance_daily_lines_once() -> Dictionary:
+func _advance_days_once_per_line() -> Dictionary:
 	return _advance_all_lines(1.0, true)
 
 
@@ -5139,7 +5139,7 @@ func daily_production_tick() -> void:
 	daily_resource_harvest_tick(1.0)
 	if not _production_day_already_ticked():
 		_mark_production_day_ticked()
-		_advance_daily_lines_once()
+		_advance_days_once_per_line()
 	_reconcile_all_civil_works()
 
 
@@ -5486,7 +5486,7 @@ func tick_live_calendar_production() -> void:
 	if _production_day_already_ticked():
 		return
 	_mark_production_day_ticked()
-	_advance_daily_lines_once()
+	_advance_days_once_per_line()
 
 
 func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
@@ -5507,7 +5507,7 @@ func _on_game_day_advanced(_year: int, _month: int, _day: int) -> void:
 	if light:
 		if not _production_day_already_ticked():
 			_mark_production_day_ticked()
-			_advance_daily_lines_once()
+			_advance_days_once_per_line()
 		# PERF-6: same 5-day cadence, split so one 1x day never runs both.
 		var do_harvest := day_n % 5 == 0
 		var do_reinforce := day_n % 5 == 2
