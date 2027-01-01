@@ -134,8 +134,6 @@ static func reset_session_leftovers(tree: SceneTree = null) -> void:
 		BattleManager.clear_last_land_aar()
 	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("set_stockpile"):
 		ProductionManager.set_stockpile({})
-	if typeof(ProductionManager) != TYPE_NIL and ProductionManager.has_method("reset_production_day_guard_for_new_campaign"):
-		ProductionManager.call("reset_production_day_guard_for_new_campaign")
 	if typeof(LeaderEventUI) != TYPE_NIL and LeaderEventUI.has_method("clear_session_notices"):
 		LeaderEventUI.clear_session_notices()
 	if tree != null and tree.root != null:
