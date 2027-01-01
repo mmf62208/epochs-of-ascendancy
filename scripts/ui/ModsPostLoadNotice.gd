@@ -23,12 +23,15 @@ func _ready() -> void:
 		return
 	_build()
 	refresh()
+	add_to_group("away_overlay")
 	ModModalInputGuard.acquire(self)
 	call_deferred("_take_focus")
 	call_deferred("_layout_panel")
 
 
 func _exit_tree() -> void:
+	if is_in_group("away_overlay"):
+		remove_from_group("away_overlay")
 	ModModalInputGuard.release(self)
 
 

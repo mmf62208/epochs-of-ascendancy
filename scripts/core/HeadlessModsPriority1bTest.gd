@@ -246,6 +246,17 @@ func _case_conflict_swallows_space() -> void:
 	_pass("conflict screen swallows Space/hotkeys; pause and speed unchanged")
 	if screen.has_method("close_screen"):
 		screen.call("close_screen")
+	# MODS-UI-2: the playtest host may also have opened the post-load notice.
+	# Space must stay blocked while that notice remains, and work after it closes.
+	var open_notice := root.get_node_or_null("ModsPostLoadNotice")
+	if open_notice != null and is_instance_valid(open_notice) and not open_notice.is_queued_for_deletion():
+		_push_space()
+		if bool(bar.get("is_paused")) != true or bool(tm.call("is_paused")) != paused_before:
+			_fail("TopInfoBar Space toggled pause while the post-load notice was open")
+			return
+		if is_instance_valid(open_notice) and not open_notice.is_queued_for_deletion() and open_notice.is_inside_tree():
+			open_notice.call("dismiss")
+		await process_frame
 	_push_space()
 	if bool(bar.get("is_paused")) == true and bool(tm.call("is_paused")) == paused_before:
 		_fail("TopInfoBar Space did not toggle pause after conflict screen closed")

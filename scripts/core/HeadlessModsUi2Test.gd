@@ -186,6 +186,7 @@ func _run() -> void:
 	await _case_notice_before_title_click_ok()
 	await _case_notice_keys()
 	await _case_review_conflicts_focus()
+	await _case_backup_poll_and_game_input()
 	await _case_title_without_notice()
 	if _failures == 0:
 		print("HeadlessModsUi2Test: RESULT=PASS")
@@ -368,6 +369,51 @@ func _case_review_conflicts_focus() -> void:
 		_fail("focus did not return to Begin after the conflict screen closed (focus=%s)" % _focus_name())
 	if _failures == before:
 		_pass("Review click opens the conflict screen above, Esc closes only it, focus returns to Begin")
+	await _clear_titles()
+
+
+func _case_backup_poll_and_game_input() -> void:
+	var before := _failures
+	await _clear_modals()
+	await _clear_titles()
+	var game: Array[Node] = []
+	for group_name in ["map_renderer", "camera_controller", "top_info_bar"]:
+		var n := Node.new()
+		n.name = "ModsUi2Stub_" + group_name
+		root.add_child(n)
+		n.add_to_group(group_name)
+		n.set_process_input(true)
+		n.set_process_unhandled_input(true)
+		game.append(n)
+	var notice := await _open_notice()
+	var title := _new_title()
+	await _frames(4)
+	for n in game:
+		if n.is_processing_input() or n.is_processing_unhandled_input():
+			_fail("%s still receives input while the notice is open" % n.name)
+	if not notice.is_in_group("away_overlay"):
+		_fail("notice does not hold the clock as an away overlay")
+	# TestRunner's backup poll calls these same entry points directly.
+	var ptr: String = str(title.call("handle_live_pointer", null))
+	if ptr != "mods_modal":
+		_fail("backup pointer poll was not blocked by the notice (%s)" % ptr)
+	var began: Dictionary = title.call("handle_live_begin")
+	if str(began.get("mode", "")) != "mods_modal":
+		_fail("backup Begin poll was not blocked by the notice")
+	if bool(title.call("handle_live_escape")):
+		_fail("backup Esc poll was not blocked by the notice")
+	await _frames(2)
+	if not _title_alive(title):
+		_fail("backup poll started the campaign")
+	if _cc() != null:
+		_fail("backup Esc poll opened the Command Center")
+	await _key(KEY_ESCAPE)
+	for n in game:
+		if not n.is_processing_input() or not n.is_processing_unhandled_input():
+			_fail("%s input was not restored after the notice closed" % n.name)
+		_drop(n)
+	if _failures == before:
+		_pass("notice blocks backup title polling and game input, and restores game input")
 	await _clear_titles()
 
 
