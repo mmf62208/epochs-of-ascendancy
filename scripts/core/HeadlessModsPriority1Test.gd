@@ -40,6 +40,7 @@ func _run() -> void:
 	_case_no_mods_save_omits_key()
 	_case_nested_patch_choice()
 	_case_malformed_mod_ids()
+	_case_malformed_mixed_junk()
 	_case_canonical_choice_compare()
 	_case_conflicts_sorted()
 	_case_stale_choice_prune()
@@ -601,6 +602,105 @@ func _case_malformed_mod_ids() -> void:
 		_fail("is_valid_mod_id accepted a malformed value")
 		return
 	_pass("malformed load_order / manifest / choice ids skipped; no FS escape")
+
+
+func _case_malformed_mixed_junk() -> void:
+	_wipe_mods()
+	_reset()
+	_write_mod("mod_first", "First", "production/production_line_rules.json", {
+		"tooling": {"max_efficiency": 77, "gain_per_unit": 0.25},
+	})
+	_write_mod("mod_second", "Second", "production/production_line_rules.json", {
+		"tooling": {"max_efficiency": 88, "gain_per_day_idle_on_design": 0.05},
+	})
+	# Play malformed_mixed_junk: 2 valid mods among 11 malformed rows.
+	# Index 1 is a number so a whole-file schema reject used to disable every mod.
+	var rows: Array = [
+		{"id": "mod_first", "enabled": true},
+		123,
+		"junk",
+		null,
+		true,
+		[],
+		{"id": "../escape", "enabled": true},
+		{"id": "has space", "enabled": true},
+		{"id": "mod_nonbool", "enabled": 1},
+		{"enabled": true},
+		{"id": 99, "enabled": true},
+		{"id": "", "enabled": true},
+		{"id": "mod_second", "enabled": true},
+	]
+	_write_load_order(rows)
+	_reset()
+	ModManager.ensure_scanned()
+	var enabled: PackedStringArray = ModManager.enabled_mod_ids()
+	if enabled.size() != 2 or enabled[0] != "mod_first" or enabled[1] != "mod_second":
+		_fail("mixed junk: expected enabled [mod_first, mod_second], got %s" % str(enabled))
+		return
+	var loaded := _load_dict(RULES_PATH)
+	if _max_eff(loaded) != 77:
+		_fail("mixed junk: top-of-list max_efficiency expected 77 got %s" % str(_max_eff(loaded)))
+		return
+	if not is_equal_approx(_tooling_float(loaded, "gain_per_unit"), 0.25):
+		_fail("mixed junk: mod_first gain_per_unit missing")
+		return
+	if not is_equal_approx(_tooling_float(loaded, "gain_per_day_idle_on_design"), 0.05):
+		_fail("mixed junk: mod_second distinct field missing")
+		return
+	var issues: Array = ModManager.load_order_issues()
+	if issues.size() != 11:
+		_fail("mixed junk: expected 11 load_order issues, got %d %s" % [issues.size(), str(issues)])
+		return
+	var seen_idx: Dictionary = {}
+	for issue in issues:
+		if typeof(issue) != TYPE_DICTIONARY:
+			_fail("mixed junk: issue is not an object")
+			return
+		var rec: Dictionary = issue
+		var idx := int(rec.get("index", -99))
+		var reason := str(rec.get("reason", ""))
+		if idx < 1 or idx > 11:
+			_fail("mixed junk: unexpected issue index %s" % str(idx))
+			return
+		if reason.strip_edges().is_empty():
+			_fail("mixed junk: empty reason at row %d" % idx)
+			return
+		if seen_idx.has(idx):
+			_fail("mixed junk: duplicate issue index %d" % idx)
+			return
+		seen_idx[idx] = true
+	for want_i in range(1, 12):
+		if not seen_idx.has(want_i):
+			_fail("mixed junk: missing issue for row %d" % want_i)
+			return
+	var row1 := str((issues[0] as Dictionary).get("reason", ""))
+	if int((issues[0] as Dictionary).get("index", -1)) != 1 or row1.findn("object") < 0:
+		_fail("mixed junk: row 1 should skip the number as non-object, got %s" % row1)
+		return
+	# Whole-file reject (unreadable JSON) is also player-visible and loads nothing.
+	_wipe_mods()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://mods"))
+	var bad := FileAccess.open("user://mods/load_order.json", FileAccess.WRITE)
+	if bad == null:
+		_fail("mixed junk: could not write broken load_order.json")
+		return
+	bad.store_string("{not json")
+	bad.close()
+	_write_mod("mod_first", "First", "production/production_line_rules.json", {"tooling": {"max_efficiency": 77}})
+	_reset()
+	ModManager.ensure_scanned()
+	if ModManager.has_enabled_mods():
+		_fail("unreadable load_order.json still enabled mods %s" % str(ModManager.enabled_mod_ids()))
+		return
+	var file_issues: Array = ModManager.load_order_issues()
+	if file_issues.is_empty():
+		_fail("unreadable load_order.json produced no player-facing issues")
+		return
+	var file_reason := str((file_issues[0] as Dictionary).get("reason", ""))
+	if file_reason.findn("invalid JSON") < 0:
+		_fail("unreadable load_order.json reason missing, got %s" % file_reason)
+		return
+	_pass("malformed_mixed_junk: 2 valid mods load in order; 11 bad rows + unreadable file are player-facing")
 
 
 func _case_canonical_choice_compare() -> void:

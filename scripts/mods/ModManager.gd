@@ -54,6 +54,7 @@ static var _save_mismatch: String = ""
 static var _last_scan_msec: int = 0
 static var _load_order_rows: Array = [] # last parsed mods[] for rewrite
 static var _installed_ids: Dictionary = {} # discovered (installed) mod id -> true
+static var _load_order_issues: Array = [] # {index: int, reason: String} skipped rows / whole-file reject
 
 
 static func reset_for_test() -> void:
@@ -72,6 +73,7 @@ static func reset_for_test() -> void:
 	_last_scan_msec = 0
 	_load_order_rows = []
 	_installed_ids = {}
+	_load_order_issues = []
 	overlay_check = Callable()
 	skip_mod_on_overlay_error = false
 	ModMerge.clear_patch_warnings()
@@ -97,6 +99,7 @@ static func ensure_scanned() -> void:
 	_conflict_choices = {}
 	_load_order_rows = []
 	_installed_ids = {}
+	_load_order_issues = []
 	ModSchema.bind_to_mod_manager()
 	if not DirAccess.dir_exists_absolute(_abs_user_mods()):
 		_log_startup()
@@ -121,6 +124,20 @@ static func enabled_mod_ids() -> PackedStringArray:
 static func skipped_mods() -> Dictionary:
 	ensure_scanned()
 	return _skipped.duplicate()
+
+
+static func load_order_issues() -> Array:
+	ensure_scanned()
+	var out: Array = []
+	for row in _load_order_issues:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = row
+		out.append({
+			"index": int(rec.get("index", -1)),
+			"reason": str(rec.get("reason", "")),
+		})
+	return out
 
 
 static func notices() -> PackedStringArray:
@@ -581,45 +598,46 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 		return
 	var order_reason := _jail_skip_reason(path)
 	if not order_reason.is_empty():
-		_note("load_order.json %s — no mods enabled" % order_reason)
+		_reject_load_order_file("load_order.json %s — no mods enabled" % order_reason)
 		return
 	var parsed: Variant = _parse_json_file(path)
 	if parsed == null:
-		_note("load_order.json is invalid JSON — no mods enabled")
+		_reject_load_order_file("load_order.json is invalid JSON — no mods enabled")
 		return
 	if typeof(parsed) != TYPE_DICTIONARY:
-		_note("load_order.json is not a JSON object — no mods enabled")
+		_reject_load_order_file("load_order.json is not a JSON object — no mods enabled")
 		return
-	var schema := ModSchema.load_schema("load_order")
-	if not schema.is_empty():
-		# Drop non-bool `enabled` so one bad entry does not disable every mod.
-		# The row loop below skips those entries with a clear error.
-		var schema_err := ModSchema.validate(_load_order_schema_doc(parsed as Dictionary), schema, "$", false, schema)
-		if not schema_err.is_empty():
-			_note("load_order.json schema: %s — no mods enabled" % schema_err)
-			return
 	var doc: Dictionary = parsed
-	_ingest_conflict_choices(doc.get("conflict_choices", {}))
 	var rows: Variant = doc.get("mods", [])
+	if not doc.has("mods"):
+		rows = []
 	if typeof(rows) != TYPE_ARRAY:
-		_note("load_order.json 'mods' is not an array — no mods enabled")
+		_reject_load_order_file("load_order.json schema: $.mods: expected array, found %s — no mods enabled" % _found_json(rows))
 		return
+	_ingest_conflict_choices(doc.get("conflict_choices", {}))
 	var seen: Dictionary = {}
 	_load_order_rows = []
-	for row in rows as Array:
+	var row_list: Array = rows as Array
+	for i in range(row_list.size()):
+		var row: Variant = row_list[i]
 		if typeof(row) != TYPE_DICTIONARY:
+			_add_load_order_issue(i, "row is not an object (found %s)" % _found_json(row))
 			continue
 		var rec: Dictionary = row
 		var id_v: Variant = rec.get("id", null)
 		if typeof(id_v) != TYPE_STRING or not is_valid_mod_id(id_v):
-			_note("ModManager: skipped load_order row with invalid id")
+			_add_load_order_issue(i, "invalid id (%s)" % _found_json(id_v))
 			continue
 		var mod_id: String = id_v
 		if rec.has("enabled") and typeof(rec.get("enabled")) != TYPE_BOOL:
-			_skip_mod(mod_id, "load_order 'enabled' must be a boolean")
+			var enabled_reason := "load_order 'enabled' must be a boolean (found %s)" % _found_json(rec.get("enabled"))
+			_add_load_order_issue(i, enabled_reason)
+			_skip_mod(mod_id, enabled_reason)
 			continue
 		if seen.has(mod_id):
-			_skip_mod(mod_id, "duplicate load-order entry for '%s'" % mod_id)
+			var dup_reason := "duplicate load-order entry for '%s'" % mod_id
+			_add_load_order_issue(i, dup_reason)
+			_skip_mod(mod_id, dup_reason)
 			enabled_set.erase(mod_id)
 			continue
 		seen[mod_id] = true
@@ -633,21 +651,35 @@ static func _read_load_order(order_ids: PackedStringArray, enabled_set: Dictiona
 	# Folders not listed stay disabled.
 
 
-static func _load_order_schema_doc(parsed: Dictionary) -> Dictionary:
-	var clone: Dictionary = parsed.duplicate(true)
-	var rows: Variant = clone.get("mods", [])
-	if typeof(rows) != TYPE_ARRAY:
-		return clone
-	for row in rows as Array:
-		if typeof(row) != TYPE_DICTIONARY:
-			continue
-		var rec: Dictionary = row
-		if rec.has("enabled") and typeof(rec.get("enabled")) != TYPE_BOOL:
-			rec.erase("enabled")
-		var sid_v: Variant = rec.get("id", null)
-		if typeof(sid_v) != TYPE_STRING or not is_valid_mod_id(sid_v):
-			rec["id"] = "invalid"
-	return clone
+static func _reject_load_order_file(reason: String) -> void:
+	_note(reason)
+	_add_load_order_issue(-1, reason)
+
+
+static func _add_load_order_issue(index: int, reason: String) -> void:
+	_load_order_issues.append({"index": index, "reason": reason})
+	if index >= 0:
+		_note("ModManager: skipped load_order row %s: %s" % [str(index), reason])
+
+
+static func _found_json(value: Variant) -> String:
+	var vt := typeof(value)
+	match vt:
+		TYPE_NIL:
+			return "null"
+		TYPE_BOOL:
+			return "boolean %s" % str(value)
+		TYPE_INT:
+			return "integer %s" % str(value)
+		TYPE_FLOAT:
+			return "number %s" % str(value)
+		TYPE_STRING:
+			return "string %s" % JSON.stringify(value)
+		TYPE_ARRAY:
+			return "array"
+		TYPE_DICTIONARY:
+			return "object"
+	return "value"
 
 
 static func _order_enabled(
@@ -1032,6 +1064,11 @@ static func _log_startup() -> void:
 	print("ModManager: loaded %d mod(s) in order: %s" % [_enabled_ids.size(), ", ".join(parts)])
 	for mod_id in _skipped.keys():
 		print("ModManager: skipped %s — %s" % [str(mod_id), str(_skipped[mod_id])])
+	for issue in _load_order_issues:
+		if typeof(issue) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = issue
+		print("ModManager: load_order issue row=%s — %s" % [str(rec.get("index", -1)), str(rec.get("reason", ""))])
 	var files := _overlays.size()
 	print("ModManager: %d overlay file(s) indexed" % files)
 
