@@ -13,9 +13,15 @@ const FUTURE := "m4_sherman_medium_tank"
 const SHIP := "z_class_destroyer_1936"
 
 var _failures: int = 0
+var _script_log = null
 
 
 func _init() -> void:
+	# Count engine script errors so a run that prints SCRIPT ERROR cannot report PASS.
+	var log_scr := load("res://scripts/core/ReturnToTitleScriptErrorLog.gd") as GDScript
+	if log_scr != null:
+		_script_log = log_scr.new()
+		OS.add_logger(_script_log)
 	call_deferred("_run")
 
 
@@ -170,8 +176,11 @@ func _run() -> void:
 	_tm().set("current_month", 1)
 	_tm().set("current_day", 0)
 	_all()
+	var script_errors: int = int(_script_log.script_errors) if _script_log != null else -1
+	if script_errors != 0:
+		_fail("script_errors=%d %s" % [script_errors, " | ".join(_script_log.samples) if _script_log != null else "logger missing"])
 	var ok := _failures == 0
-	print("HeadlessAiProduction1Test: ", "PASS" if ok else "FAIL", " (failures=", _failures, ")")
+	print("HeadlessAiProduction1Test: ", "PASS" if ok else "FAIL", " (failures=", _failures, " script_errors=", script_errors, ")")
 	print("HeadlessAiProduction1Test: RESULT=", "PASS" if ok else "FAIL")
 	quit(0 if ok else 1)
 
@@ -199,6 +208,8 @@ func _all() -> void:
 		return
 	_test_on()
 	_test_shipyard_spawn()
+	_test_idle_before_retool()
+	_test_new_campaign_reset()
 
 
 func _test_math() -> void:
@@ -674,3 +685,66 @@ func _test_shipyard_spawn() -> void:
 		_fail("shipyard fallback hits=%d cze=%d zzz=%d" % [hits, cze.size(), zzz.size()])
 	else:
 		_pass("null-loader shipyards stay empty when off and resolve ports when on")
+
+
+func _test_idle_before_retool() -> void:
+	var p: Object = _planner()
+	if p == null:
+		_fail("idle-before-retool planner missing")
+		return
+	var busy := _make_factory(AI, 910601)
+	var line := "idle_first_busy"
+	if busy < 0 or not _boot_line(line, ARMOR, busy):
+		_fail("idle-before-retool fixture failed")
+		return
+	_set_days(line, 400.0)
+	_set_progress(line, 0.0)
+	_set_elapsed(400)
+	var both: Array[String] = [ARMOR, FIGHTER]
+	p.set("debug_candidate_ids", both)
+	p.set("initial_done", true)
+	p.call("debug_clear_retools", AI)
+	p.call("debug_clear_holds", AI)
+	p.call("debug_clear_commands")
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 200, FIGHTER: 0})
+	var idle := _make_factory(AI, 910602)
+	if idle < 0:
+		_fail("idle-before-retool idle fixture failed")
+		return
+	p.call("debug_set_last_plan_day", AI, -1)
+	p.call("note_trigger", AI, "idle_first")
+	p.call("collect_and_plan", _pm())
+	var retools := _count_action(p, AI, "retool")
+	var assigns := _count_action(p, AI, "assign")
+	if retools != 0:
+		_fail("retooled while a compatible idle factory existed (retools=%d assigns=%d)" % [retools, assigns])
+	elif assigns < 1:
+		_fail("idle factory was not queued for assignment")
+	else:
+		_pass("idle factories are filled before any retool")
+	# Leave the idle factory assigned so later checks are not affected.
+	p.call("apply_pending", _pm())
+
+
+func _test_new_campaign_reset() -> void:
+	var p: Object = _planner()
+	if p == null:
+		_fail("new-campaign planner missing")
+		return
+	p.set("initial_done", true)
+	p.set("last_tick_day", 0)
+	p.call("debug_add_retool", AI, 10, 1936 * 12 + 1)
+	p.call("debug_queue", AI, "assign", 910602 * 100 + 1, FIGHTER)
+	if not _pm().has_method("reset_production_day_guard_for_new_campaign"):
+		_fail("new-campaign reset missing")
+		return
+	_pm().call("reset_production_day_guard_for_new_campaign")
+	var p2: Object = _planner()
+	if bool(p2.get("initial_done")):
+		_fail("new campaign kept the previous campaign's startup flag")
+	elif int(p2.get("last_tick_day")) != -1:
+		_fail("new campaign kept the previous campaign's planner day")
+	elif _pending(p2).size() != 0:
+		_fail("new campaign kept queued commands from the previous campaign")
+	else:
+		_pass("a new campaign clears the previous campaign's planner state")

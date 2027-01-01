@@ -375,15 +375,22 @@ func _plan_nation(pm: Node, tag: String, today: int, month_key: int) -> void:
 	var virtual: Dictionary = {}
 	for design_id in info.keys():
 		virtual[str(design_id)] = float((info[design_id] as Dictionary)["stock"])
+	var usable_idle: bool = false
 	for factory in _sorted_factories(_idle_eligible(pm, factories)):
 		var pick: String = _best_design(tag, factory, info, virtual, at_war)
 		if pick.is_empty():
 			continue
+		usable_idle = true
 		_queue(tag, "assign", factory.factory_id, pick)
 		var days_pick: float = float((info[pick] as Dictionary)["days"])
 		virtual[pick] = float(virtual.get(pick, 0.0)) + (1.0 / days_pick) * target_days
 		info = _rescore(tag, info, virtual, at_war)
 	_audit_leaks(pm, tag, factories, today)
+	# Idle and new factories go first. A compatible idle factory that can take a
+	# legal design is filled before any active line is retooled, even when the
+	# assignment itself is applied on the next tick.
+	if usable_idle:
+		return
 	if not _cap_ok(tag, factories, today, month_key):
 		return
 	var best_factory: Factory = null

@@ -5465,6 +5465,11 @@ func _calendar_production_day() -> int:
 func reset_production_day_guard_for_new_campaign() -> void:
 	_last_calendar_production_elapsed = -1
 	_line_production_day.clear()
+	# A planner left over from the previous campaign would keep initial_done,
+	# holds, retool history and queued commands. Drop it so the new campaign
+	# starts clean. Switch off never builds a planner, so this is a no-op there.
+	if _ai_production_planner != null:
+		_ai_production_planner.clear_runtime_state()
 
 
 func _production_day_already_ticked() -> bool:
