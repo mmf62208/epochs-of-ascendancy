@@ -1,3 +1,17 @@
+> **2027-01-01 MODS-PRIORITY-1b Fix R3 (draft HOLD, stacked on 1a):** Post-load notice is a real modal (full-rect STOP backdrop, top-center below the top bar, no click-through to Begin at 1280×800, 1024×768, or 165% UI scale; panel never overlaps Begin); Review conflicts deferred-focuses the conflict screen and closes the notice; titles sit inside the corner art; labels are readable ("Tooling: max efficiency") with raw keys in tooltips; load-order issues list on the notice. Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
+
+> **2026-12-31 MODS-PRIORITY-1b sync CLOCK-HOLD-1 (draft HOLD):** Merged 1a (main `#310`). Conflict screen joins `away_overlay` so TopInfoBar Space holds while open; close detaches/renames before `queue_free`; notice tried-flag waits for a successful create (failed load retries). Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
+
+> **2026-12-31 MODS-PRIORITY-1b Fix R2 (draft HOLD, stacked on 1a):** Conflict screen swallows gameplay input (Space/hotkeys) while open, defers focus until after layout, and reopens if the previous node is dying; post-load notice retries if script load fails. Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
+
+> **2026-12-31 MODS-PRIORITY-1b (draft HOLD, stacked on 1a):** SettingsPin mod list + conflict screen + post-load notice (after loading screen, with skip reason). Replaces the loading-screen broken-mod toast. Guard `HeadlessModsPriority1bTest`. Not MainMenu.gd / FirstSessionGuide.gd. Stay DRAFT / HOLD.
+
+> **2027-01-01 MODS-PRIORITY-1a Fix R3 (draft HOLD):** `load_order.json` validates per row. A non-object / invalid-id / non-bool `enabled` / duplicate row is skipped with index+reason on `load_order_issues()` (and `skipped_mods()` when the id is usable); remaining valid rows still load in listed order. Whole-file reject only for unreadable JSON or a non-object root / non-array `mods` — that falls back to discovery defaults and is also player-facing. Guard `HeadlessModsPriority1Test` (`_case_malformed_mixed_junk`). Stay DRAFT / HOLD.
+
+> **2026-12-31 MODS-PRIORITY-1a Fix R2 (draft HOLD):** Conflict keys/choices are merge-granularity leaf paths inside keyed `_patch` records; mod ids validated `^[a-z0-9_\\-]{1,64}$` before any path join; stale choices prune when uninstalled (disabled kept silent); no-mods save omits `mods` even with leftover choices; malformed `mods` field is unreadable. Guard `HeadlessModsPriority1Test`. Stay DRAFT / HOLD.
+
+> **2026-12-31 MODS-PRIORITY-1a (draft HOLD):** Top of the load-order list wins overlapping fields; non-overlapping fields merge; `get_conflicts()` + `conflict_choices` in `user://mods/load_order.json`; never-crash fallback; saves record active mods + choices (old saves with no `mods` key = no warning). Guard `HeadlessModsPriority1Test`. Stay DRAFT / HOLD.
+
 > **2026-12-31 MODS-SCHEMA-1 Fix R2 (draft HOLD, stacked on MODS-LOADER-1):** Guard `schema["items"]` (no SCRIPT ERROR when missing); `_append`/`_patch` on an object is a type-change skip; keyless/non-object/ambiguous `_patch` is a validation error that skips the mod. Merged loader Fix R2. Guard `HeadlessModsSchema1Test`. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-SCHEMA-1 Fix R1 (draft HOLD, stacked on MODS-LOADER-1):** Scenario schema forbids mod `use_province_data_dir`; skipped dependencies count as missing (transitive); `load_order.json` schema is applied. Guard `HeadlessModsSchema1Test`. Stay DRAFT / HOLD.

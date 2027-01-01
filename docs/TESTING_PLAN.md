@@ -1,5 +1,29 @@
 # Testing Plan — Epochs of Ascendancy
 
+### 0-mods-priority-1b. conflict screen + post-load notice
+
+`HeadlessModsPriority1bTest` covers MODS-PRIORITY-1b: the SettingsPin mod list, conflict screen, and post-load notice construct without errors; the notice names skipped mods with the schema/JSON reason and the conflict count; `ModManager.emit_player_notices` no longer toasts during the loading screen. Fix R2 + CLOCK-HOLD-1 sync: conflict screen swallows Space/hotkeys (pause/speed unchanged) including TopInfoBar `_input` (joins `away_overlay`); same-frame open/close/reopen yields a live non-queued node; `_mods_notice_tried` stays unset on failed load and a retry creates the notice. Fix R3: notice is a full-rect STOP modal (Begin.pressed never fires, campaign does not start; panel never overlaps Begin) at 1280×800, 1024×768, and 165% UI scale; Review conflicts deferred-focuses the conflict screen and closes the notice; titles sit inside 9-slice corner pads; conflict labels are `"Production line rules · Tooling: max efficiency"` with the raw `file|record|path` tooltip; notice lists skipped load-order rows with index+reason. Guard on `--quick` as `headless_mods_priority1b`. Stacked on MODS-PRIORITY-1a. Entry is Settings (PlaytestHudHost / SettingsPin), not MainMenu.gd / FirstSessionGuide.gd. Windowed captures (gl_compatibility): `docs/evidence/mods-priority-1/conflict_screen.png`, `post_load_notice.png`, `mods_settings.png`, `mods_ui_composite.png`.
+
+```bash
+TMPDIR=/workspace/tmp-eoa \
+XDG_DATA_HOME=$TMPDIR/xdg-data XDG_CONFIG_HOME=$TMPDIR/xdg-config XDG_CACHE_HOME=$TMPDIR/xdg-cache \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . \
+  -s res://scripts/core/HeadlessModsPriority1bTest.gd
+```
+
+### 0-mods-priority-1a. top-of-list wins, field merge, conflicts, save mods
+
+`HeadlessModsPriority1Test` covers MODS-PRIORITY-1a: top of the load-order list wins overlapping fields; two mods on different fields of one record both apply; same-field clash is reported with the correct winner; a player override survives reorder + restart; a chosen mod that is removed falls back to the default and is logged; save payload round-trips (mod-list-changed warning; old save with no `mods` key does not warn; a no-mods save omits the `mods` key so its hash equals the save without the feature); combat_rules follows the same resolution (same-field top-wins + conflict + override; distinct fields both apply; strict-schema fail skips, logs, keeps base / sibling overlay, no crash); fuzz of 20 overlapping/broken mods (bad JSON, schema errors, missing refs, dangling `_patch`, duplicate ids, dep cycles, symlinks) completes with 0 crash. Fix R2: nested keyed `_patch` conflict keys/choices are leaf paths (`file|record|a.b.c`) so choosing B keeps C's sibling; malformed load_order / manifest / choice ids (`..` `/` `\\` absolute / empty / non-string / non-bool `enabled`) are skipped and never leave `user://mods`; `compare_save_mods` canonicalizes choice dicts; `get_conflicts()` is sorted; stale choices prune when the mod is uninstalled (disabled-but-installed kept silently, omitted from saves); leftover choices with no enabled mods still omit the `mods` save key; a malformed `mods` field is unreadable. Fix R3: per-row `load_order.json` — Play's malformed_mixed_junk (2 valid mods among 11 bad rows) loads both in listed order and `load_order_issues()` carries each row index + reason; unreadable JSON / non-array `mods` is a whole-file reject that still surfaces to the player. Isolated `XDG_*`. Guard on `--quick` as `headless_mods_priority1`. Stacked after MODS-SCHEMA-1. After COMBAT-RULES-MOD-1 (#305).
+
+```bash
+TMPDIR=/workspace/tmp-eoa \
+XDG_DATA_HOME=$TMPDIR/xdg-data XDG_CONFIG_HOME=$TMPDIR/xdg-config XDG_CACHE_HOME=$TMPDIR/xdg-cache \
+  flock -n "$HOME/.eoa_godot.lock" \
+  tools/run_godot.sh --headless --path . \
+  -s res://scripts/core/HeadlessModsPriority1Test.gd
+```
+
 ### 0-mods-schema-1. schema validation, skip broken mods, base data validates
 
 `HeadlessModsSchema1Test` covers MODS-SCHEMA-1: valid overlay still applies; broken JSON / type mismatch / unknown target / missing manifest field / missing dependency / load-order cycle each skip that mod with a specific error; shipped base data in covered families validates. Fix R1: scenario overlay `use_province_data_dir` is rejected by schema; a skipped dependency causes its dependent to skip; invalid `load_order.json` schema enables nothing. Fix R2: `_append` onto an object (e.g. `tooling`) is a type-change skip with no `schema["items"]` SCRIPT ERROR; keyless/non-object/ambiguous `_patch` skips the mod. Fix R3: inherits loader data-folder jail / broken vs outside / symlinked mod folder; a non-boolean `load_order` `enabled` skips that entry only. Isolated `XDG_*`. Guard on `--quick` as `headless_mods_schema1`. Stacked on MODS-LOADER-1.
@@ -11,9 +35,9 @@ XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp 
   -s res://scripts/core/HeadlessModsSchema1Test.gd
 ```
 
-### 0-mods-loader-1. user://mods JSON overlays, load order, last-wins
+### 0-mods-loader-1. user://mods JSON overlays, load order, top-of-list wins
 
-`HeadlessModsLoader1Test` covers MODS-LOADER-1: (a) no mods = identical parse vs raw file for nations / scenarios / technology / units / leaders / decisions / production; (b) a temp `user://mods` overlay changes `production_line_rules.tooling.max_efficiency`; (c) two enabled mods last-wins; (d) `"enabled": false` does not apply. Fix R1: `use_province_data_dir` and province layers are rejected; duplicate mod ids and duplicate `load_order.json` entries skip; a symlink out of `user://mods` is refused; `_patch` without `_merge_by` is keyed upsert. Fix R2: jail uses `DirAccess.is_link`/`read_link` (unit-tested, no `realpath`); extra blocked layers (terrain/city/resources/super_regions/project_sites); keyless/non-object/`ambiguous` `_patch` warns with mod+file; root `_replace` on scenario files skipped; invalid JSON skips the whole mod. Fix R3: `data/` folder jail; `load_order` `"enabled"` type-check; broken symlink vs outside; skip a mod folder that is a symlink to another mod. Isolated `XDG_*`. Does not edit `scripts/map/`, combat, `MainMenu.gd`, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json`. Guard on `--quick` as `headless_mods_loader1`.
+`HeadlessModsLoader1Test` covers MODS-LOADER-1: (a) no mods = identical parse vs raw file for nations / scenarios / technology / units / leaders / decisions / production; (b) a temp `user://mods` overlay changes `production_line_rules.tooling.max_efficiency`; (c) two enabled mods **top-of-list wins** (updated by MODS-PRIORITY-1); (d) `"enabled": false` does not apply. Fix R1: `use_province_data_dir` and province layers are rejected; duplicate mod ids and duplicate `load_order.json` entries skip; a symlink out of `user://mods` is refused; `_patch` without `_merge_by` is keyed upsert. Fix R2: jail uses `DirAccess.is_link`/`read_link` (unit-tested, no `realpath`); extra blocked layers (terrain/city/resources/super_regions/project_sites); keyless/non-object/`ambiguous` `_patch` warns with mod+file; root `_replace` on scenario files skipped; invalid JSON skips the whole mod. Fix R3: `data/` folder jail; `load_order` `"enabled"` type-check; broken symlink vs outside; skip a mod folder that is a symlink to another mod. Isolated `XDG_*`. Does not edit `scripts/map/`, combat, `MainMenu.gd`, `FirstSessionGuide.gd`, or `data/tutorial/first_session_1936.json`. Guard on `--quick` as `headless_mods_loader1`.
 
 ```bash
 XDG_DATA_HOME=$(mktemp -d) XDG_CONFIG_HOME=$(mktemp -d) XDG_CACHE_HOME=$(mktemp -d) \

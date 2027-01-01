@@ -3,7 +3,7 @@ extends SceneTree
 ## MODS-LOADER-1. Isolated XDG user:// so real player mods cannot leak in.
 ## (a) no mods = identical data vs a raw parse
 ## (b) one enabled test mod overrides a value
-## (c) two mods in order: last wins
+## (c) two mods in order: top of the list wins
 ## (d) a disabled mod does not apply
 ## Fix R1: blocked use_province_data_dir + province layers; duplicate ids;
 ## duplicate load-order; symlink jail; _patch keyed upsert (no-key items ignored).
@@ -56,7 +56,7 @@ func _run() -> void:
 	_reset()
 	_case_a_identity()
 	_case_b_override()
-	_case_c_last_wins()
+	_case_c_top_wins()
 	_case_d_disabled()
 	_case_merge_ops()
 	_case_blocked_data_dir()
@@ -194,7 +194,7 @@ func _case_b_override() -> void:
 	_pass("case b enabled mod overrides tooling.max_efficiency 77")
 
 
-func _case_c_last_wins() -> void:
+func _case_c_top_wins() -> void:
 	_wipe_mods()
 	_reset()
 	_write_mod(
@@ -219,14 +219,14 @@ func _case_c_last_wins() -> void:
 	var got := 0
 	if typeof(tooling) == TYPE_DICTIONARY:
 		got = int((tooling as Dictionary).get("max_efficiency", 0))
-	if got != 88:
-		_fail("case c last-wins expected 88 got %d" % got)
+	if got != 77:
+		_fail("case c top-wins expected 77 got %d" % got)
 		return
 	var touches := _touched(RULES_PATH)
 	if touches.size() != 2 or touches[0] != "mod_first" or touches[1] != "mod_second":
 		_fail("case c provenance %s" % str(touches))
 		return
-	_pass("case c two mods last-wins 88")
+	_pass("case c two mods top-of-list wins 77")
 
 
 func _case_d_disabled() -> void:
@@ -289,7 +289,7 @@ func _case_merge_ops() -> void:
 		return
 	var d: Dictionary = merged
 	if str(d.get("note", "")) != "y":
-		_fail("case merge deep-merge scalar last-wins")
+		_fail("case merge deep-merge scalar overlay-wins")
 		return
 	var tags: Variant = d.get("tags", [])
 	if typeof(tags) != TYPE_ARRAY or (tags as Array).size() != 2:
@@ -466,13 +466,26 @@ func _case_duplicate_load_order() -> void:
 		{"id": "once", "enabled": true},
 	])
 	_reset()
-	if not _assert_identity(RULES_PATH, "duplicate load-order"):
+	# MODS-UI-2: a duplicate load-order row is skipped with a warning, and the
+	# first entry is kept, so the mod stays enabled and its overlay applies.
+	var loaded: Variant = JsonDataLoader.load_variant(RULES_PATH, false)
+	var got := -1
+	if typeof(loaded) == TYPE_DICTIONARY and typeof((loaded as Dictionary).get("tooling")) == TYPE_DICTIONARY:
+		got = int(((loaded as Dictionary)["tooling"] as Dictionary).get("max_efficiency", -1))
+	if got != 77:
+		_fail("duplicate load-order: first entry should stay applied (max_efficiency=77), got %d" % got)
 		return
-	var reason := _skipped_reason("once")
-	if not reason.contains("duplicate load-order"):
-		_fail("duplicate load-order skip reason missing: '%s'" % reason)
+	if ModManager.enabled_mod_ids().find("once") < 0 or ModManager.skipped_mods().has("once"):
+		_fail("duplicate load-order row disabled the mod: enabled=%s skipped=%s" % [str(ModManager.enabled_mod_ids()), str(ModManager.skipped_mods())])
 		return
-	_pass("duplicate load-order entry rejected")
+	var warned := false
+	for issue in ModManager.load_order_issues():
+		if typeof(issue) == TYPE_DICTIONARY and str((issue as Dictionary).get("reason", "")).contains("duplicate load-order"):
+			warned = true
+	if not warned:
+		_fail("duplicate load-order warning missing: %s" % str(ModManager.load_order_issues()))
+		return
+	_pass("duplicate load-order row skipped with a warning; first entry kept")
 
 
 func _case_symlink_jail() -> void:

@@ -131,9 +131,9 @@ func _draw() -> void:
 		var pts: PackedVector2Array = rec.get("points", PackedVector2Array())
 		if pts.size() < 2:
 			continue
-		var base_px := 2.4 if sr <= 2 else (1.9 if sr <= 4 else 1.45)
-		var core_w := clampf(base_px / z, 0.55, 2.8)
-		var casing_w := core_w + clampf(1.2 / z, 0.35, 1.4)
+		var core_screen := river_core_screen_px(sr)
+		var core_w := core_screen / z
+		var casing_w := (core_screen + river_casing_extra_screen_px()) / z
 		var alpha_scale := 1.0 if sr <= 3 else (0.90 if sr <= 5 else clampf((z - 0.30) * 3.0, 0.55, 0.88))
 		var c_case := RIVER_CASING_COLOR
 		c_case.a *= alpha_scale
@@ -141,3 +141,26 @@ func _draw() -> void:
 		c_core.a *= alpha_scale
 		draw_polyline(pts, c_case, casing_w, true)
 		draw_polyline(pts, c_core, core_w, true)
+
+
+## RIVER-ICON-1 slice 1: constant screen width. The old world-unit clamp
+## (core 0.55..2.8 world units) made rivers balloon at close zoom (z > ~3.5)
+## and thin toward sub-pixel at far zoom. Width is now a screen-px value
+## clamped to [CORE_SCREEN_MIN_PX, CORE_SCREEN_MAX_PX] and divided by zoom.
+const CORE_SCREEN_MIN_PX := 1.2
+const CORE_SCREEN_MAX_PX := 4.5
+const CASING_EXTRA_SCREEN_PX := 1.2
+
+
+static func river_core_screen_px(scalerank: int) -> float:
+	var base_px := 2.4 if scalerank <= 2 else (1.9 if scalerank <= 4 else 1.45)
+	return clampf(base_px, CORE_SCREEN_MIN_PX, CORE_SCREEN_MAX_PX)
+
+
+static func river_casing_extra_screen_px() -> float:
+	return CASING_EXTRA_SCREEN_PX
+
+
+## World-unit core width at a given camera zoom (screen px / zoom).
+static func river_core_world_width(scalerank: int, zoom: float) -> float:
+	return river_core_screen_px(scalerank) / maxf(zoom, 0.15)

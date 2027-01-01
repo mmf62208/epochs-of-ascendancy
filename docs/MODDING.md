@@ -36,7 +36,7 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 ```
 
 - `id`, `name`, `version` are required fields (id is what load-order uses).
-- `dependencies` / `load_after` are optional string arrays of other mod ids. Load-after (and dependencies) pull a listed mod earlier in the resolved order when both are enabled. **MODS-SCHEMA-1** skips a mod with a missing dependency or a load-order cycle, and skips overlays that fail schema / JSON / unknown-target checks (see `docs/MODDING_SCHEMAS.md`).
+- `dependencies` / `load_after` are optional string arrays of other mod ids. They do **not** change who wins a field clash — listed order does. A missing dependency or a load-order cycle still skips that mod. **MODS-SCHEMA-1** skips overlays that fail schema / JSON / unknown-target checks (see `docs/MODDING_SCHEMAS.md`).
 
 ## Load order
 
@@ -46,17 +46,20 @@ On Linux, `user://` is under `$XDG_DATA_HOME/godot/app_userdata/Epochs-of-Ascend
 {
   "mods": [
     {"id": "example_tooling_cap", "enabled": true}
-  ]
+  ],
+  "conflict_choices": {}
 }
 ```
+
+**Priority (MODS-PRIORITY-1):** the **first** listed enabled mod (top of this list) **wins** overlapping fields, like most mod managers. This is a change from the earlier last-listed-wins apply order.
 
 - If the file is missing, **no mods apply** even if folders exist.
 - Folders not listed are disabled.
 - `"enabled": false` skips that mod.
-- Listed order is the apply order (last enabled mod wins). `load_after` / `dependencies` only reorder when both ids are enabled.
-- Duplicate `id` values across folders, or the same id listed twice in `load_order.json`, skip that id with a clear error.
+- Listed order is priority: top of the list wins a same-field clash. Non-overlapping fields from several mods **merge** (both apply). `load_after` / `dependencies` do not reorder the list.
+- Duplicate `id` values across folders skip that id with a clear error.
+- A `load_order.json` row with a malformed `enabled` (not a boolean) skips that whole mod id for the load. A duplicate `id` row is skipped with a warning and the first entry is kept, including its enabled state and priority.
 - Folder scan order is sorted. Symlinks under `user://mods/` that resolve outside that directory are refused (`DirAccess.is_link` / `read_link`; no `realpath` / `OS.execute`). A mod folder that is itself a symlink (including to another mod) is skipped. A `data/` folder that is a symlink is jailed the same way. Broken symlinks are reported as broken, not as "outside".
-- `"enabled"` in `load_order.json` must be a boolean; any other type skips that entry.
 - Invalid JSON in any overlay file skips the **whole** mod (not just that file).
 
 Startup prints `ModManager: no mods enabled (default)` or `ModManager: loaded N mod(s) in order: ...`.
@@ -68,7 +71,7 @@ Overlays are JSON files whose path under `data/` matches `res://data/...`.
 | Overlay shape | Result |
 |---------------|--------|
 | Object vs object | Deep-merge. Nested objects merge; scalars replace; arrays replace unless an op-dict is used. |
-| Array vs array | **Replace** the whole array (last mod wins). |
+| Array vs array | **Replace** the whole array (top-of-list wins). |
 | Scalar / type mismatch | Overlay replaces the base value. |
 
 Op-dicts (the overlay value is an object that contains one of these keys):
@@ -97,7 +100,23 @@ Example — rename Germany in a `countries` array and add Italy, without replaci
 
 ## Provenance
 
-`ModManager.mods_that_touched(res_path)` returns the enabled mod ids that overlaid that file, in apply order. Used later for a "why" inspector. File-level only in this slice.
+`ModManager.mods_that_touched(res_path)` returns the enabled mod ids that overlaid that file, in listed (priority) order.
+
+## Conflicts and player choice
+
+At load, `ModManager.get_conflicts()` lists every place two or more enabled mods write **different** values to the same file + record id (`_patch` / `_merge_by` keys) + **leaf** field (`file|record|a.b.c`, including nested fields inside keyed `_patch` items). Each row has `key`, a readable `label`, `mods` in priority order, per-mod value summaries, and the current `winner`. Applying a choice writes that leaf only; sibling fields from other mods stay.
+
+Default winner is the top-of-list valid value (else the base game). A conflicting, invalid, or missing reference falls back the same way and is logged (`push_warning` plus the mod notice list, naming mod / file / path). Load always finishes. Whole-mod skip for invalid JSON/schema is unchanged.
+
+`conflict_choices` in `load_order.json` maps a stable conflict key to a mod id. Choices survive restarts, reorders, and enable toggles. If the chosen mod is **uninstalled** or the conflict no longer exists, the choice is pruned from `load_order.json` (one warning). Installed-but-disabled choices are kept silently, excluded from the effective winner and from the save payload.
+
+The AI and the player see the **same** resolved data (one resolution at load). Save files store the active mod list (ids, versions if present, order) and effective choices **only when at least one mod is enabled**. Leftover choices with nothing enabled still omit the `mods` key, so a no-mods save is byte-identical to main. On load, a different list or choices yields a non-blocking warning (`SaveLoadManager.mods_setup_mismatch`). A malformed `mods` field is reported unreadable (one warning). **Old saves without a `mods` key load as "no mods recorded" with no warning.**
+
+Mod ids (load_order rows, `mod.json` id, choice values, save rows, `set_mod_enabled`) must match `^[a-z0-9_\\-]{1,64}$`. `..`, `/`, `\\`, absolute paths, empty values, and non-strings are skipped before any path join. `enabled` must be a JSON boolean.
+
+## In-game UI (MODS-PRIORITY-1b)
+
+Pause / Command Center **Settings** (not the title Main Menu) has a **MODS** block: listed order, enabled/disabled, and a Conflicts button. The conflict screen lets you pick the winner; that writes `conflict_choices`. After the loading screen finishes (never during it), a short notice lists skipped broken mods **with the reason** (mod, file, path, expected vs found) and the conflict count, with a link to that screen. This replaces the old loading-screen toast.
 
 ## Covered data families
 
@@ -113,7 +132,7 @@ Routed through `JsonDataLoader` (the choke point):
 | Decisions | `data/decisions/opening_1936.json` (`OpeningDecisionsDomain`) |
 | Production rules | `data/production/*.json` (`DesignDataLoader`, `ProductionManager`, `FactoryManager`, harvest/cost/retooling/starting queues) |
 | Events-adjacent | `data/agents/mission_definitions.json`, `data/national/spirit_definitions.json` |
-| Combat rules | `data/combat/combat_rules.json` (`CombatRules`, behind `EOA_COMBAT_RULES=1`) |
+| Combat rules | `data/combat/combat_rules.json` (`CombatRules`, behind `EOA_COMBAT_RULES=1`). Same top-of-list-wins, field-level merge, and conflict map as every other family. |
 | Research rules | `data/technology/research_rules.json` (`ResearchRules`, behind `EOA_RESEARCH_SLOTS=1`) |
 
 ### Research rules (RS-D1)

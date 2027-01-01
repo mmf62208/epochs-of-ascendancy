@@ -11,10 +11,14 @@
 				"required": ["id"],
 				"additionalProperties": true,
 				"properties": {
-					"id": { "type": "string" },
+					"id": { "type": "string", "pattern": "^[a-z0-9_\\-]{1,64}$" },
 					"enabled": { "type": "boolean" }
 				}
 			}
+		},
+		"conflict_choices": {
+			"type": "object",
+			"additionalProperties": { "type": "string" }
 		}
 	}
 }
