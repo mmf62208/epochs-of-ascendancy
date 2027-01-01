@@ -1104,6 +1104,10 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 		for fid_v2 in _fid_list(b, "def_fids", "def_fid"):
 			combat_fids.append(str(fid_v2))
 
+	# One env read per day. Prints only. Does not create stall rows or consume RNG.
+	var diag_on: bool = OS.get_environment(REJECT_LOG_ENV).strip_edges() == "1"
+	if diag_on:
+		_ai_diag_open_flags(combat_fids)
 	var marching_fids: Array = []
 	if typeof(FormationMovement) != TYPE_NIL:
 		for raw_m in FormationMovement.list_marches():
@@ -1112,6 +1116,8 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 			var mid := str((raw_m as Dictionary).get("formation_id", "")).strip_edges()
 			if not mid.is_empty():
 				marching_fids.append(mid)
+				if diag_on:
+					_ai_diag_march_line(raw_m as Dictionary, "in_flight", -1)
 
 	var opportunities: Array = []
 	var under_ratio_opps: Array = []
@@ -1133,9 +1139,19 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 				continue
 			if _retake_blocked_for(tag2, to_id):
 				_bump_attack_reject("retake_cooldown")
+				if diag_on:
+					_ai_diag_candidate(true, {
+						"tag": tag2, "to": to_id, "from_orig": from_id, "from_actual": from_id,
+						"reason": "retake_cooldown",
+					})
 				continue
 			if not get_land_battle_at(to_id).is_empty() or not get_land_battle_at(from_id).is_empty():
 				_bump_attack_reject("already_open")
+				if diag_on:
+					_ai_diag_candidate(true, {
+						"tag": tag2, "to": to_id, "from_orig": from_id, "from_actual": from_id,
+						"reason": "already_open",
+					})
 				continue
 			var preview: Dictionary = can_assault_province(tag2, to_id, from_id)
 			var fid := str(preview.get("formation_id", "")).strip_edges()
@@ -1169,6 +1185,37 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 						_bump_attack_reject("aggression")
 				elif agr < LandBattleAi.MIN_AGGRESSION_TO_START:
 					_bump_attack_reject("aggression")
+				if diag_on:
+					var shown_reason: String = "accepted"
+					if not ratio_ok:
+						shown_reason = "ratio"
+					elif empty_hex:
+						shown_reason = "empty_hex"
+					elif vs_player and agr < LandBattleAi.MIN_AGGRESSION_VS_PLAYER:
+						shown_reason = "aggression"
+					elif not vs_player and agr < LandBattleAi.MIN_AGGRESSION_TO_START:
+						shown_reason = "aggression"
+					var from_actual: int = from_id
+					var preview_from: int = int(preview.get("from_province_id", from_id))
+					if preview_from > 0:
+						from_actual = preview_from
+					if from_actual != from_id and shown_reason == "accepted":
+						shown_reason = "source_fallback"
+					var ratio_shown: float = 0.0
+					if def_p > 0.0:
+						ratio_shown = att_p / def_p
+					_ai_diag_candidate(true, {
+						"tag": tag2,
+						"to": to_id,
+						"from_orig": from_id,
+						"from_actual": from_actual,
+						"fids": [fid],
+						"att_p": att_p,
+						"def_p": def_p,
+						"ratio": ratio_shown,
+						"need": need,
+						"reason": shown_reason,
+					})
 				if ratio_ok:
 					opportunities.append({
 						"tag": tag2,
@@ -1190,6 +1237,18 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 				continue
 			if fid.is_empty():
 				_bump_attack_reject("no_formation")
+				if diag_on:
+					_ai_diag_candidate(true, {
+						"tag": tag2, "to": to_id, "from_orig": from_id, "from_actual": from_id,
+						"reason": "no_formation",
+					})
+			elif diag_on:
+				_ai_diag_candidate(true, {
+					"tag": tag2, "to": to_id, "from_orig": from_id,
+					"from_actual": int(preview.get("from_province_id", from_id)),
+					"fids": [fid],
+					"reason": "preview_fail",
+				})
 			# No adjacent formation: spare rear marches toward from_id (own-land dest).
 			var dest_own := false
 			if MapManager.has_method("get_province"):
@@ -1279,8 +1338,12 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 					best_spare["stall_multihop"] = true
 					hop_left[tag2] = int(hop_left.get(tag2, LandBattleAi.STALL_FIX_DAILY_CAP)) - 1
 				march_opps.append(best_spare)
+				if diag_on:
+					_ai_diag_march_line(best_spare, "planned", to_id)
 	if scan_n > 0 and opportunities.is_empty() and under_ratio_opps.is_empty() and march_opps.is_empty():
 		_bump_attack_reject("scan_miss")
+		if diag_on:
+			_ai_diag_candidate(true, {"reason": "scan_miss"})
 
 	# Harness autopilot only. Live play passes the real player so plan_day
 	# will not order the human's divisions.
@@ -1322,6 +1385,8 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 		plan = LandBattleAi.plan_day(
 			opportunities, plan_player, int(day_index), open_hexes, open_per_tag, 1
 		)
+	if diag_on:
+		_ai_diag_planner_discards(opportunities, plan, plan_player)
 	var started: Array = []
 	for raw_pick in plan.get("picks", []):
 		if typeof(raw_pick) != TYPE_DICTIONARY:
@@ -1340,6 +1405,17 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 				"from_id": int(pick.get("from_id", -1)),
 				"defender_tag": str(pick.get("defender_tag", "")),
 			})
+			if diag_on:
+				print(
+					"EOA_AI_DIAG_ATTACK day=%d tag=%s fid=%s from=%d to=%d"
+					% [
+						_ai_day(),
+						str(pick.get("tag", "")),
+						str(pick.get("formation_id", "")),
+						int(pick.get("from_id", -1)),
+						int(pick.get("to_id", -1)),
+					]
+				)
 			_stall_fix_note_band(pick)
 			_ai_drop_commit_on_attack(str(pick.get("tag", "")), int(pick.get("to_id", -1)))
 			if int(plan.get("eligible_n", 0)) > started.size():
@@ -1378,6 +1454,10 @@ func try_ai_start_land_battles(day_index: int = 0) -> Dictionary:
 					"from_id": int(mp.get("from_id", -1)),
 					"formation_id": str(mp.get("formation_id", "")),
 				})
+				if diag_on:
+					var mrow: Dictionary = mp.duplicate()
+					mrow["eta_days"] = enq.get("eta_days", "")
+					_ai_diag_march_line(mrow, "enqueued", int(mp.get("to_id", -1)))
 				if typeof(LandBattleAi) != TYPE_NIL and LandBattleAi.stall_fix_enabled():
 					_stall_fix_meas["marches"] = int(_stall_fix_meas.get("marches", 0)) + 1
 	if not marched.is_empty():
@@ -2706,6 +2786,126 @@ func _load_retake_cooldown(data: Dictionary) -> void:
 	var blocked: Variant = data.get("retake_blocked", {})
 	if blocked is Dictionary:
 		_retake_blocked = (blocked as Dictionary).duplicate(true)
+
+
+## Prints only. Does not create a stall row and does not touch RNG.
+func _ai_diag_candidate(diag_on: bool, row: Dictionary) -> void:
+	if not diag_on or typeof(LandBattleAi) == TYPE_NIL:
+		return
+	if not row.has("day"):
+		row["day"] = _ai_day()
+	if not row.has("stall"):
+		row["stall"] = _ai_stall_days_readonly(str(row.get("tag", "")))
+	print(LandBattleAi.ai_candidate_diag_line(row))
+
+
+func _ai_stall_days_readonly(tag: String) -> int:
+	var t := _tag_up(tag)
+	if t.is_empty() or not _ai_stall.has(t) or not (_ai_stall[t] is Dictionary):
+		return 0
+	var row: Dictionary = _ai_stall[t]
+	return maxi(0, _ai_day() - int(row.get("last_progress_day", _ai_day())))
+
+
+func _ai_diag_open_flags(combat_fids: Array) -> void:
+	var open_set: Dictionary = {}
+	var combat_parts: PackedStringArray = PackedStringArray()
+	for fid_v in combat_fids:
+		var fid := str(fid_v)
+		open_set[fid] = true
+		combat_parts.append(fid)
+	var stuck: PackedStringArray = PackedStringArray()
+	var all_v: Variant = null
+	if typeof(LeaderManager) != TYPE_NIL:
+		all_v = LeaderManager.get("formations")
+	if all_v is Dictionary:
+		var all: Dictionary = all_v
+		for fid_key in all.keys():
+			var form: Variant = all[fid_key]
+			if not (form is Object):
+				continue
+			var form_obj: Object = form
+			if not bool(form_obj.get("is_in_combat")):
+				continue
+			var sfid: String = str(fid_key)
+			if open_set.has(sfid):
+				continue
+			stuck.append(sfid)
+	print(
+		"EOA_AI_DIAG_FLAG day=%d open_battles=%d combat_fids=%s stuck_fids=%s"
+		% [_ai_day(), _open_land_battles.size(), ",".join(combat_parts), ",".join(stuck)]
+	)
+
+
+func _ai_diag_march_line(row: Dictionary, phase: String, to_id: int) -> void:
+	var eta_s: String = ""
+	if phase == "in_flight" and typeof(FormationMovement) != TYPE_NIL:
+		eta_s = str(FormationMovement.remaining_eta_days(row))
+	elif row.has("eta_days"):
+		eta_s = str(row.get("eta_days", ""))
+	var dest := int(row.get("dest_id", row.get("to_id", -1)))
+	print(
+		"EOA_AI_DIAG_MARCH day=%d tag=%s fid=%s from=%d dest=%d to=%d eta=%s phase=%s"
+		% [
+			_ai_day(),
+			str(row.get("tag", row.get("country_tag", ""))),
+			str(row.get("formation_id", "")),
+			int(row.get("from_id", -1)),
+			dest,
+			int(to_id),
+			eta_s,
+			phase,
+		]
+	)
+
+
+func _ai_diag_planner_discards(opportunities: Array, plan: Dictionary, player_tag: String) -> void:
+	if typeof(LandBattleAi) == TYPE_NIL:
+		return
+	var picked: Dictionary = {}
+	for raw_pick in plan.get("picks", []):
+		if typeof(raw_pick) != TYPE_DICTIONARY:
+			continue
+		var pick: Dictionary = raw_pick
+		picked[_ai_diag_opp_key(pick)] = true
+	for raw_opp in opportunities:
+		if typeof(raw_opp) != TYPE_DICTIONARY:
+			continue
+		var opp: Dictionary = raw_opp
+		if picked.has(_ai_diag_opp_key(opp)):
+			continue
+		var row: Dictionary = opp.duplicate()
+		row["score"] = LandBattleAi.score_opportunity(row, player_tag)
+		var reason: String = "score_discard"
+		if LandBattleAi.should_initiate(row, player_tag, 0):
+			reason = "planner_cap"
+		var att_p: float = float(row.get("attacker_power", 0.0))
+		var def_p: float = float(row.get("defender_power", 0.0))
+		var ratio: float = 0.0
+		if def_p > 0.0:
+			ratio = att_p / def_p
+		_ai_diag_candidate(true, {
+			"tag": str(row.get("tag", "")),
+			"to": int(row.get("to_id", 0)),
+			"from_orig": int(row.get("from_id", 0)),
+			"from_actual": int(row.get("from_id", 0)),
+			"fids": [str(row.get("formation_id", ""))],
+			"att_p": att_p,
+			"def_p": def_p,
+			"ratio": ratio,
+			"need": float(row.get("min_ratio", LandBattleAi.MIN_ATTACK_STRENGTH_RATIO)),
+			"reason": reason,
+			"score": float(row.get("score", 0.0)),
+		})
+
+
+func _ai_diag_opp_key(row: Dictionary) -> String:
+	return "%s|%d|%d|%s" % [
+		str(row.get("tag", "")),
+		int(row.get("from_id", -1)),
+		int(row.get("to_id", -1)),
+		str(row.get("formation_id", "")),
+	]
 
 
 func _bump_attack_reject(reason: String) -> void:

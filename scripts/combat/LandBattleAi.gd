@@ -45,6 +45,46 @@ static func stall_fix_enabled() -> bool:
 	return OS.get_environment("EOA_AI_STALL_FIX").strip_edges() == "1"
 
 
+## AI-OFFENSE-1. Default off. Independent of EOA_AI_STALL_FIX.
+static func offense_enabled() -> bool:
+	return OS.get_environment("EOA_AI_OFFENSE").strip_edges() == "1"
+
+
+## Read-only candidate line. Printing it does not change a decision.
+static func ai_candidate_diag_line(row: Dictionary) -> String:
+	var att: float = float(row.get("att_p", row.get("attacker_power", 0.0)))
+	var def_p: float = float(row.get("def_p", row.get("defender_power", 0.0)))
+	var ratio: float = 0.0
+	if row.has("ratio"):
+		ratio = float(row.get("ratio", 0.0))
+	elif def_p > 0.0:
+		ratio = att / def_p
+	var fid_s: String = ""
+	var fids_v: Variant = row.get("fids", [])
+	if fids_v is Array:
+		var parts: PackedStringArray = PackedStringArray()
+		for fid_v in fids_v:
+			parts.append(str(fid_v))
+		fid_s = ",".join(parts)
+	else:
+		fid_s = str(fids_v)
+	return "EOA_AI_DIAG day=%d tag=%s to=%d from_orig=%d from_actual=%d fids=%s att_p=%.3f def_p=%.3f ratio=%.3f need=%.3f stall=%d reason=%s score=%.3f" % [
+		int(row.get("day", 0)),
+		str(row.get("tag", "")),
+		int(row.get("to", row.get("to_id", 0))),
+		int(row.get("from_orig", row.get("from_id", 0))),
+		int(row.get("from_actual", row.get("src_id", 0))),
+		fid_s,
+		att,
+		def_p,
+		ratio,
+		float(row.get("need", 0.0)),
+		int(row.get("stall", 0)),
+		str(row.get("reason", "")),
+		float(row.get("score", 0.0)),
+	]
+
+
 static func personality_aggression(tag: String) -> float:
 	var t := tag.strip_edges().to_upper()
 	if PERSONALITY_AGGRESSION.has(t):
