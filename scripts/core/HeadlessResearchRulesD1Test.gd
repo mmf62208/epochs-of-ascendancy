@@ -145,7 +145,7 @@ func _case_overlay_loader() -> void:
 		_fail("valid overlay did not change only year 1")
 	else:
 		_pass("valid overlay applies and preserves year 2")
-	var bads: Array = [["operator", {"discounts": {"reverse_engineering": {"_append": [0.2]}}}}], ["wrong", {"early": {"extra_cost_by_year": {"1": "hot"}}}], ["negative", {"early": {"extra_cost_by_year": {"1": -1}}}], ["window", {"early": {"max_years": 2, "visibility_years": 1}}]]
+	var bads: Array = [["operator", {"discounts": {"reverse_engineering": {"_append": [0.2]}}}], ["wrong", {"early": {"extra_cost_by_year": {"1": "hot"}}}], ["negative", {"early": {"extra_cost_by_year": {"1": -1}}}], ["window", {"early": {"max_years": 2, "visibility_years": 1}}]]
 	for row in bads:
 		_write_mod("rsd1_bad_%s" % row[0], row[1], {"tooling": {"max_efficiency": 99}})
 		_reset(); OS.set_environment("EOA_RESEARCH_SLOTS", "1")
