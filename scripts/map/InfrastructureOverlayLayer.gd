@@ -268,6 +268,7 @@ func _apply_layer_visibilities():
 
 func _process(_delta: float) -> void:
     # Only recompute sub-layer visibility every few frames (was every frame on world_full).
+    _update_strait_hover()
     if Engine.get_process_frames() % 8 != 0:
         return
     _update_sub_layer_visibilities()
@@ -2961,6 +2962,8 @@ func _draw():
         show_infra_nums = zoom >= 0.45
 
     var drawn_chokes: Dictionary = {}
+    _strait_symbols_drawn.clear()
+    _strait_hover_hit_dirty = true
     for province_id in draw_provs:
         var province: Province = draw_provs[province_id]
         if province == null:
@@ -2992,7 +2995,7 @@ func _draw():
             var paint_marker := true
             if map_manager.has_method("is_strait_marker"):
                 paint_marker = bool(map_manager.is_strait_marker(province_id))
-            if zoom > 0.10 and paint_marker:
+            if paint_marker:
                 var choke_c: Vector2 = map_manager.get_chokepoint_anchor(province_id) if map_manager.has_method("get_chokepoint_anchor") else center
                 _draw_chokepoint_for_pid(province_id, province, choke_c)
                 drawn_chokes[int(province_id)] = true
@@ -3015,12 +3018,14 @@ func _draw():
             var site: SpecialSite = province.special_sites[i]
             if site == null:
                 continue
-            var offset = Vector2(0, -28 - (i * 22))
+            # RIVER-ICON-1: stack offset is screen px (was world units, so the gap grew with zoom).
+            var z_off := _screen_scale()
+            var offset = Vector2(0, -(SPECIAL_SITE_STACK_BASE_PX + i * SPECIAL_SITE_STACK_STEP_PX) / z_off)
             _draw_special_site(center + offset, site)
 
     # Always draw every data-driven choke (Danish Straits, English Channel, …) even if
     # viewport cull omitted that sea zone from draw_provs — diamonds must sit on correct seas.
-    if zoom > 0.08 and map_manager and map_manager.has_method("get_naval_chokepoint_provinces"):
+    if map_manager and map_manager.has_method("get_naval_chokepoint_provinces"):
         var all_chokes: Array = map_manager.get_naval_chokepoint_provinces()
         for cid_v in all_chokes:
             var cid := int(cid_v)
@@ -3037,41 +3042,12 @@ func _draw():
 
 
 func _draw_chokepoint_for_pid(province_id: int, province: Province, center: Vector2) -> void:
-    var choke_col := Color(0.35, 0.82, 1.0, 0.92)
-    var contest: Dictionary = {}
-    if map_manager and map_manager.has_method("get_chokepoint_contest_state"):
-        contest = map_manager.get_chokepoint_contest_state(province_id)
-    if bool(contest.get("contested", false)):
-        choke_col = Color(1.0, 0.62, 0.22, 0.95)
-    elif bool(contest.get("unowned", false)):
-        choke_col = Color(0.45, 0.55, 0.62, 0.88)
-    else:
-        var ctrl_tag := str(contest.get("controller", "")).strip_edges()
-        if ctrl_tag.is_empty() and map_manager and map_manager.has_method("get_province_controller"):
-            ctrl_tag = str(map_manager.get_province_controller(province_id)).strip_edges()
-        if ctrl_tag.is_empty() and province != null:
-            ctrl_tag = str(province.owner_tag).strip_edges()
-        if not ctrl_tag.is_empty() and map_manager and map_manager.has_method("get_country_color"):
-            var gc: Color = map_manager.get_country_color(ctrl_tag)
-            choke_col = gc.lerp(Color(0.35, 0.82, 1.0, 1.0), 0.35)
-            choke_col.a = 0.95
-    if map_manager and map_manager.has_method("sealane_contest_visual_for_province"):
-        var svis: Dictionary = map_manager.sealane_contest_visual_for_province(province_id)
-        if svis is Dictionary and not bool(svis.get("empty", false)):
-            var tk := str(svis.get("tint_key", ""))
-            var strength := clampf(float(svis.get("strength", 0.5)), 0.15, 1.0)
-            match tk:
-                "hostile_sealane":
-                    choke_col = Color(0.91, 0.36, 0.36, 0.55 + 0.4 * strength)
-                "contested_sealane":
-                    choke_col = Color(0.91, 0.75, 0.38, 0.55 + 0.4 * strength)
-                "friendly_sealane":
-                    choke_col = Color(0.37, 0.78, 1.0, 0.55 + 0.4 * strength)
-                "neutral_sealane":
-                    choke_col = Color(0.53, 0.6, 0.67, 0.55 + 0.35 * strength)
-                _:
-                    pass
-    _draw_naval_chokepoint_marker(center, choke_col)
+    ## RIVER-ICON-1: one strait symbol per chokepoint zone, coloured by the
+    ## 4-state rule (see strait_symbol_state). Sea-lane tints no longer override
+    ## the state colour; they stay available in the hover text.
+    var at := center + (STRAIT_VISUAL_NUDGE.get(int(province_id), Vector2.ZERO) as Vector2)
+    _strait_symbols_drawn[int(province_id)] = at
+    _draw_strait_symbol(int(province_id), at, strait_symbol_state(int(province_id), province))
 
 
 func _draw_infrastructure_marker(center: Vector2, level: int):
@@ -3111,30 +3087,11 @@ func _draw_active_project_marker(center: Vector2, progress: float, sabotaged: bo
 
 
 func _draw_naval_chokepoint_marker(center: Vector2, col: Color = Color(0.35, 0.82, 1.0, 0.92)) -> void:
-    ## Subtle screen-space-bounded strait buoy + vector anchor (no unscaled world-space glyphs).
-    ## Draw ON the sea centroid — no +Y offset (was sliding English Channel onto Pas-de-Calais).
-    var z := maxf(_get_current_zoom(), 0.04)
-    var pos := center
-    var subtle_col := Color(col.r, col.g, col.b, minf(col.a, 0.72))
-    var halo_r := clamped_marker_world_radius(7.0, z, 7.5, 3.0)
-    draw_circle(pos, halo_r, Color(subtle_col.r, subtle_col.g, subtle_col.b, 0.10))
-    # Subtle diamond ring (screen-space bounded, 4-7px)
-    var d := clamped_marker_world_radius(6.0, z, 6.5, 3.0)
-    var pts := PackedVector2Array([
-        pos + Vector2(0, -d),
-        pos + Vector2(d, 0),
-        pos + Vector2(0, d),
-        pos + Vector2(-d, 0),
-        pos + Vector2(0, -d),
-    ])
-    draw_polyline(pts, subtle_col, clampf(1.25 / z, 0.4, 8.0), true)
-    # Crisp vector anchor crossbar inside diamond (never blows up at close zoom)
-    var a := d * 0.52
-    var lw := clampf(1.1 / z, 0.35, 6.0)
-    draw_line(pos + Vector2(0, -a), pos + Vector2(0, a), subtle_col, lw, true)
-    draw_line(pos + Vector2(-a * 0.75, -a * 0.2), pos + Vector2(a * 0.75, -a * 0.2), subtle_col, lw, true)
-    draw_line(pos + Vector2(-a * 0.7, a * 0.55), pos + Vector2(0, a), subtle_col, lw, true)
-    draw_line(pos + Vector2(a * 0.7, a * 0.55), pos + Vector2(0, a), subtle_col, lw, true)
+    ## RIVER-ICON-1: legacy entry point kept for callers/tests. The old small
+    ## outlined diamond + anchor cross (4-7 px, <=0.72 alpha) is replaced by the
+    ## single 22 px strait symbol. Without a province id the state is unknown,
+    ## so it paints the unowned (bone) state.
+    _draw_strait_symbol(-1, center, "unowned")
 
 
 func _draw_damage_sabotage_marker(center: Vector2, dmg: Dictionary) -> void:
@@ -3207,7 +3164,7 @@ func _draw_special_site(pos: Vector2, site: SpecialSite):
         site.is_damaged(),
         float(site.construction_progress),
     )
-    var z_site := maxf(_get_current_zoom(), 0.04)
+    var z_site := _screen_scale()
     var site_ring_r := clamped_marker_world_radius(construction_ring_radius, z_site, 14.0, 6.0)
     var tint_key := str(vis.get("tint_key", ""))
     if tint_key == "under_construction":
@@ -3239,12 +3196,25 @@ func _draw_special_site(pos: Vector2, site: SpecialSite):
     elif site.tier == 2:
         color = Color(0.7, 0.95, 0.7, 1.0)
 
+    # RIVER-ICON-1: fixed screen size (~24 px, cap 32), fully opaque, kept clear of labels.
+    # Font size used to be 18 world units, so the glyph grew with zoom and was magnified soft.
     var font = ThemeDB.fallback_font
-    draw_string(font, pos, icon, HORIZONTAL_ALIGNMENT_CENTER, -1, 18, color)
+    var glyph_px := special_site_glyph_screen_px()
+    var gpos := _site_glyph_clear_of_labels(pos, glyph_px, z_site)
+    var opaque := Color(color.r, color.g, color.b, 1.0)
+    var inv := 1.0 / z_site
+    draw_set_transform(gpos, 0.0, Vector2(inv, inv))
+    var gsize := font.get_string_size(icon, HORIZONTAL_ALIGNMENT_LEFT, -1, int(glyph_px))
+    var baseline := Vector2(-gsize.x * 0.5, gsize.y * 0.32)
+    # Thin dark keyline so the opaque glyph reads on light and dark fills.
+    var key := Color(0.03, 0.04, 0.07, 1.0)
+    for k_off in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
+        draw_string(font, baseline + k_off, icon, HORIZONTAL_ALIGNMENT_LEFT, -1, int(glyph_px), key)
+    draw_string(font, baseline, icon, HORIZONTAL_ALIGNMENT_LEFT, -1, int(glyph_px), opaque)
 
     # Tier indicator for higher tiers
     if site.tier >= 2:
-        draw_string(font, pos + Vector2(11, -7), str(site.tier), HORIZONTAL_ALIGNMENT_CENTER, -1, 9, color)
+        draw_string(font, Vector2(glyph_px * 0.42, -glyph_px * 0.34), str(site.tier), HORIZONTAL_ALIGNMENT_CENTER, -1, maxi(9, int(glyph_px * 0.5)), opaque)
 
     # Compact effect chip (supply / trade) via MapPolishFormatters pure helper.
     if bool(vis.get("show_effect_chip", false)):
@@ -3252,16 +3222,17 @@ func _draw_special_site(pos: Vector2, site: SpecialSite):
             float(site.supply_bonus), float(site.trade_capacity)
         )
         if not chip.is_empty():
-            draw_string(font, pos + Vector2(-10, 14), chip, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(color, 0.85))
+            draw_string(font, Vector2(-glyph_px * 0.5, glyph_px * 0.95), chip, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, int(glyph_px * 0.42)), opaque)
 
     # Damage cracks (visual feedback for sabotage/attack) — only when contract says so
     if bool(vis.get("show_damage_cracks", false)) and site.is_damaged():
         var dmg = site.damage_level
         for i in range(dmg):
             var crack_angle = -TAU * 0.3 + i * 0.45
-            var c1 = pos + Vector2(cos(crack_angle), sin(crack_angle)) * 7
-            var c2 = pos + Vector2(cos(crack_angle + 0.8), sin(crack_angle + 0.8)) * 11
-            draw_line(c1, c2, Color(0.95, 0.25, 0.25, 0.9), 1.6)
+            var c1 = Vector2(cos(crack_angle), sin(crack_angle)) * glyph_px * 0.38
+            var c2 = Vector2(cos(crack_angle + 0.8), sin(crack_angle + 0.8)) * glyph_px * 0.6
+            draw_line(c1, c2, Color(0.95, 0.25, 0.25, 1.0), 1.6)
+    draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_construction_ring(pos: Vector2, color: Color):
@@ -3618,6 +3589,413 @@ func _draw_proposed_splits(zoom: float = 1.0):
 
 ## Child of InfrastructureOverlayLayer. Visible is zoom-toggled like SitesLayer so
 ## operational zoom paints without relying on parent _draw (which does not rerun on zoom).
+
+# === RIVER-ICON-1 slice 1: fixed-size site glyphs + one strait symbol per chokepoint zone ===
+
+const SPECIAL_SITE_GLYPH_SCREEN_PX := 24.0
+const SPECIAL_SITE_GLYPH_SCREEN_CAP_PX := 32.0
+const SPECIAL_SITE_STACK_BASE_PX := 26.0
+const SPECIAL_SITE_STACK_STEP_PX := 26.0
+const STRAIT_SYMBOL_SCREEN_PX := 22.0
+const STRAIT_HOVER_RADIUS_PX := 16.0
+const STRAIT_LABEL_SCREEN_PX := 12.0
+## Close zoom: camera zoom at/above this shows the strait name beside the symbol.
+const STRAIT_LABEL_MIN_ZOOM := 1.2
+const STRAIT_STATE_BONE := Color(0.91, 0.87, 0.76, 1.0)
+const STRAIT_STATE_BLUE := Color(0.22, 0.52, 0.95, 1.0)
+const STRAIT_STATE_AMBER := Color(0.98, 0.70, 0.16, 1.0)
+const STRAIT_STATE_RED := Color(0.90, 0.18, 0.16, 1.0)
+const STRAIT_BADGE_COLOR := Color(0.06, 0.08, 0.12, 1.0)
+## Visual-only display nudge (world units). The Danish Straits water anchor sits
+## 0.3 units off the west coast of Zealand; move the symbol ~8 units west into the
+## middle of the Great Belt. Data anchors and province ids are unchanged.
+const STRAIT_VISUAL_NUDGE := {
+    950025: Vector2(-8.1, 2.1),
+}
+const STRAIT_DISPLAY_NAMES := {
+    950001: "English Channel",
+    950007: "Red Sea",
+    950008: "Persian Gulf",
+    950012: "East China Sea",
+    950019: "Strait of Gibraltar",
+    950020: "Bosporus",
+    950021: "Suez Canal",
+    950022: "Strait of Hormuz",
+    950023: "Strait of Malacca",
+    950024: "Tsushima Strait",
+    950025: "Danish Straits",
+    950128: "Alboran Sea",
+    950188: "Bering Strait",
+    950274: "Mozambique Channel",
+    950280: "Gulf of Aden",
+}
+
+## province_id -> world position of the symbol drawn this frame (one per zone).
+var _strait_symbols_drawn: Dictionary = {}
+var _strait_hover_pid: int = -1
+var _strait_mouse_local: Vector2 = Vector2(INF, INF)
+var _strait_mouse_scale: float = -1.0
+var _strait_hover_hit_dirty: bool = true
+var _strait_hover_state: String = ""
+var _strait_hover_tooltip: String = ""
+var _strait_hover_redraw_count: int = 0
+
+
+## Full canvas-to-screen scale (camera zoom × container/viewport scale).
+func _screen_scale() -> float:
+    var vp := get_viewport()
+    if vp != null:
+        var cs := vp.get_canvas_transform().get_scale()
+        var parent_scale := get_global_transform().get_scale()
+        var m := maxf(absf(cs.x * parent_scale.x), absf(cs.y * parent_scale.y))
+        if m > 0.001:
+            return m
+    return maxf(_get_current_zoom(), 0.04)
+
+
+static func special_site_glyph_screen_px() -> float:
+    return minf(SPECIAL_SITE_GLYPH_SCREEN_PX, SPECIAL_SITE_GLYPH_SCREEN_CAP_PX)
+
+
+static func strait_symbol_screen_px() -> float:
+    return STRAIT_SYMBOL_SCREEN_PX
+
+
+static func strait_symbol_color(state: String) -> Color:
+    match state:
+        "controlled":
+            return STRAIT_STATE_BLUE
+        "contested":
+            return STRAIT_STATE_AMBER
+        "blocked":
+            return STRAIT_STATE_RED
+        _:
+            return STRAIT_STATE_BONE
+
+
+## 4 states from existing control / blockade data.
+## blocked = impassable to the viewing country (FormationMovement.can_pass_strait).
+func strait_symbol_state(province_id: int, province: Province = null) -> String:
+    var viewer := _living_player_tag()
+    if province_id > 0 and not viewer.is_empty() and not FormationMovement.can_pass_strait(province_id, viewer):
+        return "blocked"
+    var contest: Dictionary = {}
+    if map_manager and map_manager.has_method("get_chokepoint_contest_state"):
+        contest = map_manager.get_chokepoint_contest_state(province_id)
+    if bool(contest.get("contested", false)):
+        return "contested"
+    if bool(contest.get("unowned", false)):
+        return "unowned"
+    var ctrl := str(contest.get("controller", "")).strip_edges()
+    if ctrl.is_empty() and province != null:
+        ctrl = str(province.owner_tag).strip_edges()
+    if ctrl.is_empty() and contest.is_empty():
+        return "unowned"
+    if ctrl.is_empty():
+        return "unowned"
+    return "controlled"
+
+
+func strait_symbol_display_name(province_id: int) -> String:
+    if STRAIT_DISPLAY_NAMES.has(province_id):
+        return str(STRAIT_DISPLAY_NAMES[province_id])
+    if map_manager and map_manager.has_method("get_province"):
+        var p: Province = map_manager.get_province(province_id)
+        if p != null:
+            return str(p.name)
+    return "Strait"
+
+
+static func strait_symbol_tooltip_text(display_name: String, state: String, contest: Dictionary, ctrl: String, viewer: String) -> String:
+    var lines: PackedStringArray = [display_name]
+    var mine := not ctrl.is_empty() and not viewer.is_empty() and ctrl.strip_edges().to_upper() == viewer.strip_edges().to_upper()
+    match state:
+        "blocked":
+            lines.append("Blocked to your fleets%s" % ((" by %s" % ctrl) if not ctrl.is_empty() else ""))
+            if bool(contest.get("contested", false)):
+                lines.append("Contested")
+        "contested":
+            if mine:
+                lines.append("Contested · controlled by you")
+            else:
+                lines.append("Contested%s" % ((" · controller %s" % ctrl) if not ctrl.is_empty() else ""))
+        "unowned":
+            lines.append("Unowned")
+        _:
+            if mine:
+                lines.append("Controlled by you")
+            else:
+                lines.append("Controlled by %s" % ctrl if not ctrl.is_empty() else "Controlled")
+    return "\n".join(lines)
+
+
+func strait_symbol_hover_text(province_id: int) -> String:
+    var p: Province = null
+    if map_manager and map_manager.has_method("get_province"):
+        p = map_manager.get_province(province_id)
+    var state := strait_symbol_state(province_id, p)
+    var contest: Dictionary = {}
+    if map_manager and map_manager.has_method("get_chokepoint_contest_state"):
+        contest = map_manager.get_chokepoint_contest_state(province_id)
+    var ctrl := str(contest.get("controller", "")).strip_edges()
+    if ctrl.is_empty() and p != null:
+        ctrl = str(p.owner_tag).strip_edges()
+    return strait_symbol_tooltip_text(strait_symbol_display_name(province_id), state, contest, ctrl, _living_player_tag())
+
+
+## province ids that carry a strait symbol (the 15 strait markers), deduplicated.
+func strait_symbol_zone_ids() -> Array:
+    var out: Array = []
+    if map_manager == null or not map_manager.has_method("get_naval_chokepoint_provinces"):
+        return out
+    var seen: Dictionary = {}
+    for cid_v in map_manager.get_naval_chokepoint_provinces():
+        var cid := int(cid_v)
+        if seen.has(cid):
+            continue
+        if map_manager.has_method("is_strait_marker") and not bool(map_manager.is_strait_marker(cid)):
+            continue
+        seen[cid] = true
+        out.append(cid)
+    return out
+
+
+func get_strait_symbols_drawn() -> Dictionary:
+    return _strait_symbols_drawn.duplicate()
+
+
+## One 22 screen-px opaque badge: dark disc, two facing bank chevrons, channel in the state colour.
+func _draw_strait_symbol(province_id: int, center: Vector2, state: String) -> void:
+    var z := _screen_scale()
+    var px := STRAIT_SYMBOL_SCREEN_PX
+    var col := strait_symbol_color(state)
+    var inv := 1.0 / z
+    draw_set_transform(center, 0.0, Vector2(inv, inv))
+    var r := px * 0.5
+    draw_circle(Vector2.ZERO, r, STRAIT_BADGE_COLOR)
+    draw_arc(Vector2.ZERO, r - 0.8, 0.0, TAU, 28, col, 1.6, true)
+    # Banks: two chevrons pointing at the channel.
+    var bank := Color(0.93, 0.93, 0.90, 1.0) if state != "unowned" else col
+    var lw := 2.0
+    draw_polyline(PackedVector2Array([Vector2(-7.5, -5.0), Vector2(-3.2, 0.0), Vector2(-7.5, 5.0)]), bank, lw, true)
+    draw_polyline(PackedVector2Array([Vector2(7.5, -5.0), Vector2(3.2, 0.0), Vector2(7.5, 5.0)]), bank, lw, true)
+    if state == "contested":
+        # Broken channel.
+        draw_line(Vector2(0.0, -6.5), Vector2(0.0, -2.0), col, 2.4, true)
+        draw_line(Vector2(0.0, 2.0), Vector2(0.0, 6.5), col, 2.4, true)
+    else:
+        draw_line(Vector2(0.0, -6.5), Vector2(0.0, 6.5), col, 2.4, true)
+    if state == "blocked":
+        # Bar closing the channel.
+        draw_line(Vector2(-5.0, 0.0), Vector2(5.0, 0.0), col, 2.6, true)
+    var font := ThemeDB.fallback_font
+    var zoom := maxf(_get_current_zoom(), 0.04)
+    if province_id > 0 and zoom >= STRAIT_LABEL_MIN_ZOOM and province_id != _strait_hover_pid:
+        var nm := strait_symbol_display_name(province_id)
+        var lp := Vector2(r + 4.0, STRAIT_LABEL_SCREEN_PX * 0.36)
+        for k_off in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
+            draw_string(font, lp + k_off, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, int(STRAIT_LABEL_SCREEN_PX), Color(0.02, 0.03, 0.05, 1.0))
+        draw_string(font, lp, nm, HORIZONTAL_ALIGNMENT_LEFT, -1, int(STRAIT_LABEL_SCREEN_PX), Color(0.97, 0.97, 0.94, 1.0))
+    if province_id > 0 and province_id == _strait_hover_pid:
+        var txt := _strait_hover_tooltip
+        var rows := txt.split("\n")
+        var w := 0.0
+        for row in rows:
+            w = maxf(w, font.get_string_size(row, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x)
+        var h := float(rows.size()) * 16.0 + 6.0
+        var origin := Vector2(r + 6.0, -h - 2.0)
+        draw_rect(Rect2(origin, Vector2(w + 12.0, h)), Color(0.05, 0.06, 0.09, 1.0), true)
+        draw_rect(Rect2(origin, Vector2(w + 12.0, h)), col, false, 1.2)
+        for i in range(rows.size()):
+            draw_string(font, origin + Vector2(6.0, 16.0 * float(i + 1) - 3.0), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.97, 0.97, 0.94, 1.0))
+    draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _update_strait_hover() -> void:
+    _update_strait_hover_at(get_local_mouse_position())
+
+
+func _update_strait_hover_at(m: Vector2) -> void:
+    var z := _screen_scale()
+    var best := _strait_hover_pid
+    if _strait_hover_hit_dirty or m != _strait_mouse_local or z != _strait_mouse_scale:
+        _strait_hover_hit_dirty = false
+        _strait_mouse_local = m
+        _strait_mouse_scale = z
+        best = -1
+        var best_d := STRAIT_HOVER_RADIUS_PX / z
+        for pid_v in _strait_symbols_drawn.keys():
+            var d := m.distance_to(_strait_symbols_drawn[pid_v] as Vector2)
+            if d <= best_d:
+                best_d = d
+                best = int(pid_v)
+    var state := ""
+    var tooltip := ""
+    if best >= 0:
+        var p: Province = null
+        if map_manager and map_manager.has_method("get_province"):
+            p = map_manager.get_province(best)
+        state = strait_symbol_state(best, p)
+        tooltip = strait_symbol_hover_text(best)
+    if best != _strait_hover_pid or state != _strait_hover_state or tooltip != _strait_hover_tooltip:
+        _strait_hover_pid = best
+        _strait_hover_state = state
+        _strait_hover_tooltip = tooltip
+        _strait_hover_redraw_count += 1
+        queue_redraw()
+
+
+## Visible map label rects in this layer's local space.
+func _visible_label_rects_local() -> Array:
+    var out: Array = []
+    var inv := get_global_transform().affine_inverse()
+    if _hub_label_layer != null and is_instance_valid(_hub_label_layer):
+        for key_v in _hub_labels.keys():
+            var lv: Variant = _hub_labels[key_v]
+            if lv is Label and is_instance_valid(lv) and (lv as Label).is_visible_in_tree() and not (lv as Label).text.strip_edges().is_empty():
+                var l := lv as Label
+                # CanvasLayer child: screen rect -> canvas (world) -> local.
+                var scr := Rect2(l.position, l.size)
+                var vp := get_viewport()
+                if vp != null:
+                    var ct := vp.get_canvas_transform().affine_inverse()
+                    var a := ct * scr.position
+                    var b := ct * scr.end
+                    out.append(Rect2(a, b - a).abs())
+    var mr := get_tree().get_first_node_in_group("map_renderer") if get_tree() else null
+    if mr != null:
+        var labels_v: Variant = mr.get("_province_name_labels")
+        if labels_v is Dictionary:
+            for lv in (labels_v as Dictionary).values():
+                if lv is Label and is_instance_valid(lv) and (lv as Label).is_visible_in_tree() and not (lv as Label).text.strip_edges().is_empty():
+                    var l := lv as Label
+                    out.append(_label_rect_local(l, inv))
+        var nodes_v: Variant = mr.get("province_nodes")
+        if nodes_v is Dictionary:
+            for nv in (nodes_v as Dictionary).values():
+                if not (nv is Node2D) or not is_instance_valid(nv):
+                    continue
+                for ch in (nv as Node2D).get_children():
+                    if ch is Label and (ch as Label).is_visible_in_tree() and (ch as Label).has_meta(&"_map_glyph_px") and not (ch as Label).text.strip_edges().is_empty():
+                        var l := ch as Label
+                        out.append(_label_rect_local(l, inv))
+    return out
+
+
+
+## Label rect in this layer's local space. Map labels are often scaled down
+## (Label.scale) to keep a constant screen size, so use the drawn rect, not size alone.
+func _label_rect_local(l: Label, inv: Transform2D) -> Rect2:
+    var gt := l.get_global_transform()
+    var a := inv * (gt * Vector2.ZERO)
+    var b := inv * (gt * l.size)
+    var rr := Rect2(a, b - a).abs()
+    # Map labels are often laid out at size.x 0 or 1 until a later frame; the drawn
+    # text width is then the minimum size (or the font measurement of the text).
+    var ms := l.get_minimum_size()
+    var want := Vector2(maxf(l.size.x, ms.x), maxf(l.size.y, ms.y))
+    if want.x <= 2.0 and not l.text.is_empty():
+        var font := l.get_theme_font("font")
+        var fs := l.get_theme_font_size("font_size")
+        if font != null:
+            var ts := font.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+            want.x = maxf(want.x, ts.x)
+            want.y = maxf(want.y, ts.y)
+    if want.x > l.size.x + 0.5 or want.y > l.size.y + 0.5:
+        var b2 := inv * (gt * want)
+        rr = Rect2(a, b2 - a).abs()
+    return rr
+
+## Keep the site glyph clear of labels: if its screen box overlaps a visible label,
+## move it to the nearest free side (right, left, below, above).
+const SITE_LABEL_CACHE_MSEC := 250
+var _site_label_cache_valid := false
+var _site_label_cache_msec := 0
+var _site_label_cache_key: Array = []
+var _site_label_cache: Array = []
+var _site_glyph_clear_cache: Dictionary = {}
+var _site_label_scan_count := 0
+
+
+func _ensure_site_label_cache(z: float) -> void:
+    var now := Time.get_ticks_msec()
+    var vp := get_viewport()
+    var ct := vp.get_canvas_transform() if vp != null else Transform2D.IDENTITY
+    var key := [z, get_global_transform(), ct]
+    if _site_label_cache_valid and now - _site_label_cache_msec < SITE_LABEL_CACHE_MSEC and key == _site_label_cache_key:
+        return
+    _site_label_cache = _visible_label_rects_local()
+    _site_label_scan_count += 1
+    _site_glyph_clear_cache.clear()
+    _site_label_cache_key = key
+    _site_label_cache_msec = now
+    _site_label_cache_valid = true
+
+
+func _site_glyph_clear_of_labels(pos: Vector2, glyph_px: float, z: float) -> Vector2:
+    _ensure_site_label_cache(z)
+    var key := Vector4(pos.x, pos.y, glyph_px, z)
+    if _site_glyph_clear_cache.has(key):
+        return _site_glyph_clear_cache[key]
+    var result := _compute_site_glyph_clear_of_labels(pos, glyph_px, z)
+    _site_glyph_clear_cache[key] = result
+    return result
+
+
+func _compute_site_glyph_clear_of_labels(pos: Vector2, glyph_px: float, z: float) -> Vector2:
+    var rects := _site_label_cache
+    if rects.is_empty():
+        return pos
+    var half := (glyph_px * 0.5 + 2.0) / z
+    var box := Rect2(pos - Vector2(half, half), Vector2(half * 2.0, half * 2.0))
+    var hit: Rect2 = Rect2()
+    var found := false
+    for rv in rects:
+        var rr: Rect2 = rv
+        if rr.intersects(box):
+            hit = rr
+            found = true
+            break
+    if not found:
+        return pos
+    var candidates: Array = [
+        Vector2(hit.end.x + half, pos.y),
+        Vector2(hit.position.x - half, pos.y),
+        Vector2(pos.x, hit.end.y + half),
+        Vector2(pos.x, hit.position.y - half),
+    ]
+    for cv in candidates:
+        var c: Vector2 = cv
+        var cb := Rect2(c - Vector2(half, half), Vector2(half * 2.0, half * 2.0))
+        var clear := true
+        for rv in rects:
+            if (rv as Rect2).intersects(cb):
+                clear = false
+                break
+        if clear:
+            return c
+    # Nearest side is still blocked. Step farther along the same four directions
+    # so the glyph is not left sitting under a label.
+    for step in [2.0, 3.0, 4.0]:
+        var far: Array = [
+            Vector2(hit.end.x + half * step, pos.y),
+            Vector2(hit.position.x - half * step, pos.y),
+            Vector2(pos.x, hit.end.y + half * step),
+            Vector2(pos.x, hit.position.y - half * step),
+        ]
+        for cv in far:
+            var c2: Vector2 = cv
+            var cb2 := Rect2(c2 - Vector2(half, half), Vector2(half * 2.0, half * 2.0))
+            var clear2 := true
+            for rv in rects:
+                if (rv as Rect2).intersects(cb2):
+                    clear2 = false
+                    break
+            if clear2:
+                return c2
+    return candidates[0]
+
+
 class IndustryMarksDraw extends Node2D:
     var marks: Array = []
 

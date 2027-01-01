@@ -19727,6 +19727,9 @@ func _create_province_node(province: Province, geo: Dictionary) -> Node2D:
 		var fk := str(feature)
 		if fk == "capital" or icon_i >= icon_dirs.size():
 			continue
+		# RIVER-ICON-1 (approved exception): strait/chokepoint ◆ glyphs are replaced by one strait symbol.
+		if fk == "strait" or fk == "chokepoint":
+			continue
 		var offs: Vector2 = icon_dirs[icon_i]
 		var feat_lv := 0
 		if province.special_features.has(feature):

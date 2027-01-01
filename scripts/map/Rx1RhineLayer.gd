@@ -62,32 +62,23 @@ func _world_width(screen_px: float) -> float:
 	return screen_px / maxf(_canvas_zoom(), 0.04)
 
 
+## RIVER-ICON-1 slice 1: the RX-1 course stroke is no longer drawn. It was a
+## raster-traced stair-step band 2-4x wider than WorldRiverLayer's rivers, drawn
+## per segment with butt caps, and its west tail smeared across the Dutch delta.
+## The Rhine itself is drawn only by WorldRiverLayer. Crossing data, bridge state
+## and the combat penalty (Rx1RhineCrossing) are unchanged; only the bridge
+## markers are painted here.
+func draws_course() -> bool:
+	return false
+
+
 func _draw() -> void:
-	# Spec course is 8192-space; live world_accurate board is × THEATER_SCALE (1.728).
-	# Play MIXED 816cdc9: unscaled points sat near 4254,944 while Köln is 7351,1631.
-	var pts: PackedVector2Array = _Canvas.scale_points(_Rx1.course_points())
-	if pts.size() < 2:
-		return
-	var halo_w := _world_width(HALO_SCREEN_PX)
-	var river_w := _world_width(RIVER_SCREEN_PX)
-	var n := mini(pts.size(), MAX_SEGS + 1)
-	var last: Vector2 = pts[0]
-	var drawn := 0
-	for i in range(1, n):
-		var nxt: Vector2 = pts[i]
-		if not last.is_finite() or not nxt.is_finite():
-			last = nxt
-			continue
-		if last.distance_squared_to(nxt) < 0.04:
-			last = nxt
-			continue
-		# Halo first so the river stays readable through unit plates and fills.
-		draw_line(last, nxt, HALO_COLOR, halo_w, true)
-		draw_line(last, nxt, RIVER_COLOR, river_w, true)
-		drawn += 1
-		if drawn >= MAX_SEGS:
-			break
-		last = nxt
+	# RIVER-ICON-1 slice 1: the RX-1 course stroke (halo + core, per-segment
+	# segments) is no longer drawn. It was a raster-traced stair-step band 2-4x
+	# wider than WorldRiverLayer's rivers, and its west tail smeared across the
+	# Dutch delta. The Rhine is drawn only by WorldRiverLayer. Crossing data,
+	# bridge state and the combat penalty (Rx1RhineCrossing) are unchanged.
+	# Spec course is 8192-space; live world_accurate board is x THEATER_SCALE (1.728).
 	_draw_bridge_markers()
 
 
