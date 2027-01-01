@@ -581,8 +581,36 @@ func _candidate_ids(pm: Node, tag: String, factories: Array) -> Array[String]:
 		for key in bag.keys():
 			if int(bag[key]) > 0:
 				found[str(key)] = true
+		for design_id in _unlocked_designs(tag):
+			found[design_id] = true
 		_add_category_fills(tag, factories, found)
 	var out: Array[String] = []
+	for key in found.keys():
+		out.append(str(key))
+	out.sort()
+	return out
+
+
+func _unlocked_designs(tag: String) -> Array[String]:
+	var out: Array[String] = []
+	var tech: Node = _root_node("TechnologyManager")
+	if tech == null:
+		return out
+	var country_state_v: Variant = tech.get("country_state")
+	if not (country_state_v is Dictionary):
+		return out
+	var who: String = tag.strip_edges().to_upper()
+	var state_v: Variant = (country_state_v as Dictionary).get(who, {})
+	if not (state_v is Dictionary):
+		return out
+	var unlocked_v: Variant = (state_v as Dictionary).get("unlocked_unit_designs", [])
+	if not (unlocked_v is Array):
+		return out
+	var found: Dictionary = {}
+	for raw_id in unlocked_v as Array:
+		var design_id: String = str(raw_id).strip_edges()
+		if not design_id.is_empty():
+			found[design_id] = true
 	for key in found.keys():
 		out.append(str(key))
 	out.sort()

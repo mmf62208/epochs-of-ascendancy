@@ -11,6 +11,7 @@ const FIGHTER := "ger_fighter_1936"
 const FOREIGN := "eng_armor_1936"
 const FUTURE := "m4_sherman_medium_tank"
 const SHIP := "z_class_destroyer_1936"
+const RESEARCHED_ARMOR := "tiger_i_heavy_tank"
 
 var _failures: int = 0
 var _script_log = null
@@ -207,6 +208,7 @@ func _all() -> void:
 		_fail("switch on was not seen")
 		return
 	_test_on()
+	_test_researched_design_candidate()
 	_test_shipyard_spawn()
 	_test_idle_before_retool()
 	_test_new_campaign_reset()
@@ -359,6 +361,134 @@ func _test_on() -> void:
 		_fail("player factory changed by the end")
 	else:
 		_pass("player factories stayed untouched")
+
+
+func _test_researched_design_candidate() -> void:
+	var gd: Node = root.get_node("GameData")
+	var tech: Node = root.get_node_or_null("TechnologyManager")
+	var tm: Node = _tm()
+	var template: Object = gd.design_data.get_template(RESEARCHED_ARMOR) as Object
+	if tech == null or template == null:
+		_fail("researched-design fixture missing technology manager or template")
+		return
+	var queues: Dictionary = StartingQueues1936.load_doc()
+	var countries_v: Variant = queues.get("countries", {})
+	var ger_v: Variant = countries_v[AI] if countries_v is Dictionary else {}
+	if not (ger_v is Dictionary):
+		_fail("researched-design fixture missing GER starting queue")
+		return
+	var ger: Dictionary = ger_v
+	var military_v: Variant = ger.get("military", [])
+	if not (military_v is Array):
+		_fail("researched-design fixture missing GER military queue")
+		return
+	var military: Array = military_v
+	var old_military: Array = military.duplicate(true)
+	military.erase(RESEARCHED_ARMOR)
+	var country_state_v: Variant = tech.get("country_state")
+	if not (country_state_v is Dictionary):
+		_fail("researched-design fixture missing technology country state")
+		military.assign(old_military)
+		return
+	var country_state: Dictionary = country_state_v
+	var had_state: bool = country_state.has(AI)
+	var old_state: Variant = country_state.get(AI, {})
+	if old_state is Dictionary:
+		old_state = (old_state as Dictionary).duplicate(true)
+	if not had_state:
+		tech.call("get_country_state", AI)
+	var state_v: Variant = country_state.get(AI, {})
+	if not (state_v is Dictionary):
+		_fail("researched-design fixture could not access GER technology state")
+		military.assign(old_military)
+		return
+	var state: Dictionary = state_v
+	state["unlocked_unit_designs"] = []
+	state["completed"] = {}
+	country_state[AI] = state
+	var old_year: int = int(tm.get("current_year"))
+	var old_days: float = float(template.get("base_production_days"))
+	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
+	var old_stock: Dictionary = old_stock_v.duplicate(true) if old_stock_v is Dictionary else {}
+	tm.set("current_year", 1942)
+	template.set("base_production_days", 1.0)
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 200})
+	var busy: int = _make_factory(AI, 910701)
+	var idle: int = _make_factory(AI, 910702)
+	var line_id: String = "researched_armor_busy"
+	var p: Object = _planner_script().new()
+	p.set("initial_done", true)
+	p.set("debug_candidate_ids", [])
+	var applied_factory: Object = null
+	var applied_design_before: String = ""
+	var applied_lines_before: Array = []
+	if busy < 0 or idle < 0 or not _boot_line(line_id, ARMOR, busy):
+		_fail("researched-design factory fixture failed")
+	else:
+		p.call("debug_set_last_plan_day", AI, -1)
+		p.call("note_trigger", AI, "researched_design_before_unlock")
+		p.call("collect_and_plan", _pm())
+		var before: bool = false
+		for item in _pending(p):
+			if not (item is Dictionary):
+				continue
+			var before_targets_v: Variant = (item as Dictionary).get("targets", {})
+			if before_targets_v is Dictionary and str((before_targets_v as Dictionary).get("design_id", "")) == RESEARCHED_ARMOR:
+				before = true
+		if before:
+			_fail("locked researched armor was selected before the unlock")
+		else:
+			_pass("locked researched armor is absent before its technology unlock")
+		state["unlocked_unit_designs"] = [RESEARCHED_ARMOR]
+		state["completed"] = {"german_heavy_tanks_1942": true}
+		p.call("debug_clear_commands")
+		p.call("debug_set_last_plan_day", AI, -1)
+		p.call("note_trigger", AI, "researched_design_unlocked")
+		p.call("collect_and_plan", _pm())
+		var target_id: int = -1
+		for item in _pending(p):
+			if not (item is Dictionary):
+				continue
+			var row: Dictionary = item
+			var targets_v: Variant = row.get("targets", {})
+			if str(row.get("who", "")) == AI and targets_v is Dictionary and str((targets_v as Dictionary).get("design_id", "")) == RESEARCHED_ARMOR:
+				target_id = int((targets_v as Dictionary).get("factory_id", -1))
+		if target_id < 0:
+			_fail("newly researched same-category armor was not queued")
+		else:
+			_pass("newly researched same-category armor with zero stock was queued for GER")
+			applied_factory = _fm().call("get_factory", target_id) as Object
+			if applied_factory != null:
+				applied_design_before = str(applied_factory.get("current_production_design"))
+				var old_lines_v: Variant = applied_factory.get("assigned_lines")
+				if old_lines_v is Array:
+					applied_lines_before = (old_lines_v as Array).duplicate(true)
+			var applied: int = int(p.call("apply_pending", _pm()))
+			if applied < 1 or _design_of(target_id) != RESEARCHED_ARMOR:
+				_fail("queued researched armor did not apply at the tick boundary")
+			else:
+				_pass("researched armor command applied at the tick boundary")
+	# Restore all fixture state, including the starting-recipe bypass used above.
+	military.assign(old_military)
+	template.set("base_production_days", old_days)
+	_pm().call("set_country_equipment_stockpile", AI, old_stock)
+	tm.set("current_year", old_year)
+	if had_state and old_state is Dictionary:
+		country_state[AI] = old_state
+	else:
+		country_state.erase(AI)
+	var fixture_ids: Array[int] = [busy, idle]
+	for fixture_id in fixture_ids:
+		if fixture_id < 0:
+			continue
+		var fixture_factory: Object = _fm().call("get_factory", fixture_id) as Object
+		if fixture_factory != null:
+			fixture_factory.set("current_production_design", "")
+			fixture_factory.set("assigned_lines", [])
+			fixture_factory.set("is_retooling", false)
+	if applied_factory != null:
+		applied_factory.set("current_production_design", applied_design_before)
+		applied_factory.set("assigned_lines", applied_lines_before)
 
 
 func _test_retool(p: Object, busy: int, busy_line: String) -> void:
