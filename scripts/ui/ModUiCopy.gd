@@ -58,10 +58,25 @@ static func player_conflict_label(res_path: String, record_id: String, field: St
 static func player_label_from_key(key: String) -> String:
 	var parts := key.split("|")
 	if parts.size() >= 3:
+		if parts[0] == "res://data/technology/research_rules.json" and str(parts[2]).begins_with("early.extra_cost_by_year."):
+			var years := str(parts[2]).trim_prefix("early.extra_cost_by_year.").strip_edges()
+			return "Research rules · Extra cost for researching %s early" % _years_phrase(years)
 		return player_conflict_label(parts[0], parts[1], parts[2])
 	if parts.size() == 2:
 		return player_conflict_label(parts[0], "", parts[1])
 	return humanize_path(key.get_file().get_basename()) if key.contains("/") else humanize_path(key)
+
+
+static func _years_phrase(raw: String) -> String:
+	var n := int(raw)
+	return "%d year" % n if n == 1 else "%d years" % n
+
+
+static func conflict_value_label(key: String, raw_value: String) -> String:
+	if key.begins_with("res://data/technology/research_rules.json||early.extra_cost_by_year."):
+		var value := float(raw_value)
+		return "%.0f%% extra cost" % (value * 100.0)
+	return raw_value
 
 
 static func load_order_issue_line(index: int, reason: String) -> String:

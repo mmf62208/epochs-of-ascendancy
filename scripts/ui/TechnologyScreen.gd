@@ -80,6 +80,8 @@ var _domain_counts_cache: Dictionary = {}
 var _view_mode_ready: bool = false
 var _list_sig: String = ""
 var _scroll_idle_queued: bool = false
+var _active_refresh_queued: bool = false
+var _full_refresh_queued: bool = false
 
 
 func _ready() -> void:
@@ -186,8 +188,12 @@ func _exit_tree() -> void:
 		return
 	if TechnologyManager.research_state_changed.is_connected(_on_research_state_changed):
 		TechnologyManager.research_state_changed.disconnect(_on_research_state_changed)
+	if TechnologyManager.research_progress_changed.is_connected(_on_research_progress_changed):
+		TechnologyManager.research_progress_changed.disconnect(_on_research_progress_changed)
 	if TechnologyManager.agent_tech_state_changed.is_connected(_on_research_state_changed):
 		TechnologyManager.agent_tech_state_changed.disconnect(_on_research_state_changed)
+	if typeof(SaveLoadManager) != TYPE_NIL and SaveLoadManager.has_signal("load_completed") and SaveLoadManager.load_completed.is_connected(_on_save_load_completed):
+		SaveLoadManager.load_completed.disconnect(_on_save_load_completed)
 
 
 func _connect_manager_signals() -> void:
@@ -195,13 +201,102 @@ func _connect_manager_signals() -> void:
 		return
 	if not TechnologyManager.research_state_changed.is_connected(_on_research_state_changed):
 		TechnologyManager.research_state_changed.connect(_on_research_state_changed)
+	if TechnologyManager.has_signal("research_progress_changed") and not TechnologyManager.research_progress_changed.is_connected(_on_research_progress_changed):
+		TechnologyManager.research_progress_changed.connect(_on_research_progress_changed)
+	if typeof(SaveLoadManager) != TYPE_NIL and SaveLoadManager.has_signal("load_completed") and not SaveLoadManager.load_completed.is_connected(_on_save_load_completed):
+		SaveLoadManager.load_completed.connect(_on_save_load_completed)
 	if not TechnologyManager.agent_tech_state_changed.is_connected(_on_research_state_changed):
 		TechnologyManager.agent_tech_state_changed.connect(_on_research_state_changed)
 
 
 func _on_research_state_changed(tag: String) -> void:
-	if tag == country_tag.strip_edges().to_upper() and is_inside_tree():
+	if tag.strip_edges().to_upper() == country_tag.strip_edges().to_upper() and is_inside_tree():
+		# Starts, cancellations, and completions historically update immediately.
 		refresh_screen()
+
+
+func _on_save_load_completed(_slot_name: String) -> void:
+	# SaveLoadManager emits after every subsystem has applied the save. One
+	# deferred refresh is enough even when several country signals fired first.
+	_queue_full_refresh()
+
+
+func _on_research_progress_changed(tag: String) -> void:
+	if tag.strip_edges().to_upper() != country_tag.strip_edges().to_upper() or not is_inside_tree():
+		return
+	if _active_refresh_queued:
+		return
+	_active_refresh_queued = true
+	call_deferred("_flush_active_research_refresh")
+
+
+func _queue_full_refresh() -> void:
+	if _full_refresh_queued or not is_inside_tree():
+		return
+	_full_refresh_queued = true
+	call_deferred("_flush_full_refresh")
+
+
+func _flush_full_refresh() -> void:
+	_full_refresh_queued = false
+	if is_inside_tree():
+		refresh_screen()
+
+
+func _flush_active_research_refresh() -> void:
+	_active_refresh_queued = false
+	if not is_inside_tree() or typeof(TechnologyManager) == TYPE_NIL:
+		return
+	# Keep the expensive tree/list/graph untouched while only progress changes.
+	if current_data == null:
+		_queue_full_refresh()
+		return
+	current_data.active_research = TechnologyManager.get_active_research_summaries(country_tag)
+	_populate_active_bar()
+	_update_in_progress_rows()
+	if not _selected_tech_id.is_empty():
+		var inspector_scroll_position := inspector_body_scroll.scroll_vertical if inspector_body_scroll != null else 0
+		current_data.inspector = TechnologyManager.get_tech_inspector(country_tag, _selected_tech_id)
+		_update_inspector()
+		if inspector_body_scroll != null:
+			inspector_body_scroll.scroll_vertical = inspector_scroll_position
+
+
+func _update_in_progress_rows() -> void:
+	if current_data == null or research_list == null:
+		return
+	var by_id: Dictionary = {}
+	for raw in current_data.active_research:
+		if typeof(raw) == TYPE_DICTIONARY:
+			var summary := raw as Dictionary
+			by_id[str(summary.get("tech_id", ""))] = summary
+	for raw_entry in current_data.research_entries:
+		if typeof(raw_entry) != TYPE_DICTIONARY:
+			continue
+		var entry := raw_entry as Dictionary
+		var tech_id := str(entry.get("tech_id", ""))
+		if not by_id.has(tech_id):
+			continue
+		var summary: Dictionary = by_id[tech_id]
+		for key in ["progress_days", "total_days", "days_remaining", "eta_days", "progress_pct"]:
+			if summary.has(key):
+				entry[key] = summary[key]
+		var panel: PanelContainer = null
+		for child in research_list.get_children():
+			if child is PanelContainer and str(child.get_meta("eoa_tech_id", "")) == tech_id:
+				panel = child as PanelContainer
+				break
+		if panel == null:
+			continue
+		var bar := panel.get_meta("eoa_progress_bar", null) as ProgressBar
+		if bar != null and is_instance_valid(bar):
+			bar.value = float(entry.get("progress_pct", 0.0))
+		var meta := panel.get_meta("eoa_progress_meta", null) as Label
+		if meta != null and is_instance_valid(meta):
+			var pct := int(round(float(entry.get("progress_pct", 0.0)) * 100.0))
+			var eta := float(entry.get("eta_days", 0.0))
+			var base := str(panel.get_meta("eoa_progress_meta_base", ""))
+			meta.text = base + (" · %d%% · ~%.0fd ETA" % [pct, eta] if eta > 0.0 else " · %d%%" % pct)
 
 
 func _setup_view_mode_filter() -> void:
@@ -1026,6 +1121,7 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		RetrowaveTheme.style_progress_bar(bar)
 		box.add_child(bar)
+		panel.set_meta("eoa_progress_bar", bar)
 
 	var meta := Label.new()
 	var meta_text := "%s · Tier %d · %s" % [
@@ -1045,6 +1141,13 @@ func _create_research_row(entry: Dictionary) -> PanelContainer:
 	RetrowaveTheme.style_body_label(meta)
 	meta.add_theme_color_override("font_color", RetrowaveTheme.TEXT_DIM)
 	box.add_child(meta)
+	if status == "in_progress":
+		panel.set_meta("eoa_progress_meta", meta)
+		panel.set_meta("eoa_progress_meta_base", "%s · Tier %d · %s" % [
+			_format_tech_label(str(entry.get("epoch", ""))),
+			int(entry.get("tier", 0)),
+			_format_tech_label(str(entry.get("domain", ""))),
+		])
 	if status == "locked":
 		var prereq_bits: PackedStringArray = []
 		var lines_v: Variant = entry.get("prerequisite_lines", [])

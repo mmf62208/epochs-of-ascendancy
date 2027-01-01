@@ -8,6 +8,8 @@ const PANEL_NAME := "ModConflictPanel"
 
 var _previous_focus: Control = null
 var _focus_tree: SceneTree = null
+var _waiting_for_loading := false
+var _guard_held := false
 
 
 func _ready() -> void:
@@ -20,18 +22,70 @@ func _ready() -> void:
 	set_process_input(true)
 	set_process_unhandled_input(true)
 	set_process_unhandled_key_input(true)
+	set_process(true)
+	if _loading_screen_visible():
+		# Keep the node so the request cannot be lost, but do not become a modal
+		# until the loading overlay is gone.
+		_waiting_for_loading = true
+		visible = false
 	# TopInfoBar._input always sees Space (set_input_as_handled does not
 	# stop sibling _input). Join the overlay group it already respects so
 	# Space/speed keys hold the clock while this modal is open.
-	add_to_group("away_overlay")
 	_build()
 	refresh()
-	ModModalInputGuard.acquire(self)
+	if not _waiting_for_loading:
+		_activate_modal()
+
+
+func _process(_delta: float) -> void:
+	var loading := _loading_screen_visible()
+	if _waiting_for_loading:
+		if not loading:
+			_waiting_for_loading = false
+			_activate_modal()
+		return
+	if visible and loading:
+		_suspend_for_loading()
+
+
+func _activate_modal() -> void:
+	_waiting_for_loading = false
+	visible = true
+	if not is_in_group("away_overlay"):
+		add_to_group("away_overlay")
+	if not _guard_held:
+		ModModalInputGuard.acquire(self)
+		_guard_held = true
 	call_deferred("_take_focus")
 
 
+func _suspend_for_loading() -> void:
+	_waiting_for_loading = true
+	visible = false
+	if is_in_group("away_overlay"):
+		remove_from_group("away_overlay")
+	if _guard_held:
+		ModModalInputGuard.release(self)
+		_guard_held = false
+
+
+func _loading_screen_visible() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for node in tree.get_nodes_in_group("loading_screen"):
+		if node is CanvasLayer and (node as CanvasLayer).visible:
+			return true
+		if node is CanvasItem and (node as CanvasItem).visible:
+			return true
+	return false
+
+
 func present() -> void:
-	visible = true
+	if _loading_screen_visible():
+		_suspend_for_loading()
+		return
+	_activate_modal()
 	if get_parent() != null:
 		get_parent().move_child(self, -1)
 	refresh()
@@ -39,7 +93,9 @@ func present() -> void:
 
 
 func _exit_tree() -> void:
-	ModModalInputGuard.release(self)
+	if _guard_held:
+		ModModalInputGuard.release(self)
+		_guard_held = false
 
 
 func _take_focus() -> void:
@@ -257,7 +313,8 @@ func _row_for(rec: Dictionary) -> Control:
 	var player := ModUiCopy.player_label_from_key(key)
 	if player.is_empty():
 		player = str(rec.get("label", key))
-	label.text = "%s  ·  now: %s" % [player, winner]
+	var suffix := "using: %s" % winner if key.begins_with("res://data/technology/research_rules.json||early.extra_cost_by_year.") else "now: %s" % winner
+	label.text = "%s  ·  %s" % [player, suffix]
 	label.tooltip_text = key
 	label.mouse_filter = Control.MOUSE_FILTER_STOP
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -272,6 +329,7 @@ func _row_for(rec: Dictionary) -> Control:
 	for mod_id in mods:
 		var btn := Button.new()
 		var summary := str(values.get(mod_id, ""))
+		summary = ModUiCopy.conflict_value_label(key, summary)
 		if summary.length() > 24:
 			summary = summary.substr(0, 21) + "..."
 		btn.text = "%s  %s" % [mod_id, summary]
