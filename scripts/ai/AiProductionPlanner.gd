@@ -492,14 +492,53 @@ func _retool_profitable(
 	var lost: float = 0.0
 	if line != null:
 		lost = line.production_progress
-	return retool_gain_beats_loss(
+	if retool_gain_beats_loss(
 		keep_w / keep_days,
 		new_w / new_days,
 		float(proj["downtime"]),
 		lost,
 		float(proj["tooling_retained"]),
-	)
+	):
+		return true
+	return _generation_upgrade_ok(current, target, float(proj["downtime"]), lost)
 
+
+# A newer, better design in the same role is a modernization, even when each
+# unit takes longer to build. The actual retooling penalty is still applied by
+# the simulation; reject an upgrade if downtime and lost progress leave no time
+# for the new design within the planning horizon.
+func _generation_upgrade_ok(current: String, target: String, downtime: float, lost_progress: float) -> bool:
+	var from_t: UnitTemplate = _template(current)
+	var to_t: UnitTemplate = _template(target)
+	if from_t == null or to_t == null:
+		return false
+	var role: String = _design_role(current)
+	if role.is_empty() or role != _design_role(target):
+		return false
+	if _design_year(target, to_t) <= _design_year(current, from_t):
+		return false
+	if downtime >= HORIZON or maxf(downtime, 0.0) + maxf(lost_progress, 0.0) >= HORIZON:
+		return false
+	var from_stats: Dictionary = from_t.base_stats
+	var to_stats: Dictionary = to_t.base_stats
+	if from_t.infantry_equipment_generation > 0 and to_t.infantry_equipment_generation > 0:
+		if to_t.infantry_equipment_generation != from_t.infantry_equipment_generation:
+			return to_t.infantry_equipment_generation > from_t.infantry_equipment_generation
+		from_stats = from_t.infantry_equipment_stats
+		to_stats = to_t.infantry_equipment_stats
+	var total: float = 0.0
+	var count: int = 0
+	for key in ["armor", "top_armor", "deck_armor", "hardness", "speed", "reliability", "soft_attack", "hard_attack"]:
+		if not from_stats.has(key) or not to_stats.has(key):
+			continue
+		var a: float = float(from_stats[key])
+		var b: float = float(to_stats[key])
+		if a > 0.0:
+			total += b / a
+			count += 1
+	if count == 0:
+		return true
+	return total / float(count) >= 1.0
 
 func _projection(
 	pm: Node,

@@ -212,6 +212,7 @@ func _all() -> void:
 	_test_on()
 	_test_newest_fighter_role()
 	_test_research_completed_replans()
+	_test_panzer_iii_to_panzer_iv_low_stock()
 	_test_research_retool_60_to_90()
 	_test_research_fighter_keeps_infantry()
 	_test_researched_design_candidate()
@@ -331,7 +332,6 @@ func _test_research_completed_replans() -> void:
 	state["completed"] = {}
 	country_state[AI] = state
 	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
-	var old_days: float = float(template.get("base_production_days"))
 	var old_year: int = int(_tm().get("current_year"))
 	var queues: Dictionary = StartingQueues1936.load_doc()
 	var countries_v: Variant = queues.get("countries", {})
@@ -346,7 +346,6 @@ func _test_research_completed_replans() -> void:
 	var old_tech_year: int = int(tech.call("get_current_year")) if tech.has_method("get_current_year") else 1936
 	if tech.has_method("set_current_year"):
 		tech.call("set_current_year", 1942)
-	template.set("base_production_days", 1.0)
 	_pm().call("set_country_equipment_stockpile", AI, {})
 	var fid: int = _make_factory(AI, 910802)
 	var line_id := "research_retool_busy"
@@ -396,7 +395,136 @@ func _test_research_completed_replans() -> void:
 	_tm().set("current_year", old_year)
 	if tech.has_method("set_current_year"):
 		tech.call("set_current_year", old_tech_year)
-	template.set("base_production_days", old_days)
+	_pm().call("set_country_equipment_stockpile", AI, old_stock_v if old_stock_v is Dictionary else {})
+	if not old_military.is_empty() and ger_v is Dictionary:
+		military.assign(old_military)
+	for item in disabled_idle:
+		if item is Dictionary:
+			var restore_existing: Object = (item as Dictionary).get("factory") as Object
+			if restore_existing != null:
+				restore_existing.set("is_seized", bool((item as Dictionary).get("seized", false)))
+	var fac: Object = _fm().call("get_factory", fid) as Object
+	if fac != null:
+		fac.set("current_production_design", "")
+		fac.set("assigned_lines", [])
+
+
+func _test_panzer_iii_to_panzer_iv_low_stock() -> void:
+	var panzer_old_elapsed: int = _elapsed()
+	var tech: Node = root.get_node_or_null("TechnologyManager")
+	var p: Object = _planner_script().new()
+	var gd: Node = root.get_node("GameData")
+	var template: Object = gd.design_data.get_template(NEWER_ARMOR) as Object
+	if tech == null or p == null or template == null:
+		_fail("research completion fixture missing")
+		return
+	var country_state_v: Variant = tech.get("country_state")
+	if not (country_state_v is Dictionary):
+		_fail("research completion country state missing")
+		return
+	var country_state: Dictionary = country_state_v
+	var old_state: Variant = country_state.get(AI, {})
+	var saved_state: Dictionary = old_state.duplicate(true) if old_state is Dictionary else {}
+	var state: Dictionary = saved_state.duplicate(true)
+	state["unlocked_unit_designs"] = []
+	state["completed"] = {}
+	country_state[AI] = state
+	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
+	var old_year: int = int(_tm().get("current_year"))
+	var queues: Dictionary = StartingQueues1936.load_doc()
+	var countries_v: Variant = queues.get("countries", {})
+	var ger_v: Variant = countries_v[AI] if countries_v is Dictionary else {}
+	var military: Array = []
+	var old_military: Array = []
+	if ger_v is Dictionary and (ger_v as Dictionary).get("military", []) is Array:
+		military = (ger_v as Dictionary)["military"]
+		old_military = military.duplicate(true)
+		military.erase(NEWER_ARMOR)
+	_tm().set("current_year", 1942)
+	var old_tech_year: int = int(tech.call("get_current_year")) if tech.has_method("get_current_year") else 1936
+	if tech.has_method("set_current_year"):
+		tech.call("set_current_year", 1942)
+	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 2, NEWER_ARMOR: 0})
+	var fid: int = _make_factory(AI, 910890)
+	var line_id := "panzer_iii_low_stock_busy"
+	var disabled_idle: Array = []
+	p.set("initial_done", true)
+	p.set("debug_candidate_ids", [])
+	p.call("debug_clear_commands")
+	if fid >= 0:
+		_boot_line(line_id, ARMOR, fid)
+	for item in p.call("_factories", _pm(), AI):
+		var existing: Object = item as Object
+		if existing != null and int(existing.get("factory_id")) != fid:
+			disabled_idle.append({"factory": existing, "seized": bool(existing.get("is_seized"))})
+			existing.set("is_seized", true)
+	if fid < 0 or _pm().call("get_line", line_id) == null:
+		_fail("research retool fixture failed")
+	else:
+		_set_elapsed(459)
+		_set_days(line_id, 59.0)
+		_set_progress(line_id, 0.0)
+		p.call("_refresh_snapshot", _pm(), AI, {})
+		state["unlocked_unit_designs"] = [NEWER_ARMOR]
+		var cats_v: Variant = state.get("unlocked_production_categories", {})
+		var cats: Dictionary = cats_v if cats_v is Dictionary else {}
+		cats["medium_tank"] = {"min_factory_type": "", "source_tech": "german_armored_ww2"}
+		state["unlocked_production_categories"] = cats
+		state["completed"] = {"german_armored_ww2": true}
+		var old_template: Object = gd.design_data.get_template(ARMOR) as Object
+		var old_data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/unit_templates/ger_armor_1936.json"))
+		var new_data: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/unit_templates/panzer_iv_h_medium.json"))
+		var real_times: bool = false
+		if old_template != null and old_data is Dictionary and new_data is Dictionary:
+			var old_real: float = float((old_data as Dictionary).get("base_production_days", 0))
+			var new_real: float = float((new_data as Dictionary).get("base_production_days", 0))
+			real_times = (
+				old_real > 1.0 and new_real > old_real
+				and is_equal_approx(float(old_template.get("base_production_days")), old_real)
+				and is_equal_approx(float(template.get("base_production_days")), new_real)
+			)
+			print("  [INFO] HeadlessAiProduction1Test: GER low tank stock Panzer III days=", old_real, " Panzer IV H days=", new_real)
+		var factory: Object = _fm().call("get_factory", fid) as Object
+		var test_line: Object = _pm().call("get_line", line_id) as Object
+		var before_projection: Dictionary = p.call("_projection", _pm(), factory, test_line, ARMOR, NEWER_ARMOR)
+		p.call("note_trigger", AI, "research_completed")
+		p.call("collect_and_plan", _pm())
+		var early: bool = not _pending(p).is_empty()
+		p.call("debug_clear_commands")
+		_set_elapsed(460)
+		_set_days(line_id, 60.0)
+		p.call("note_trigger", AI, "research_completed")
+		p.call("collect_and_plan", _pm())
+		var queued: bool = false
+		for item in _pending(p):
+			if item is Dictionary:
+				var row: Dictionary = item
+				var targets: Dictionary = row.get("targets", {})
+				if str(row.get("who", "")) == AI and str(row.get("action", "")) == "retool" and int(targets.get("factory_id", -1)) == fid and str(targets.get("design_id", "")) == NEWER_ARMOR:
+					queued = true
+		if not real_times:
+			_fail("Panzer III to Panzer IV H fixture does not use the real production times")
+		elif early:
+			_fail("Panzer III to Panzer IV H ignored the 60-day hold")
+		elif not queued:
+			_fail("GER with low tank stock did not upgrade Panzer III to Panzer IV H at real production times")
+		else:
+			_set_elapsed(461)
+			var applied: int = int(p.call("apply_pending", _pm()))
+			var applied_line: Object = p.call("_line_for", _pm(), factory) as Object
+			if applied < 1 or _design_of(fid) != NEWER_ARMOR:
+				_fail("Panzer III to Panzer IV H upgrade was not applied")
+			elif float(before_projection.get("downtime", 0.0)) <= 0.0 or (not bool(factory.get("is_retooling")) and (applied_line == null or float(applied_line.get("retooling_days_remaining")) <= 0.0)):
+				_fail("Panzer III to Panzer IV H upgrade skipped the retooling penalty")
+			elif not bool(p.call("hold_blocks", _pm(), AI, fid)):
+				_fail("Panzer III to Panzer IV H upgrade did not start a new cooldown")
+			else:
+				_pass("GER with low tank stock upgrades Panzer III to Panzer IV H at real production times after the hold and pays the retooling penalty")
+	_set_elapsed(panzer_old_elapsed)
+	country_state[AI] = saved_state
+	_tm().set("current_year", old_year)
+	if tech.has_method("set_current_year"):
+		tech.call("set_current_year", old_tech_year)
 	_pm().call("set_country_equipment_stockpile", AI, old_stock_v if old_stock_v is Dictionary else {})
 	if not old_military.is_empty() and ger_v is Dictionary:
 		military.assign(old_military)
@@ -586,11 +714,9 @@ func _test_researched_design_candidate() -> void:
 	state["completed"] = {}
 	country_state[AI] = state
 	var old_year: int = int(tm.get("current_year"))
-	var old_days: float = float(template.get("base_production_days"))
 	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
 	var old_stock: Dictionary = old_stock_v.duplicate(true) if old_stock_v is Dictionary else {}
 	tm.set("current_year", 1942)
-	template.set("base_production_days", 1.0)
 	_pm().call("set_country_equipment_stockpile", AI, {ARMOR: 200})
 	var busy: int = _make_factory(AI, 910701)
 	var idle: int = _make_factory(AI, 910702)
@@ -620,6 +746,13 @@ func _test_researched_design_candidate() -> void:
 			_pass("locked researched armor is absent before its technology unlock")
 		state["unlocked_unit_designs"] = [RESEARCHED_ARMOR]
 		state["completed"] = {"german_heavy_tanks_1942": true}
+		# Keep real production times. Other available designs have surplus stock,
+		# so the idle factory should choose the newly researched armor.
+		var surplus: Dictionary = {ARMOR: 200}
+		for candidate in p.call("_candidate_ids", _pm(), AI, p.call("_factories", _pm(), AI)):
+			if str(candidate) != RESEARCHED_ARMOR:
+				surplus[str(candidate)] = 200
+		_pm().call("set_country_equipment_stockpile", AI, surplus)
 		p.call("debug_clear_commands")
 		p.call("debug_set_last_plan_day", AI, -1)
 		p.call("note_trigger", AI, "researched_design_unlocked")
@@ -649,7 +782,6 @@ func _test_researched_design_candidate() -> void:
 				_pass("researched armor command applied at the tick boundary")
 	# Restore all fixture state, including the starting-recipe bypass used above.
 	military.assign(old_military)
-	template.set("base_production_days", old_days)
 	_pm().call("set_country_equipment_stockpile", AI, old_stock)
 	tm.set("current_year", old_year)
 	if had_state and old_state is Dictionary:
@@ -965,7 +1097,6 @@ func _test_research_retool_60_to_90() -> void:
 	state["completed"] = {}
 	country_state[AI] = state
 	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
-	var old_days: float = float(template.get("base_production_days"))
 	var old_year: int = int(_tm().get("current_year"))
 	var queues: Dictionary = StartingQueues1936.load_doc()
 	var countries_v: Variant = queues.get("countries", {})
@@ -983,7 +1114,6 @@ func _test_research_retool_60_to_90() -> void:
 	var old_tech_year: int = int(tech.call("get_current_year")) if tech.has_method("get_current_year") else 1936
 	if tech.has_method("set_current_year"):
 		tech.call("set_current_year", 1942)
-	template.set("base_production_days", 1.0)
 	_pm().call("set_country_equipment_stockpile", AI, {})
 	var fid: int = _make_factory(AI, 910805)
 	var line_id := "research_retool_60_busy"
@@ -1069,7 +1199,6 @@ func _test_research_retool_60_to_90() -> void:
 	_set_elapsed(old_elapsed)
 	if tech.has_method("set_current_year"):
 		tech.call("set_current_year", old_tech_year)
-	template.set("base_production_days", old_days)
 	_pm().call("set_country_equipment_stockpile", AI, old_stock_v if old_stock_v is Dictionary else {})
 	if not old_military.is_empty() and ger_v is Dictionary:
 		military.assign(old_military)
@@ -1105,7 +1234,6 @@ func _test_research_fighter_keeps_infantry() -> void:
 	state["completed"] = {}
 	country_state[AI] = state
 	var old_stock_v: Variant = _pm().call("get_country_equipment_stockpile", AI)
-	var old_days: float = float(template.get("base_production_days"))
 	var old_year: int = int(_tm().get("current_year"))
 	var queues: Dictionary = StartingQueues1936.load_doc()
 	var countries_v: Variant = queues.get("countries", {})
@@ -1123,7 +1251,6 @@ func _test_research_fighter_keeps_infantry() -> void:
 	var old_tech_year: int = int(tech.call("get_current_year")) if tech.has_method("get_current_year") else 1936
 	if tech.has_method("set_current_year"):
 		tech.call("set_current_year", 1942)
-	template.set("base_production_days", 1.0)
 	_pm().call("set_country_equipment_stockpile", AI, {})
 	var fid: int = _make_factory(AI, 910880)
 	var line_id := "research_fighter_infantry_busy"
@@ -1215,7 +1342,6 @@ func _test_research_fighter_keeps_infantry() -> void:
 	_set_elapsed(old_elapsed)
 	if tech.has_method("set_current_year"):
 		tech.call("set_current_year", old_tech_year)
-	template.set("base_production_days", old_days)
 	_pm().call("set_country_equipment_stockpile", AI, old_stock_v if old_stock_v is Dictionary else {})
 	if not old_military.is_empty() and ger_v is Dictionary:
 		military.assign(old_military)
