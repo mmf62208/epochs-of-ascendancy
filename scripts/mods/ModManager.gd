@@ -398,26 +398,31 @@ static func rescan() -> void:
 	ensure_scanned()
 
 
+## Log-only. The in-game toast used to fire during the loading screen and
+## omitted the skip reason. MODS-PRIORITY-1b shows ModsPostLoadNotice after
+## the loading screen instead.
 static func emit_player_notices() -> void:
 	ensure_scanned()
-	if _skipped.is_empty():
+	if _skipped.is_empty() and _conflicts.is_empty() and _load_order_issues.is_empty():
 		return
 	var parts: PackedStringArray = PackedStringArray()
 	for k in _skipped.keys():
 		parts.append("%s — %s" % [str(k), str(_skipped[k])])
+	for issue in _load_order_issues:
+		if typeof(issue) != TYPE_DICTIONARY:
+			continue
+		var rec: Dictionary = issue
+		parts.append("load-order row %s — %s" % [str(rec.get("index", -1)), str(rec.get("reason", ""))])
 	var body := "\n".join(parts)
-	print("ModManager: player notice: %s" % body)
-	var tree := Engine.get_main_loop() as SceneTree
-	if tree == null:
-		return
-	var ui := tree.root.get_node_or_null("LeaderEventUI")
-	if ui == null:
-		return
-	var first_id := str(_skipped.keys()[0])
-	if ui.has_method("show_toast"):
-		ui.call("show_toast", "Mod skipped: %s" % first_id, 10.0, true)
-	if ui.has_method("post_news"):
-		ui.call("post_news", "Broken mod skipped", body, "crisis", true)
+	if not body.is_empty():
+		print("ModManager: player notice: %s" % body)
+	if not _conflicts.is_empty():
+		print("ModManager: %d conflict(s) — top of the list wins unless you pick another" % _conflicts.size())
+
+
+static func post_load_should_notify() -> bool:
+	ensure_scanned()
+	return not _skipped.is_empty() or not _conflicts.is_empty() or not _save_mismatch.is_empty() or not _load_order_issues.is_empty()
 
 
 static func apply_to_path(res_path: String, base: Variant) -> Variant:

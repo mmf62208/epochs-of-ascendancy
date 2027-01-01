@@ -5,10 +5,12 @@ class_name PlaytestHudHost
 extends Node
 
 const HINT_PERIOD_SEC := 0.12
+const MODS_NOTICE_SCRIPT := "res://scripts/ui/ModsPostLoadNotice.gd"
 
 var log_panel: Node
 var _hint_accum: float = 0.0
 var _scale_connected: bool = false
+var _mods_notice_tried: bool = false
 
 
 func _ready() -> void:
@@ -92,6 +94,11 @@ func _inject_settings() -> void:
 	if tree == null or tree.root == null:
 		return
 	NotificationSettingsMount.ensure_in_pause_scroll(tree)
+	var mods_script: GDScript = load("res://scripts/ui/ModsSettingsMount.gd") as GDScript
+	if mods_script != null:
+		var mount: RefCounted = mods_script.new()
+		mount.call("ensure_in_pause_scroll", tree)
+	_bind_mods_save_mismatch(tree)
 	UiScaleSettings.attach_from_tree(tree)
 	UiTextScale.attach_from_tree(tree)
 
@@ -170,7 +177,67 @@ func _find_map_search() -> Node:
 
 func _process(delta: float) -> void:
 	_hint_accum += delta
+	if not _mods_notice_tried:
+		_try_mods_post_load_notice()
 	if _hint_accum < HINT_PERIOD_SEC:
 		return
 	_hint_accum = 0.0
 	_apply_layouts()
+
+
+func _try_mods_post_load_notice() -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	if _loading_screen_visible(tree):
+		return
+	if not ModManager.post_load_should_notify():
+		_mods_notice_tried = true
+		return
+	var existing := tree.root.get_node_or_null("ModsPostLoadNotice")
+	if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
+		_mods_notice_tried = true
+		return
+	var script_path := _mods_notice_script_path()
+	if script_path.is_empty() or not ResourceLoader.exists(script_path):
+		return
+	var notice_script: GDScript = load(script_path) as GDScript
+	if notice_script == null:
+		return
+	var notice: Node = notice_script.new()
+	if notice == null:
+		return
+	notice.name = "ModsPostLoadNotice"
+	tree.root.add_child(notice)
+	if not is_instance_valid(notice) or notice.is_queued_for_deletion():
+		return
+	_mods_notice_tried = true
+
+
+func _mods_notice_script_path() -> String:
+	if has_meta("eoa_test_notice_script_path"):
+		return str(get_meta("eoa_test_notice_script_path"))
+	return MODS_NOTICE_SCRIPT
+
+
+func _bind_mods_save_mismatch(tree: SceneTree) -> void:
+	if tree == null or tree.root == null:
+		return
+	var sl: Node = tree.root.get_node_or_null("/root/SaveLoadManager")
+	if sl == null or not sl.has_signal("mods_setup_mismatch"):
+		return
+	if not sl.mods_setup_mismatch.is_connected(_on_mods_save_mismatch):
+		sl.mods_setup_mismatch.connect(_on_mods_save_mismatch)
+
+
+func _on_mods_save_mismatch(_warning: String) -> void:
+	_mods_notice_tried = false
+
+
+func _loading_screen_visible(tree: SceneTree) -> bool:
+	for n in tree.get_nodes_in_group("loading_screen"):
+		if n is CanvasLayer and (n as CanvasLayer).visible:
+			return true
+		if n is CanvasItem and (n as CanvasItem).visible:
+			return true
+	return false

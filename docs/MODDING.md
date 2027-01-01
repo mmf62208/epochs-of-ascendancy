@@ -114,6 +114,10 @@ The AI and the player see the **same** resolved data (one resolution at load). S
 
 Mod ids (load_order rows, `mod.json` id, choice values, save rows, `set_mod_enabled`) must match `^[a-z0-9_\\-]{1,64}$`. `..`, `/`, `\\`, absolute paths, empty values, and non-strings are skipped before any path join. `enabled` must be a JSON boolean.
 
+## In-game UI (MODS-PRIORITY-1b)
+
+Pause / Command Center **Settings** (not the title Main Menu) has a **MODS** block: listed order, enabled/disabled, and a Conflicts button. The conflict screen lets you pick the winner; that writes `conflict_choices`. After the loading screen finishes (never during it), a short notice lists skipped broken mods **with the reason** (mod, file, path, expected vs found) and the conflict count, with a link to that screen. This replaces the old loading-screen toast.
+
 ## Covered data families
 
 Routed through `JsonDataLoader` (the choke point):

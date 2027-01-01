@@ -1587,6 +1587,23 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_mods_priority1b bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessModsPriority1bTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_mods_priority1b SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessModsPriority1bTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_mods_priority1b missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
   if [[ "$FAILED" -eq 0 ]]; then
     log "ALL PASSED (quick)"
     emit_timing_report
@@ -2559,6 +2576,24 @@ else
     fi
     if ! grep -q "HeadlessModsPriority1Test: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_mods_priority1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+  run_step headless_mods_priority1b bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessModsPriority1bTest.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_mods_priority1b SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessModsPriority1bTest: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_mods_priority1b missing RESULT=PASS"
       exit 1
     fi
     exit "$code"
