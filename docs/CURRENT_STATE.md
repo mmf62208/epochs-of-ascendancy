@@ -1,8 +1,12 @@
+> **2027-01-01 MODS-PRIORITY-1b Fix R3 (draft HOLD, stacked on 1a):** Post-load notice is a real modal (full-rect STOP backdrop, top-center below the top bar, no click-through to Begin at 1280×800 or 165% UI scale); Review conflicts deferred-focuses the conflict screen and closes the notice; titles sit inside the corner art; labels are readable ("Tooling: max efficiency") with raw keys in tooltips; load-order issues list on the notice. Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
+
 > **2026-12-31 MODS-PRIORITY-1b sync CLOCK-HOLD-1 (draft HOLD):** Merged 1a (main `#310`). Conflict screen joins `away_overlay` so TopInfoBar Space holds while open; close detaches/renames before `queue_free`; notice tried-flag waits for a successful create (failed load retries). Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-PRIORITY-1b Fix R2 (draft HOLD, stacked on 1a):** Conflict screen swallows gameplay input (Space/hotkeys) while open, defers focus until after layout, and reopens if the previous node is dying; post-load notice retries if script load fails. Guard `HeadlessModsPriority1bTest`. Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-PRIORITY-1b (draft HOLD, stacked on 1a):** SettingsPin mod list + conflict screen + post-load notice (after loading screen, with skip reason). Replaces the loading-screen broken-mod toast. Guard `HeadlessModsPriority1bTest`. Not MainMenu.gd / FirstSessionGuide.gd. Stay DRAFT / HOLD.
+
+> **2027-01-01 MODS-PRIORITY-1a Fix R3 (draft HOLD):** `load_order.json` validates per row. A non-object / invalid-id / non-bool `enabled` / duplicate row is skipped with index+reason on `load_order_issues()` (and `skipped_mods()` when the id is usable); remaining valid rows still load in listed order. Whole-file reject only for unreadable JSON or a non-object root / non-array `mods` — that falls back to discovery defaults and is also player-facing. Guard `HeadlessModsPriority1Test` (`_case_malformed_mixed_junk`). Stay DRAFT / HOLD.
 
 > **2026-12-31 MODS-PRIORITY-1a Fix R2 (draft HOLD):** Conflict keys/choices are merge-granularity leaf paths inside keyed `_patch` records; mod ids validated `^[a-z0-9_\\-]{1,64}$` before any path join; stale choices prune when uninstalled (disabled kept silent); no-mods save omits `mods` even with leftover choices; malformed `mods` field is unreadable. Guard `HeadlessModsPriority1Test`. Stay DRAFT / HOLD.
 

@@ -26,8 +26,8 @@ Every Cursor / Grok / human session on this tree:
 
 | Next | Action |
 |------|--------|
-| **MODS-PRIORITY-1b** | Draft HOLD **Fix R2 + CLOCK-HOLD-1 sync**. Conflict screen holds TopInfoBar Space via `away_overlay`; same-frame reopen; notice failed-load retry. Guard `HeadlessModsPriority1bTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
-| **MODS-PRIORITY-1a** | Draft HOLD **Fix R2**. Leaf-path conflict choices inside keyed `_patch`; strict mod ids; stale-choice prune; omit `mods` save key unless a mod is enabled. Guard `HeadlessModsPriority1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
+| **MODS-PRIORITY-1b** | Draft HOLD **Fix R3**. Notice is a modal (STOP backdrop, top-center, no Begin click-through at 1280×800 / 165%); Review conflicts deferred-focus; titles inside corner art; readable labels. Guard `HeadlessModsPriority1bTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
+| **MODS-PRIORITY-1a** | Draft HOLD **Fix R3**. Per-row `load_order.json` (bad rows skip with `load_order_issues()`; valid rows still load). Whole-file reject only for unreadable JSON / wrong container, also player-facing. Guard `HeadlessModsPriority1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-SCHEMA-1** | Merged on main. Guard `HeadlessModsSchema1Test`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **MODS-LOADER-1** | Merged on main. Guard `HeadlessModsLoader1Test`. Bundled `mods/` not loaded. No PCK / Workshop. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
 | **Forge Wave 3 Final M1** | Draft HOLD **#298 Fix R1**. Play FAIL on `8c142d01`: Create Offer SCRIPT ERROR, Leaders/Diplomacy top strips, portrait export gap, partial industrial 5%/4mo. R1: TradeVisibility helper, centered Leaders/Diplomacy modals via live TopInfoBar path, 72 committed `.import` + ResourceLoader, production floors 10%/6mo & 15%/9mo. Guard `HeadlessWave3LeadersTechAgentsDiplomacyTest`. GER json md5 `1435ed36498cb4fb41dcca67043e124a`. |
