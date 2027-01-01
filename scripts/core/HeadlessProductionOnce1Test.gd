@@ -62,7 +62,7 @@ func _guard() -> int:
 
 
 func _clear_country_days() -> void:
-	_pm().set("_country_line_tick_day", {})
+	_pm().set("_line_production_day", {})
 
 
 func _days(line_id: String) -> float:
