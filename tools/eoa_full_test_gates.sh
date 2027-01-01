@@ -1624,6 +1624,23 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_rsd1_play_fix2 bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessRsD1PlayFix2Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_rsd1_play_fix2 SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessRsD1PlayFix2Test: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_rsd1_play_fix2 missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
 
     run_step headless_production_once1 bash -c '
       log=$(mktemp)

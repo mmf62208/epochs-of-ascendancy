@@ -6,6 +6,7 @@ const ENV_KEY := "EOA_RESEARCH_SLOTS"
 
 static var _loaded := false
 static var _rules: Dictionary = {}
+static var _loaded_generation: int = -1
 
 
 static func enabled() -> bool:
@@ -15,6 +16,7 @@ static func enabled() -> bool:
 static func reset_cache_for_test() -> void:
 	_loaded = false
 	_rules = {}
+	_loaded_generation = -1
 
 
 static func rules() -> Dictionary:
@@ -53,9 +55,12 @@ static func early_extra_cost(node: Dictionary, year: int) -> float:
 
 
 static func _ensure_loaded() -> void:
-	if _loaded:
+	var generation: int = JsonDataLoader.cache_generation()
+	if _loaded and _loaded_generation == generation:
 		return
 	_loaded = true
+	_loaded_generation = generation
+	_rules = {}
 	if not enabled():
 		return
 	var parsed := JsonDataLoader.load_dict(RULES_PATH, false)
