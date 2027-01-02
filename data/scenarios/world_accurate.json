@@ -336,5 +336,13 @@
         711090
       ]
     }
-  ]
+  ],
+  "minor_factory_bootstrap": {
+    "high_economy_factories": 60,
+    "high_population": 2000000,
+    "high_count": 3,
+    "mid_economy_factories": 30,
+    "mid_count": 2,
+    "low_count": 1
+  }
 }

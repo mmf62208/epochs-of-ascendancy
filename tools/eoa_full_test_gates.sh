@@ -1607,6 +1607,45 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_tech_minor_ind1_off bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        env -u DISPLAY -u WAYLAND_DISPLAY -u EOA_TECH_MINOR_IND \
+        EOA_TECH_MINOR_IND_PART=off \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessTechMinorInd1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_tech_minor_ind1_off SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessTechMinorInd1Test: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_tech_minor_ind1_off missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
+    run_step headless_tech_minor_ind1_on bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        env -u DISPLAY -u WAYLAND_DISPLAY \
+        EOA_TECH_MINOR_IND=1 \
+        EOA_TECH_MINOR_IND_PART=on \
+        tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessTechMinorInd1Test.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_tech_minor_ind1_on SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessTechMinorInd1Test: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_tech_minor_ind1_on missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
     run_step headless_research_rules_d1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
@@ -2858,6 +2897,49 @@ else
     fi
     if ! grep -q "HeadlessAiProduction1Test: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_ai_production1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_tech_minor_ind1_off bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      env -u DISPLAY -u WAYLAND_DISPLAY -u EOA_TECH_MINOR_IND \
+      EOA_TECH_MINOR_IND_PART=off \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessTechMinorInd1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_tech_minor_ind1_off SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessTechMinorInd1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_tech_minor_ind1_off missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+
+  run_step headless_tech_minor_ind1_on bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+      env -u DISPLAY -u WAYLAND_DISPLAY \
+      EOA_TECH_MINOR_IND=1 \
+      EOA_TECH_MINOR_IND_PART=on \
+      flock -n "${HOME}/.eoa_godot.lock" \
+      tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessTechMinorInd1Test.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_tech_minor_ind1_on SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessTechMinorInd1Test: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_tech_minor_ind1_on missing RESULT=PASS"
       exit 1
     fi
     exit "$code"

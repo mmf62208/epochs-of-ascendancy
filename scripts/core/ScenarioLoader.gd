@@ -4396,6 +4396,10 @@ func _apply_starting_equipment_stockpiles(data: Dictionary) -> void:
 func _apply_starting_agents(data: Dictionary) -> void:
 	if typeof(AgentManager) == TYPE_NIL:
 		return
+	# Fresh world_accurate campaign only. Save/load restores agents and does not call this.
+	if ScenarioFactorySpawner.tech_minor_ind_enabled() and current_scenario_name == "world_accurate":
+		if AgentManager.has_method("clear_all_agents"):
+			AgentManager.clear_all_agents()
 	var block: Variant = data.get("countries", [])
 	if typeof(block) != TYPE_ARRAY:
 		return
@@ -4424,6 +4428,8 @@ func _apply_starting_agents(data: Dictionary) -> void:
 	if total > 0:
 		print("[ScenarioLoader] Recruited %d starting agents across nations from scenario data (scenario controls agent pools for different eras/mods)." % total)
 		await _report_load_progress(0.23, "All starting agents recruited (56 across 14 nations)...")
+	if ScenarioFactorySpawner.tech_minor_ind_enabled() and current_scenario_name == "world_accurate":
+		ScenarioFactorySpawner.grant_minor_starting_agents(current_scenario_name, self, data)
 
 
 func _string_array_from_json(raw: Variant) -> Array[String]:
