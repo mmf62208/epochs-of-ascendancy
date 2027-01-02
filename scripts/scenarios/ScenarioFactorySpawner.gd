@@ -29,6 +29,9 @@ func spawn_factories_for_scenario(
 		push_warning("ScenarioFactorySpawner: FactoryManager autoload not available")
 		return
 
+	if scenario_loader == null:
+		_install_ai_port_lookup(factory_manager)
+
 	if scenario_loader != null:
 		factory_manager.set_province_lookup(func(province_id: int) -> Province:
 			return scenario_loader.provinces.get(province_id) as Province
@@ -219,8 +222,14 @@ func resolve_shipyard_provinces(
 				seen[province_id] = true
 	if not out.is_empty():
 		return out
-	# Scan owned land for ports / coastal
+	# Scan owned land for ports / coastal.
+	# A null loader has no province ports. Switch off returns empty here, before any port file is read.
 	if scenario_loader == null:
+		if OS.get_environment("EOA_AI_PRODUCTION").strip_edges() != "1":
+			return out
+		var picked: int = _lowest_owned_economy_port(country_tag)
+		if picked > 0:
+			out.append(picked)
 		return out
 	var coastal: Array[int] = []
 	for pid in scenario_loader.provinces.keys():
@@ -299,3 +308,89 @@ func _factory_manager() -> Node:
 	if tree == null:
 		return null
 	return tree.root.get_node_or_null("/root/FactoryManager")
+
+
+static var _ai_ports_ready: bool = false
+static var _ai_port_ids: Array[int] = []
+static var _ai_port_set: Dictionary = {}
+static var _ai_owners: Dictionary = {}
+
+
+func _install_ai_port_lookup(factory_manager: Node) -> void:
+	if OS.get_environment("EOA_AI_PRODUCTION").strip_edges() != "1":
+		return
+	if factory_manager == null or not factory_manager.has_method("set_province_lookup"):
+		return
+	var existing: Variant = factory_manager.get("_province_lookup")
+	if existing is Callable and (existing as Callable).is_valid():
+		return
+	_ensure_ai_port_cache()
+	factory_manager.set_province_lookup(func(province_id: int) -> Province:
+		return ScenarioFactorySpawner.province_for_ai_port(province_id)
+	)
+
+
+static func province_for_ai_port(province_id: int) -> Province:
+	_ensure_ai_port_cache()
+	var province := Province.new()
+	province.id = province_id
+	province.is_sea = false
+	province.has_port = _ai_port_set.has(province_id)
+	province.owner_tag = _ai_owner_for(province_id)
+	return province
+
+
+static func _lowest_owned_economy_port(country_tag: String) -> int:
+	_ensure_ai_port_cache()
+	var want := country_tag.strip_edges().to_upper()
+	for pid in _ai_port_ids:
+		if _ai_owner_for(pid) == want:
+			return pid
+	return -1
+
+
+static func _ai_owner_for(pid: int) -> String:
+	if typeof(MapManager) != TYPE_NIL and MapManager.has_method("get_province_owner"):
+		var live := str(MapManager.get_province_owner(pid)).strip_edges().to_upper()
+		if not live.is_empty():
+			return live
+	return str(_ai_owners.get(pid, "")).strip_edges().to_upper()
+
+
+static func _ensure_ai_port_cache() -> void:
+	if _ai_ports_ready:
+		return
+	_ai_ports_ready = true
+	var econ_v: Variant = JsonDataLoader.load_variant(
+		"res://data/provinces_world_accurate/province_economy_layer.json", false
+	)
+	var ids: Array[int] = []
+	if econ_v is Dictionary:
+		var rows_v: Variant = (econ_v as Dictionary).get("provinces", {})
+		if rows_v is Dictionary:
+			for key in (rows_v as Dictionary).keys():
+				var row_v: Variant = (rows_v as Dictionary)[key]
+				if not (row_v is Dictionary):
+					continue
+				if int((row_v as Dictionary).get("port_level", 0)) <= 0:
+					continue
+				var pid := int(str(key))
+				if pid <= 0 or _ai_port_set.has(pid):
+					continue
+				_ai_port_set[pid] = true
+				ids.append(pid)
+	ids.sort()
+	_ai_port_ids = ids
+	var own_v: Variant = JsonDataLoader.load_variant(
+		"res://data/provinces_world_accurate/province_ownership_1936.json", false
+	)
+	if not (own_v is Dictionary):
+		return
+	var owners_v: Variant = (own_v as Dictionary).get("owners", {})
+	if not (owners_v is Dictionary):
+		return
+	for key in (owners_v as Dictionary).keys():
+		var pid := int(str(key))
+		if pid <= 0:
+			continue
+		_ai_owners[pid] = str((owners_v as Dictionary)[key]).strip_edges().to_upper()
