@@ -91,6 +91,11 @@ var _accumulated_game_hours: float = 0.0
 ## Interactive F5: calendar advances immediately; day/month *signals* flush on later frames
 ## so a heavy listener cannot freeze the clock at Feb 28 (main thread never returns to TopInfoBar).
 var _pending_sim_events: Array = []
+## PROD-RESET-1 Play fix round 1: ScenarioLoader holds the sim clock while a
+## scenario load is in progress. Return to Title can leave the clock unpaused, and
+## the load yields frames, so the live clock used to roll days mid-load and the
+## deferred day events (day_ai planner startup) ran before the OOB bootstrap.
+var _scenario_load_clock_holds: int = 0
 var _sim_flush_scheduled: bool = false
 ## Compact 5–20d playtest clock: light capture (no execute BFS-retreat), F5 flush.
 var _living_playtest_clock: bool = false
@@ -179,6 +184,8 @@ func _process(_delta: float) -> void:
 	if _smoke_stay_alive:
 		return
 	# Safety net: if deferred flush stalled (e.g. pause race), keep draining the queue.
+	if scenario_load_holds_clock():
+		return
 	if _campaign_clock_locked():
 		_pending_sim_events.clear()
 		_sim_flush_scheduled = false
@@ -1028,6 +1035,22 @@ func set_time_scale(scale: float) -> void:
 	# Future: this can affect advance rates when we have a real simulation loop.
 
 
+## Hold the sim clock for a scenario load: no day rolls and no sim-event flushes
+## until the matching end. Stale pending events from the previous campaign are dropped.
+func begin_scenario_load_clock_hold() -> void:
+	_scenario_load_clock_holds += 1
+	_pending_sim_events.clear()
+	_sim_flush_scheduled = false
+
+
+func end_scenario_load_clock_hold() -> void:
+	_scenario_load_clock_holds = maxi(0, _scenario_load_clock_holds - 1)
+
+
+func scenario_load_holds_clock() -> bool:
+	return _scenario_load_clock_holds > 0
+
+
 func drop_pending_sim_events_on_campaign_end() -> void:
 	_pending_sim_events.clear()
 	_sim_flush_scheduled = false
@@ -1122,6 +1145,8 @@ func sync_year_from_external(year: int) -> void:
 ## never freezes on Feb 28 while listeners run. Day/month signals are queued and flushed across
 ## frames with a time budget (see _flush_sim_events).
 func advance_days(days: float) -> void:
+	if scenario_load_holds_clock():
+		return
 	if _campaign_clock_locked():
 		paused = true
 		return
@@ -1241,6 +1266,8 @@ func advance_days(days: float) -> void:
 ## `_living_playtest_clock` (that skip is why headless day-tick could pass
 ## while softpipe Play still wedged at day +2). day_ai / budgeted AI invest run.
 func advance_live_f5_equivalent_days(days: int = 5) -> Dictionary:
+	if scenario_load_holds_clock():
+		return {"ok": false, "days": 0, "elapsed": total_days_elapsed, "load_hold": true}
 	if _campaign_clock_locked():
 		paused = true
 		return {
@@ -1443,6 +1470,9 @@ func _schedule_sim_flush() -> void:
 
 func _flush_sim_events() -> void:
 	_sim_flush_scheduled = false
+	if scenario_load_holds_clock():
+		# Keep the queue unflushed; begin_scenario_load_clock_hold dropped stale events.
+		return
 	if _smoke_stay_alive:
 		_drop_smoke_deferred_load()
 		return
@@ -2035,6 +2065,8 @@ func is_live_f5_play_path() -> bool:
 ## Full day handlers only fire when the calendar day rolls (after 24 hours).
 func advance_real_time(real_seconds: float) -> void:
 	_last_advance_real_msec = Time.get_ticks_msec()
+	if scenario_load_holds_clock():
+		return
 	# Chunk stepper owns the live smoke clock — TopInfoBar 1 Hz must not double-tick.
 	if _smoke_chunk_active and not _smoke_chunk_stepping:
 		return
@@ -2052,6 +2084,8 @@ func advance_real_time(real_seconds: float) -> void:
 
 ## Advance fractional game hours. Rolls into advance_days when 24h accumulate.
 func advance_hours(hours: float) -> void:
+	if scenario_load_holds_clock():
+		return
 	if paused or hours <= 0.0:
 		return
 	_accumulated_game_hours += hours

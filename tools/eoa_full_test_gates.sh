@@ -1675,6 +1675,23 @@ if [[ "$QUICK" -eq 1 ]]; then
       fi
       exit "$code"
     ' || fail
+    run_step headless_prod_reset1_live_clock_load bash -c '
+      log=$(mktemp)
+      XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+        env EOA_LIVE_F5_EQUIV=1 tools/run_godot.sh --headless --path . \
+        -s res://scripts/core/HeadlessProdReset1LiveClockLoadTest.gd >"$log" 2>&1
+      code=$?
+      cat "$log"
+      if grep -q "SCRIPT ERROR" "$log"; then
+        echo "[eoa-gates] FAIL headless_prod_reset1_live_clock_load SCRIPT ERROR"
+        exit 1
+      fi
+      if ! grep -q "HeadlessProdReset1LiveClockLoadTest: RESULT=PASS" "$log"; then
+        echo "[eoa-gates] FAIL headless_prod_reset1_live_clock_load missing RESULT=PASS"
+        exit 1
+      fi
+      exit "$code"
+    ' || fail
     run_step headless_mods_priority1 bash -c '
       log=$(mktemp)
       XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
@@ -2882,6 +2899,24 @@ else
     fi
     if ! grep -q "HeadlessProductionNewCampaign1Test: RESULT=PASS" "$log"; then
       echo "[eoa-gates] FAIL headless_production_new_campaign1 missing RESULT=PASS"
+      exit 1
+    fi
+    exit "$code"
+  ' || fail
+  run_step headless_prod_reset1_live_clock_load bash -c '
+    log=$(mktemp)
+    XDG_DATA_HOME="$(mktemp -d)" XDG_CONFIG_HOME="$(mktemp -d)" XDG_CACHE_HOME="$(mktemp -d)" \
+    flock -n "${HOME}/.eoa_godot.lock" \
+      env EOA_LIVE_F5_EQUIV=1 tools/run_godot.sh --headless --path . \
+      -s res://scripts/core/HeadlessProdReset1LiveClockLoadTest.gd >"$log" 2>&1
+    code=$?
+    cat "$log"
+    if grep -q "SCRIPT ERROR" "$log"; then
+      echo "[eoa-gates] FAIL headless_prod_reset1_live_clock_load SCRIPT ERROR"
+      exit 1
+    fi
+    if ! grep -q "HeadlessProdReset1LiveClockLoadTest: RESULT=PASS" "$log"; then
+      echo "[eoa-gates] FAIL headless_prod_reset1_live_clock_load missing RESULT=PASS"
       exit 1
     fi
     exit "$code"

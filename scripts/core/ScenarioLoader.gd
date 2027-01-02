@@ -921,6 +921,19 @@ func _report_load_progress(p: float, tip: String = "") -> void:
 	await get_tree().process_frame
 
 func load_scenario(scenario_name: String) -> bool:
+	# PROD-RESET-1 Play fix round 1: hold the sim clock for the whole load. The
+	# load yields frames, and Return to Title can leave the clock unpaused.
+	var tm_hold := get_node_or_null("/root/TimeManager")
+	var held := tm_hold != null and tm_hold.has_method("begin_scenario_load_clock_hold")
+	if held:
+		tm_hold.call("begin_scenario_load_clock_hold")
+	var ok := await _load_scenario_impl(scenario_name)
+	if held:
+		tm_hold.call("end_scenario_load_clock_hold")
+	return ok
+
+
+func _load_scenario_impl(scenario_name: String) -> bool:
 	await _report_load_progress(0.125, "Entering scenario load for " + scenario_name + "...")
 
 	var file_path = "res://data/scenarios/" + scenario_name + ".json"
