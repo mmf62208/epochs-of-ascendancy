@@ -2064,6 +2064,16 @@ func _apply_deferred_phase1_background(bg_path: String, map_variant: String) -> 
 
 
 func _ready() -> void:
+	# PROD-RESET-1 Play fix round 2: a fresh TestScenario scene (cold or Return
+	# to Title) starts before its living title has closed. Clear the autoload
+	# meta and stale pending sim events before TopInfoBar's deferred start-pause
+	# runs so post-load map bootstrap cannot tick day 0 -> day 1 before Begin.
+	var tm_init := get_node_or_null("/root/TimeManager")
+	if tm_init != null:
+		if tm_init.has_method("reset_living_title_closed"):
+			tm_init.call("reset_living_title_closed")
+		if tm_init.has_method("drop_pending_sim_events_on_campaign_end"):
+			tm_init.call("drop_pending_sim_events_on_campaign_end")
 	apply_player_window_title()
 	print("=== Epochs of Ascendancy Test Starting ===")
 	add_to_group("test_runner")  # for DebugOverlay / harness buttons to call long sims directly
@@ -2091,6 +2101,8 @@ func _ready() -> void:
 			_has_ev_flag = true
 			break
 	var _is_graphical := (_disp != "headless") and (not _ded) and (not _has_ev_flag)
+	if _is_graphical and tm_init != null and tm_init.has_method("set_paused"):
+		tm_init.call("set_paused", true)
 	if _is_graphical:
 		print("TestRunner: GUARD DECISION = GRAPHICAL (fast path, map visible first). Launch was plain (no --map-evidence). If you still see hang, do NOT pass --map-evidence or --headless on play launches. F10 harness + mouse/Ctrl-click combat work immediately after VIS print.")
 	else:

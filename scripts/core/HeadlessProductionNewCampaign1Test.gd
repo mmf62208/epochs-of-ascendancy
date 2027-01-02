@@ -15,6 +15,8 @@ extends SceneTree
 var _failures: int = 0
 var _tm: Node = null
 var _pm: Node = null
+var _fm: Node = null
+var _script_log: Object = null
 
 
 func _init() -> void:
@@ -47,6 +49,72 @@ func _tags(lines: Dictionary) -> Array:
 	var out := tags.keys()
 	out.sort()
 	return out
+
+
+func _line_counts_by_tag() -> Dictionary:
+	var out: Dictionary = {}
+	for lid_v in _pm.call("get_line_ids"):
+		var bits := str(lid_v).split("_")
+		if bits.size() < 2:
+			continue
+		var tag := str(bits[1]).to_upper()
+		out[tag] = int(out.get(tag, 0)) + 1
+	return out
+
+
+func _factory_counts_by_tag() -> Dictionary:
+	var out: Dictionary = {}
+	var factories_v: Variant = _fm.get("factories")
+	if not factories_v is Dictionary:
+		return out
+	for factory_v in (factories_v as Dictionary).values():
+		if factory_v == null:
+			continue
+		var tag := str(factory_v.get("owner_tag")).to_upper()
+		if tag.is_empty():
+			continue
+		var row: Dictionary = out.get(tag, {"factories": 0, "shipyards": 0})
+		row["factories"] = int(row.get("factories", 0)) + 1
+		if str(factory_v.get("factory_type")).to_lower() == "shipyard":
+			row["shipyards"] = int(row.get("shipyards", 0)) + 1
+		out[tag] = row
+	return out
+
+
+func _production_snapshot() -> Dictionary:
+	return {
+		"line_ids": _pm.call("get_line_ids"),
+		"line_counts": _line_counts_by_tag(),
+		"factory_counts": _factory_counts_by_tag(),
+		"progress": _days(),
+	}
+
+
+func _reload_title_production() -> bool:
+	# This headless boot has no ScenarioLoader node, so do what the reloaded
+	# title scene's load does for production: spawn the scenario factories and
+	# start the 1936 queues (plus the fallback OOB lines for other nations).
+	var parsed: Variant = JsonDataLoader.load_variant("res://data/scenarios/world_accurate.json", false)
+	if not parsed is Dictionary:
+		_fail("world_accurate scenario unreadable for title reload")
+		return false
+	var spawner_scr := load("res://scripts/scenarios/ScenarioFactorySpawner.gd") as GDScript
+	var queues := load("res://scripts/core/StartingQueues1936.gd") as GDScript
+	if spawner_scr == null or queues == null:
+		_fail("title production reload helpers missing")
+		return false
+	var spawner: Node = spawner_scr.new()
+	spawner.call("spawn_factories_for_scenario", "world_accurate", null)
+	spawner.free()
+	queues.call("apply_all_from_scenario", parsed as Dictionary)
+	boot_fallback_lines(parsed as Dictionary)
+	return true
+
+
+func boot_fallback_lines(data: Dictionary) -> void:
+	var boot := load("res://scripts/core/CampaignLoopTestBoot.gd") as GDScript
+	if boot != null:
+		boot.call("boot_ai_production", "")
 
 
 func _guard() -> int:
@@ -99,11 +167,17 @@ func _run_days(label: String, count: int) -> bool:
 	return true
 
 
-func _start(title: GDScript, boot: GDScript, label: String) -> bool:
+func _start(title: GDScript, boot: GDScript, label: String, tag: String = "GER") -> bool:
 	var menu := load("res://scripts/ui/MainMenu.gd") as GDScript
 	if menu != null:
 		menu.call("reset_session_leftovers", self)
-	var started: Dictionary = title.call("apply_living_title_boot", "GER", 1936, "")
+	# The reloaded title scene runs ScenarioLoader.load_scenario, which clears
+	# the previous campaign's production state before it spawns again.
+	if _pm.has_method("reset_for_new_campaign"):
+		_pm.call("reset_for_new_campaign")
+	if not _reload_title_production():
+		return false
+	var started: Dictionary = title.call("apply_living_title_boot", tag, 1936, "")
 	if not bool(started.get("ok", false)):
 		_fail("%s: new campaign failed %s" % [label, str(started)])
 		return false
@@ -161,10 +235,15 @@ func _strip(src_slot: String, dest_slot: String) -> bool:
 func _run() -> void:
 	_tm = root.get_node_or_null("TimeManager")
 	_pm = root.get_node_or_null("ProductionManager")
+	_fm = root.get_node_or_null("FactoryManager")
 	var mw := load("res://scripts/core/SaveReload1Mw200.gd") as GDScript
 	var boot := load("res://scripts/core/CampaignLoopTestBoot.gd") as GDScript
 	var title := load("res://scripts/ui/LivingTitleBoot.gd") as GDScript
-	if _tm == null or _pm == null or mw == null or boot == null or title == null:
+	var log_scr := load("res://scripts/core/ReturnToTitleScriptErrorLog.gd") as GDScript
+	if log_scr != null:
+		_script_log = log_scr.new()
+		OS.add_logger(_script_log)
+	if _tm == null or _pm == null or _fm == null or mw == null or boot == null or title == null:
 		_fail("missing test dependencies")
 		_finish()
 		return
@@ -174,10 +253,35 @@ func _run() -> void:
 		return
 
 	# Campaign 1 ends on day 1: the next campaign's day 1 is the colliding day.
-	if not _start(title, boot, "campaign 1") or not _run_days("campaign 1", 1):
+	if not _start(title, boot, "campaign 1"):
 		_finish()
 		return
-	if not _start(title, boot, "campaign 2") or not _run_days("campaign 2", 3):
+	var fresh := _production_snapshot()
+	if not _run_days("campaign 1", 1):
+		_finish()
+		return
+	if not _start(title, boot, "campaign 2", "FRA"):
+		_finish()
+		return
+	var second := _production_snapshot()
+	var old_ids: Array = fresh.get("line_ids", [])
+	var new_ids: Array = second.get("line_ids", [])
+	old_ids.sort()
+	new_ids.sort()
+	if old_ids != new_ids:
+		_fail("return-to-title changed line ids: fresh=%d second=%d" % [old_ids.size(), new_ids.size()])
+	if fresh.get("line_counts", {}) != second.get("line_counts", {}):
+		_fail("per-nation production line counts differ: fresh=%s second=%s" % [str(fresh.get("line_counts")), str(second.get("line_counts"))])
+	if fresh.get("factory_counts", {}) != second.get("factory_counts", {}):
+		_fail("per-nation factory/shipyard counts differ: fresh=%s second=%s" % [str(fresh.get("factory_counts")), str(second.get("factory_counts"))])
+	for lid_v in new_ids:
+		var lid := str(lid_v)
+		if not fresh.get("progress", {}).has(lid):
+			_fail("second campaign has a line absent from fresh baseline: %s" % lid)
+		elif absf(float(second.get("progress", {}).get(lid, -1.0)) - float(fresh.get("progress", {}).get(lid, -2.0))) > 0.001:
+			_fail("second campaign carried line progress for %s" % lid)
+	print("return-to-title baseline lines=%d factories=%s" % [new_ids.size(), str(second.get("factory_counts", {}))])
+	if not _run_days("campaign 2", 3):
 		_finish()
 		return
 
@@ -203,6 +307,9 @@ func _run() -> void:
 
 
 func _finish() -> void:
+	var script_errors := int(_script_log.get("script_errors")) if _script_log != null else -1
+	if script_errors != 0:
+		_fail("script_errors=%d" % script_errors)
 	if _failures == 0:
 		print("HeadlessProductionNewCampaign1Test: RESULT=PASS")
 		quit(0)
