@@ -697,10 +697,72 @@ func _choose_minor_capital(
 	var picked := _resolve_minor_capital(tag, loader, board, host)
 	if picked > 0:
 		return {"pid": picked, "fallback": false}
+	# No resolved capital: use the most developed owned land province
+	# (infrastructure, then development level, then population; ties go to the lowest id).
+	var developed := _most_developed_owned_pid(board, tag, land)
+	if developed > 0:
+		return {"pid": developed, "fallback": true}
+	# Only when no owned land province carries development data: lowest owned id.
 	var lowest := _lowest_pid(land)
 	if lowest > 0 and _province_owned_land(board, tag, lowest):
 		return {"pid": lowest, "fallback": true}
 	return {"pid": -1, "fallback": false}
+
+
+## Development rank of one owned land province: [infrastructure, development_level, population].
+## Reads the province fields when the loader filled them; otherwise the world_accurate
+## economy layer, so the loader and null-loader boards rank the same province.
+static func _development_rank(province: Province, pid: int, econ_rows: Dictionary) -> Array:
+	var row_v: Variant = econ_rows.get(str(pid), null)
+	var row: Dictionary = row_v as Dictionary if typeof(row_v) == TYPE_DICTIONARY else {}
+	var infra := int(province.infrastructure)
+	var dev := int(province.development_level)
+	if not row.is_empty():
+		infra = int(row.get("infrastructure", row.get("infra", infra)))
+		dev = int(round(float(row.get("development_level", row.get("dev", dev)))))
+	return [infra, dev, int(province.population)]
+
+
+static func _economy_rows() -> Dictionary:
+	var econ_v: Variant = JsonDataLoader.load_variant(
+		"res://data/provinces_world_accurate/province_economy_layer.json", false
+	)
+	if typeof(econ_v) != TYPE_DICTIONARY:
+		return {}
+	var rows_v: Variant = (econ_v as Dictionary).get("provinces", {})
+	return rows_v as Dictionary if typeof(rows_v) == TYPE_DICTIONARY else {}
+
+
+## Owned land province with the highest development. Deterministic: higher
+## infrastructure, then development level, then population, then lower province id.
+## Returns -1 when no owned land province has development data.
+static func _most_developed_owned_pid(board: Dictionary, tag: String, land: Array) -> int:
+	var econ_rows := _economy_rows()
+	var best := -1
+	var best_rank: Array = []
+	var pids: Array = land.duplicate()
+	pids.sort()
+	for pid_v in pids:
+		var pid := int(pid_v)
+		if not _province_owned_land(board, tag, pid):
+			continue
+		var province: Province = board[pid] as Province
+		if province == null:
+			continue
+		var rank := _development_rank(province, pid, econ_rows)
+		if int(rank[0]) <= 0 and int(rank[1]) <= 0 and int(rank[2]) <= 0:
+			continue
+		if best < 0 or _rank_better(rank, best_rank):
+			best = pid
+			best_rank = rank
+	return best
+
+
+static func _rank_better(rank: Array, best_rank: Array) -> bool:
+	for i in range(3):
+		if int(rank[i]) != int(best_rank[i]):
+			return int(rank[i]) > int(best_rank[i])
+	return false
 
 
 func _resolve_minor_capital(tag: String, loader: ScenarioLoader, board: Dictionary, host: ScenarioLoader) -> int:

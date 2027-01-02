@@ -623,6 +623,7 @@ func _test_on_world() -> void:
 		_fail("grant recruited nobody for the other minors")
 	else:
 		_pass("grant leaves an existing minor agent in place")
+	_test_fallback_placement(loader, board, data)
 	var loader_tur := _ids_for("TUR")
 	_clear_factories()
 	_spawn(null)
@@ -633,6 +634,131 @@ func _test_on_world() -> void:
 	else:
 		_pass("null-loader spawn matches loader capitals and counts")
 	_set_switch("unset")
+
+
+## Play fix round 1: fallback placement. Expected province is computed here from the
+## raw 1936 ownership and economy JSON, not from the spawner resolver.
+const FALLBACK_SPOT: Array[String] = ["BRA", "PER", "AFG", "SAU", "YEM", "BOL", "CHL", "MEX"]
+
+
+func _expected_developed_pid(tag: String) -> int:
+	var own := _load_variant("res://data/provinces_world_accurate/province_ownership_1936.json")
+	var econ := _load_variant("res://data/provinces_world_accurate/province_economy_layer.json")
+	var owners: Dictionary = own.get("owners", {})
+	var rows: Dictionary = econ.get("provinces", {})
+	var best := -1
+	var best_rank: Array[int] = [-1, -1, -1]
+	var pids: Array[int] = []
+	for key in owners.keys():
+		var pid := int(str(key))
+		if pid <= 0 or pid >= 950000:
+			continue
+		if str(owners[key]).strip_edges().to_upper() != tag:
+			continue
+		pids.append(pid)
+	pids.sort()
+	for pid in pids:
+		var row_v: Variant = rows.get(str(pid), {})
+		var row: Dictionary = row_v as Dictionary if typeof(row_v) == TYPE_DICTIONARY else {}
+		var rank: Array[int] = [
+			int(row.get("infrastructure", 0)),
+			int(row.get("development_level", 0)),
+			int(row.get("population", 0)),
+		]
+		var better := false
+		for i in range(3):
+			if rank[i] != best_rank[i]:
+				better = rank[i] > best_rank[i]
+				break
+		if best < 0 or better:
+			best = pid
+			best_rank = rank
+	return best
+
+
+func _owned_capital_pid(tag: String, loader: Node, board: Dictionary) -> int:
+	if loader == null or not (loader.get("countries") is Dictionary):
+		return -1
+	var countries: Dictionary = loader.get("countries")
+	if not countries.has(tag):
+		return -1
+	var entry: Variant = countries[tag]
+	var cap := -1
+	if entry is Dictionary:
+		cap = int((entry as Dictionary).get("capital_province_id", -1))
+	elif entry is Object and entry != null:
+		cap = int((entry as Object).get("capital_province_id"))
+	if cap <= 0 or not board.has(cap):
+		return -1
+	var province: Variant = board[cap]
+	if province == null or bool(province.get("is_sea")):
+		return -1
+	if str(province.get("owner_tag")).strip_edges().to_upper() != tag:
+		return -1
+	return cap
+
+
+func _placement_bits(tags: Array[String]) -> String:
+	var bits: PackedStringArray = PackedStringArray()
+	for tag in tags:
+		var places := _provinces_for(tag)
+		bits.append("%s@%s" % [tag, str(places.keys())])
+	return ", ".join(bits)
+
+
+func _test_fallback_placement(loader: Node, board: Dictionary, data: Dictionary) -> void:
+	var spawner := _spawner_script().new() as Node
+	_set_switch("1")
+	_clear_factories()
+	_spawn(loader)
+	var loader_places: Dictionary = {}
+	for tag in FALLBACK_SPOT:
+		loader_places[tag] = _provinces_for(tag)
+	var bad := false
+	for tag in FALLBACK_SPOT:
+		var places: Dictionary = loader_places[tag]
+		var expect := _expected_developed_pid(tag)
+		var capital := _owned_capital_pid(tag, loader, board)
+		var ok := places.size() == 1 and (places.has(expect) or (capital > 0 and places.has(capital)))
+		if tag in ["BRA", "PER"] and (places.has(902885) or places.has(903294)):
+			ok = false
+		if not ok:
+			_fail("%s fallback placement %s expected capital %d or top-developed %d" % [tag, str(places.keys()), capital, expect])
+			bad = true
+		else:
+			print("HeadlessTechMinorInd1Test: PLACEMENT %s places=%s top_developed=%d capital=%d" % [tag, str(places.keys()), expect, capital])
+	if not bad:
+		_pass("fallback minors BRA/PER and spot minors sit at the capital or top-developed province")
+	print("HeadlessTechMinorInd1Test: PLACEMENT_LOADER ", _placement_bits(FALLBACK_SPOT))
+	_clear_factories()
+	_spawn(null)
+	var null_bad := false
+	for tag in FALLBACK_SPOT:
+		if str(_provinces_for(tag).keys()) != str((loader_places[tag] as Dictionary).keys()):
+			_fail("null-loader %s placement %s differs from loader %s" % [tag, str(_provinces_for(tag).keys()), str((loader_places[tag] as Dictionary).keys())])
+			null_bad = true
+	print("HeadlessTechMinorInd1Test: PLACEMENT_NULL ", _placement_bits(FALLBACK_SPOT))
+	if not null_bad:
+		_pass("null-loader fallback placement matches the loader path")
+	# Switch off: no minor factories, and the off save is the same before and after the on runs.
+	_set_switch("unset")
+	_clear_factories()
+	_spawn(loader)
+	var counts := _standard_counts()
+	var off_bad := false
+	for tag in FALLBACK_SPOT:
+		if tag == "MEX":
+			continue
+		if int(counts.get(tag, 0)) != 0:
+			_fail("switch off created %s factories=%d" % [tag, int(counts.get(tag, 0))])
+			off_bad = true
+	_assert_major_standards("off after placement")
+	if not off_bad:
+		_pass("switch off leaves fallback minors without new factories")
+	spawner.free()
+	_set_switch("1")
+	_clear_factories()
+	_spawn(loader)
 
 
 func _join_tags(tags: Variant) -> String:
