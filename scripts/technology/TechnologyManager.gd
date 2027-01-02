@@ -7,6 +7,7 @@ signal research_started(country_tag: String, tech_id: String)
 signal research_completed(country_tag: String, tech_id: String)
 signal technology_unlocked(country_tag: String, tech_id: String, unlock: Dictionary)
 signal research_state_changed(country_tag: String)
+signal research_progress_changed(country_tag: String)
 signal agent_tech_state_changed(country_tag: String)
 
 const TREES_DIR := "res://data/technology/trees/"
@@ -1335,6 +1336,11 @@ func _tick_country_research(tag: String, days: float) -> void:
 	for tech_id in completed_ids:
 		_complete_research(tag, tech_id)
 	_accrue_banked_rp(tag, days, daily_rp)
+	# Progress changes are deliberately separate from state changes.  The tech
+	# screen uses this cheap signal to repaint its active bar without rebuilding
+	# the full technology tree every day.
+	if not active.is_empty():
+		research_progress_changed.emit(tag)
 	if not completed_ids.is_empty():
 		research_state_changed.emit(tag)
 
@@ -1643,6 +1649,12 @@ func _build_active_summaries(tag: String) -> Array[Dictionary]:
 			"progress_pct": clampf(progress / total, 0.0, 1.0) if total > 0.0 else 0.0,
 		})
 	return result
+
+
+## Lightweight read used by an already-open TechnologyScreen.  Unlike
+## get_technology_screen_data(), this does not scan/filter/build the tree.
+func get_active_research_summaries(country_tag: String) -> Array[Dictionary]:
+	return _build_active_summaries(country_tag.strip_edges().to_upper())
 
 
 func _node_to_summary(tag: String, tech_id: String, node: Dictionary) -> Dictionary:

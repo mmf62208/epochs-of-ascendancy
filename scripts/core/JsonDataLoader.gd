@@ -7,10 +7,19 @@ extends RefCounted
 ## load-order: the first (top) enabled mod wins overlapping fields.
 
 static var _fast_no_mods: bool = false
+static var _cache_generation: int = 0
 
 
 static func reset_fast_path() -> void:
 	_fast_no_mods = false
+	_cache_generation += 1
+
+
+## Monotonic token for consumers that cache data loaded through this class.
+## Keeping this here avoids making ModManager depend statically on those
+## consumers (which would create a cyclic script-load dependency).
+static func cache_generation() -> int:
+	return _cache_generation
 
 
 static func load_dict(path: String, warn_missing: bool = true) -> Dictionary:

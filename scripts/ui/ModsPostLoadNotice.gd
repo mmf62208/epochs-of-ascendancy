@@ -9,6 +9,9 @@ const LAYER := 135
 const MAX_SKIP_LINES := 6
 const FRAME_INSET := 48
 const TOP_BAR_CLEAR := 72.0
+
+var _waiting_for_loading := false
+var _guard_held := false
 const PANEL_NAME := "Panel"
 
 
@@ -18,21 +21,65 @@ func _ready() -> void:
 	set_process_input(true)
 	set_process_unhandled_input(true)
 	set_process_unhandled_key_input(true)
+	set_process(true)
+	if _loading_screen_visible():
+		_waiting_for_loading = true
+		visible = false
 	if not ModManager.post_load_should_notify():
 		queue_free()
 		return
 	_build()
 	refresh()
-	add_to_group("away_overlay")
-	ModModalInputGuard.acquire(self)
-	call_deferred("_take_focus")
+	if not _waiting_for_loading:
+		_activate_notice()
 	call_deferred("_layout_panel")
 
 
 func _exit_tree() -> void:
 	if is_in_group("away_overlay"):
 		remove_from_group("away_overlay")
-	ModModalInputGuard.release(self)
+	if _guard_held:
+		ModModalInputGuard.release(self)
+		_guard_held = false
+
+
+func _process(_delta: float) -> void:
+	var loading := _loading_screen_visible()
+	if _waiting_for_loading:
+		if not loading:
+			_waiting_for_loading = false
+			_activate_notice()
+		return
+	if visible and loading:
+		_waiting_for_loading = true
+		visible = false
+		if is_in_group("away_overlay"):
+			remove_from_group("away_overlay")
+		if _guard_held:
+			ModModalInputGuard.release(self)
+			_guard_held = false
+
+
+func _activate_notice() -> void:
+	visible = true
+	if not is_in_group("away_overlay"):
+		add_to_group("away_overlay")
+	if not _guard_held:
+		ModModalInputGuard.acquire(self)
+		_guard_held = true
+	call_deferred("_take_focus")
+
+
+func _loading_screen_visible() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for node in tree.get_nodes_in_group("loading_screen"):
+		if node is CanvasLayer and (node as CanvasLayer).visible:
+			return true
+		if node is CanvasItem and (node as CanvasItem).visible:
+			return true
+	return false
 
 
 func _build() -> void:

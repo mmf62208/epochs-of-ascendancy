@@ -32,10 +32,13 @@ Keys that start with `_` are treated as metadata (except as op-dict **values**).
 | Decisions | `decisions` | `data/decisions/opening_1936.json` | object | `countries.<TAG>.choices[]` |
 | Production | `production` | `data/production/*.json` | object | including `tooling.max_efficiency` |
 | Combat rules | `combat_rules` | `data/combat/combat_rules.json` | object | strict: unknown keys are rejected; terrain maps hold numbers. Same first-listed-wins / `conflict_choices` as other families. |
+| Research rules | `technology_research_rules` | `data/technology/research_rules.json` | object | strict fixed objects and semantic checks; enabled only by `EOA_RESEARCH_SLOTS=1` |
 | Missions | `missions` | `data/agents/mission_definitions.json` | object | keys are mission ids |
 | Spirits | `spirits` | `data/national/spirit_definitions.json` | object | keys are spirit ids |
 
 Not covered (same list as `docs/MODDING.md`): focus trees, campaign Ink, settings, tutorial, briefing, map geometry loaders, PCK / script hooks / Workshop.
+
+Research-rules overlays are partial patches, but the merged result is validated. When `EOA_RESEARCH_SLOTS=1`, cumulative candidates are checked from highest priority to lowest, with higher-priority mods retaining their field values; a later invalid candidate skips that whole mod. The usual listed load order remains authoritative, so the first valid same-field overlay wins. New technology-tree checks are selected only while the switch is enabled; legacy validation remains unchanged when it is off.
 
 ## Errors the loader reports
 

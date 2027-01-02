@@ -1,0 +1,57 @@
+{
+	"$id": "technology_tree_research_slots",
+	"type": "object",
+	"additionalProperties": { "$ref": "#/$defs/node" },
+	"$defs": {
+		"node": {
+			"type": "object",
+			"additionalProperties": true,
+			"properties": {
+				"id": { "type": "string" },
+				"name": { "type": "string" },
+				"domain": { "type": "string" },
+				"tree_id": { "type": "string" },
+				"node_kind": { "type": "string" },
+				"column": { "type": "number" },
+				"row": { "type": "number" },
+				"tier": { "type": "number" },
+				"era_min": { "type": "number" },
+				"era_max": { "type": "number" },
+				"prerequisites": { "type": "array", "items": { "type": "string" } },
+				"research": {
+					"type": "object", "additionalProperties": true,
+					"properties": {
+						"base_cost_days": { "type": "number", "minimum": 0 },
+						"category": { "type": "string" },
+						"discounts_allowed": { "type": "boolean" },
+						"parallel": { "type": "boolean" },
+						"early_extra_cost_by_year": { "type": "object", "additionalProperties": { "type": "number", "minimum": 0 } },
+						"repeatable": { "type": "boolean" },
+						"ahead_of_time_penalty_per_year": { "type": "number", "minimum": 0 }
+					}
+				},
+				"requirements": {
+					"type": "object", "additionalProperties": true,
+					"properties": {
+						"min_factories": { "type": "integer", "minimum": 0 },
+						"slots_equal": { "type": "integer", "minimum": 0 }
+					}
+				},
+				"unlocks": {
+					"type": "array",
+					"items": {
+						"type": "object", "additionalProperties": true,
+						"properties": {
+							"type": { "type": "string" },
+							"group": { "type": "string" },
+							"cost_ref": { "type": "string" },
+							"slots_after": { "type": "integer" },
+							"only_if_slots_below": { "type": "integer" }
+						}
+					}
+				},
+				"ui": { "type": "object", "additionalProperties": true }
+			}
+		}
+	}
+}
