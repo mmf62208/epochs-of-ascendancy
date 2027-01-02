@@ -133,6 +133,11 @@ Routed through `JsonDataLoader` (the choke point):
 | Production rules | `data/production/*.json` (`DesignDataLoader`, `ProductionManager`, `FactoryManager`, harvest/cost/retooling/starting queues) |
 | Events-adjacent | `data/agents/mission_definitions.json`, `data/national/spirit_definitions.json` |
 | Combat rules | `data/combat/combat_rules.json` (`CombatRules`, behind `EOA_COMBAT_RULES=1`). Same top-of-list-wins, field-level merge, and conflict map as every other family. |
+| Research rules | `data/technology/research_rules.json` (`ResearchRules`, behind `EOA_RESEARCH_SLOTS=1`) |
+
+### Research rules (RS-D1)
+
+`data/technology/research_rules.json` is a schema-validated, default-off data family. Set `EOA_RESEARCH_SLOTS=1` to load it through the normal `JsonDataLoader` and `ModManager` priority chain; unset or clear the switch and `ResearchRules.rules()` returns an empty dictionary without loading or warning. Early-cost lookup precedence is node `research.early_extra_cost_by_year`, then the category band, then the global `early.extra_cost_by_year`. Mike-decided values are the two-year early window (+50% at one year and +150% at two years, locked and hidden beyond two years) and the 15% yearly agent cap; the other tuning values are proposals.
 
 ### Not yet covered
 

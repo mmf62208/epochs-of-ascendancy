@@ -1,0 +1,70 @@
+{
+  "$id": "technology_research_rules",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "early", "discounts", "slots", "agent_caps", "chief_scientist", "ai"],
+  "properties": {
+    "version": {"type": "integer", "enum": [1]},
+    "early": {
+      "type": "object", "additionalProperties": false,
+      "required": ["max_years", "visibility_years", "extra_cost_by_year", "category_extra_cost_by_year", "apply_window_to_epoch_floor", "agent_or_diffusion_moves_era"],
+      "properties": {
+        "max_years": {"type": "integer", "minimum": 0, "maximum": 2},
+        "visibility_years": {"type": "integer", "minimum": 0, "maximum": 2},
+        "extra_cost_by_year": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
+        "category_extra_cost_by_year": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0}}},
+        "apply_window_to_epoch_floor": {"type": "boolean"},
+        "agent_or_diffusion_moves_era": {"type": "boolean", "enum": [false]}
+      }
+    },
+    "discounts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["max_total", "max_local_resource", "reverse_engineering", "diffusion", "catch_up"],
+      "properties": {
+        "max_total": {"type": "number", "minimum": 0, "maximum": 0.6},
+        "max_local_resource": {"type": "number", "minimum": 0, "maximum": 0.6},
+        "reverse_engineering": {"type": "number", "minimum": 0, "maximum": 0.6},
+        "diffusion": {
+          "type": "object", "additionalProperties": false,
+          "required": ["min_completers", "high_adoption", "max", "low_time_per_year", "low_time_max", "count_per_completer", "count_max", "time_per_year", "time_max", "high_adoption_year1_base", "high_adoption_year1_per", "high_adoption_year1_max", "very_high_adoption", "very_high_bonus", "early_discount", "early_discount_high_adoption"],
+          "properties": {
+            "min_completers": {"type": "integer", "minimum": 0}, "high_adoption": {"type": "integer", "minimum": 0},
+            "max": {"type": "number", "minimum": 0, "maximum": 0.6}, "low_time_per_year": {"type": "number", "minimum": 0, "maximum": 0.6}, "low_time_max": {"type": "number", "minimum": 0, "maximum": 0.6},
+            "count_per_completer": {"type": "number", "minimum": 0, "maximum": 0.6}, "count_max": {"type": "number", "minimum": 0, "maximum": 0.6}, "time_per_year": {"type": "number", "minimum": 0, "maximum": 0.6}, "time_max": {"type": "number", "minimum": 0, "maximum": 0.6},
+            "high_adoption_year1_base": {"type": "number", "minimum": 0, "maximum": 0.6}, "high_adoption_year1_per": {"type": "number", "minimum": 0, "maximum": 0.6}, "high_adoption_year1_max": {"type": "number", "minimum": 0, "maximum": 0.6},
+            "very_high_adoption": {"type": "integer", "minimum": 0}, "very_high_bonus": {"type": "number", "minimum": 0, "maximum": 0.6}, "early_discount": {"type": "number", "minimum": 0, "maximum": 0.6}, "early_discount_high_adoption": {"type": "number", "minimum": 0, "maximum": 0.6}
+          }
+        },
+        "catch_up": {
+          "type": "object", "additionalProperties": false, "required": ["known_by", "behind_major_median", "exclude_node_kinds"],
+          "properties": {
+            "known_by": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 0.6}},
+            "behind_major_median": {"type": "number", "minimum": 0, "maximum": 0.6},
+            "exclude_node_kinds": {"type": "array", "items": {"type": "string", "enum": ["project", "research"]}}
+          }
+        }
+      }
+    },
+    "slots": {
+      "type": "object", "additionalProperties": false, "required": ["third", "cost", "min_days_between_gains", "caps"],
+      "properties": {
+        "third": {
+          "type": "object", "additionalProperties": false, "required": ["grant_to", "only_if_slots_below", "routes", "tie_break", "earliest_non_opening", "eligibility"],
+          "properties": {
+            "grant_to": {"type": "integer", "minimum": 0}, "only_if_slots_below": {"type": "integer", "minimum": 0},
+            "routes": {"type": "array", "items": {"type": "string", "enum": ["research_institutes_1936", "national_research_council"]}},
+            "tie_break": {"type": "string", "enum": ["research_institutes_1936", "national_research_council"]},
+            "earliest_non_opening": {"type": "object", "additionalProperties": {"type": "string"}},
+            "eligibility": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["min_factories", "min_population"], "properties": {"min_factories": {"type": "integer", "minimum": 0}, "min_population": {"type": "integer", "minimum": 0}}}}}
+          }
+        },
+        "cost": {"type": "object", "additionalProperties": false, "required": ["lab_factories", "lab_factory_type", "stability_delta", "stability_months", "ascendancy_delta"], "properties": {"lab_factories": {"type": "integer", "minimum": 0}, "lab_factory_type": {"type": "string", "enum": ["research_lab"]}, "stability_delta": {"type": "integer", "minimum": -100, "maximum": 0}, "stability_months": {"type": "integer", "minimum": 0}, "ascendancy_delta": {"type": "integer", "enum": [0]}}},
+        "min_days_between_gains": {"type": "integer", "minimum": 0},
+        "caps": {"type": "object", "additionalProperties": false, "required": ["major", "minor", "overrides", "earliest_year_by_slot"], "properties": {"major": {"type": "integer", "minimum": 0}, "minor": {"type": "integer", "minimum": 0}, "overrides": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["base", "from_year"], "properties": {"base": {"type": "integer", "minimum": 0}, "from_year": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}}}}, "earliest_year_by_slot": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}}}}
+      }
+    },
+    "agent_caps": {"type": "object", "additionalProperties": false, "required": ["max_yearly_share", "reset", "max_talent_active"], "properties": {"max_yearly_share": {"type": "number", "minimum": 0, "maximum": 0.15}, "reset": {"type": "string", "enum": ["calendar_year"]}, "max_talent_active": {"type": "integer", "minimum": 0}}},
+    "chief_scientist": {"type": "object", "additionalProperties": false, "required": ["mission_id", "category_bonus", "overall_bonus", "mission_slots", "swap_vacancy_days", "council_sponsor_bonus", "min_technology_skill"], "properties": {"mission_id": {"type": "string", "enum": ["chief_scientist"]}, "category_bonus": {"type": "number", "minimum": 0, "maximum": 1}, "overall_bonus": {"type": "number", "minimum": 0, "maximum": 1}, "mission_slots": {"type": "integer", "minimum": 0}, "swap_vacancy_days": {"type": "integer", "minimum": 0}, "council_sponsor_bonus": {"type": "number", "minimum": 0, "maximum": 1}, "min_technology_skill": {"type": "integer", "minimum": 0}}},
+    "ai": {"type": "object", "additionalProperties": false, "required": ["opening_noise", "slot_route_by_default", "slot_route_daily_start", "early_max_years", "early_top_categories_only"], "properties": {"opening_noise": {"type": "number", "minimum": 0, "maximum": 0.6}, "slot_route_by_default": {"type": "string", "enum": ["research_institutes_1936", "national_research_council"]}, "slot_route_daily_start": {"type": "boolean"}, "early_max_years": {"type": "integer", "minimum": 0}, "early_top_categories_only": {"type": "boolean"}}
+  }}
+}
