@@ -403,6 +403,14 @@ func mark_living_title_closed() -> void:
 	set_meta("eoa_living_title_closed", true)
 
 
+func reset_living_title_closed() -> void:
+	## Return to Title / new scenario load: the new scene's living title has not
+	## closed yet. Clearing this autoload meta lets TopInfoBar and TestRunner
+	## start-pause the reloaded title and keeps the backup clock off before Begin.
+	if has_meta("eoa_living_title_closed"):
+		remove_meta("eoa_living_title_closed")
+
+
 func living_title_has_closed() -> bool:
 	return has_meta("eoa_living_title_closed") and bool(get_meta("eoa_living_title_closed"))
 
@@ -1041,6 +1049,8 @@ func begin_scenario_load_clock_hold() -> void:
 	_scenario_load_clock_holds += 1
 	_pending_sim_events.clear()
 	_sim_flush_scheduled = false
+	if has_meta("pending_month_boundary"):
+		remove_meta("pending_month_boundary")
 
 
 func end_scenario_load_clock_hold() -> void:

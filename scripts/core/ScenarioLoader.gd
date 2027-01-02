@@ -920,16 +920,30 @@ func _report_load_progress(p: float, tip: String = "") -> void:
 	# yielded when LS was present, the rest of load became one giant sync freeze (no repaint).
 	await get_tree().process_frame
 
+var _scenario_load_clock_hold_active: bool = false
+
+
+func _exit_tree() -> void:
+	if _scenario_load_clock_hold_active:
+		_scenario_load_clock_hold_active = false
+		var tm_hold := get_node_or_null("/root/TimeManager")
+		if tm_hold != null and tm_hold.has_method("end_scenario_load_clock_hold"):
+			tm_hold.call("end_scenario_load_clock_hold")
+
+
 func load_scenario(scenario_name: String) -> bool:
-	# PROD-RESET-1 Play fix round 1: hold the sim clock for the whole load. The
-	# load yields frames, and Return to Title can leave the clock unpaused.
+	# PROD-RESET-1 Play fix round 1 + round 2: hold the sim clock for the whole
+	# load, and release in _exit_tree() too if this loader is freed mid-load.
 	var tm_hold := get_node_or_null("/root/TimeManager")
 	var held := tm_hold != null and tm_hold.has_method("begin_scenario_load_clock_hold")
 	if held:
 		tm_hold.call("begin_scenario_load_clock_hold")
+		_scenario_load_clock_hold_active = true
 	var ok := await _load_scenario_impl(scenario_name)
-	if held:
-		tm_hold.call("end_scenario_load_clock_hold")
+	if _scenario_load_clock_hold_active:
+		_scenario_load_clock_hold_active = false
+		if tm_hold != null and tm_hold.has_method("end_scenario_load_clock_hold"):
+			tm_hold.call("end_scenario_load_clock_hold")
 	return ok
 
 
